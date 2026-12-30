@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { PinnedProject } from '@sacty/contracts/task';
+import { startRun, withoutOperation } from '@sacty/domain/behavior';
+import { criteria } from '@sacty/domain/task';
+
+import { evidence } from '../src/evidence.js';
+import { confirmedVersion } from '../src/release.js';
+import { createWorld, stock, version } from './decisions/support.js';
+
+const comparison = { command: ['node', 'probe.mjs'], input: '出庫数' };
+
+/** An accepted version whose decision has also answered a measurement. */
+async function measured(project: PinnedProject) {
+  // A measurement is bound to the checks of the version, so it can only follow them.
+  const verified = await createWorld(project).judged();
+  const world = createWorld(project);
+  const start = startRun(verified, criteria(verified), comparison, world.pinned.backend.image);
+  const run = withoutOperation(start, 'probe');
+  const answer = { ref: 'comparison-1', use: 'dismiss', reason: '別の検証で確認しました' } as const;
+  const task = await world.judged({ behavior: [run] }, { responses: [answer] });
+  const { contents } = world.memory;
+  contents.set('task/behavior/probe', evidence('behavior/probe', run).data);
+  const deps = { tasks: world.tasks, settings: world.outside.settings };
+  return { contents, release: () => confirmedVersion(deps, task) };
+}
+
+test('a version is only released with the measurement that its decision relied on', async () => {
+  const { contents, release } = await measured({ ...stock, comparison });
+  assert.deepEqual(await release(), version);
+  contents.set('task/behavior/probe', Buffer.from('{}'));
+  await assert.rejects(release(), { code: 'snapshot' });
+  contents.delete('task/behavior/probe');
+  await assert.rejects(release(), { code: 'snapshot' });
+});
+
+test('a measurement that the project never registered is no evidence', async () => {
+  const { release } = await measured(stock);
+  await assert.rejects(release(), { code: 'snapshot' });
+});
+
+test('a version that nobody has passed is not released', async () => {
+  const world = createWorld();
+  const deps = { tasks: world.tasks, settings: world.outside.settings };
+  const task = await world.judged({}, { verdict: 'unsure', action: '表示の文言を確認してください' });
+  await assert.rejects(confirmedVersion(deps, task), { code: 'not_ready' });
+});

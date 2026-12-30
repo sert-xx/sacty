@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import type { Config } from '@sacty/contracts/config';
+
+import { createCatalog } from '../../src/http/catalog.js';
+import { localHeaders, service, start } from './support.js';
+
+const config: Config = {
+  version: 1,
+  database: { driver: 'postgres', dsn: 'env:PRIVATE_DSN' },
+  defaults: {
+    context: 'plain',
+    backend: 'local',
+    agent: 'private-author',
+    plan_agent: 'private-author',
+    review_agent: 'private-author',
+    orchestrator: 'lead',
+    timeout_seconds: 60,
+    concurrency: 2,
+    max_reworks: 1,
+  },
+  projects: {
+    app: {
+      path: '/private/app',
+      branch: 'main',
+      checks: [['private-command']],
+      max_files: 12,
+      max_lines: 400,
+      pages: {
+        guide: {
+          provider: 'notion',
+          title: 'private-title',
+          parent: 'private-parent',
+          site: '',
+          space: '',
+          email: '',
+          secret: 'env:PRIVATE_PAGE',
+          mock_url: '',
+        },
+      },
+    },
+    remote: {
+      source: 'github',
+      path: '',
+      github: 'example/remote',
+      branch: 'main',
+      checks: [],
+      source_paths: ['src'],
+      allowed_paths: ['src/app'],
+      contexts: ['team'],
+      environments: ['node'],
+      max_files: 0,
+      max_lines: 0,
+    },
+    notes: { source: 'notes', path: '', branch: '', checks: [], max_files: 0, max_lines: 0 },
+  },
+  contexts: {
+    team: { git: [{ name: 'team', path: '/private/rules', ref: 'refs/heads/main' }] },
+    child: { extends: ['team'] },
+    plain: { layers: ['/private/layer'] },
+  },
+  providers: { codex: { auth: { mode: 'api-key', secret: 'env:PRIVATE_KEY' } } },
+  agents: { 'private-author': { provider: 'codex' } },
+  backends: {
+    local: { kind: 'docker', image: 'sacty-v2-demo:dev', network: 'private-network' },
+    shared: { kind: 'manager', image: 'private-image', workspace: 'task', base_url: 'https://private.test' },
+  },
+};
+
+test('the catalog contains the choices, with the defaults filled in', () => {
+  const { projects, ...common } = createCatalog(config, true);
+  assert.deepEqual(common, {
+    backends: { local: { kind: 'docker', demo: true }, shared: { kind: 'manager', demo: false } },
+    context: 'plain',
+    backend: 'local',
+    concurrency: 2,
+    max_reworks: 1,
+    orchestrator: 'lead',
+    manage: true,
+    git_profiles: ['child', 'team'],
+  });
+  assert.deepEqual(projects.app, {
+    environments: [],
+    pages: ['guide'],
+    source: '',
+    branch: 'main',
+    github: '',
+    contexts: ['child', 'plain', 'team'],
+    backends: ['local', 'shared'],
+    source_paths: [],
+    allowed_paths: [],
+    max_files: 12,
+    max_lines: 400,
+  });
+  assert.equal(projects.notes.source, 'notes');
+});
+
+test('a project on GitHub offers only the backends that can fetch it', () => {
+  const { remote } = createCatalog(config, true).projects;
+  assert.deepEqual(remote, {
+    environments: ['node'],
+    pages: [],
+    source: 'github',
+    branch: 'main',
+    github: 'example/remote',
+    contexts: ['team'],
+    backends: ['shared'],
+    source_paths: ['src'],
+    allowed_paths: ['src/app'],
+    max_files: 0,
+    max_lines: 0,
+  });
+});
+
+test('nothing private is part of the catalog', () => {
+  assert.doesNotMatch(JSON.stringify(createCatalog(config, true)), /private/i);
+});
+
+test('without administration, no editable context is listed', () => {
+  const { manage, git_profiles } = createCatalog(config, false);
+  assert.deepEqual([manage, git_profiles], [false, []]);
+});
+
+test('minimal settings give empty choices instead of missing fields', () => {
+  const minimal: Config = {
+    ...config,
+    defaults: { ...config.defaults, orchestrator: undefined },
+    projects: { app: config.projects.app },
+    contexts: undefined,
+    backends: undefined,
+  };
+  const catalog = createCatalog(minimal, true);
+  assert.deepEqual([catalog.backends, catalog.git_profiles, catalog.orchestrator], [{}, [], '']);
+  assert.deepEqual([catalog.projects.app.contexts, catalog.projects.app.backends], [[], []]);
+});
+
+test('the console receives the catalog of the current settings', async (t) => {
+  const current = async () => ({ config, revision: 1 });
+  const send = await start(t, { service: service({ current }) });
+  const reply = await send({ line: 'GET /api/catalog', headers: localHeaders });
+  assert.equal(reply.status, 200);
+  assert.deepEqual(JSON.parse(reply.body), createCatalog(config, true));
+});

@@ -1,0 +1,123 @@
+import type { Service } from '@sacty/application/service';
+
+import {
+  isAction,
+  isContextEdit,
+  isFeedback,
+  isKnowledgeRequest,
+  isLearnRequest,
+  isLookup,
+  isNewInput,
+  isPagePreviewRequest,
+  isPagePublishRequest,
+  isPageReconcileRequest,
+  isPageReleaseRequest,
+  isSharingRequest,
+} from './bodies.js';
+import { createCatalog } from './catalog.js';
+import { json, plain } from './reply.js';
+import { queryValue, readJson, requestKey } from './request.js';
+import type { Call, Routes } from './router.js';
+
+/** The number of recent tasks in the list. */
+const maxRows = 500;
+/** The text of a whole document, which JSON can make longer. */
+const maxDocument = 320 * 1024;
+
+/**
+ * Every operation of the console. The caller has already been authenticated,
+ * and for /api/admin/ also by the additional token.
+ */
+export function createRoutes(service: Service, manage: boolean): Routes {
+  return {
+    'GET /api/me': async ({ creator }) => json(200, creator),
+    'GET /api/catalog': async ({ signal }) => {
+      const { config } = await service.current(signal);
+      return json(200, createCatalog(config, manage));
+    },
+    'GET /api/projects/{}/survey': async ({ name, signal }) =>
+      json(200, await service.survey(name, within(signal, 90_000))),
+    'GET /api/contexts/{}': async ({ name, query, signal }) =>
+      json(200, await service.projectContext(queryValue(query, 'project'), name, signal)),
+
+    'GET /api/tasks': async ({ signal }) => json(200, await service.rows(maxRows, signal)),
+    'POST /api/tasks': async ({ request, creator, signal }) => {
+      const key = requestKey(request);
+      const input = await readJson(request, isNewInput);
+      return json(201, await service.create(input, key, creator, within(signal, 120_000)));
+    },
+    'GET /api/tasks/{}': async ({ name, signal }) => json(200, await service.detail(name, signal)),
+    'POST /api/tasks/{}/actions': async ({ name, request, signal }) => {
+      const action = await readJson(request, isAction);
+      return json(200, await service.act(name, action, signal));
+    },
+    'GET /api/tasks/{}/diff': async (call) => plain(await readPatch(service, call, false)),
+    'GET /api/tasks/{}/patch': async (call) => {
+      const file = `sacty-v2-${call.name.slice(0, 12)}.patch`;
+      const patch = await readPatch(service, call, true);
+      return plain(patch, { 'Content-Disposition': `attachment; filename="${file}"` });
+    },
+    'GET /api/tasks/{}/context': async ({ name, signal }) =>
+      json(200, await service.snapshotContext(name, signal)),
+    'GET /api/tasks/{}/context/changes': async ({ name, signal }) =>
+      json(200, await service.decisionChanges(name, signal)),
+    // The search terms can come from a log. In a body, they stay out of the logs of a proxy.
+    'POST /api/tasks/{}/recall': async ({ name, request, signal }) => {
+      const lookup = await readJson(request, isLookup);
+      return json(200, await service.recall(name, lookup, signal));
+    },
+    'POST /api/tasks/{}/feedback': async ({ name, request, signal }) => {
+      const feedback = await readJson(request, isFeedback);
+      return json(200, await service.annotate(name, feedback, signal));
+    },
+    'POST /api/tasks/{}/learn': async ({ name, request, creator, signal }) => {
+      const key = requestKey(request);
+      const learn = await readJson(request, isLearnRequest);
+      return json(201, await service.learn(name, learn, key, creator, signal));
+    },
+
+    'POST /api/tasks/{}/pages/preview': async ({ name, request, signal }) => {
+      const { target } = await readJson(request, isPagePreviewRequest);
+      return json(200, await service.previewPage(name, target, signal));
+    },
+    'POST /api/tasks/{}/pages/publish': async ({ name, request, signal }) => {
+      const { revision, target, preview } = await readJson(request, isPagePublishRequest);
+      return json(200, await service.publishPage(name, revision, target, preview, signal));
+    },
+    'POST /api/tasks/{}/pages/reconcile': async ({ name, request, signal }) => {
+      const { revision, page_id } = await readJson(request, isPageReconcileRequest);
+      return json(200, await service.reconcilePage(name, revision, page_id, signal));
+    },
+    'POST /api/tasks/{}/pages/release': async ({ name, request, signal }) => {
+      const release = await readJson(request, isPageReleaseRequest);
+      return json(200, await service.releasePage(name, release, signal));
+    },
+
+    'GET /api/artifacts/{}': async ({ name, signal }) => json(200, await service.artifact('', name, signal)),
+    'POST /api/artifacts/{}/sharing': async ({ name, request, signal }) => {
+      const { revision, mode } = await readJson(request, isSharingRequest);
+      return json(200, await service.sharing(name, revision, mode, signal));
+    },
+
+    'GET /api/admin/contexts/{}': async ({ name, signal }) =>
+      json(200, await service.contextFiles(name, signal)),
+    'POST /api/admin/context-edit': async ({ request, signal }) => {
+      const edit = await readJson(request, isContextEdit, maxDocument);
+      return json(200, await service.editContext(edit, signal));
+    },
+    'POST /api/admin/tasks/{}/knowledge': async ({ name, request, signal }) => {
+      const knowledge = await readJson(request, isKnowledgeRequest);
+      return json(200, await service.proposeKnowledge(name, knowledge, signal));
+    },
+  };
+}
+
+/** With the digest of the displayed version, a newer version is a conflict. */
+function readPatch(service: Service, { name, query, signal }: Call, deliver: boolean): Promise<string> {
+  const digest = queryValue(query, 'digest');
+  return digest === '' ? service.patch(name, deliver, signal) : service.patchAt(name, deliver, digest, signal);
+}
+
+function within(signal: AbortSignal, timeoutMs: number): AbortSignal {
+  return AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+}

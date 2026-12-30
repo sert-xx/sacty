@@ -1,0 +1,114 @@
+import type { RequestListener } from 'node:http';
+
+import { ApplicationError, callPort, describeFailure } from '@sacty/application/errors';
+import type { Service } from '@sacty/application/service';
+import type { OpenedService, StartOptions } from '@sacty/bootstrap/start';
+import type { Secrets } from '@sacty/config/secrets';
+
+import type { HandlerOptions } from '../http.js';
+import { type Access, type AccessOptions, checkLoopback, resolveAccess } from './access.js';
+import { trackCalls } from './calls.js';
+import { createListener } from './listener.js';
+
+export interface ControlOptions extends AccessOptions {
+  paths: StartOptions;
+  /** The directory with the files of the console. */
+  webRoot: string;
+}
+
+/** What the start is assembled from. */
+export interface Parts {
+  env: NodeJS.ProcessEnv;
+  secret: Secrets;
+  openService: (options: StartOptions, signal?: AbortSignal) => Promise<OpenedService>;
+  createHandler: (options: HandlerOptions) => RequestListener;
+  info: (line: string) => void;
+}
+
+// Together shorter than the ten seconds that a container usually has to stop.
+const replyMs = 8_000;
+const recordMs = 1_000;
+
+/** Serves the console and moves the tasks forward until the signal is aborted. */
+export async function runControl(options: ControlOptions, signal: AbortSignal, parts: Parts): Promise<void> {
+  // Checked before the journal is opened, so that a mistake leaves no trace.
+  // Ctrl+C also ends the program that asks for a secret, which is no failure.
+  const access = await callPort(() => resolveAccess(options, parts.env, parts.secret), signal);
+  const { service, close } = await parts.openService(options.paths, signal);
+  try {
+    if (access.mode !== 'local') await checkShared(service, signal);
+    await serve(service, access, options.webRoot, signal, parts);
+  } finally {
+    await close();
+  }
+}
+
+/** Whether the error only says that the signal was followed. */
+export function isInterruption(error: unknown, signal: AbortSignal): boolean {
+  return signal.aborted && describeFailure(error).kind === 'timeout';
+}
+
+async function serve(
+  service: Service,
+  access: Access,
+  webRoot: string,
+  signal: AbortSignal,
+  { createHandler, info }: Parts,
+): Promise<void> {
+  const halt = new AbortController();
+  const stop = AbortSignal.any([signal, halt.signal]);
+  const calls = trackCalls(service);
+  const ready = (): boolean => !stop.aborted;
+  // Reads the files of the console, whose absence has to be explained.
+  const handler = await callPort(async () =>
+    createHandler({ service: calls.target, gate: access.gate, webRoot, ready }),
+  );
+  const listener = createListener(handler);
+  let working: Promise<void> = Promise.resolve();
+  try {
+    signal.throwIfAborted();
+    // Before any work, so that a second start on the same port changes nothing.
+    const bound = await listener.listen(access.address);
+    // A name such as localhost can lead to another address.
+    if (access.mode !== 'service') checkLoopback(bound.host);
+    info(`Sacty v2 ${access.url(bound)}`);
+    working = work(service, stop);
+    await Promise.race([working, listener.failed, aborted(stop)]);
+  } finally {
+    // Without its other half, each half would look alive but be of no use.
+    halt.abort();
+    const replies = listener.close(replyMs).then(() => calls.settle(recordMs));
+    await Promise.allSettled([working, replies]);
+  }
+  await working;
+}
+
+async function work(service: Service, signal: AbortSignal): Promise<void> {
+  try {
+    await service.work(false, signal);
+  } catch (error) {
+    if (isInterruption(error, signal)) return;
+    throw error;
+  }
+  if (!signal.aborted) {
+    throw new ApplicationError('external', '依頼を進める処理が止まりました。起動し直してください');
+  }
+}
+
+function aborted(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) resolve();
+    else signal.addEventListener('abort', () => resolve(), { once: true });
+  });
+}
+
+/** During an update, two instances run for a while. Only a shared database keeps them apart. */
+async function checkShared(service: Service, signal: AbortSignal): Promise<void> {
+  const { config } = await service.current(signal);
+  if (!config.database?.dsn) {
+    throw new ApplicationError(
+      'invalid',
+      'HTTPS で公開するには、設定の database か -driver と -dsn-ref で共有 DB を指定してください',
+    );
+  }
+}

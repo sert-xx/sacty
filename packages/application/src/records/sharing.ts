@@ -1,0 +1,45 @@
+import type { SharingMode, Task } from '@sacty/contracts/task';
+
+import { ApplicationError } from '../errors.js';
+import { confirmTransfer, findOutput } from '../outputs.js';
+import type { Dependencies } from '../service.js';
+
+/**
+ * Stops or resumes the use of a result by later tasks. The result itself stays
+ * readable. A stop needs no settings, so that it is possible at any time.
+ */
+export async function changeSharing(
+  deps: Pick<Dependencies, 'tasks' | 'settings'>,
+  ref: string,
+  revision: number,
+  mode: SharingMode,
+  signal?: AbortSignal,
+): Promise<Task> {
+  if (mode !== 'stop' && mode !== 'resume') throw new ApplicationError('invalid');
+  const { stored, output } = await findOutput(deps, '', ref);
+  const { task } = stored;
+  if (task.revision !== revision) throw new ApplicationError('conflict');
+  const publishing = task.page_pending !== undefined || task.state === 'publishing';
+  const stopped = output.withdrawn === true;
+  if (publishing || stopped === (mode === 'stop')) throw new ApplicationError('action');
+  if (mode === 'resume') {
+    if ((output.holds ?? []).length > 0) {
+      throw new ApplicationError(
+        'action',
+        'この版に不採用または参考利用の停止があります。原文の記録で解除してから再開してください',
+      );
+    }
+    // Every use checks the sources of the result again.
+    await confirmTransfer(deps, task, signal);
+  }
+
+  const next = structuredClone(task);
+  for (const candidate of next.outputs ?? []) {
+    if (candidate.ref !== ref) continue;
+    if (mode === 'stop') candidate.withdrawn = true;
+    else delete candidate.withdrawn;
+  }
+  signal?.throwIfAborted();
+  const detail = `成果 ${ref} の引き継ぎを${mode === 'stop' ? '停止' : '再開'}しました`;
+  return (await deps.tasks.save(stored, next, { event: { kind: 'sharing', detail } })).task;
+}

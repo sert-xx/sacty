@@ -1,0 +1,176 @@
+import { setTimeout as pause } from 'node:timers/promises';
+
+import { DamagedTaskError, isStoreError, type Store } from '@sacty/contracts/store';
+import type { Task } from '@sacty/contracts/task';
+
+import { callPort } from '../errors.js';
+import type { Dependencies } from '../service.js';
+import type { Tasks } from '../tasks.js';
+import { demand } from './reserve.js';
+import { concurrency, type Progress } from './step.js';
+
+// In milliseconds.
+const pollingInterval = 250;
+const reclaimInterval = 2_000;
+
+type ScheduleDependencies = Pick<Dependencies, 'settings'> & {
+  tasks: Pick<Tasks, 'get'>;
+  store: Pick<Store, 'shared' | 'workset' | 'withLease'>;
+};
+
+/** Advances one task by at most one transition. */
+type Step = (id: string, slots: number, signal: AbortSignal) => Promise<Progress>;
+
+interface Running {
+  /** The attempts that the step may add. */
+  slots: number;
+  /** Never rejects, because the failure can come long before anyone looks at it. */
+  ended: Promise<Ended>;
+}
+
+interface Ended {
+  id: string;
+  result: PromiseSettledResult<Progress>;
+}
+
+/**
+ * The tasks whose content cannot be restored, by ID. Nothing is started, stored
+ * or removed for them. They are left out of the workset, because they would
+ * otherwise be tried in every round and keep a place in the queue and a slot
+ * for ever. Only another start reads them again.
+ */
+type Damaged = Map<string, DamagedTaskError>;
+
+/**
+ * Runs the scheduler while this process holds the lease of the store. Several
+ * hosts can share a store. There, it waits until the lease is free and claims
+ * it again after an outage, unless it only has to finish the current tasks.
+ */
+export async function work(
+  deps: ScheduleDependencies,
+  step: Step,
+  untilIdle: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  const { store } = deps;
+  for (;;) {
+    try {
+      return await store.withLease(signal, (active) => schedule(deps, step, untilIdle, active));
+    } catch (error) {
+      signal.throwIfAborted();
+      const passing = isStoreError(error, 'lease') || isStoreError(error, 'database');
+      if (!store.shared || untilIdle || !passing) throw error;
+    }
+    await pause(reclaimInterval, undefined, { signal });
+  }
+}
+
+/**
+ * Returns only when the store has nothing left to do. Then it rejects instead
+ * if a damaged task remains, so that nobody takes that one for finished. Every
+ * step has ended before it returns or rejects.
+ */
+async function schedule(
+  { settings, store, tasks }: ScheduleDependencies,
+  step: Step,
+  untilIdle: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  const stop = new AbortController();
+  const active = AbortSignal.any([signal, stop.signal]);
+  const running = new Map<string, Running>();
+  /** The tasks that could use free slots for early observations. */
+  const eager = new Set<string>();
+  const damaged: Damaged = new Map();
+
+  const launch = (id: string, slots: number): void => {
+    const ended = Promise.allSettled([step(id, slots, active)]).then(([result]) => ({ id, result }));
+    running.set(id, { slots, ended });
+  };
+  /** Undefined if the task is damaged. */
+  const read = async (id: string): Promise<Task | undefined> => {
+    try {
+      return (await tasks.get(id)).task;
+    } catch (error) {
+      setAside(damaged, id, error);
+      return undefined;
+    }
+  };
+
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const limit = concurrency(await callPort(() => settings(active), active));
+      const { active: started, queued, used } = await store.workset(limit, [...damaged.keys()]);
+      if (untilIdle && started.length + queued.length + running.size === 0) {
+        const [first] = [...damaged.values()];
+        if (first !== undefined) throw first;
+        return;
+      }
+
+      // The workset may be older than the last save of a step. A grant therefore
+      // counts until `nextChange` has seen its step end, never only until the save.
+      let free = limit - used;
+      for (const { slots } of running.values()) free -= slots;
+
+      // Existing attempts need no slot, even if there are more of them than the limit now allows.
+      for (const id of started) {
+        if (running.has(id)) continue;
+        const slots = eager.delete(id) && queued.length === 0 ? Math.max(0, free) : 0;
+        launch(id, slots);
+        free -= slots;
+      }
+      for (const id of queued) {
+        if (free <= 0) break;
+        if (running.has(id)) continue;
+        const task = await read(id);
+        if (task === undefined) continue;
+        const slots = Math.min(free, demand(task));
+        launch(id, slots);
+        free -= slots;
+      }
+      await nextChange(running, eager, damaged);
+    }
+  } finally {
+    stop.abort();
+    await Promise.all([...running.values()].map(({ ended }) => ended));
+  }
+}
+
+/**
+ * Waits for a step whose end can make more work possible, but not longer than
+ * one polling interval. Rejects if a step has failed, unless only its own task
+ * is damaged.
+ */
+async function nextChange(running: Map<string, Running>, eager: Set<string>, damaged: Damaged): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const elapsed = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), pollingInterval);
+  });
+  try {
+    for (;;) {
+      const ended = await Promise.race([elapsed, ...[...running.values()].map((task) => task.ended)]);
+      if (ended === undefined) return;
+      running.delete(ended.id);
+      const progress = progressOf(ended, damaged);
+      if (progress === 'spare') eager.add(ended.id);
+      else if (progress !== 'waiting') return;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function progressOf({ id, result }: Ended, damaged: Damaged): Progress {
+  if (result.status === 'fulfilled') return result.value;
+  // A person was faster. The next round starts from what they have stored.
+  if (isStoreError(result.reason, 'conflict')) return 'stored';
+  setAside(damaged, id, result.reason);
+  return 'idle';
+}
+
+/** Throws every other failure again, even the damage of another task. */
+function setAside(damaged: Damaged, id: string, error: unknown): void {
+  if (!(error instanceof DamagedTaskError) || error.task.id !== id) throw error;
+  damaged.set(id, error);
+}

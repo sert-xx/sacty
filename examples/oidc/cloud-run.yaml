@@ -1,0 +1,50 @@
+# Parts to insert into examples/cloud/service.yaml. This is not a complete
+# service. Cloud Run cannot pull from quay.io, so set SACTY_OIDC_PROXY_IMAGE to a
+# copy in Artifact Registry and print this file with scripts/oidc/render.sh.
+spec:
+  template:
+    spec:
+      containers:
+        # Change the existing controller. Remove its ports, the -token-ref
+        # argument and the SACTY_ACCESS variable. Add the rest to its lists.
+        - name: controller
+          args: [-config, /etc/sacty-v2.yaml, serve, -listen, '127.0.0.1:8080', -public-origin, 'https://factory.example.org']
+          env:
+            - { name: SACTY_AUTH_MODE, value: oidc-proxy }
+            - { name: SACTY_OIDC_ISSUER, value: 'https://idp.example.org' }
+            - { name: SACTY_PROXY_TOKEN_FILE, value: /run/oidc/proof/token }
+          volumeMounts:
+            - { name: oidc-proof, mountPath: /run/oidc/proof }
+        # Add this container. It is the only one with ports, so it gets the traffic.
+        - name: oidc-proxy
+          image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+          args: [--config=/etc/oidc/core/oauth2-proxy.cfg, --alpha-config=/etc/oidc/alpha/alpha.yaml]
+          ports: [{ containerPort: 4180 }]
+          resources: { limits: { cpu: '1', memory: 256Mi } }
+          startupProbe:
+            httpGet: { port: 4180, path: /ping }
+            periodSeconds: 2
+            failureThreshold: 30
+          env:
+            - { name: SACTY_OIDC_ISSUER, value: 'https://idp.example.org' }
+            - { name: SACTY_OIDC_CLIENT_ID, value: sacty }
+            - { name: OAUTH2_PROXY_REDIRECT_URL, value: 'https://factory.example.org/oauth2/callback' }
+          volumeMounts:
+            - { name: oidc-core, mountPath: /etc/oidc/core }
+            - { name: oidc-alpha, mountPath: /etc/oidc/alpha }
+            - { name: oidc-proof, mountPath: /run/oidc/proof }
+            - { name: oidc-client, mountPath: /run/oidc/client }
+            - { name: oidc-cookie, mountPath: /run/oidc/cookie }
+      # Add these volumes. Each one can hold only one secret.
+      volumes:
+        - name: oidc-core
+          secret: { secretName: sacty-oidc-core, items: [{ key: '1', path: oauth2-proxy.cfg }] }
+        - name: oidc-alpha
+          secret: { secretName: sacty-oidc-alpha, items: [{ key: '1', path: alpha.yaml }] }
+        # Sacty refuses a proof that other users can read. 288 is 0440 in octal.
+        - name: oidc-proof
+          secret: { secretName: sacty-oidc-proxy-token, defaultMode: 288, items: [{ key: '1', path: token }] }
+        - name: oidc-client
+          secret: { secretName: sacty-oidc-client-secret, items: [{ key: '1', path: secret }] }
+        - name: oidc-cookie
+          secret: { secretName: sacty-oidc-cookie-secret, items: [{ key: '1', path: secret }] }

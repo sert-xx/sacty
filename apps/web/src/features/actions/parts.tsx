@@ -1,0 +1,95 @@
+'use client';
+
+import { type ReactNode, type Ref, useId } from 'react';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+
+export const NOTE_LIMIT = 1200;
+
+export const selectClass =
+  'h-9 w-full min-w-0 rounded-lg border border-border bg-background px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50';
+
+export function Hint({ children, id }: { children: ReactNode; id?: string }) {
+  return (
+    <p id={id} className="text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+      {children}
+    </p>
+  );
+}
+
+export function Notice({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="grid gap-2 border-l-2 border-primary bg-accent/50 px-3 py-2.5 text-accent-foreground">
+      <h3 className="text-sm font-medium wrap-anywhere">{title}</h3>
+      <div className="grid gap-2 text-sm leading-relaxed">{children}</div>
+    </section>
+  );
+}
+
+// 依頼者や担当が書いた原文。改行を保ち、画面の説明文と見分けられるようにする。
+export function Quote({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-0.5">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <p className="whitespace-pre-wrap wrap-anywhere">{children}</p>
+    </div>
+  );
+}
+
+export function Facts({ rows }: { rows: [name: string, value: string | undefined][] }) {
+  return (
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
+      {rows
+        .filter(([, value]) => value)
+        .map(([name, value]) => (
+          <div key={name} className="col-span-2 grid grid-cols-subgrid">
+            <dt className="text-muted-foreground">{name}</dt>
+            <dd className="whitespace-pre-wrap wrap-anywhere">{value}</dd>
+          </div>
+        ))}
+    </dl>
+  );
+}
+
+export function TextField({
+  label,
+  value,
+  onChange,
+  hint,
+  rows = 3,
+  limit,
+  required = false,
+  placeholder,
+  inputRef,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  hint?: string;
+  rows?: number;
+  limit?: number;
+  required?: boolean;
+  placeholder?: string;
+  inputRef?: Ref<HTMLTextAreaElement>;
+}) {
+  const id = useId();
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor={id} className="leading-relaxed whitespace-pre-wrap wrap-anywhere">
+        {label}
+      </Label>
+      <Textarea
+        id={id}
+        ref={inputRef}
+        value={value}
+        rows={rows}
+        maxLength={limit}
+        required={required}
+        placeholder={placeholder}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {hint && <Hint id={`${id}-hint`}>{hint}</Hint>}
+    </div>
+  );
+}

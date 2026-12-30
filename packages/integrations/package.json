@@ -1,0 +1,20 @@
+{
+  "name": "@sacty/integrations",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "tsx --test \"tests/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@sacty/application": "*",
+    "@sacty/config": "*",
+    "@sacty/contracts": "*",
+    "@sacty/domain": "*",
+    "@sacty/system": "*"
+  }
+}

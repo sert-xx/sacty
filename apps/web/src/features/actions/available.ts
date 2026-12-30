@@ -1,0 +1,149 @@
+import { lookup } from '@/lib/lookup';
+import { publishUnconfirmed } from '@/lib/publication';
+import type { ActionKind, Detail, Task } from '@/lib/types';
+import type { ActionName, DirectionKind } from './contract';
+import { ACTION_LABELS, type Intent, INTENTS, STAGES } from './labels';
+
+const intents = Object.keys(INTENTS) as Intent[];
+
+const latestOutput = (task: Task) => task.outputs?.at(-1);
+
+const trialWithdrawn = (task: Task): boolean => {
+  const latest = latestOutput(task);
+  return latest?.kind === 'trial' && Boolean(latest.withdrawn);
+};
+
+export const isManaged = (task: Task): boolean => Boolean(task.agent_names?.decide);
+
+export const isPlanningQuestion = (task: Task): boolean => task.problem?.code === 'planning_question';
+
+// 状態を変える操作はサーバーが示したものだけを使う。ここでは減らすことはあっても足さない。
+// この画面が知らない操作は、確認の内容を示せないので出さない。
+export function availableActions(detail: Detail, orchestrator: boolean): ActionName[] {
+  const { task } = detail;
+  const names: ActionName[] = detail.actions.filter((name) => Object.hasOwn(ACTION_LABELS, name));
+  if (task.candidate && ['ready', 'approved', 'publishing', 'published'].includes(task.state))
+    names.push('download');
+  const latest = latestOutput(task);
+  if (task.state === 'delivered' && latest && !latest.withdrawn && orchestrator && !detail.source_warning)
+    names.unshift('follow');
+  if (!detail.source_warning && !trialWithdrawn(task)) return names;
+  return names.filter((name) => !['accept', 'approve', 'publish', 'download'].includes(name));
+}
+
+export interface ActionLayout {
+  primary?: ActionName;
+  secondary: ActionName[];
+  // 目立たせない操作。条件と進め方の変更、取り消し。
+  minor: ActionName[];
+}
+
+export function arrangeActions(names: ActionName[]): ActionLayout {
+  const minor = names.filter((name) => ['amend', 'replan', 'cancel'].includes(name));
+  const main = names.filter((name) => !minor.includes(name));
+  const primary = main.find((name) => name !== 'revise') ?? main[0];
+  return { primary, secondary: main.filter((name) => name !== primary), minor };
+}
+
+export function actionLabel(name: ActionName, task: Task): string {
+  return ACTION_LABELS[name === 'revise' && isPlanningQuestion(task) ? 'answer' : name];
+}
+
+export function footerNote(task: Task): string {
+  if (task.page_pending) return '反映後の照合が必要です';
+  if (['ready', 'approved'].includes(task.state) && trialWithdrawn(task))
+    return '納品停止中です。引き継ぎの設定を確認してください';
+  switch (task.state) {
+    case 'delivered':
+      return '成果を保存しました';
+    case 'ready':
+      return '検証済みの差分を確認してください';
+    case 'approved':
+      return '差分を承認しました';
+    case 'proposal':
+      return '提案への判断が必要です';
+    case 'blocked':
+      return '対応が必要です';
+    case 'paused':
+      return '処理を一時停止しています';
+    case 'canceled':
+      return 'この依頼は取り消されました';
+    case 'published':
+      return latestOutput(task)?.withdrawn
+        ? 'PR 作成済みです。引き継ぎは停止中です'
+        : 'ドラフト PR を作成済みです';
+    case 'publishing':
+      return publishUnconfirmed(task)
+        ? '公開の結果を確認できていません'
+        : 'GitHub に照会しています。3 分たっても終わらない場合は照合できます';
+    case 'running':
+      return `${lookup(STAGES, task.stage) ?? '処理'}を進めています`;
+    case 'queued':
+      return '実行待ちです';
+    case 'stopping':
+      return '処理を停止しています';
+    case 'cleaning':
+      return '実行環境を片付けています';
+    default:
+      return '状態を確認してください';
+  }
+}
+
+// 照合でも、該当する PR がなければ作成に進む。対象と、行わないことを送る前に示す。
+export function publishNote(kind: 'publish' | 'reconcile', task: Task): string {
+  if (kind === 'publish') {
+    return '次のリポジトリに専用ブランチとドラフト PR を作成します。マージは行いません。';
+  }
+  const scope =
+    '承認済みの差分だけを、次のリポジトリと照合します。一致する専用ブランチとドラフト PR があればそれを使い、なければ同じ差分から作成します。既存の内容の上書きとマージは行いません。';
+  return publishUnconfirmed(task)
+    ? scope
+    : `公開処理がまだ続いている場合があります。開始から 3 分たっても終わらないときに照合してください。${scope}`;
+}
+
+// 補足を添えられる再試行だけ、送る前にダイアログを開く。
+export function canGuideRetry(task: Task): boolean {
+  return (
+    task.stage !== 'verify' &&
+    ['turn_limit', 'invalid_output', 'timeout', 'output_limit'].includes(task.problem?.code ?? '')
+  );
+}
+
+export function opensDialog(name: ActionKind, task: Task): boolean {
+  if (name === 'retry') return canGuideRetry(task);
+  return !['pause', 'resume', 'cleanup', 'recheck'].includes(name);
+}
+
+// 条件の訂正と同時に実装を頼めるのは、検証済みの差分があり、未着手の修正指示がないとき。
+export function canRequestWithAmend(task: Task): boolean {
+  return (
+    Boolean(task.checked) &&
+    task.checked === task.candidate?.digest &&
+    !task.work_order &&
+    !(['implement', 'replan'].includes(task.stage) && task.guidance)
+  );
+}
+
+export function redirectModes(task: Task): { modes: Intent[]; initial: Intent } {
+  const modes: Intent[] = task.study
+    ? ['research']
+    : intents.filter((mode) => !(task.notes_only && mode === 'plan'));
+  const wanted = task.preference || (task.brief ? 'plan' : latestOutput(task)?.kind);
+  return { modes, initial: modes.find((mode) => mode === wanted) ?? modes[0] ?? 'ask' };
+}
+
+// 入力欄の見出しにする質問。
+export function questionFor(kind: DirectionKind | 'approve', detail: Detail): string {
+  const { task, judgment } = detail;
+  if (kind === 'approve') return task.brief?.question ?? '';
+  if (kind === 'answer') return judgment?.action ?? '';
+  if (kind === 'revise' && isPlanningQuestion(task)) return task.problem?.message ?? '';
+  return '';
+}
+
+// 入力がどの質問に向けたものだったか。未送信の入力と一緒に残す。
+export function openQuestion(kind: DirectionKind, detail: Detail): string {
+  const question = questionFor(kind, detail);
+  if (question) return question;
+  return detail.judgment?.verdict === 'unsure' ? detail.judgment.action : '';
+}

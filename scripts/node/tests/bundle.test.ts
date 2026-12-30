@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { bundle } from '../bundle.js';
+
+async function temporary(t: TestContext): Promise<string> {
+  const directory = await mkdtemp(path.join(tmpdir(), 'sacty-bundle-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+test('CommonJS の依存を含めて、拡張子のない 1 ファイルとして動く', async (t) => {
+  const source = await temporary(t);
+  const legacy = path.join(source, 'node_modules/legacy');
+  await mkdir(legacy, { recursive: true });
+  await writeFile(path.join(legacy, 'package.json'), '{"name":"legacy","main":"index.js"}');
+  await writeFile(path.join(legacy, 'index.js'), "exports.join = require('path').posix.join;");
+  const entry = path.join(source, 'main.ts');
+  await writeFile(
+    entry,
+    [
+      '#!/usr/bin/env node',
+      "import { createRequire } from 'node:module';",
+      "import legacy from 'legacy';",
+      "const value: string = legacy.join('a', 'b');",
+      'console.log(value, typeof createRequire);',
+    ].join('\n'),
+  );
+
+  const target = path.join(await temporary(t), 'program');
+  await writeFile(target, await bundle(entry));
+
+  assert.equal(execFileSync(process.execPath, [target], { encoding: 'utf8' }), 'a/b function\n');
+});
+
+test('見つからない依存を残したまま配布物を作らない', async (t) => {
+  const entry = path.join(await temporary(t), 'main.ts');
+  await writeFile(entry, "try { require('absent-driver'); } catch { console.log('absent'); }");
+
+  await assert.rejects(bundle(entry), /absent-driver/);
+});

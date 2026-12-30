@@ -1,0 +1,179 @@
+import type { ContextVersion } from '../config.js';
+import type { Answer, Check, Problem, Usage } from '../job.js';
+import type {
+  Amendments,
+  Assessment,
+  Brief,
+  DecisionRecord,
+  InternalMode,
+  Order,
+  Reports,
+  Stage,
+} from '../policy.js';
+import type { Basis, Output } from './artifact.js';
+import type { Preparation } from './environment.js';
+import type { Creator, Input, TaskMode } from './input.js';
+import type { Feedback } from './journal.js';
+import type { KnowledgePR, Study } from './knowledge.js';
+import type { PageResult, PendingPage } from './page.js';
+import type {
+  Attempt,
+  BehaviorRun,
+  Candidate,
+  Part,
+  ScheduleRecord,
+  SentBack,
+  Space,
+  Traffic,
+  Verification,
+} from './progress.js';
+
+export const State = {
+  queued: 'queued',
+  running: 'running',
+  cleaning: 'cleaning',
+  stopping: 'stopping',
+  paused: 'paused',
+  blocked: 'blocked',
+  proposal: 'proposal',
+  ready: 'ready',
+  approved: 'approved',
+  publishing: 'publishing',
+  published: 'published',
+  delivered: 'delivered',
+  canceled: 'canceled',
+} as const;
+export type State = (typeof State)[keyof typeof State];
+
+/**
+ * The stored summary of a request. It is not proof of what a worker returned.
+ * Every acceptance or release compares it with the stored originals.
+ *
+ * Times are in milliseconds since the Unix epoch.
+ */
+export interface Task {
+  id: string;
+  revision: number;
+  created: number;
+  updated: number;
+  /** Who made the request. Every new task has it. A record without it stays readable. */
+  created_by?: Creator;
+  /** Who wrote the issue. Not necessarily the person who made the request. */
+  issue_author?: Creator;
+  input: Input;
+  state: State;
+  stage: Stage;
+  /** The state to enter once the active attempt has been removed. */
+  after?: State;
+  problem?: Problem;
+  /** When the current publication started. */
+  action_at?: number;
+
+  // The base and the settings, fixed at intake.
+  base: string;
+  /** The number of files left out of the base. */
+  excluded: number;
+  source_paths?: string[];
+  source_digest?: string;
+  pin_digest?: string;
+  /** The revision that replaced the settings after a choice of environment. */
+  pin_revision?: number;
+  settings_revision?: number;
+  context_digest: string;
+  context_versions?: ContextVersion[];
+  /** The runtime fetches the base from GitHub. */
+  remote_source?: boolean;
+  manifest_digest?: string;
+  /** Digests of the fetched base files, by the attempt that first changed them. */
+  originals?: Record<string, string>;
+  github?: string;
+  branch: string;
+  issue_url?: string;
+  demo: boolean;
+  /** The project holds documents instead of source code. */
+  notes_only?: boolean;
+  /** The names of the configured agents. */
+  agent_names: Partial<Record<Stage, string>>;
+  max_reworks: number;
+  /** Later decisions answer every problem that this task has adopted. */
+  carry_corrections?: boolean;
+
+  // Execution.
+  environment?: Preparation;
+  workspace?: Space;
+  active?: Attempt;
+  /** Observations that run at the same time as the active verification. */
+  peers?: Attempt[];
+  /** A problem that is reported once the peers have finished. */
+  deferred_problem?: Problem;
+  reworks: number;
+  retries: number;
+  runs: number;
+  usage: Usage;
+  traffic: Traffic;
+
+  // Consultation.
+  /** The mode a person selected later. */
+  preference?: TaskMode;
+  route_reason?: string;
+  internal_mode?: InternalMode;
+  /** Only answers after this revision may enter a text for other readers. */
+  private_through?: number;
+  inspecting?: boolean;
+
+  // The agreement with the person who made the request.
+  brief?: Brief;
+  proposal_evidence?: Basis[];
+  amendments?: Amendments;
+  answers?: Record<string, Answer>;
+  /** The direction that the author has not answered yet. */
+  guidance?: string;
+  /** The only files that the requested revision may change. */
+  revision_paths?: string[];
+  sent_back?: SentBack[];
+  /** The version and amendments for which a person approved one repair if it proves necessary. */
+  amend_request?: string;
+  /** The version and amendments for which a person ordered a repair without another decision. */
+  direct_amendment?: string;
+
+  // Parallel work.
+  parts?: Part[];
+  merge?: Part;
+  work_order?: Order;
+  schedules?: ScheduleRecord[];
+  auto_planned?: boolean;
+
+  // Evidence for the current candidate, followed by its history.
+  candidate?: Candidate;
+  /** Instructions of the last decision for the next repair. */
+  repair?: string;
+  /** Digests of the versions produced since the last direction by a person. */
+  tried?: string[];
+  checks?: Check[];
+  check_notes?: string[];
+  /** The digest of the version that the checks ran on. */
+  checked?: string;
+  /** The digest of successful checks. */
+  check_seal?: string;
+  /** Opinions by lens. Only without an orchestrator. */
+  reviews?: Record<string, Assessment>;
+  reports?: Reports;
+  observation_seal?: string;
+  /** Why an observation is repeated, by lens. */
+  observer_retries?: Record<string, string>;
+  measuring?: BehaviorRun;
+  verifications?: Verification[];
+  /** The last number of skipped tests, by registered command as numbered in check_order. */
+  skip_counts?: Record<string, number>;
+  behavior?: BehaviorRun[];
+  decisions?: DecisionRecord[];
+  feedback?: Feedback[];
+
+  // Results.
+  outputs?: Output[];
+  published_url?: string;
+  page_pending?: PendingPage;
+  page_results?: PageResult[];
+  study?: Study;
+  knowledge_prs?: KnowledgePR[];
+}

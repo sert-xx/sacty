@@ -1,0 +1,39 @@
+/**
+ * What the stored state of a task means now: which actions are possible and
+ * which evidence still applies to the current version. Every rule only reads
+ * the task. The rules for commands and measurements are in `verification` and
+ * `behavior`. The former uses `feedback`, `text` and `version` from here, so
+ * these three must never import it.
+ */
+export { actions } from './task/actions.js';
+export { canEscalate, earlyObserver, pendingParts, validAssignment, validParts } from './task/attempts.js';
+export { currentBehavior, currentHistory, exploring } from './task/behavior.js';
+export {
+  earlierPosition,
+  earlierReport,
+  notesWithUnasked,
+  openProblems,
+  retracted,
+  standingRepair,
+} from './task/earlier.js';
+export { checkRef, feedbackActions, withdrawn } from './task/feedback.js';
+export {
+  checked,
+  currentJudgment,
+  decision,
+  decisionReports,
+  judgmentBasis,
+  readyToJudge,
+} from './task/judgment.js';
+export { awaited, halted, lacksCheck, latest, sentBack } from './task/revision.js';
+export { shorten } from './task/text.js';
+export {
+  criteria,
+  criteriaAt,
+  currentDigest,
+  orchestrated,
+  originalCriteria,
+  target,
+  verified,
+} from './task/version.js';
+export { withdrawals } from './task/withdrawals.js';

@@ -1,0 +1,61 @@
+# Template for a Cloud Run service. Replace the example identifiers and pin images.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: sacty-v2
+  annotations:
+    run.googleapis.com/ingress: internal-and-cloud-load-balancing
+spec:
+  template:
+    metadata:
+      annotations:
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/cpu-throttling: 'false'
+        run.googleapis.com/container-dependencies: '{"controller":["manager"]}'
+        run.googleapis.com/cloudsql-instances: example-project:asia-northeast1:sacty
+        autoscaling.knative.dev/minScale: '1'
+        autoscaling.knative.dev/maxScale: '2'
+    spec:
+      serviceAccountName: sacty-v2@example-project.iam.gserviceaccount.com
+      containerConcurrency: 8
+      timeoutSeconds: 300
+      containers:
+        - name: controller
+          image: asia-northeast1-docker.pkg.dev/example-project/team/sacty-v2@sha256:REPLACE_WITH_64_HEX_DIGEST
+          command: [/usr/bin/tini, --, /usr/local/bin/sacty-control]
+          args: [-config, /etc/sacty-v2.yaml, serve, -listen, '0.0.0.0:8080', -public-origin, 'https://factory.example.org', -token-ref, 'env:SACTY_ACCESS']
+          ports: [{containerPort: 8080}]
+          resources: {limits: {cpu: '1', memory: 2Gi}}
+          env:
+            - name: SACTY_DB_DSN
+              valueFrom: {secretKeyRef: {name: sacty-database, key: '1'}}
+            - name: SACTY_ACCESS
+              valueFrom: {secretKeyRef: {name: sacty-access, key: '1'}}
+            - name: SACTY_AI
+              valueFrom: {secretKeyRef: {name: sacty-ai, key: '1'}}
+            - {name: GH_CONFIG_DIR, value: /run/gh}
+          volumeMounts:
+            - {name: github-read, mountPath: /run/gh}
+        - name: manager
+          image: asia-northeast1-docker.pkg.dev/example-project/team/sacty-v2@sha256:REPLACE_WITH_64_HEX_DIGEST
+          command: [/usr/bin/tini, --, /usr/local/bin/sacty-manager]
+          args: [-config, /etc/sacty-v2.yaml, -backend, cluster, -health-port, '4783']
+          resources: {limits: {cpu: '1', memory: 1Gi}}
+          startupProbe:
+            httpGet: {port: 4783, path: /readyz}
+            timeoutSeconds: 1
+            periodSeconds: 2
+            failureThreshold: 30
+          env:
+            - {name: KUBECONFIG, value: /run/gke/config}
+            - {name: GH_CONFIG_DIR, value: /run/gh}
+          volumeMounts:
+            - {name: github-runtime, mountPath: /run/gh}
+            - {name: gke, mountPath: /run/gke}
+      volumes:
+        - name: github-read
+          secret: {secretName: sacty-gh-read, items: [{key: latest, path: hosts.yml}]}
+        - name: github-runtime
+          secret: {secretName: sacty-gh-runtime, items: [{key: latest, path: hosts.yml}]}
+        - name: gke
+          secret: {secretName: sacty-gke-config, items: [{key: '1', path: config}]}

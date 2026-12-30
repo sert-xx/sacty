@@ -1,0 +1,45 @@
+import type { Agent, Auth, Backend, Bundle, ContextVersion, Environment, Project } from '../config.js';
+import type { Check, Option } from '../job.js';
+import type { Stage } from '../policy.js';
+import type { ContextSnapshot } from './knowledge.js';
+
+/** The agent of one stage. The authentication holds references to secrets, never their values. */
+export interface Assignment {
+  agent: Agent;
+  auth: Auth;
+}
+
+/** Every environment and context that the orchestrator can choose from, fixed at intake. */
+export interface Selection {
+  /** The stage that follows the choice. */
+  then: Stage;
+  /** The only part that is shown to the model. */
+  choices: Option[];
+  profiles: Record<string, Environment>;
+  contexts: Record<string, ContextSnapshot>;
+  checks: string[][];
+}
+
+/** A project without its page targets, whose account and secret references must not be stored. */
+export type PinnedProject = Omit<Project, 'pages'> & { pages?: never };
+
+/** The settings of a task, fixed at intake. Not part of any response. */
+export interface Pinned {
+  /** Only until the environment has been chosen. */
+  selection?: Selection;
+  environment?: Environment;
+  versions?: ContextVersion[];
+  project: PinnedProject;
+  reserved_dirs?: Record<string, true>;
+  backend: Backend;
+  context: Bundle;
+  roles: Partial<Record<Stage, Assignment>>;
+  /** In seconds. */
+  timeout: number;
+}
+
+/** The original output of one verification. */
+export interface CheckRecord {
+  digest: string;
+  checks: Check[];
+}

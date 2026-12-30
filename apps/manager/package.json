@@ -1,0 +1,16 @@
+{
+  "name": "@sacty/manager",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsx ../../scripts/node/build.ts manager",
+    "typecheck": "tsc",
+    "test": "tsx --test \"tests/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@sacty/config": "*",
+    "@sacty/contracts": "*",
+    "@sacty/execution": "*"
+  }
+}

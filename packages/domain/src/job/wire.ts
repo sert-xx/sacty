@@ -1,0 +1,307 @@
+import type { Agent, EnvironmentRule, Material, References, Rule, Skill } from '@sacty/contracts/config';
+import type {
+  Answer,
+  Check,
+  Choice,
+  Credential,
+  Entry,
+  Formatting,
+  Instructions,
+  Manifest,
+  NoAgent,
+  Option,
+  Problem,
+  Reference,
+  Request,
+  Result,
+  Sample,
+  Source,
+  Spec,
+  Status,
+  TestSelection,
+  Usage,
+  Workspace,
+} from '@sacty/contracts/job';
+import {
+  InstructionMode,
+  ObservedReason,
+  Phase,
+  RepairBase,
+  SampleStatus,
+  version,
+} from '@sacty/contracts/job';
+import type {
+  Amendment,
+  Brief,
+  Citation,
+  Correction,
+  DecisionRecord,
+  Deliverable,
+  Epic,
+  Finding,
+  Judgment,
+  Observation,
+  Opinion,
+  Order,
+  Page,
+  Report,
+  Response,
+  Schedule,
+  Section,
+  Signal,
+} from '@sacty/contracts/policy';
+import {
+  ControllerReport,
+  CorrectionBasis,
+  Lens,
+  ResponseUse,
+  Severity,
+  Stage,
+  Verdict,
+} from '@sacty/contracts/policy';
+import type { File } from '@sacty/contracts/worktree';
+
+import { dictionary, flag, integer, list } from '../policy/shape.js';
+import { amount, exact, nullable, oneOf, text } from './shape.js';
+
+// These guards only cover fields and types. The rules about the content need
+// the stage or the request, and belong to the validation of each contract.
+
+const texts = list(text);
+const stage = oneOf(...Object.values(Stage));
+const verdict = oneOf(...Object.values(Verdict));
+
+const file = exact<File>({ data: text }, { executable: flag });
+const files = dictionary(file);
+const delta = dictionary(nullable(file));
+
+const brief = exact<Brief>(
+  { goal: text, criteria: texts, approach: texts, excludes: texts, question: text },
+  { parallel: flag },
+);
+const amendment = exact<Amendment>({ revision: integer, number: integer, after: text }, { before: text });
+const finding = exact<Finding>(
+  {
+    severity: oneOf(...Object.values(Severity)),
+    criterion: integer,
+    file: text,
+    line: integer,
+    detail: text,
+    evidence: text,
+  },
+  {},
+);
+const opinion = exact<Opinion>({ verdict, summary: text, findings: list(finding) }, {});
+const signal = exact<Signal>({ file: text, line: integer, fact: text, impact: text, uncertainty: text }, {});
+const observation = exact<Observation>({ summary: text, signals: list(signal) }, { probe_input: text });
+const report = exact<Report>(
+  {
+    lens: oneOf(...Object.values(Lens), ...Object.values(ControllerReport)),
+    digest: text,
+    summary: text,
+    signals: dictionary(signal),
+  },
+  {},
+);
+const reports = dictionary(report);
+const response = exact<Response>({ ref: text, use: oneOf(...Object.values(ResponseUse)), reason: text }, {});
+const correction = exact<Correction>(
+  {
+    refs: texts,
+    basis: oneOf(...Object.values(CorrectionBasis)),
+    source: text,
+    example: text,
+    expected: text,
+  },
+  {},
+);
+const repairBase = oneOf(...Object.values(RepairBase));
+const judgment = exact<Judgment>(
+  { verdict, action: text, responses: list(response) },
+  { repair_from: repairBase, reconsider: text, watch: texts, corrections: list(correction) },
+);
+const decisionRecord = exact<DecisionRecord>(
+  { id: text, candidate_id: text, digest: text, inputs: text, reports, judgment },
+  { revision: integer, conditions_revision: integer },
+);
+const schedule = exact<Schedule>({ reason: text, groups: list(texts) }, {});
+const order = exact<Order>({ trigger: text }, { completed: text, schedule, group: integer });
+const citation = exact<Citation>(
+  { source: text, quote: text, fact: text },
+  { criterion: integer, line: integer },
+);
+const epic = exact<Epic>(
+  {
+    title: text,
+    audience: text,
+    problem: text,
+    outcome: text,
+    measure: text,
+    acceptance: texts,
+    excludes: texts,
+  },
+  {},
+);
+const section = exact<Section>({ heading: text, paragraphs: texts }, {});
+const page = exact<Page>({ title: text, intro: text, sections: list(section) }, {});
+const deliverable = exact<Deliverable>(
+  { reason: text, answer: text, evidence: list(citation), assumptions: texts, unknowns: texts },
+  {
+    use_inspection: oneOf('plan', 'research', 'epic', 'research-epic'),
+    inspect: flag,
+    epic,
+    proposal: brief,
+    page,
+  },
+);
+
+export const isAgent = exact<Agent>(
+  { provider: oneOf('claude', 'codex') },
+  { model: text, reasoning_effort: oneOf('low', 'medium', 'high', 'xhigh', 'max'), max_turns: integer },
+);
+
+const isNoAgent = exact<NoAgent>({ provider: oneOf('') }, {});
+const isAgentOrNone = (value: unknown): value is Agent | NoAgent => isNoAgent(value) || isAgent(value);
+
+const rule = exact<Rule>({ source: text, text }, { name: text, locked: flag });
+const skill = exact<Skill>({ source: text, text, locked: flag }, {});
+const environmentRule = exact<EnvironmentRule>(
+  {},
+  { description: text, requires: texts, recipe: oneOf('prebuilt') },
+);
+const references = exact<References>({}, { mcp: texts, services: texts, environments: texts });
+const material = exact<Material>(
+  { rules: list(rule), skills: dictionary(skill) },
+  { profiles: dictionary(environmentRule), knowledge: dictionary(skill), references },
+);
+
+export const isCredential = exact<Credential>(
+  { mode: oneOf('subscription', 'api-key', 'bedrock', 'openai-compatible'), value: text },
+  { base_url: text, region: text, endpoint: text, mantle_path: text },
+);
+
+const testSelection = exact<TestSelection>({ count: integer }, { skipped: integer, files: texts });
+const check = exact<Check>(
+  { command: texts, exit: integer, output: text, truncated: flag, duration_ms: integer },
+  { test_selection: testSelection },
+);
+const answer = exact<Answer>({ question: text, answer: text }, { revision: integer });
+const option = exact<Option>({ name: text, context: text }, { purpose: text, confirmed_files: texts });
+const reference = exact<Reference>({ ref: text, text }, { withheld: flag, ancestor: flag });
+
+const instructions = exact<Instructions>(
+  { title: text, request: text, criteria: texts },
+  {
+    repair_bases: list(repairBase),
+    repeated_sample: flag,
+    probe_guide: text,
+    comparison: text,
+    options: list(option),
+    languages: texts,
+    mode: oneOf(...Object.values(InstructionMode)),
+    notes_only: flag,
+    references: list(reference),
+    original_criteria: texts,
+    amendments: list(amendment),
+    approved_brief: brief,
+    previous_proposal: brief,
+    answers: dictionary(answer),
+    human_direction: text,
+    repair: text,
+    allowed_paths: texts,
+    source_paths: texts,
+    max_files: integer,
+    max_lines: integer,
+    patch: text,
+    evidence: list(check),
+    test_changes: text,
+    code_only: flag,
+    lens: text,
+    candidate_digest: text,
+    reports,
+    author_note: text,
+    prior_decisions: list(decisionRecord),
+    size_notice: text,
+    can_split: flag,
+    part: integer,
+    work_order: order,
+    can_report_dependency: flag,
+  },
+);
+const workspace = exact<Workspace>({ digest: text }, { delta });
+
+export const isRequest = exact<Request>(
+  {
+    version: oneOf(version),
+    id: text,
+    stage,
+    timeout_seconds: integer,
+    files,
+    context: material,
+    agent: isAgentOrNone,
+    input: instructions,
+  },
+  {
+    probe_input: text,
+    discovery: flag,
+    collect_failures: flag,
+    progress: flag,
+    format: oneOf('biome'),
+    workspace,
+    credential: isCredential,
+    checks: list(texts),
+    carry_corrections: flag,
+  },
+);
+
+const usage = exact<Usage>({ input_tokens: integer, output_tokens: integer }, { reported_usd: amount });
+const sample = exact<Sample>({ key: text, status: oneOf(...Object.values(SampleStatus)) }, { value: text });
+const formatting = exact<Formatting>({ before: text, after: text, count: integer }, {});
+const choice = exact<Choice>({ name: text, reason: text }, {});
+const problem = exact<Problem>({ code: text, message: text }, {});
+
+export const isResult = exact<Result>(
+  { usage },
+  {
+    sample,
+    schedule,
+    dependency: text,
+    question: text,
+    formatting,
+    choice,
+    response: deliverable,
+    originals: files,
+    problem,
+    brief,
+    summary: text,
+    changes: delta,
+    checks: list(check),
+    opinion,
+    observation,
+    judgment,
+  },
+);
+
+export const isSpec = exact<Spec>(
+  { id: text, image: text, stage, ttl_seconds: integer },
+  { instance: text, runtime: text, remote: flag },
+);
+
+export const isStatus = exact<Status>(
+  { id: text, phase: oneOf(...Object.values(Phase)) },
+  {
+    observed_reason: oneOf(...Object.values(ObservedReason)),
+    passed_checks: integer,
+    instance: text,
+    result: isResult,
+  },
+);
+
+export const isSource = exact<Source>({ commit: text, files: nullable(files) }, { github: text, paths: texts });
+
+const entry = exact<Entry>({ digest: text, lines: integer, bytes: integer }, {});
+
+export const isManifest = exact<Manifest>(
+  { commit: text, entries: dictionary(entry) },
+  { reserved_dirs: dictionary(oneOf(true)), excluded: integer },
+);

@@ -1,0 +1,253 @@
+import { type OperatorService, resolvePaths, type StartOptions } from '@sacty/bootstrap/start';
+import { ActionKind, type Catalog, type Creator } from '@sacty/contracts/task';
+
+import { actions } from './actions.js';
+import { type Command, type CommandContext, formatJson, type OutputContext } from './command.js';
+import { create, prepare } from './create.js';
+import { runExtra } from './extra.js';
+import { HelpRequest, invalid } from './extra/arguments.js';
+import type { Sibling } from './launch.js';
+import { CommandOptions } from './options.js';
+import { RemoteClient } from './remote/client.js';
+import { createRemoteService } from './remote/service.js';
+import { checkSettings, showGuidance } from './settings.js';
+import { show } from './show.js';
+import { diff, history, list, logs, patch, survey, work } from './tasks.js';
+import { productVersion, usage } from './usage.js';
+
+/** Everything outside this program that a command can reach. */
+export interface Host {
+  env: NodeJS.ProcessEnv;
+  signal: AbortSignal;
+  /** Adds no line break. */
+  write: (text: string) => void;
+  /** The whole standard input. */
+  read: () => Promise<string>;
+  /** Whether the output goes to a terminal. */
+  interactive: boolean;
+  open: (options: StartOptions, signal: AbortSignal) => Promise<OperatorService>;
+  /** Continues as another installed program. */
+  launch: (program: Sibling, args: readonly string[]) => Promise<void>;
+}
+
+interface Globals {
+  config: string;
+  state: string;
+  driver: string;
+  dsn: string;
+  server: string;
+  accessRef: string;
+  adminRef: string;
+  json: boolean;
+  version: boolean;
+  managed: boolean;
+  /** The name of the command and its arguments. */
+  rest: string[];
+}
+
+const localCreator: Creator = { id: 'local', name: 'ローカル利用者', source: 'local' };
+
+const commands: ReadonlyMap<string, Command> = new Map<string, Command>([
+  ['create', create],
+  ['prepare', prepare],
+  ['list', list],
+  ['show', show],
+  ['history', history],
+  ['logs', logs],
+  ['diff', diff],
+  ['patch', patch],
+  ['survey', survey],
+  ['work', work],
+  ...actions,
+]);
+
+const extraCommands: ReadonlySet<string> = new Set([
+  'recall',
+  'feedback',
+  'learn',
+  'knowledge',
+  'context-edit',
+  'page-preview',
+  'page-publish',
+  'page-reconcile',
+  'page-release',
+  'sharing',
+  'artifact',
+  'decisions',
+]);
+
+/** The others need the journal or the settings of the service. */
+const remoteCommands: ReadonlySet<string> = new Set([
+  'catalog',
+  'context',
+  'survey',
+  'prepare',
+  'create',
+  'list',
+  'show',
+  'recall',
+  'feedback',
+  'learn',
+  'knowledge',
+  'context-edit',
+  'sharing',
+  ...[...actions.keys()].filter((name) => name !== ActionKind.replan),
+]);
+
+export async function runProgram(args: readonly string[], host: Host): Promise<void> {
+  let usageText = usage;
+  try {
+    const globals = readGlobals(args);
+    const [name = 'help', ...rest] = globals.rest;
+    if (globals.version || name === 'version') {
+      host.write(`sacty-v2 ${productVersion}\n`);
+      return;
+    }
+    if (name === 'help') throw new HelpRequest();
+    // An old deployment has to learn how to migrate, whatever else it requests.
+    if (globals.managed || host.env.SACTY_V2_SETTINGS === 'database' || name === 'settings') {
+      throw retiredSettings();
+    }
+    const command = commands.get(name);
+    if (command !== undefined) usageText = `${command.usage}\n`;
+    // Before anything is opened, because a person may still have to set it up.
+    if (/^--?(?:h|help)$/.test(rest[0] ?? '') && !continuesElsewhere(name)) throw new HelpRequest();
+    const server = globals.server || host.env.SACTY_V2_SERVER || '';
+    if (server === '') await runLocal(name, rest, globals, host);
+    else await runRemote(name, rest, server, globals, host);
+  } catch (error) {
+    if (!(error instanceof HelpRequest)) throw error;
+    host.write(usageText);
+  }
+}
+
+function readGlobals(args: readonly string[]): Globals {
+  const options = new CommandOptions();
+  const config = options.text('config');
+  const state = options.text('state');
+  const driver = options.text('driver');
+  const dsn = options.text('dsn-ref');
+  const server = options.text('server');
+  const access = options.text('access-ref');
+  const admin = options.text('admin-ref');
+  const json = options.flag('json');
+  const version = options.flag('version');
+  // Still recognized, so that it is explained instead of ignored.
+  const managed = options.flag('managed');
+  const rest = options.parseLeading(args);
+  return {
+    config: config.value,
+    state: state.value,
+    driver: driver.value,
+    dsn: dsn.value,
+    server: server.value,
+    accessRef: access.value,
+    adminRef: admin.value,
+    json: json.value,
+    version: version.value,
+    managed: managed.value,
+    rest,
+  };
+}
+
+async function runLocal(name: string, args: readonly string[], globals: Globals, host: Host): Promise<void> {
+  const { config, state, driver, dsn, adminRef } = globals;
+  if (name === 'serve') {
+    // The other program applies the environment and the defaults itself.
+    const common = { config, state, driver, 'dsn-ref': dsn, 'admin-ref': adminRef };
+    await host.launch('sacty-control', [...given(common), name, ...args]);
+    return;
+  }
+  if (name === 'manager' || name === 'bridge') {
+    await host.launch('sacty-manager', [...given({ config }), name, ...args]);
+    return;
+  }
+  if (name === 'catalog') throw invalid('catalog は遠隔専用です。-server で接続先を指定してください');
+
+  const paths = resolvePaths({ config, state, driver, dsn }, host.env);
+  const output: OutputContext = { json: globals.json, signal: host.signal, write: host.write };
+  if (name === 'check') {
+    await checkSettings(args, paths.config, output);
+    return;
+  }
+  if (name === 'context') {
+    await showGuidance(args, paths.config, output);
+    return;
+  }
+  // A misspelled command must not create a journal.
+  if (!commands.has(name) && !extraCommands.has(name)) throw unknownCommand(name);
+  const { service, publishFrom, close } = await host.open(paths, host.signal);
+  try {
+    await runCommand(name, args, commandContext(globals, host, { service, publishFrom, remote: false }));
+  } finally {
+    await close();
+  }
+}
+
+async function runRemote(
+  name: string,
+  args: readonly string[],
+  server: string,
+  globals: Globals,
+  host: Host,
+): Promise<void> {
+  if (!remoteCommands.has(name)) {
+    throw invalid(
+      '遠隔 CLI では使えない操作です。画面かサービス側の CLI を使ってください。手元で動かす場合は SACTY_V2_SERVER と -server を外してください',
+    );
+  }
+  const { env, signal, write } = host;
+  const client = await RemoteClient.connect({
+    server,
+    accessRef: globals.accessRef || env.SACTY_V2_ACCESS_REF || '',
+    adminRef: globals.adminRef || env.SACTY_V2_ADMIN_REF || '',
+    identityRef: env.SACTY_V2_IDENTITY_REF ?? '',
+  });
+  const service = createRemoteService(client);
+  if (name === 'catalog') {
+    if (args.length > 0) throw invalid('catalog に引数は指定できません');
+    write(formatJson(await client.call<Catalog>('catalog', signal)));
+    return;
+  }
+  if (name === 'context') {
+    const [guidance = '', ...others] = args;
+    if (guidance === '' || others.length > 0) throw invalid('規約名を1つ指定してください');
+    write(formatJson(await service.projectContext('', guidance, signal)));
+    return;
+  }
+  await runCommand(name, args, commandContext(globals, host, { service, remote: true }));
+}
+
+function commandContext(
+  { json }: Globals,
+  { interactive, read, signal, write }: Host,
+  place: Pick<CommandContext, 'service' | 'publishFrom' | 'remote'>,
+): CommandContext {
+  return { ...place, creator: localCreator, interactive, json, read, signal, write };
+}
+
+async function runCommand(name: string, args: readonly string[], context: CommandContext): Promise<void> {
+  const command = commands.get(name);
+  if (command !== undefined) await command.run(args, context);
+  else if (!(await runExtra(name, args, context))) throw unknownCommand(name);
+}
+
+/** These programs explain their own options. */
+function continuesElsewhere(name: string): boolean {
+  return name === 'serve' || name === 'manager' || name === 'bridge';
+}
+
+/** With an equals sign, a value can start with a hyphen. */
+function given(options: Readonly<Record<string, string>>): string[] {
+  return Object.entries(options).flatMap(([name, value]) => (value === '' ? [] : [`-${name}=${value}`]));
+}
+
+function unknownCommand(name: string): Error {
+  return invalid(`コマンド ${name} はありません。sacty-v2 help を参照してください`);
+}
+
+function retiredSettings(): Error {
+  return invalid(
+    'DB だけで設定を管理する方式（settings、-managed、SACTY_V2_SETTINGS=database）は廃止しました。設定は YAML ファイルにして Git で管理し、サービス側の -config で指定してください',
+  );
+}

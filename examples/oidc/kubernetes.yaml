@@ -1,0 +1,105 @@
+# Template with Sacty and the login proxy in one Pod. Replace the example values
+# and print it with scripts/oidc/render.sh. See docs/oidc.md for the ConfigMaps
+# and Secrets. An HTTPS ingress that keeps the Host header must lead here.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sacty-oidc-values
+data:
+  SACTY_V2_PUBLIC_ORIGIN: https://factory.example.org
+  OAUTH2_PROXY_REDIRECT_URL: https://factory.example.org/oauth2/callback
+  SACTY_OIDC_ISSUER: https://idp.example.org
+  SACTY_OIDC_CLIENT_ID: sacty
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sacty
+spec:
+  selector: { app.kubernetes.io/name: sacty }
+  ports: [{ name: http, port: 80, targetPort: 4180 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sacty
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: sacty }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: sacty }
+    spec:
+      automountServiceAccountToken: false
+      # A Service named sacty would otherwise add its own SACTY_ variables.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        # Lets both containers read the secrets below, and nobody else.
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: sacty
+          image: registry.example.org/team/sacty-v2@sha256:REPLACE_WITH_64_HEX_DIGEST
+          args: [-config, /etc/sacty-v2.yaml, serve]
+          envFrom:
+            - configMapRef: { name: sacty-oidc-values }
+            # Values that the Sacty settings refer to, such as the database.
+            - secretRef: { name: sacty-env }
+          env:
+            # The kubelet and other Pods cannot reach this address. Do not widen
+            # it for a probe. Use an exec probe instead.
+            - { name: SACTY_V2_LISTEN, value: "127.0.0.1:8080" }
+            - { name: SACTY_AUTH_MODE, value: oidc-proxy }
+            - { name: SACTY_PROXY_TOKEN_FILE, value: /run/oidc/proof/token }
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            # Without subPath, the file would be a link, and Sacty refuses links
+            # for its settings.
+            - { name: sacty-config, mountPath: /etc/sacty-v2.yaml, subPath: sacty-v2.yaml, readOnly: true }
+            - { name: oidc-proof, mountPath: /run/oidc/proof, readOnly: true }
+        - name: oidc-proxy
+          image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+          args: [--config=/etc/oidc/core/oauth2-proxy.cfg, --alpha-config=/etc/oidc/alpha/alpha.yaml]
+          envFrom:
+            - configMapRef: { name: sacty-oidc-values }
+          ports: [{ containerPort: 4180 }]
+          readinessProbe:
+            httpGet: { port: 4180, path: /ready }
+          livenessProbe:
+            httpGet: { port: 4180, path: /ping }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: oidc-core, mountPath: /etc/oidc/core, readOnly: true }
+            - { name: oidc-alpha, mountPath: /etc/oidc/alpha, readOnly: true }
+            - { name: oidc-proof, mountPath: /run/oidc/proof, readOnly: true }
+            - { name: oidc-client, mountPath: /run/oidc/client, readOnly: true }
+            - { name: oidc-cookie, mountPath: /run/oidc/cookie, readOnly: true }
+      volumes:
+        - name: sacty-config
+          configMap: { name: sacty-config }
+        - name: oidc-core
+          configMap: { name: sacty-oidc-config, items: [{ key: oauth2-proxy.cfg, path: oauth2-proxy.cfg }] }
+        - name: oidc-alpha
+          configMap: { name: sacty-oidc-config, items: [{ key: alpha.yaml, path: alpha.yaml }] }
+        # Sacty refuses a proof that other users can read, so the mode matters.
+        # Unlike the settings, the proof may be a link.
+        - name: oidc-proof
+          secret: { secretName: sacty-oidc, defaultMode: 0440, items: [{ key: proxy-token, path: token }] }
+        - name: oidc-client
+          secret: { secretName: sacty-oidc, defaultMode: 0440, items: [{ key: client-secret, path: secret }] }
+        - name: oidc-cookie
+          secret: { secretName: sacty-oidc, defaultMode: 0440, items: [{ key: cookie-secret, path: secret }] }

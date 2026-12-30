@@ -1,0 +1,202 @@
+import { digest, sha256 } from '@sacty/contracts/digest';
+import { canonicalJson, parseJson } from '@sacty/contracts/json';
+import {
+  DamagedTaskError,
+  isStoreError,
+  type EventDraft,
+  type Object as StoredObject,
+  type PageSlot,
+  type Store,
+  type TaskRecord,
+} from '@sacty/contracts/store';
+import type { Creator, DamagedTask, Pinned, Task } from '@sacty/contracts/task';
+import { amendmentRevision, applyAmendments } from '@sacty/domain/policy';
+
+import { ApplicationError } from './errors.js';
+import { pinName, type Evidence, type EvidenceName } from './evidence.js';
+
+/**
+ * A task as it was read. The task is frozen. Change a `structuredClone` of it
+ * and save both, so that the original still tells what the change was based on.
+ */
+export interface StoredTask {
+  readonly task: Task;
+  readonly key: string;
+  readonly input_hash: string;
+}
+
+/** A task before its first save. The store determines the revision and the times. */
+export type NewTask = Omit<Task, 'revision' | 'created' | 'updated' | 'created_by'> & { created_by: Creator };
+
+/** Everything that becomes visible together with the new state of a task. */
+export interface Change {
+  event: EventDraft;
+  objects?: readonly StoredObject[];
+  page?: PageSlot;
+}
+
+/** Reads and writes whole tasks. Use the store directly for everything else. */
+export interface Tasks {
+  /** Rejects with a DamagedTaskError if the content of this task cannot be restored. */
+  get(id: string): Promise<StoredTask>;
+  /** Undefined if nobody has made this request. */
+  find(key: string): Promise<StoredTask | undefined>;
+  /** The most recently updated tasks first. A damaged one is named instead of left out. */
+  list(limit: number): Promise<(Task | DamagedTask)[]>;
+
+  /**
+   * Returns the existing task, with another ID and its original creator, if the
+   * same request has already been stored.
+   */
+  create(request: Pick<StoredTask, 'key' | 'input_hash'>, task: NewTask, change: Change): Promise<StoredTask>;
+  /** Rejects with a StoreError `conflict` if the task has changed since it was read. */
+  save(stored: StoredTask, next: Task, change: Change): Promise<StoredTask>;
+
+  /**
+   * Reads evidence with the digest that the task keeps for it. Rejects with
+   * `snapshot` if the object or the digest is missing, or if they differ.
+   */
+  read<Name extends EvidenceName>(
+    task: Task,
+    name: Name,
+    expected: string | undefined,
+  ): Promise<Evidence[Name]>;
+  /** Like `read`, if the task already has the content. */
+  confirm(task: Task, name: string, expected: string | undefined): Promise<void>;
+  /** The settings that currently apply to the task. */
+  pinned(task: Task): Promise<Pinned>;
+}
+
+export type TaskStore = Pick<Store, 'get' | 'byKey' | 'list' | 'save' | 'object'>;
+
+/** Everyone chooses their own keys, so the same key from two people is two requests. */
+export function manualKey({ source, id }: Creator, key: string): string {
+  return `manual/${digest([source, id])}/${key}`;
+}
+
+/** An issue has one task, whoever hands it in. */
+export function issueKey(repository: string, issue: number): string {
+  return `github/${repository.toLowerCase()}/${issue}`;
+}
+
+export function openTasks(store: TaskStore): Tasks {
+  async function load(task: Task, name: string, expected: string | undefined): Promise<Uint8Array> {
+    let data: Uint8Array;
+    try {
+      data = await store.object(task.id, name);
+    } catch (error) {
+      // A failed connection says nothing about the evidence.
+      if (!isStoreError(error, 'not_found') && !isStoreError(error, 'damaged')) throw error;
+      throw new ApplicationError('snapshot', undefined, { cause: error });
+    }
+    if (expected === undefined || sha256(data) !== expected) throw new ApplicationError('snapshot');
+    return data;
+  }
+
+  async function read<Name extends EvidenceName>(
+    task: Task,
+    name: Name,
+    expected: string | undefined,
+  ): Promise<Evidence[Name]> {
+    const text = new TextDecoder().decode(await load(task, name, expected));
+    // The digest proves that `evidence` encoded this value under this name.
+    return parseJson(text) as Evidence[Name];
+  }
+
+  return {
+    async get(id) {
+      return restore(await store.get(id));
+    },
+
+    async find(key) {
+      try {
+        return restore(await store.byKey(key));
+      } catch (error) {
+        if (isStoreError(error, 'not_found')) return undefined;
+        throw error;
+      }
+    },
+
+    async list(limit) {
+      return (await store.list(limit)).map((record) => {
+        if ('damaged' in record) return record;
+        try {
+          return restore(record).task;
+        } catch (error) {
+          if (error instanceof DamagedTaskError) return error.task;
+          throw error;
+        }
+      });
+    },
+
+    async create({ key, input_hash }, task, { event, objects, page }) {
+      if (!task.created_by?.id || !task.created_by.source) {
+        throw new ApplicationError('invalid', '依頼者を確認できません。認証の状態を確認してください');
+      }
+      const { id, state } = task;
+      const body: Task = { ...task, revision: 0, created: 0, updated: 0 };
+      return restore(await store.save({ id, key, input_hash, state, revision: 0, body }, event, objects, page));
+    },
+
+    async save({ task, key, input_hash }, next, { event, objects, page }) {
+      if (identity(next) !== identity(task)) {
+        throw new TypeError('保存済みのタスクの識別子、版、依頼者、対象は変更できません');
+      }
+      const { id, state, revision } = next;
+      const draft = { id, key, input_hash, state, revision, body: next };
+      return restore(await store.save(draft, event, objects, page));
+    },
+
+    read,
+
+    async confirm(task, name, expected) {
+      await load(task, name, expected);
+    },
+
+    pinned: (task) => read(task, pinName(task), task.pin_digest),
+  };
+}
+
+/** What a later change can never alter, whoever makes it. */
+function identity({ id, revision, created_by, issue_author, input }: Task): string {
+  return canonicalJson({ id, revision, created_by, issue_author, project: input.project, issue: input.issue });
+}
+
+function restore(record: TaskRecord): StoredTask {
+  const { id, key, input_hash, state, revision, body, created, updated } = record;
+  const task: Task = { ...body, id, state, revision, created, updated };
+  if (!describes(id, body) || !validAmendments(task)) throw new DamagedTaskError(record);
+  return freeze({ task, key, input_hash });
+}
+
+/** A replaced body can still be valid JSON. This checks only what every reader relies on. */
+function describes(id: string, { id: own, agent_names, input, stage }: Partial<Task>): boolean {
+  return (
+    own === id &&
+    typeof stage === 'string' &&
+    typeof agent_names === 'object' &&
+    typeof input?.title === 'string' &&
+    typeof input.project === 'string' &&
+    Array.isArray(input.lenses)
+  );
+}
+
+/** Every later step relies on the criteria, so a history that does not lead to them is never used. */
+function validAmendments({ amendments = [], agent_names, revision, brief, input }: Task): boolean {
+  if (amendments.length === 0) return true;
+  if (!agent_names.decide || amendmentRevision(amendments) > revision) return false;
+  try {
+    applyAmendments(amendments, brief?.criteria ?? input.criteria ?? []);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function freeze<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Object.values(value)) freeze(item);
+  }
+  return value;
+}

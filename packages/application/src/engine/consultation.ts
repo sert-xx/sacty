@@ -1,0 +1,42 @@
+import type { Instructions } from '@sacty/contracts/job';
+import type { Task } from '@sacty/contracts/task';
+import { orchestrated } from '@sacty/domain/task';
+
+import { ApplicationError } from '../errors.js';
+import { checkSources, type Sources, visibleAnswers, visibleReferences } from '../outputs.js';
+import type { Dependencies } from '../service.js';
+import { statement } from './input.js';
+import type { Turn } from './turn.js';
+
+/**
+ * What the worker of a consultation receives. Sending the request and accepting
+ * its answer must both use this, because the quotes count the lines of these
+ * texts. It confirms again that every source may still be used.
+ */
+export async function consultationInput(
+  deps: Pick<Dependencies, 'tasks' | 'settings'>,
+  { task }: Turn,
+  signal?: AbortSignal,
+): Promise<{ input: Instructions; sources: Sources }> {
+  const mode = consultationMode(task);
+  const sources = await checkSources(deps, task, signal);
+  const input: Instructions = {
+    ...statement(task),
+    mode,
+    notes_only: task.notes_only,
+    criteria: task.input.criteria ?? [],
+    // Neither text may tell other readers what an inspection has found.
+    answers: visibleAnswers(task, sources, mode),
+    references: visibleReferences(sources, mode),
+    source_paths: task.source_paths,
+    can_split: orchestrated(task),
+  };
+  return { input, sources };
+}
+
+/** A mode that leads straight to a change has no consultation. */
+function consultationMode({ internal_mode, preference, input }: Task): Instructions['mode'] {
+  const mode = internal_mode ?? preference ?? input.mode;
+  if (mode === 'quick' || mode === 'auto' || mode === 'prepare') throw new ApplicationError('snapshot');
+  return mode;
+}

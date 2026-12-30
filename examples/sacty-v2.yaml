@@ -1,0 +1,57 @@
+# 実 CLI 用。パスはこのファイルが起点。対象、検証方法、認証参照を環境に合わせる。
+version: 1
+defaults:
+  context: team
+  backend: local
+  # orchestration: false  # 統括を使わず、観点別レビューだけで判定する場合
+  concurrency: 3        # 同時に動かすワーカーの総数
+  timeout_seconds: 900
+  max_reworks: 3       # 省略時は 1。修正が必要な場合だけ使用
+projects:
+  app:
+    path: ../my-app
+    branch: main
+    # github: owner/repository
+    checks:
+      - [node, --test]
+    # 対象イメージに比較用のプログラムを用意した場合のみ。docs/comparison.md を参照
+    # comparison:
+    #   command: [/opt/sacty/book-probe]
+    #   input: '貸出台帳で {"actions":[{"day":"2027-01-01"}]} の形で日付を照会する。'
+    # source_paths: [src, test, package.json]  # 送信対象を限定するとき
+    allowed_paths: [src]  # 既存テストの変更を許す場合だけ test を追加
+    # max_files: 8      # 明示すると絶対上限になる。運用上必要な場合だけ指定
+    # max_lines: 200
+    contexts: [team, minimal]
+    backends: [local] # 別の実行先を使うときはここにも追加する
+contexts:
+  minimal:
+    layers: [./contexts/shared]
+  team:
+    layers: [./contexts/shared]
+    stages:
+      review: [./contexts/review]
+providers: # 担当とモデルは接続先から決まる。両方あれば codex を使うので、不要な方は削除する
+  claude:
+    auth:
+      mode: subscription
+      secret: env:CLAUDE_CODE_OAUTH_TOKEN
+  codex:
+    auth:
+      mode: subscription
+      # auth_file: ~/.codex/auth.json
+backends:
+  local:
+    kind: docker
+    workspace: task     # 一つの依頼で実行環境を共有する
+    image: sacty-v2-worker:dev
+  # cluster:
+  #   kind: kubernetes
+  #   kube_context: my-dedicated-context
+  #   namespace: sacty-workers
+  #   image: registry.example.com/team/sacty-v2-worker:v1
+  # private:
+  #   kind: http
+  #   base_url: https://containers.example.com/sacty
+  #   secret: env:SACTY_V2_BRIDGE_TOKEN
+  #   image: registry.example.com/team/sacty-v2-worker:v1

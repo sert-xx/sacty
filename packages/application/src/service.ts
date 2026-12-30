@@ -1,0 +1,136 @@
+import type {
+  Action,
+  Artifact,
+  Comparison,
+  ContextChange,
+  ContextEdit,
+  ContextFiles,
+  ContextMaterial,
+  Creator,
+  DamagedTask,
+  DecisionChanges,
+  Detail,
+  Feedback,
+  Journal,
+  KnowledgePreview,
+  KnowledgeRequest,
+  LearnRequest,
+  Lookup,
+  NewInput,
+  PagePreview,
+  PageReleaseRequest,
+  SharingMode,
+  Survey,
+  Task,
+  TaskRow,
+} from '@sacty/contracts/task';
+
+import type { Ports, Settings } from './ports.js';
+import type { Tasks } from './tasks.js';
+
+/**
+ * Everything that the command line and the HTTP API can do. Both only translate
+ * their input and output. Every failure goes through `describeFailure`.
+ *
+ * A revision or a digest repeats what the person has seen. If it is no longer
+ * current, the call is a conflict and changes nothing.
+ */
+export interface Service {
+  /**
+   * The creator comes from the authenticated connection, never from the input.
+   * The same key from the same person returns the task that already exists.
+   */
+  create(input: NewInput, key: string, creator: Creator, signal?: AbortSignal): Promise<Task>;
+  /** Starts a task that derives a lesson from one record of this task. */
+  learn(id: string, request: LearnRequest, key: string, creator: Creator, signal?: AbortSignal): Promise<Task>;
+  survey(project: string, signal?: AbortSignal): Promise<Survey>;
+
+  act(id: string, action: Action, signal?: AbortSignal): Promise<Task>;
+
+  get(id: string, signal?: AbortSignal): Promise<Task>;
+  /** The most recently updated tasks first. A damaged one is named, and the others stay usable. */
+  list(limit: number, signal?: AbortSignal): Promise<(Task | DamagedTask)[]>;
+  /** Like `list`, but cheap enough for polling and without any content of a request. */
+  rows(limit: number, signal?: AbortSignal): Promise<(TaskRow | DamagedTask)[]>;
+  detail(id: string, signal?: AbortSignal): Promise<Detail>;
+  comparisons(task: Task, signal?: AbortSignal): Promise<Comparison[]>;
+  /** With `deliver`, only a change that is ready and confirmed against its evidence. */
+  patch(id: string, deliver: boolean, signal?: AbortSignal): Promise<string>;
+  /** Like `patch`, but only the displayed version. */
+  patchAt(id: string, deliver: boolean, digest: string, signal?: AbortSignal): Promise<string>;
+  recall(id: string, lookup: Lookup, signal?: AbortSignal): Promise<Journal>;
+  annotate(id: string, feedback: Feedback, signal?: AbortSignal): Promise<Task>;
+  /** An empty project accepts the artifact of any project. */
+  artifact(project: string, ref: string, signal?: AbortSignal): Promise<Artifact>;
+  sharing(ref: string, revision: number, mode: SharingMode, signal?: AbortSignal): Promise<Task>;
+
+  /** The settings in force. For decisions of the caller, never as a response. */
+  current(signal?: AbortSignal): Promise<Settings>;
+  /** The guidance for a new task. An empty project leaves out all decisions. */
+  projectContext(project: string, context: string, signal?: AbortSignal): Promise<ContextMaterial>;
+  /** The guidance that was fixed for this task. */
+  snapshotContext(id: string, signal?: AbortSignal): Promise<ContextMaterial>;
+  decisionChanges(id: string, signal?: AbortSignal): Promise<DecisionChanges>;
+  /** Without a preview in the request, nothing is written. */
+  proposeKnowledge(id: string, request: KnowledgeRequest, signal?: AbortSignal): Promise<KnowledgePreview>;
+  /** The caller has to confirm the administrative permission first, as for `editContext`. */
+  contextFiles(context: string, signal?: AbortSignal): Promise<ContextFiles>;
+  editContext(edit: ContextEdit, signal?: AbortSignal): Promise<ContextChange>;
+
+  previewPage(id: string, target: string, signal?: AbortSignal): Promise<PagePreview>;
+  publishPage(
+    id: string,
+    revision: number,
+    target: string,
+    preview: string,
+    signal?: AbortSignal,
+  ): Promise<Task>;
+  /** An empty page ID stands for the page known from the interrupted write. */
+  reconcilePage(id: string, revision: number, pageId: string, signal?: AbortSignal): Promise<Task>;
+  /** Ends the hold of a write that never arrived. Another write needs a new preview. */
+  releasePage(id: string, release: PageReleaseRequest, signal?: AbortSignal): Promise<Task>;
+
+  /** Performs at most one stored transition of a task. */
+  step(id: string, signal?: AbortSignal): Promise<void>;
+  /**
+   * Runs the only scheduler of the store, until it is aborted or, on request,
+   * idle. A damaged task does not stop the others, but it is not idle either:
+   * once nothing else is left to do, the call rejects with its error.
+   */
+  work(untilIdle: boolean, signal?: AbortSignal): Promise<void>;
+}
+
+// The parts of the service. One module implements each of them.
+export type Intake = Pick<Service, 'create' | 'learn' | 'survey'>;
+export type Decisions = Pick<Service, 'act'>;
+export type Records = Pick<
+  Service,
+  | 'get'
+  | 'list'
+  | 'rows'
+  | 'detail'
+  | 'comparisons'
+  | 'patch'
+  | 'patchAt'
+  | 'recall'
+  | 'annotate'
+  | 'artifact'
+  | 'sharing'
+>;
+export type Guidance = Pick<
+  Service,
+  | 'current'
+  | 'projectContext'
+  | 'snapshotContext'
+  | 'decisionChanges'
+  | 'proposeKnowledge'
+  | 'contextFiles'
+  | 'editContext'
+>;
+export type PagePublishing = Pick<Service, 'previewPage' | 'publishPage' | 'reconcilePage' | 'releasePage'>;
+export type Engine = Pick<Service, 'step' | 'work'>;
+
+/** What the parts are created from. Each of them asks only for the members that it uses. */
+export interface Dependencies extends Ports {
+  tasks: Tasks;
+}

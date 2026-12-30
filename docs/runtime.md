@@ -1,0 +1,198 @@
+# コンテナ実行契約 v1
+
+このページは工程別の単発ワーカーの契約です。[タスク単位で環境を共有する Agent Manager v2](manager.md)は別契約です。
+
+対象は独自のコンテナ起動 API を使う人。ワークフローから見た操作は準備、照合、開始、破棄の 4 つ。処理内容、受け入れ条件、判定の規則は実行先に置かない。GitHub からの直接取得と公開は扱わない。必要なら Agent Manager v2 を使う。
+
+パスの `/v1` と要求の `version: 1` がこの契約の版。`X-Kouba-*` は公開済みの識別子なので、製品名に合わせて変えない。
+
+`request.discovery`（省略時は無効）は `respond`、`plan`、`implement` のみで使えます。CLI からローカルの標準入出力で `lookup` の `related` を呼び、空白区切りの語を `pattern` に指定します。候補のページは `offset` で続けられます。`respond` では `list`、`search`、`read` と併用できます。計画・実装の候補は工程開始時のファイルと行番号を返し、最新の内容は作業ファイルで確認します。候補の準備に失敗しても計画・実装の通常のファイル操作は維持します。
+
+## 手元で HTTP を経由する
+
+[デモ用クライアント](../examples/sacty-v2.http-demo.yaml) は、同じ端末で別プロセスとして動く HTTP サーバーに処理を依頼します。サーバー側の実行先は Docker です。必要なのは Node.js 24.22 以上と npm、Git、手元の Docker、`openssl` です。ローカルの 4780、4781 番ポートを使います。
+
+```sh
+make demo-setup
+(
+  export DEMO_BRIDGE_TOKEN="$(openssl rand -hex 32)"
+  scripts/demo.sh bridge -backend local -token-ref env:DEMO_BRIDGE_TOKEN -listen 127.0.0.1:4781 &
+  bridge=$!
+  trap 'kill "$bridge" 2>/dev/null || true; wait "$bridge" || true' EXIT
+  DEMO_API_KEY=synthetic-offline-demo-value bin/sacty-v2 \
+    -config examples/sacty-v2.http-demo.yaml -state .local/demo/http-state serve
+)
+```
+
+`scripts/demo.sh` は呼び出し元の `SACTY_*` を消してから起動します。デモに渡す変数の名前を変えるときは、`SACTY_` で始めないでください。
+
+ターミナルの `Sacty v2 bridge` は実行 API のアドレスです。ブラウザーでは `#key=` を含む操作画面の URL を開き、在庫のデモを実行します。端末で Ctrl+C を押すと両方が終了します。起動に失敗したときはポートを確認してください。試験用の値を実際のプロバイダーには使いません。
+
+## 接続
+
+付属の[参照サーバー](../apps/manager/src/bridge/server.ts)は `sacty-manager bridge` で起動する。`sacty-v2 bridge` も同じサーバーを起動し、同じディレクトリに同じ版の `sacty-manager` が必要。処理を任せる `-backend` には `workspace: task` のない `docker` か `kubernetes` を指定する。`-token-ref` の既定は `env:SACTY_V2_BRIDGE_TOKEN`、トークンは 24 文字以上。`-listen` の既定は `127.0.0.1:4781`。
+
+[クライアント](../packages/execution/src/http/attempts.ts)の設定は `backends.<name>.kind: http`。実行先のベース URL の後に以下を付ける。TLS を使用し、開発時のループバックだけ HTTP を許可する。リダイレクトは追わない。サービスは設定で許可した一つのイメージと一つのバックエンドだけを扱う。`bridge` 自体はループバックで待ち受ける。別ホストで使用する場合は、信頼する TLS 終端の内側に置き、プロキシで要求の本文、認証ヘッダー、応答を記録しない。
+
+全リクエストに `Authorization: Bearer <実行先専用トークン>`、`X-Kouba-Stage`、`X-Kouba-Image`、`X-Kouba-TTL` を付ける。TTL は 5〜7500 秒。本文がある場合は `Content-Type: application/json`。応答は 75 秒以内、`DELETE` は 25 秒以内に返す。試行 ID は暗号学的乱数 16 バイトを小文字の 32 桁の 16 進数にしたもの。タスクやプロジェクトの名前は使わない。
+
+| メソッドとパス | 操作 | 成功 |
+|---|---|---|
+| PUT /v1/attempts/{id} | 本文は id、stage、image、ttl_seconds の 4 項目だけ。ヘッダーと照合して資源を準備する。重複準備では既存の資源を維持 | 204 |
+| GET /v1/attempts/{id} | 状態を取得。存在しない場合も明示的に missing を返す | 200 と Status |
+| POST /v1/attempts/{id}/start | Request を標準入力で送信する。切断後も処理は継続。同一 ID では最初の 1 回だけ実行 | 200 と Status |
+| DELETE /v1/attempts/{id} | 自分が作成した資源を破棄。既に存在しない場合も成功 | 204 |
+
+認証失敗は 401 または 403、別所有者や工程・期限の不一致は 409、無効な入力は 400、一時障害は 429 または 5xx。起動設定に修正が必要なときは 422 と `{"code":"image"}` を返す。code は image、permission、configuration の 3 種類で、任意のエラー文を送らない。実行状態が不明なときに missing を返さない。無関係な 404 は契約違反として扱う。
+
+## 状態と結果
+
+`Status` は `{"id":"…","phase":"running"}` の形。phase は missing、starting、ready、running、finished、lost のいずれか。finished のときだけ result がある。起動失敗、期限超過、処理の成否を取得できないままの消失は成功と扱わない。finished の結果は DELETE または有効期限まで保持する。
+
+データ構造の正本は[要求と結果](../packages/contracts/src/job.ts)、[提案・観測・総合判断](../packages/contracts/src/policy.ts)。工程ごとの制約は[要求の検査](../packages/domain/src/job/request.ts)と[結果の検査](../packages/domain/src/job/result.ts)にある。入力は最大 64 MiB、応答は最大 12 MiB。ソースは `files` に全件を入れ、Agent Manager v2 専用の `workspace` は付けない。通常ファイルのバイト列は JSON の base64、実行権限は executable。変更は相対パスをキーとする差分で、`{"file.txt":null}` が削除、`{"file.txt":{"data":""}}` が空の通常ファイルを表す。`data` の省略や null は無効。HTTP サーバーは本文をアクセスログ、キュー、エラー本文にコピーしない。受け取る実行先はソースと一時的な AI 資格情報を扱える信頼された環境に限定する。認証参照を解決する機能は制御側にある。
+
+`review` と `observe` は `input.lens` に `acceptance`、`scope`、`maintenance` のどれか 1 つを指定し、`decide` には指定しない。`input.patch` は削除した内容を含む全差分で、1 バイト以上 2 MiB 以下。120 KiB を超えた場合、ワーカーは差分をソースとは別のガイドに置き、そのパスを担当に渡す。`input.evidence` は正常終了した検証記録を 1〜8 件含める。承認済み提案があれば、その条件と `input.criteria` を一致させる。プロジェクトで送信範囲を明示した場合、3 工程の `input.source_paths` にその指定を渡す。参照サーバーとワーカーは不整合な要求を開始前に拒否する。すべての検証コマンドが同じ差分に対して実行されたことは制御側でも確認する。
+
+制御側とワーカーは同じ版にそろえる。独自 API が工程名を列挙する場合は、`respond`、`observe`、`decide` も含める。試行 ID は観点や担当ごとに異なる。タスクや工程名だけでコンテナを再利用しない。
+
+| 工程 | 入力と応答 |
+|---|---|
+| `respond` | 読み取り専用で `input.mode` と固定資料 `input.references` を使い、[回答または開発提案](../packages/contracts/src/policy.ts)（`Deliverable`）を `result.response` に返す。ファイルの変更は受け取らない |
+| `plan` | `input.can_split` が真なら、提案の `parallel` で独立した方針の分担を選べる |
+| `implement` | 分担時は `input.part` が 1 始まりの担当番号。成果の統合と再検証は制御側が行う。単独の初回で `input.can_report_dependency` が有効な場合、変更を作る前に `question` で利用者に選択を求められる。240 文字以内とし、技術上の依存を示す `dependency` や差分とは併用できない |
+| `observe` | `input.candidate_digest` と 1 観点を指定する。`observation` は要約と最大 3 件の指摘。著者見解・他の観測・過去の判定は付けない |
+| `decide` | 同じ版の `input.reports` 全件を渡す。`judgment` は `pass`、`change`、`unsure`、`needs_check` のいずれかと次の行動、報告の各番号に対する採否と理由を含む。採否漏れ・重複・旧版は受け付けない |
+
+### 任意の操作比較
+
+[比較を有効にした開発](comparison.md)で使います。制御側・ワーカー・中継先を合わせて更新してください。
+
+1. `observe` の `input.lens=counterexample` では `input.probe_guide` に沿い、`observation.summary` と `observation.probe_input` を返します。後者はJSONオブジェクトを表す文字列、適切な操作がないときは空文字です。採否や実行コマンドを提案できません。
+2. `verify` の `input.mode=measure` では、資格情報なしで登録済みの `checks[0]` に `request.probe_input` を標準入力で渡します。原版と候補は別々の依頼です。結果の `sample` は `key`、`status`、成功時の `value` から成ります。[Sample の定義](../api/manager-v2.yaml)を参照してください。`key` は `["measure", 実行ID, コマンドの配列, probe_input]` を空白なしの JSON にした SHA-256 の 16 進数で、[sampleKey](../packages/domain/src/job/sample.ts) と同じ値です。通常検証や途中経過の代わりには使えません。
+3. `decide` が受け取る `input.comparison` は実測の抜粋です。`comparison-1` への応答が必要です。`judgment.repair_from` は `input.repair_bases` に含まれる起点、`watch` は修正対象とした出力の末端を示す JSON Pointer の配列、`reconsider` は `input.repeated_sample` が真で `comparison-1` を `dismiss` とする場合に限り必須で、現行の原文からの引用です。それ以外は順に `current`、空配列、空文字です。
+
+### 以前に採用した問題の再確認（任意）
+
+[修正の引き継ぎ](corrections.md)を有効にした依頼で使います。無効な依頼では、次の項目をどれも送りません。
+
+| 項目 | 契約 |
+|---|---|
+| `request.carry_corrections` | `implement` と `decide` で `true`。最初の実装から付く。ほかの工程の `true` は拒否する。[Agent Manager v2](../api/manager-v2.yaml) でも同じ |
+| `input.reports.earlier` | `decide` だけ。以前の問題を1〜6件含む。該当がなければ報告を省く。`carry_corrections` のない要求では拒否する |
+| `input.prior_decisions[].revision` | 判断を保存した時点の依頼の版 |
+| `judgment.responses[].use` | `earlier-*` に限り、`keep`（今回は解消。今後も守る）も選べる |
+
+```json
+{
+  "lens": "earlier",
+  "digest": "今回の判断対象の識別値",
+  "summary": "以前の総合判断で修正対象とし、今も有効な取り下げがない問題は 1 件です。",
+  "signals": {
+    "earlier-1": {
+      "file": "decision-1",
+      "line": 1,
+      "fact": "同じ予約を再送すると、先の予約が消える。",
+      "impact": "予約が1件のまま残る。",
+      "uncertainty": "総合判断 1 の修正 1。今回の差分に残るかは未確認です。"
+    }
+  }
+}
+```
+
+- `file` と `line` は、元の判断と修正の番号です。ソースの位置ではありません。`earlier-N` は判断ごとに変わるため、同じ問題かどうかは `file` と `line` の組で見ます。
+- 全件に1回ずつ答えます。`pass` で使えるのは `keep` と `dismiss` です。`change` で `fix` とした問題は、[修正](#総合判断から手直しへの引き継ぎ)の `refs` にも含めます。`unsure` と `needs_check` での `dismiss` は確定せず、次の判断でもう一度尋ねます。上限を超えた件数は `summary` に入り、合格を妨げません。
+- 実装と再計画には、有効な問題を `input.repair` の文章に加えて渡します。観測と検証には渡しません。
+- Agent Manager v2 の OpenAPI による構文検査で分かるのは、`carry_corrections` の型と `true` を付けられる工程までです。`input.reports.earlier` があるのに `true` がない要求は構文検査を通り、標準 Manager と Runtime が開始前に拒否します。
+- 受信側は未知の項目を拒否します。作業イメージと実行先（`bridge`、Agent Manager）、制御側、設定の順に更新してください。未対応の版は最初の `implement` を処理せずに拒否し、依頼は「実行先の応答が契約に一致しません」などの表示で止まります。独自の中継で項目を削って通さないでください。
+
+### 総合判断から手直しへの引き継ぎ
+
+`input.prior_decisions` は総合判断専用です。作者は現在の条件・回答・差分・検証結果と、採用された修正を受け取ります。理由を含む利用者向けの `action` や観測の自由文をそのまま転送しません。例外は `unsure` の `action` です。`answer` か `revise` で答えると、質問として回答と組で `input.answers` に入り、作者や観測を含む後の AI 工程に渡ります。[修正の引き継ぎ](corrections.md)の有無は問いません。
+
+`change` の新規応答には、問題単位の `judgment.corrections` が必要です。例は同じ事象を二つの観点が指摘した場合です。
+
+```json
+{
+  "verdict": "change",
+  "action": "荷札の変更で領収書まで番号が先になりました。領収書の順序は維持します。",
+  "responses": [
+    {"ref": "maintenance-1", "use": "fix", "reason": "領収書でも同じ関数を呼びます。"},
+    {"ref": "scope-1", "use": "fix", "reason": "変更の依頼は荷札だけです。"}
+  ],
+  "corrections": [{
+    "refs": ["maintenance-1", "scope-1"],
+    "basis": "regression",
+    "source": "領収書の先頭は氏名でした。",
+    "example": "田中、番号12の領収書が12 / 田中で始まる。",
+    "expected": "荷札を番号順にしたまま、領収書を田中 / 12で始める。"
+  }]
+}
+```
+
+- `refs` は今回の `fix` 全件を全体で各1回だけ含めます。統括自身が発見した問題は空配列にします。
+- `basis` は明示条件の `explicit`、目的に不可欠な `necessary`、退行の `regression` のいずれかです。前二者の `source` は現在の依頼・条件・回答・規約から連続した原文を引用します。退行では以前の具体的な結果を書きます。`source`、`example`、`expected` はそれぞれ1〜240文字です。
+- ほかの結論ではモデルは空配列を返します。ワーカーの転送・永続化では空の `corrections` を省略できます。`change` を自由文だけで返す実装は使えません。
+
+付属ワーカーは各コマンドの標準出力と標準エラーを受信順でまとめる。12,000 バイトを超えたら `truncated: true` とする。通常は先頭と末尾を保存し、中間の省略を `…` で示す。終了コードの欠落や出力回収の失敗は、ログの省略とは区別して検証未完了とする。
+
+Vitest が成功し、全出力が 1 MiB 以内で、合格ファイル一覧をソースと照合できた場合は、中間の検査結果や警告を残すために一部の進捗を `合格12行省略` のようにまとめる。スキップを含む行はまとめない。それでも上限を超えるときは同じ範囲の先頭と末尾を保存する。`test_selection` は集約前の出力から作る。記録に必ず残す必要がある検査は独立したコマンドに分け、終了コードでも成否を示す。
+
+### 検証結果の例
+
+```json
+{
+  "id": "00000000000000000000000000000001",
+  "phase": "finished",
+  "result": {
+    "checks": [
+      {
+        "command": ["node", "--test"],
+        "exit": 0,
+        "output": "3 tests passed",
+        "truncated": false,
+        "duration_ms": 120
+      }
+    ],
+    "usage": { "input_tokens": 0, "output_tokens": 0 }
+  }
+}
+```
+
+検証コマンドは依頼の順に実行し、通常は最初の失敗で打ち切る。`collect_failures: true` を指定した検証では、終了コードが非ゼロでも後続を実行して全コマンドの結果を返す。コマンドが起動できない場合や実行環境の異常は直ちに `problem` で返す。終了コード `exit` は 0〜255 の整数で必須。先行するすべての検査が成功した場合のみ、最後の検査と並行してコードの観測を始められる。総合判断は全コマンドの一致と成功が必要。出力の回収に失敗した場合は `checks` の代わりに `problem` で異常を返す。終了コードが未取得のまま 0 を補わない。
+
+## 既存のコンテナ API に載せる
+
+1. 権限を落とした専用コンテナを作り、`/usr/local/bin/sacty-runtime serve ID STAGE TTL` を起動する。標準イメージの `/usr/local/bin/kouba-worker` は同じプログラムの別名。作業用の一時領域は /tmp のみでよい。資格情報、ホストの作業パス、Docker ソケット、クラスタのサービスアカウントをコンテナ作成時に渡さない。
+2. コンテナ内で `/usr/local/bin/sacty-runtime status` を実行し、標準出力を読む。標準エラーに `worker exchange unavailable` を出して失敗する間は starting。コンテナが停止した場合は lost。自動再起動・ジョブ再試行を無効にする。
+3. ready を確認したら、`/usr/local/bin/sacty-runtime start` を実行し、Request を標準入力に流して閉じる。起動の記録やコンテナのログに値を含めない。再送されても同じコンテナを使う。
+4. 結果の採用後に、試行 ID と不変の資源 ID の両方を確認して削除する。制御側の切断はキャンセルとみなさない。実行期限を過ぎた資源の回収を運用に含める。
+
+## Kubernetes の準備
+
+`kind: kubernetes` では、明示した `kube_context` と `namespace` に試行ごとに 1 個の Pod を作る。`workspace: task` を指定した Agent Manager v2 では、依頼ごとに 1 個になる。進行役、`bridge`、Manager のうち Pod を作るものを置く端末で、kubectl がそのコンテキストを使えるようにする。Docker のソケットやワーカーから Kubernetes API への接続は不要。イメージは実行先で取得できるレジストリに用意する。
+
+1. 他のワークロード、資格情報、権限の強いサービスアカウントを置かない専用 namespace を作る。Pod を作成可能な主体には、マウントを通じて同じ namespace の Secret を取得できる可能性がある。[Kubernetes の RBAC 運用指針](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation)
+2. [Role の例](../examples/kubernetes/controller-role.yaml) を専用 namespace に作成し、運用側で選んだ制御用主体だけを RoleBinding で指定する。pods の get、create、delete と pods/exec の get、create が必要。Manager から公開する場合は、残った公開用 Pod を回収するため pods の list も使う。実行イメージや Pod の許可条件はクラスタ側でも制限する。[権限とサブリソース](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
+3. [検証 Pod 用の NetworkPolicy](../examples/kubernetes/verify-isolation.yaml) を同じ namespace に適用する。対象は `workspace: task` を指定しない実行先の検証 Pod だけで、下の表のラベルで選ぶ。どの Pod のラベルとも一致しないポリシーはエラーにならず、通信も止めない。書き換えたら `kubectl get pods -l 'app.kubernetes.io/managed-by=sacty-v2,sacty-v2/stage=verify'` に検証中の Pod が出ることを確かめる。通信制御に対応したネットワークプラグインが必要で、他のポリシーが同じ Pod に通信を許可している場合はそちらも有効になる。AI 工程の通信制限は利用するモデルの接続先に合わせて別途用意する。[NetworkPolicy の仕様](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+
+すべての Pod に `app.kubernetes.io/managed-by: sacty-v2` が付く。用途は `sacty-v2/stage` で見分ける。
+
+| `sacty-v2/stage` | Pod の用途 |
+|---|---|
+| `verify` などの工程名 | 工程別の試行 |
+| `workspace` | Agent Manager v2 の作業環境。AI と検証が同じ Pod を使うため、検証だけの通信は止められない |
+| `publisher` | GitHub への公開 |
+
+コンテキストの指定とイメージ名の例は [設定例](../examples/sacty-v2.yaml) にある。
+
+## 再現試験
+
+どの試験も合成データだけを使い、実プロバイダーは呼ばない。
+
+| 確かめる範囲 | コマンド | 試験 |
+|---|---|---|
+| HTTP の契約と拒否。コンテナは不要 | `make test` | [サーバー](../apps/manager/tests/bridge/server.test.ts)、[クライアント](../packages/execution/tests/http/attempts.test.ts) |
+| 手元の Docker での隔離、重複、再接続、破棄 | `make demo-setup` の後に `SACTY_TEST_DOCKER=1 sh scripts/selected-tests.sh SACTY_TEST_DOCKER` | [Docker](../packages/execution/tests/container.test.ts) |
+| 使い捨ての kind での実 Pod | `make demo-setup` の後に `sh scripts/test-kubernetes.sh` | [Kubernetes](../packages/execution/tests/cluster.test.ts)。[必要なもの](cloud.md#手元の-kind-で確かめる) |
+
+`bridge` と実際の Docker をつないだ経路は、[上のデモ](#手元で-http-を経由する)で確かめる。独自の実行先に、そのまま適用できる v1 の検収試験はない。Agent Manager v2 には[適合試験](manager.md#適合試験)がある。

@@ -1,0 +1,250 @@
+import { lookup } from '@/lib/lookup';
+import type {
+  BehaviorRun,
+  CatalogBackend,
+  Correction,
+  FeedbackMode,
+  Judgment,
+  JudgmentResponse,
+  Lens,
+  OutputKind,
+  Sample,
+  Stage,
+  TaskState,
+  Trial,
+  Verdict,
+} from '@/lib/types';
+
+export type Tone = 'good' | 'active' | 'attention' | 'hold' | 'withdrawn' | 'idle';
+
+// キーを契約の値にそろえ、値が増えたときに表示名の書き忘れをコンパイルで見つける。
+type Names<K extends string = string> = Readonly<Record<K, string>>;
+type Labels<K extends string> = Readonly<Record<K, { label: string; tone: Tone }>>;
+
+export function nameOf(names: Names, key: string | undefined, fallback = ''): string {
+  return lookup(names, key) ?? fallback;
+}
+
+export const STATES: Labels<TaskState> = {
+  delivered: { label: '成果あり', tone: 'good' },
+  queued: { label: '待機中', tone: 'idle' },
+  running: { label: '進行中', tone: 'active' },
+  cleaning: { label: '結果を保存中', tone: 'active' },
+  stopping: { label: '停止処理中', tone: 'idle' },
+  paused: { label: '一時停止', tone: 'hold' },
+  blocked: { label: '要対応', tone: 'attention' },
+  proposal: { label: '提案を確認', tone: 'attention' },
+  ready: { label: '差分を確認', tone: 'good' },
+  approved: { label: '承認済み', tone: 'good' },
+  publishing: { label: 'PR 作成中', tone: 'active' },
+  published: { label: 'PR 作成済み', tone: 'good' },
+  canceled: { label: '取り消し済み', tone: 'idle' },
+};
+
+/** receive は、差分ができた後に人が受け取る段階。工程ではないが、進行状況の最後に並べる。 */
+export const STAGES: Names<Stage | 'receive'> = {
+  choose: '作業環境の選択',
+  respond: '相談',
+  plan: '要件・設計',
+  replan: '分担の見直し',
+  implement: '実装',
+  verify: '検証',
+  review: 'レビュー',
+  observe: '観測',
+  decide: '総合判断',
+  receive: '受け取り',
+};
+
+export const WORKING: Names<Stage> = {
+  choose: '作業環境を選んでいます',
+  respond: '依頼を確認しています',
+  plan: '確認する内容を整理しています',
+  replan: '残作業の順序と分担を見直しています',
+  implement: '実装を進めています',
+  verify: '検証を進めています',
+  review: '変更を確認しています',
+  observe: 'コードと条件を確認しています',
+  decide: '検証と観測結果を照合しています',
+};
+
+export const LENSES: Names<Lens> = {
+  acceptance: '受け入れ条件',
+  scope: '変更範囲',
+  maintenance: '保守性',
+};
+
+export const OBSERVERS: Names<Lens> = {
+  acceptance: '受け入れ条件',
+  scope: '委任範囲',
+  maintenance: '既存の動作',
+};
+
+export const VERDICTS: Names<Verdict> = {
+  pass: '合格',
+  change: '要修正',
+  unsure: '保留・要判断',
+  needs_check: '保留・検証の追加待ち',
+  pending: '未判定',
+};
+
+export const VERDICT_TONES: Readonly<Record<Verdict, Tone>> = {
+  pass: 'good',
+  change: 'attention',
+  unsure: 'hold',
+  needs_check: 'hold',
+  pending: 'idle',
+};
+
+/** keep は以前の問題への回答にだけ使われる。 */
+export const USES: Names<Exclude<JudgmentResponse['use'], 'keep'>> = {
+  fix: '修正',
+  dismiss: '見送り',
+  ask: '保留・人に確認',
+};
+export const EARLIER_USES: Names<JudgmentResponse['use']> = {
+  fix: '修正が必要',
+  keep: '解消と判断',
+  dismiss: '撤回',
+  ask: '保留・人に確認',
+};
+
+export const BASES: Names<Correction['basis']> = {
+  explicit: '明示された条件',
+  necessary: '目的に必要な条件',
+  regression: '変更前の動作',
+};
+
+export const REPAIR_FROM: Names<NonNullable<Judgment['repair_from']>> = {
+  current: '現案',
+  previous: '直前の候補',
+  original: '原版',
+};
+
+export const OUTPUT_KINDS: Names<OutputKind> = {
+  research: '調査',
+  epic: 'エピックの起案',
+  'research-epic': '調査とエピックの起案',
+  page: '利用者向けページの下書き',
+  inspect: '依存関係・設定の点検',
+  plan: '開発の提案',
+  trial: '試作',
+};
+
+export const BACKENDS: Names<CatalogBackend['kind']> = {
+  docker: 'Docker',
+  kubernetes: 'Kubernetes',
+  manager: 'Agent Manager',
+  http: 'HTTP API',
+};
+
+export const BEHAVIOR_STATES: Labels<NonNullable<BehaviorRun['status']>> = {
+  same: { label: '一致', tone: 'active' },
+  different: { label: '変化あり', tone: 'active' },
+  unknown: { label: '確認できず', tone: 'attention' },
+  unstable_base: { label: '原版が不安定', tone: 'attention' },
+  skipped: { label: '対象外', tone: 'idle' },
+  no_input: { label: '未実施', tone: 'idle' },
+};
+
+export const TRENDS: Names<NonNullable<BehaviorRun['trend']>> = {
+  changed: '前の候補とも異なります',
+  unchanged: '前の候補と同じです',
+  returned: '以前の結果に戻りました',
+};
+
+export const SAMPLES: Names<Exclude<Sample['status'], 'ok'>> = {
+  unavailable: '実行できず',
+  timeout: '時間切れ',
+  invalid: '形式が不正',
+  unstable: '再実行で結果が変化',
+};
+
+export const TRIALS: Names<Trial['status']> = {
+  verified: '検証・レビュー済み',
+  check_failed: '検証不成立・レビュー前',
+  changes_requested: '検証後に要修正',
+};
+
+export const NOTE_MODES: Names<FeedbackMode> = {
+  watch: '再発を追跡',
+  withdraw: '参考利用を停止',
+  reject: 'この版を不採用',
+  clear: '追記を解除',
+};
+
+export const EVENTS: Names = {
+  created: '依頼を登録',
+  proposal: '提案が完成',
+  approve: '提案を承認',
+  revise: '修正を依頼',
+  replan: '進め方の変更を依頼',
+  dependency: '作業の依存関係を確認',
+  scheduled: '分担を見直し',
+  checkpoint: '途中成果を保存',
+  planning_question: '回答を待っています',
+  amend: '条件を変更',
+  candidate: '変更を保存',
+  part: '担当分を保存',
+  observed: '観測を受領',
+  overlap: '検証中に観測を開始',
+  observation_unavailable: '一部の観測を保留',
+  amend_unchanged: '今の差分を再評価',
+  revise_unchanged: '今の差分を再評価',
+  retry_observer: '観測を再取得',
+  operation: '比較する操作を検討',
+  operation_unavailable: '操作の提案を取得できず',
+  measured_base: '原版で操作を実行',
+  measured: '候補で操作を実行',
+  verified: '検証に合格',
+  review: 'レビュー結果',
+  ready: '差分の確認待ち',
+  feedback: '記録に追記',
+  knowledge_pr: '知識の改善を提案',
+  rework: '自動修正',
+  needs_check: '検証の追加待ち',
+  recheck: '検証を追加',
+  apply_amendment: '訂正を反映',
+  rework_limit: '自動修正を停止',
+  unsure: '判断を保留',
+  answer: '回答を受領',
+  accept: '差分を承認',
+  publishing: '公開先を確認',
+  published: 'PR を作成',
+  publish_failed: '公開を保留',
+  publish_unconfirmed: '公開の結果が未確認',
+  page_pending: 'ページの反映を開始',
+  page_unconfirmed: 'ページの反映結果が未確認',
+  page_not_applied: 'ページは未反映',
+  page_verified: 'ページの反映を照合',
+  page_released: 'ページの保留を解除',
+  cancel: '取り消し',
+  pause: '一時停止',
+  resume: '処理を再開',
+  retry: '再試行',
+  retry_output: '出力を再取得',
+  reconnecting: '再接続',
+  cleanup_blocked: '片付けを保留',
+  cleanup: '片付けを再開',
+  snapshot: '保存済みの入力を確認',
+  backend: '実行先を確認',
+  check_io: '検証結果が未確定',
+  check_start: '検証コマンドを確認',
+  invalid_output: '応答の形式を確認',
+  request: '工程の入力を確認',
+  auth: '認証を確認',
+  limit: '利用上限に到達',
+  scope: '変更範囲を確認',
+  unchanged: '変更なし',
+  lost: '実行環境を確認',
+  timeout: '時間切れ',
+  turn_limit: 'ターン上限で停止',
+};
+
+export const TECHNICAL_EVENTS: readonly string[] = [
+  'reserved',
+  'prepared',
+  'dispatch',
+  'started',
+  'running',
+  'cleaned',
+];

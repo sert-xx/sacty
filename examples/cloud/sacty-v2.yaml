@@ -1,0 +1,32 @@
+# 配置時にリポジトリ、検証コマンド、ワーカーのイメージを実環境に合わせる。
+version: 1
+database: {driver: postgres, dsn: 'env:SACTY_DB_DSN'}
+defaults:
+  context: team
+  backend: manager
+  concurrency: 3
+  timeout_seconds: 900
+projects:
+  app:
+    source: github
+    github: example-org/example-repo
+    branch: main
+    backends: [manager]
+    checks: [[node, --test]]
+    allowed_paths: [src]
+contexts:
+  team: {}
+providers:
+  codex: {auth: {mode: api-key, secret: 'env:SACTY_AI'}}
+backends:
+  manager:
+    kind: manager
+    workspace: task
+    base_url: http://127.0.0.1:4782
+    image: registry.example.org/team/sacty-v2-worker@sha256:REPLACE_WITH_64_HEX_DIGEST
+  cluster:
+    kind: kubernetes
+    workspace: task
+    kube_context: sacty-gke
+    namespace: sacty-workers
+    image: registry.example.org/team/sacty-v2-worker@sha256:REPLACE_WITH_64_HEX_DIGEST

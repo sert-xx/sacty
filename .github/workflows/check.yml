@@ -1,0 +1,83 @@
+name: Check Sacty v2
+on:
+  pull_request:
+    branches: [v2]
+  push:
+    branches: [v2]
+  workflow_dispatch:
+
+# No job needs a secret or writes to the repository.
+permissions:
+  contents: read
+
+jobs:
+  # Every pull request, starting with the steps that need no container.
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # The oldest supported line. The images bring their own Node.js.
+          node-version: ^24.22.0
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            .tools/web/package-lock.json
+      # This includes the tests of every script and of the OIDC example.
+      - run: make check
+      - run: make web-check
+      - run: node --test .tools/web/review.test.mjs .tools/web/smoke.test.mjs
+      - run: make ui-test
+      - run: make review-cycle-test
+      - run: make learning-test
+
+  # Slow tests, started by hand. Images, databases and the cluster stay on the
+  # runner and end with it. Nothing is pushed.
+  extended:
+    name: extended (${{ matrix.name }})
+    if: github.event_name == 'workflow_dispatch'
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Only a disposable machine should run a container out of memory.
+          - name: containers
+            run: SACTY_TEST_OOM=1 make integration
+          - name: databases
+            run: make storage-test socket-test
+          - name: images
+            run: make images npm-image-test WORKER_IMAGE=sacty-nodejs:dev
+          # The scripts never pull. Take the images from the files they read.
+          - name: login
+            run: |
+              make build
+              sed -n -e 's/^ *image: [$]{SACTY_OIDC_PROXY_IMAGE:-\(.*\)}$/\1/p' \
+                -e 's/^ARG BASE_IMAGE=//p' -e 's/^dex=//p' -e 's/^ *control) .* database=\(.*\) ;;$/\1/p' \
+                examples/oidc/compose.yaml docker/Dockerfile scripts/oidc/login/test.sh >"$RUNNER_TEMP/images"
+              test "$(wc -l <"$RUNNER_TEMP/images")" -eq 4
+              xargs -n 1 docker pull --quiet <"$RUNNER_TEMP/images"
+              sh scripts/oidc/check.sh
+              sh scripts/oidc/login/test.sh
+              sh scripts/oidc/login/test.sh control
+          # Real Pods, the CLIs in them, the Manager and the shared deployment. The
+          # script creates the cluster with its own kubeconfig and loads the images.
+          - name: kubernetes
+            run: |
+              make demo-setup contract-image service-test-image
+              docker pull --quiet postgres:17
+              SACTY_TEST_CLI=1 SACTY_TEST_SERVICE=1 sh scripts/test-kubernetes.sh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ^24.22.0
+      - run: ${{ matrix.run }}

@@ -1,0 +1,316 @@
+import { promisify } from 'node:util';
+import { constants, gunzip, gzip } from 'node:zlib';
+
+import {
+  DamagedTaskError,
+  isStoreError,
+  StoreError,
+  type Event,
+  type EventDraft,
+  type Object as StoredObject,
+  type PageSlot,
+  type Revision,
+  type Store,
+  type TaskDraft,
+  type TaskRecord,
+  type Workset,
+} from '@sacty/contracts/store';
+import type { DamagedTask, PageLedger, Task } from '@sacty/contracts/task';
+
+import { bytes, DuplicateError, integer, run, text, type Database, type Row, type Script } from './sql.js';
+
+const maxObjectBytes = 96 * 1024 * 1024;
+
+const compress = promisify(gzip);
+const expand = promisify(gunzip);
+
+const selectTasks = 'SELECT id,request_key,input_hash,state,rev,body,created,updated FROM tasks';
+
+/** A validated `save`, with everything prepared that does not need the database. */
+interface Change {
+  readonly draft: TaskDraft;
+  readonly body: string;
+  readonly event: EventDraft;
+  readonly objects: readonly StoredObject[];
+  readonly page: PageSlot | undefined;
+  readonly now: number;
+}
+
+export class SqlStore implements Store {
+  readonly shared: boolean;
+  readonly #db: Database;
+
+  constructor(db: Database) {
+    this.shared = db.shared;
+    this.#db = db;
+  }
+
+  async get(id: string): Promise<TaskRecord> {
+    return found(await this.#db.read(findTask('id', id)));
+  }
+
+  async byKey(key: string): Promise<TaskRecord> {
+    return found(await this.#db.read(findTask('request_key', key)));
+  }
+
+  list(limit: number): Promise<(TaskRecord | DamagedTask)[]> {
+    return this.#db.read(listTasks(limit));
+  }
+
+  revisions(limit: number): Promise<Revision[]> {
+    return this.#db.read(listRevisions(limit));
+  }
+
+  workset(limit: number, except: readonly string[] = []): Promise<Workset> {
+    return this.#db.read(selectWorkset(limit, except));
+  }
+
+  async save(
+    draft: TaskDraft,
+    event: EventDraft,
+    objects: readonly StoredObject[] = [],
+    page?: PageSlot,
+  ): Promise<TaskRecord> {
+    validate(draft, event, page);
+    // Serialize first. The caller may change its task while the objects are compressed.
+    const body = JSON.stringify(draft.body);
+    const packed: StoredObject[] = [];
+    for (const { name, data } of objects) packed.push({ name, data: await pack(data) });
+    const change: Change = { draft, body, event, objects: packed, page, now: Date.now() };
+    try {
+      return await this.#db.transaction(write(change));
+    } catch (error) {
+      if (!(error instanceof DuplicateError)) throw error;
+      // Another process has created the task since the script looked for it.
+      const winner = await this.#db.read(findTask('request_key', draft.key));
+      if (winner === undefined) throw new StoreError('conflict');
+      return sameRequest(winner, draft);
+    }
+  }
+
+  events(id: string): Promise<Event[]> {
+    return this.#db.read(listEvents(id));
+  }
+
+  async object(id: string, name: string): Promise<Uint8Array> {
+    const data = found(await this.#db.read(findObject(id, name)));
+    try {
+      return await expand(data, { maxOutputLength: maxObjectBytes });
+    } catch {
+      throw new StoreError('damaged');
+    }
+  }
+
+  async objectOwner(name: string): Promise<string> {
+    return found((await this.#db.read(listOwners(name, 1)))[0]);
+  }
+
+  objectOwners(name: string): Promise<string[]> {
+    return this.#db.read(listOwners(name));
+  }
+
+  page(key: string): Promise<PageSlot | undefined> {
+    return this.#db.read(findPage(key));
+  }
+
+  withLease<T>(signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    return this.#db.withLease(signal, work);
+  }
+
+  close(): Promise<void> {
+    return this.#db.close();
+  }
+}
+
+function found<T>(value: T | undefined): T {
+  if (value === undefined) throw new StoreError('not_found');
+  return value;
+}
+
+function validate(draft: TaskDraft, event: EventDraft, page: PageSlot | undefined): void {
+  const { id, key, input_hash, state, revision } = draft;
+  if (!id || !key || !input_hash || !state || !event.kind || !isCount(revision)) {
+    throw new TypeError('保存するタスクの識別子、状態、版、出来事のいずれかが不正です');
+  }
+  if (page !== undefined && (!/^[0-9a-f]{64}$/.test(page.key) || !isCount(page.revision))) {
+    throw new TypeError('公開先の識別子または版が不正です');
+  }
+}
+
+function isCount(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+/** Not a parameter, because the drivers disagree on the type of a number after LIMIT. */
+function limited(limit: number): string {
+  if (!isCount(limit)) throw new TypeError('件数の上限が不正です');
+  return `LIMIT ${limit}`;
+}
+
+async function pack(data: Uint8Array): Promise<Uint8Array> {
+  if (data.byteLength > maxObjectBytes) throw new StoreError('too_large');
+  return compress(data, { level: constants.Z_BEST_SPEED });
+}
+
+/** Only `save` writes these columns, and the types of its arguments determine their contents. */
+function parse<T extends Task | PageLedger>(json: string): T {
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    throw new StoreError('damaged');
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new StoreError('damaged');
+  return value as T;
+}
+
+/** Damage outside of the body can concern the whole database, so it is not blamed on one task. */
+function readTask(row: Row): TaskRecord {
+  const columns = {
+    id: text(row, 'id'),
+    key: text(row, 'request_key'),
+    input_hash: text(row, 'input_hash'),
+    state: text(row, 'state') as TaskRecord['state'],
+    revision: integer(row, 'rev'),
+    created: integer(row, 'created'),
+    updated: integer(row, 'updated'),
+  };
+  try {
+    return { ...columns, body: parse<Task>(text(row, 'body')) };
+  } catch (error) {
+    throw isStoreError(error, 'damaged') ? new DamagedTaskError(columns) : error;
+  }
+}
+
+function readEntry(row: Row): TaskRecord | DamagedTask {
+  try {
+    return readTask(row);
+  } catch (error) {
+    if (error instanceof DamagedTaskError) return error.task;
+    throw error;
+  }
+}
+
+function* findTask(column: 'id' | 'request_key', value: string): Script<TaskRecord | undefined> {
+  const { rows } = yield* run(`${selectTasks} WHERE ${column}=?`, value);
+  return rows.length === 0 ? undefined : readTask(rows[0]);
+}
+
+function* listTasks(limit: number): Script<(TaskRecord | DamagedTask)[]> {
+  const { rows } = yield* run(`${selectTasks} ORDER BY updated DESC,id DESC ${limited(limit)}`);
+  return rows.map(readEntry);
+}
+
+function* listRevisions(limit: number): Script<Revision[]> {
+  const { rows } = yield* run(`SELECT id,rev FROM tasks ORDER BY updated DESC,id DESC ${limited(limit)}`);
+  return rows.map((row) => ({ id: text(row, 'id'), revision: integer(row, 'rev') }));
+}
+
+// One statement is one snapshot, so a task that is being started cannot be
+// missed or counted twice. The bodies are not read at every poll.
+function* selectWorkset(limit: number, except: readonly string[]): Script<Workset> {
+  const others = except.length === 0 ? '' : ` AND id NOT IN (${except.map(() => '?').join(',')})`;
+  const { rows } = yield* run(
+    `SELECT id,state,attempts FROM tasks WHERE state IN ('running','stopping','cleaning')${others}
+     UNION ALL
+     SELECT id,state,0 FROM (
+       SELECT id,state FROM tasks WHERE state='queued'${others} ORDER BY updated,id ${limited(limit)}) AS waiting`,
+    ...[...except, ...except],
+  );
+  const workset: Workset = { active: [], queued: [], used: 0 };
+  for (const row of rows) {
+    workset.used += integer(row, 'attempts');
+    (text(row, 'state') === 'queued' ? workset.queued : workset.active).push(text(row, 'id'));
+  }
+  return workset;
+}
+
+function* listEvents(id: string): Script<Event[]> {
+  const { rows } = yield* run('SELECT rev,at,kind,detail FROM events WHERE task=? ORDER BY rev', id);
+  return rows.map((row) => ({
+    revision: integer(row, 'rev'),
+    at: integer(row, 'at'),
+    kind: text(row, 'kind'),
+    detail: text(row, 'detail'),
+  }));
+}
+
+function* findObject(id: string, name: string): Script<Uint8Array | undefined> {
+  const { rows } = yield* run('SELECT data FROM objects WHERE task=? AND name=?', id, name);
+  return rows.length === 0 ? undefined : bytes(rows[0], 'data');
+}
+
+function* listOwners(name: string, limit?: number): Script<string[]> {
+  const end = limit === undefined ? '' : ` ${limited(limit)}`;
+  const { rows } = yield* run(`SELECT task FROM objects WHERE name=? ORDER BY task${end}`, name);
+  return rows.map((row) => text(row, 'task'));
+}
+
+function* findPage(key: string): Script<PageSlot | undefined> {
+  const { rows } = yield* run('SELECT rev,body FROM page_slots WHERE slot_key=?', key);
+  if (rows.length === 0) return undefined;
+  return { key, revision: integer(rows[0], 'rev'), body: parse<PageLedger>(text(rows[0], 'body')) };
+}
+
+/** A repeated request gets the task that it has already created, in its current state. */
+function sameRequest(existing: TaskRecord, draft: TaskDraft): TaskRecord {
+  if (existing.input_hash !== draft.input_hash) throw new StoreError('key');
+  return existing;
+}
+
+function* write({ draft, body, event, objects, page, now }: Change): Script<TaskRecord> {
+  const { id, key, input_hash, state } = draft;
+  const attempts = 1 + (draft.body.peers?.length ?? 0);
+  const revision = draft.revision + 1;
+  let created = now;
+  if (draft.revision === 0) {
+    const existing = yield* findTask('request_key', key);
+    if (existing !== undefined) return sameRequest(existing, draft);
+    yield* run(
+      `INSERT INTO tasks(id,request_key,input_hash,state,rev,attempts,body,created,updated)
+       VALUES(?,?,?,?,1,?,?,?,?)`,
+      ...[id, key, input_hash, state, attempts, body, now, now],
+    );
+  } else {
+    const { changes } = yield* run(
+      `UPDATE tasks SET state=?,rev=rev+1,attempts=?,body=?,updated=?
+       WHERE id=? AND rev=? AND request_key=? AND input_hash=?`,
+      ...[state, attempts, body, now, id, draft.revision, key, input_hash],
+    );
+    if (changes !== 1) throw new StoreError('conflict');
+    const { rows } = yield* run('SELECT created FROM tasks WHERE id=?', id);
+    created = integer(rows[0], 'created');
+  }
+  if (page !== undefined) yield* writePage(page);
+  // PostgreSQL cannot store NUL in text. The detail is for people, unlike the JSON, which escapes it.
+  const detail = event.detail.replaceAll('\0', '\uFFFD');
+  yield* run(
+    'INSERT INTO events(task,rev,at,kind,detail) VALUES(?,?,?,?,?)',
+    ...[id, revision, now, event.kind, detail],
+  );
+  for (const { name, data } of objects) {
+    yield* orReject('object_exists', run('INSERT INTO objects(task,name,data) VALUES(?,?,?)', id, name, data));
+  }
+  return { id, key, input_hash, state, revision, body: parse<Task>(body), created, updated: now };
+}
+
+function* writePage({ key, revision, body }: PageSlot): Script<void> {
+  const json = JSON.stringify(body);
+  if (revision === 0) {
+    yield* orReject('conflict', run('INSERT INTO page_slots(slot_key,rev,body) VALUES(?,1,?)', key, json));
+    return;
+  }
+  const { changes } = yield* run(
+    'UPDATE page_slots SET rev=rev+1,body=? WHERE slot_key=? AND rev=?',
+    ...[json, key, revision],
+  );
+  if (changes !== 1) throw new StoreError('conflict');
+}
+
+function* orReject<T>(code: 'conflict' | 'object_exists', script: Script<T>): Script<T> {
+  try {
+    return yield* script;
+  } catch (error) {
+    throw error instanceof DuplicateError ? new StoreError(code) : error;
+  }
+}

@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+
+import { parseYaml } from '@sacty/config/load/yaml';
+import type { Node } from '@sacty/config/load/yaml';
+import { ManagerOperation, PublicationRejection } from '@sacty/contracts/backend';
+import { maxChecks } from '@sacty/contracts/config';
+import { ObservedReason, Phase, RepairBase, SampleStatus, version } from '@sacty/contracts/job';
+import type { Spec } from '@sacty/contracts/job';
+import { Stage } from '@sacty/contracts/policy';
+import { validateSource, validateSpec } from '@sacty/domain/job';
+import { errorStatus, protocolHeader, protocolVersion, rejectionStatus } from '@sacty/execution/http/messages';
+
+// 独自の Manager を作る人は、公開仕様と文書だけを頼りにする。実装とのずれをここで見つける。
+
+const root = path.resolve(import.meta.dirname, '../../..');
+const read = (name: string): string => readFileSync(path.join(root, name), 'utf8');
+const specification = parseYaml(read('api/manager-v2.yaml'));
+
+function at(node: Node, ...names: string[]): Node {
+  let current = node;
+  for (const name of names) {
+    const next: Node | undefined = current.kind === 'map' ? current.fields.get(name) : undefined;
+    assert.ok(next !== undefined, `公開仕様の ${names.join(' > ')} に ${name} がありません`);
+    current = next;
+  }
+  return current;
+}
+
+function scalar(node: Node): string | number | boolean | null {
+  assert.ok(node.kind === 'scalar');
+  return node.value;
+}
+
+function sortedItems(node: Node): string[] {
+  assert.ok(node.kind === 'list');
+  return node.items.map((item) => String(scalar(item))).sort();
+}
+
+const schema = (...names: string[]): Node => at(specification, 'components', 'schemas', ...names);
+const request = (...names: string[]): Node =>
+  schema('Dispatch', 'properties', 'request', 'properties', ...names);
+const observed = (...names: string[]): Node =>
+  schema('Observed', 'properties', 'status', 'properties', ...names);
+
+test('公開仕様の操作、版、エラーは実装と一致する', () => {
+  const paths = at(specification, 'paths');
+  assert.ok(paths.kind === 'map');
+  const operations = Object.values(ManagerOperation).map((name) => `/v2/${name}`);
+  assert.deepEqual([...paths.fields.keys()].sort(), operations.sort());
+
+  const protocol = at(specification, 'components', 'parameters', 'Protocol');
+  assert.equal(String(scalar(at(protocol, 'name'))).toLowerCase(), protocolHeader);
+  assert.equal(scalar(at(protocol, 'schema', 'const')), protocolVersion);
+  assert.equal(scalar(request('version', 'const')), version);
+
+  const responses: [string, Record<string, number>][] = [
+    ['Failure', errorStatus],
+    ['PublishFailure', { ...errorStatus, ...rejectionStatus }],
+  ];
+  for (const [name, statuses] of responses) {
+    const failure = at(specification, 'components', 'responses', name);
+    const body = at(failure, 'content', 'application/json', 'schema');
+    assert.deepEqual(sortedItems(at(body, 'properties', 'error', 'enum')), Object.keys(statuses).sort());
+    const groups = String(scalar(at(failure, 'description'))).split(' / ');
+    for (const [code, expected] of Object.entries(statuses)) {
+      const described = groups.some((group) => group.startsWith(`${expected} `) && group.includes(code));
+      assert.ok(described, `${name} ${expected} ${code}`);
+    }
+  }
+});
+
+test('公開していないと証明できた理由は、公開の操作だけが返し、文書で説明する', () => {
+  const paths = at(specification, 'paths');
+  for (const name of Object.values(ManagerOperation)) {
+    const reference = scalar(at(paths, `/v2/${name}`, 'post', 'responses', 'default', '$ref'));
+    const response = name === 'publish' ? 'PublishFailure' : 'Failure';
+    assert.equal(reference, `#/components/responses/${response}`, name);
+  }
+  const guide = read('docs/manager.md');
+  for (const code of Object.values(PublicationRejection)) {
+    assert.ok(guide.includes(`\`{"error":"${code}"}\` | \`${rejectionStatus[code]} ${code}\``), code);
+  }
+});
+
+test('公開仕様の選択肢は実装と一致する', () => {
+  const choices: [Node, Record<string, string>][] = [
+    [schema('Stage', 'examples'), Stage],
+    [observed('phase', 'enum'), Phase],
+    [observed('observed_reason', 'enum'), ObservedReason],
+    [schema('Sample', 'properties', 'status', 'enum'), SampleStatus],
+    [request('input', 'properties', 'repair_bases', 'items', 'enum'), RepairBase],
+  ];
+  for (const [node, known] of choices) assert.deepEqual(sortedItems(node), Object.values(known).sort());
+});
+
+test('公開仕様の上限と下限は、実装が受け付ける範囲と一致する', () => {
+  const limit = (name: string): number => Number(scalar(schema('Spec', 'properties', 'ttl_seconds', name)));
+  const spec: Omit<Spec, 'ttl_seconds'> = {
+    runtime: 'a'.repeat(32),
+    id: 'b'.repeat(32),
+    image: 'worker:test',
+    stage: 'verify',
+  };
+  const check = (seconds: number): void => validateSpec({ ...spec, ttl_seconds: seconds });
+  for (const seconds of [limit('minimum'), limit('maximum')]) assert.doesNotThrow(() => check(seconds));
+  for (const seconds of [limit('minimum') - 1, limit('maximum') + 1]) assert.throws(() => check(seconds));
+
+  assert.equal(scalar(request('checks', 'maxItems')), maxChecks);
+  // 最後の検証が終われば完了になるので、進捗はそれより少ない。
+  assert.equal(scalar(observed('passed_checks', 'maximum')), maxChecks - 1);
+});
+
+test('空のファイルは空文字で表し、null は公開仕様でも実装でも不正になる', () => {
+  assert.equal(scalar(schema('File', 'properties', 'data', 'type')), 'string');
+  const source = (data: string | null) => ({ commit: 'c'.repeat(40), files: { 'empty.txt': { data } } });
+  assert.doesNotThrow(() => validateSource(source(''), false));
+  assert.throws(() => validateSource(source(null), false));
+});
+
+for (const name of ['docs/manager.md', 'docs/runtime.md']) {
+  test(`${name} のリンク先と、案内するコマンドがある`, () => {
+    const text = read(name);
+    const links = [...text.matchAll(/\]\((?!https?:)([^)#]+)/g)].map(([, link]) => link);
+    assert.ok(links.length > 0);
+    for (const link of links) assert.ok(existsSync(path.join(root, 'docs', link)), link);
+
+    const makefile = read('Makefile');
+    const targets = [...text.matchAll(/(?:^|`)make ([\w-]+)/gm)].map(([, target]) => target);
+    assert.ok(targets.length > 0);
+    for (const target of targets) assert.ok(makefile.includes(`\n${target}:`), `make ${target}`);
+
+    const scripts = text.match(/\bscripts\/[\w./-]+\.(?:sh|ts)\b/g) ?? [];
+    assert.ok(scripts.length > 0);
+    for (const script of scripts) assert.ok(existsSync(path.join(root, script)), script);
+  });
+}

@@ -1,0 +1,80 @@
+import type { Choice, Manifest } from '@sacty/contracts/job';
+import { digest } from '@sacty/contracts/digest';
+import { canonicalJson } from '@sacty/contracts/json';
+import type { Amendment, Assessment, Brief, DecisionRecord, Report } from '@sacty/contracts/policy';
+import type { Object as StoredObject } from '@sacty/contracts/store';
+import type {
+  Artifact,
+  Baseline,
+  BehaviorRun,
+  CheckRecord,
+  Feedback,
+  KnowledgePR,
+  Pinned,
+  ScheduleRecord,
+  Task,
+  Version,
+} from '@sacty/contracts/task';
+import type { Delta, Files } from '@sacty/contracts/worktree';
+
+/**
+ * Every object that a task stores, by its name. An object never changes. The
+ * task keeps its digest, so that a replaced original is noticed.
+ */
+export interface Evidence {
+  /** The settings fixed at intake, and those that replaced them, by task revision. */
+  pin: Pinned;
+  [pin: `pin/${number}`]: Pinned;
+  /** The files of the base. Empty if the runtime fetches them. */
+  base: Files;
+  manifest: Manifest;
+  selection: Choice;
+
+  // By the ID of the attempt that produced them.
+  [original: `original/${string}`]: Files;
+  [version: `version/${string}`]: Version;
+  [part: `part/${string}`]: Delta;
+  [merge: `merge/${string}`]: Delta;
+  [proposal: `proposal/${string}`]: Brief;
+  [checks: `checks/${string}`]: CheckRecord;
+  [review: `review/${string}`]: Assessment;
+  [observation: `observe/${string}`]: Report;
+  [behavior: `behavior/${string}`]: BehaviorRun;
+  [decision: `decision/${string}`]: DecisionRecord;
+  [schedule: `schedule/${string}`]: ScheduleRecord;
+
+  // By the task revision that stored them.
+  [amendment: `amendment/${number}`]: Amendment;
+  [feedback: `feedback/${number}`]: Feedback;
+
+  /** By reference, as "task@revision". */
+  [artifact: `artifact/${string}`]: Artifact;
+  /** By the digest of the confirmed preview. */
+  [knowledge: `knowledge/${string}`]: KnowledgePR;
+
+  // By a key that other tasks look for.
+  [baseline: `baseline/${string}`]: Baseline;
+  [failure: `baseline-failure/${string}`]: Baseline;
+  [watch: `watch/${string}`]: string;
+}
+
+export type EvidenceName = keyof Evidence;
+
+/** Prepares an object for the next save. The digest of the value is the digest of its bytes. */
+export function evidence<Name extends EvidenceName>(name: Name, value: Evidence[Name]): StoredObject {
+  return { name, data: Buffer.from(canonicalJson(value)) };
+}
+
+export function pinName({ pin_revision: revision }: Pick<Task, 'pin_revision'>): 'pin' | `pin/${number}` {
+  return revision === undefined ? 'pin' : `pin/${revision}`;
+}
+
+/**
+ * Replaces the settings of an unsaved task. Save the returned object together
+ * with the task. The earlier settings stay available as evidence.
+ */
+export function replacePin(next: Task, pinned: Pinned): StoredObject {
+  next.pin_revision = next.revision + 1;
+  next.pin_digest = digest(pinned);
+  return evidence(pinName(next), pinned);
+}

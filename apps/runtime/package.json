@@ -1,0 +1,16 @@
+{
+  "name": "@sacty/runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsx ../../scripts/node/build.ts runtime",
+    "typecheck": "tsc",
+    "test": "tsx --test \"tests/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@sacty/contracts": "*",
+    "@sacty/domain": "*",
+    "@sacty/system": "*"
+  }
+}

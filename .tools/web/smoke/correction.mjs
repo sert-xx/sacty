@@ -1,0 +1,142 @@
+// A correction whose reply is lost, one that another client overtakes, and the
+// new approval that each version needs.
+import assert from 'node:assert/strict';
+import { states } from './tasks.mjs';
+
+const label = '変更してほしいこと';
+const question = '元の在庫が負の場合も、表示は 0 を下限にしますか？';
+const direction = 'いいえ。負の在庫は元の計算を残してください。';
+const draft = '通常の出庫も確認してください。<b>下書き</b>';
+const limit = '修正先をファイル単位で絞る';
+const file = 'src/stock.mjs';
+const unsure = '送信を確認できません。';
+
+export async function correction(tools, { other }) {
+  const { ui, steps } = tools;
+  const id = await steps.request({
+    kind: 'quick',
+    text: '負の在庫を修正で決める',
+    criteria: '出庫超過の表示は 0 にする',
+  });
+  await ui.status(states.blocked);
+  await loseReply(tools, id);
+  await overtake(tools, id, other);
+
+  await steps.act('差分を承認');
+  await ui.see('から変わったファイル 1 件');
+  await steps.submit('差分を承認');
+  await ui.status(states.approved);
+  await repeat(tools, id);
+  const remaining = await steps.savePatch('patch-corrected');
+  assert.deepEqual([remaining(2, 5), remaining(9, 4), remaining(-1, 0)], [0, 5, -1]);
+}
+
+/** The server has stored the direction. Sending it again must not run it twice. */
+async function loseReply({ app, ui, steps }, id) {
+  await steps.act('修正を依頼');
+  await ui.see(['確認中の質問', question, 'この質問と下の指示を担当に渡します。']);
+  await ui.fill(label, direction);
+  await ui.run('loseReply');
+  for (let count = 0; count < 2; count++) {
+    await ui.click('修正を依頼');
+    await ui.see(unsure);
+    await ui.focused('修正を依頼');
+  }
+  await ui.holds(label, direction);
+  await ui.click('戻る');
+  await ui.closed();
+  await ui.status(states.ready);
+  await ui.see([
+    '指摘時の質問' + question,
+    direction,
+    'これまでの残数計算を保つようにしました。',
+    '依頼後に検証を実行しました。',
+    'から変わったファイル 1 件',
+    '変わったファイル' + file,
+    'AI の判断合格',
+  ]);
+  assert.equal(await app.revisions(id), 1);
+  await ui.screens('follow-up');
+
+  // The input waits next to the stored event. Nothing here can send it.
+  await steps.act('修正を依頼', '前回の入力を確認');
+  await ui.see(['直後の記録と同じ内容なら受領済みです。', '入力時の質問' + question, '直後の記録']);
+  await ui.see('前回の入力' + direction);
+  assert.equal(await ui.count('form, textarea'), 0);
+  await ui.screens('unsent-received');
+  await ui.click('破棄する');
+  await ui.focused(label);
+  await ui.holds(label, '');
+  await ui.escape();
+}
+
+/** The text and its files wait for a review by hand and never reach another task. */
+async function overtake({ app, ui, steps }, id, other) {
+  await steps.act('修正を依頼');
+  await ui.fill(label, '通常の出庫も確認してください。');
+  await ui.toggle(limit);
+  await ui.click('修正を依頼');
+  await ui.see('変更してよいファイルを選んでください。');
+  await ui.toggle(file);
+  const { outputs, revision } = app.task(id);
+  const share = (rev, mode) => app.cli('sharing', outputs.at(-1).ref, '-rev', String(rev), '-mode', mode);
+  const held = share(revision, 'stop');
+  await ui.click('修正を依頼');
+  await ui.see(unsure);
+  await ui.fill(label, draft);
+  await ui.click('戻る');
+  await ui.closed();
+  await ui.status(states.stopped);
+  await ui.absent('button', ['差分を承認', 'パッチを保存'], '#footer');
+
+  await steps.open(other);
+  await steps.act('修正を依頼');
+  await ui.holds(label, '');
+  await ui.escape();
+  await steps.open(id);
+  // Closing the choice decides nothing, so the same input is offered again.
+  for (const choice of ['戻る', '再利用する']) {
+    await steps.act('修正を依頼', '前回の入力を確認');
+    await ui.see(['この画面ではまだ受領を確認できていません。', '入力時の修正先' + file]);
+    await ui.literal(draft);
+    await ui.click(choice);
+    if (choice === '戻る') await ui.closed();
+  }
+  await ui.see(['前回の入力を戻しました', `今の版（r${held.revision}）に合うか確認してください。`]);
+  await ui.holds(label, draft);
+  assert((await ui.field(limit)).checked && (await ui.field(file)).checked);
+  await ui.screens('unsent');
+  await ui.click('戻る');
+  await ui.closed();
+  assert.equal(await app.revisions(id), 1);
+  share(held.revision, 'resume');
+  await ui.status(states.ready);
+}
+
+/** Revising an approved version cancels the approval, even if nothing changes. */
+async function repeat({ app, ui, steps }, id) {
+  await steps.act('修正を依頼', '前回の入力を確認');
+  await ui.click('再利用する');
+  await ui.see('今の承認は取り消されます。');
+  await steps.submit('修正を依頼');
+  await ui.status(states.ready);
+  await ui.see([
+    '通常の出庫も確認してください。',
+    '再検証はせず、依頼前の検証結果を使っています。',
+    '時の版と同じ内容です。',
+    '実装担当の報告（この版の作成時）',
+  ]);
+  await ui.screens('follow-up-same');
+  const { decisions, revision_paths: paths } = app.task(id);
+  assert.deepEqual(paths, [file]);
+  assert.equal(decisions.at(-1).candidate_id, decisions.at(-2).candidate_id);
+
+  // The limit stays until a person removes it.
+  await steps.act('修正を依頼');
+  await ui.holds(label, '');
+  assert((await ui.field(limit)).checked && (await ui.field(file)).checked);
+  await ui.toggle(limit);
+  await ui.absent('field', file);
+  await ui.escape();
+  await steps.accept();
+}

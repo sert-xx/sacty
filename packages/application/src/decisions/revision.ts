@@ -1,0 +1,73 @@
+import type { Task } from '@sacty/contracts/task';
+import { awaited, currentDigest, currentJudgment, decision, orchestrated, shorten } from '@sacty/domain/task';
+
+import { ApplicationError } from '../errors.js';
+import { answerKey, direct, remember, rememberDirection } from './answers.js';
+import { clear, enqueue, type Operation, type Outcome } from './operation.js';
+
+/** Settles an open question. The version stays the same and only its judgment is repeated. */
+export function answer({ task, next, action }: Operation): Outcome {
+  const { note = '' } = action;
+  if (orchestrated(task)) {
+    const question = openQuestion(task);
+    if (question === undefined) throw new ApplicationError('action');
+    remember(next, answerKey('decision', task), question, note);
+    clear(next, 'guidance');
+    next.tried = [currentDigest(task)];
+    enqueue(next, 'decide');
+    return { detail: '回答を受け、同じ版の総合判断だけをやり直します' };
+  }
+
+  const { questions = [] } = decision(task);
+  if (questions.length === 0) throw new ApplicationError('action');
+  for (const lens of questions) {
+    remember(next, lens, task.reviews?.[lens]?.opinion.summary ?? '', note);
+    delete next.reviews?.[lens];
+  }
+  enqueue(next);
+  return { detail: '回答を受け、判断を保留した観点だけを確認します' };
+}
+
+/**
+ * Orders another version, or another proposal before there is one. This is the
+ * only way to go on after the automatic repairs are used up. It does not add any.
+ */
+export function revise({ task, next, action }: Operation): Outcome {
+  const { note = '', revision_paths: paths } = action;
+  if (paths !== undefined && !paths.every((path) => task.candidate?.paths.includes(path))) {
+    throw new ApplicationError('invalid', '修正先は現在の差分から選択してください');
+  }
+  // A direction can settle an open question as well as an answer does. Without
+  // the question, the author would never learn what the direction is about.
+  const question = task.problem?.code === 'planning_question' ? task.problem.message : openQuestion(task);
+  // The same words add nothing while the author still owes a reply to them.
+  const repeated = question === undefined && note === task.guidance && awaited(task);
+
+  if (task.candidate !== undefined) {
+    const request = {
+      revision: task.revision + 1,
+      candidate_id: task.candidate.id,
+      digest: currentDigest(task),
+    };
+    next.sent_back = [...(task.sent_back ?? []), request];
+  }
+  clear(next, 'work_order', 'parts', 'amend_request', 'direct_amendment', 'revision_paths');
+  if (paths !== undefined) {
+    // Merged work can contain other files than the selected ones.
+    clear(next, 'merge');
+    next.revision_paths = paths;
+  }
+  direct(next, note);
+  if (orchestrated(task)) {
+    clear(next, 'tried', 'observer_retries');
+    if (!repeated) rememberDirection(next, question ?? '修正指示', note);
+  }
+  enqueue(next, task.state === 'proposal' || task.stage === 'plan' ? 'plan' : 'implement');
+  const selected = paths === undefined ? '' : `。修正先\u3000${shorten(paths.join('、'), 240)}`;
+  return { detail: `修正を依頼しました${selected}` };
+}
+
+function openQuestion(task: Task): string | undefined {
+  const judgment = currentJudgment(task);
+  return judgment?.verdict === 'unsure' ? judgment.action : undefined;
+}

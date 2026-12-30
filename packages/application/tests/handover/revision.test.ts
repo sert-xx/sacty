@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { Correction } from '@sacty/contracts/policy';
+import { target } from '@sacty/domain/task';
+
+import { stock } from '../decisions/support.js';
+import { file } from '../engine/author-support.js';
+import { base, change, createHandover, criterion, edit, only, pass, responses } from './support.js';
+
+const carrying = { ...stock, carry_corrections: true };
+const amended = '負の数を表示しない';
+
+function occurrences(text: string | undefined, part: string): number {
+  return (text ?? '').split(part).length - 1;
+}
+
+test('a paused revision keeps the words and the files of the person under amended criteria', async () => {
+  const { act, current, present, reply, start } = createHandover();
+  await reply(await present(only(await start(), 'implement'), '0\n'), pass());
+  const direction = '単位も表示する';
+  only(await act({ kind: 'revise', note: direction, revision_paths: ['src/stock.ts'] }), 'implement');
+  assert.deepEqual(await act({ kind: 'pause' }), []);
+
+  const author = only(await act({ kind: 'amend', criterion: amended }), 'implement');
+  const { input, files } = author;
+  assert.equal(input.human_direction, direction);
+  assert.deepEqual([input.criteria, input.original_criteria], [[criterion, amended], [criterion]]);
+  assert.deepEqual(input.allowed_paths, ['src/stock.ts']);
+  assert.deepEqual(files, { ...base, 'src/stock.ts': file('0\n') });
+
+  // The edit settles the direction, but every later role still learns about it.
+  const judge = await present(author, '0 個\n');
+  const answers = Object.values(judge.input.answers ?? {}).map(({ answer }) => answer);
+  assert.deepEqual([judge.input.human_direction, answers], [undefined, [direction]]);
+  assert.deepEqual(judge.input.criteria, [criterion, amended]);
+  assert.equal((await current()).reworks, 0);
+  await reply(judge, pass());
+  await act({ kind: 'accept' });
+  assert.equal((await current()).state, 'approved');
+});
+
+test('a correction outlasts a failed check until a decision answers it', async () => {
+  const { act, current, present, reply, start, verify } = createHandover(carrying);
+  const unclear = await present(only(await start(), 'implement'), '0\n');
+  const question = '単位は必要ですか';
+  await reply(unclear, { judgment: { verdict: 'unsure', action: question, responses: [] } });
+
+  const answer = '個数で表示する';
+  const answered = only(await act({ kind: 'answer', note: answer }), 'decide');
+  const fix: Correction = {
+    refs: [],
+    basis: 'explicit',
+    source: answer,
+    example: '数だけが表示される',
+    expected: '数の後に単位を表示する',
+  };
+  const author = only(await reply(answered, change(fix)), 'implement');
+  assert.equal(occurrences(author.input.repair, fix.expected), 1);
+
+  const failure = 'FAIL 在庫 want 0 個';
+  const checking = only(await reply(author, edit({ 'src/stock.ts': file('0 個\n') })), 'verify');
+  const repairing = only(await verify(checking, failure), 'implement');
+  assert.match(repairing.input.repair ?? '', /検証 1 が終了コード 1/);
+  assert.equal(occurrences(repairing.input.repair, fix.expected), 1);
+  assert.equal(repairing.input.evidence?.at(0)?.output, failure);
+  const answers = Object.values(repairing.input.answers ?? {});
+  assert.deepEqual([answers.length, answers[0].question, answers[0].answer], [1, question, answer]);
+  assert.deepEqual(repairing.files['src/stock.ts'], file('0 個\n'));
+
+  const judge = await present(repairing, '在庫 0 個\n');
+  const signal = judge.input.reports?.earlier.signals['earlier-1'];
+  assert.deepEqual([signal?.file, signal?.line, signal?.impact], ['decision-2', 1, fix.expected]);
+  const again = only(await reply(judge, pass()), 'decide');
+  assert.match(again.input.repair ?? '', /earlier-1 の採否がありません/);
+  await reply(again, pass(responses(again, 'keep')));
+  const { state, reworks } = await current();
+  assert.deepEqual([state, reworks], ['ready', 2]);
+});
+
+test('a withdrawn correction is asked about again after an amendment', async () => {
+  const { act, current, observe, present, reply, start } = createHandover(carrying);
+  const first = await present(only(await start(), 'implement'), '空\n');
+  const fix: Correction = {
+    refs: [],
+    basis: 'explicit',
+    source: criterion,
+    example: '在庫がないと空と表示される',
+    expected: '空の代わりに 0 を表示する',
+  };
+  const author = only(await reply(first, change(fix)), 'implement');
+  const second = await present(author, '0\n');
+  await reply(second, pass(responses(second, 'dismiss')));
+  assert.equal((await current()).state, 'ready');
+
+  // The checks do not depend on the criteria, so only the opinions are repeated.
+  const observers = await act({ kind: 'amend', criterion: amended });
+  const lenses = observers.map(({ input }) => input.lens);
+  assert.deepEqual(lenses, ['acceptance', 'scope', 'maintenance']);
+  const third = only(await observe(), 'decide');
+  const signal = third.input.reports?.earlier.signals['earlier-1'];
+  assert.equal(signal?.impact, fix.expected);
+  assert.match(signal?.uncertainty ?? '', /総合判断 2 で取り下げました。その後に条件が訂正されました。/);
+  const { reworks, verifications = [] } = await current();
+  assert.deepEqual([reworks, verifications.length], [1, 2]);
+
+  const again = only(await reply(third, pass()), 'decide');
+  await reply(again, pass(responses(again, 'dismiss')));
+  assert.equal((await current()).state, 'ready');
+});
+
+test('an implementation ordered with an amendment runs once, even if nothing has to change', async () => {
+  const { act, current, observe, present, reply, start } = createHandover();
+  await reply(await present(only(await start(), 'implement'), '0\n'), pass());
+  const before = await current();
+
+  const author = only(await act({ kind: 'amend', criterion: amended, implement_now: true }), 'implement');
+  assert.deepEqual(author.input.criteria, [criterion, amended]);
+  assert.match(author.input.human_direction ?? '', /すでに満たす場合は変更せず/);
+
+  // The checks of the same version still apply, but no opinion about the earlier criteria does.
+  const observers = await reply(author, edit({}, '負の数は表示されません'));
+  const lenses = observers.map(({ input }) => input.lens);
+  assert.deepEqual(lenses, ['acceptance', 'scope', 'maintenance']);
+  assert.equal((await current()).direct_amendment, undefined);
+  const judge = only(await observe(), 'decide');
+  assert.deepEqual([judge.input.criteria, judge.input.human_direction], [[criterion, amended], undefined]);
+  await reply(judge, pass());
+  await act({ kind: 'accept' });
+
+  const { candidate, decisions = [], reworks, state, verifications } = await current();
+  assert.deepEqual([state, reworks, decisions.length], ['approved', 0, 2]);
+  assert.equal(candidate?.digest, before.candidate?.digest);
+  assert.deepEqual(verifications, before.verifications);
+});
+
+test('a paused order of an implementation applies to the criteria of the next amendment', async () => {
+  const { act, current, observe, present, reply, start } = createHandover();
+  await reply(await present(only(await start(), 'implement'), '0\n'), pass());
+  only(await act({ kind: 'amend', criterion: amended, implement_now: true }), 'implement');
+  assert.deepEqual(await act({ kind: 'pause' }), []);
+  const paused = await current();
+  assert.deepEqual([paused.state, paused.direct_amendment], ['paused', target(paused)]);
+
+  // Nobody repeats the order, but it still stands.
+  const latest = '在庫の単位を表示する';
+  const author = only(await act({ kind: 'amend', criterion: latest }), 'implement');
+  const ordered = await current();
+  assert.equal(ordered.direct_amendment, target(ordered));
+  assert.notEqual(ordered.direct_amendment, paused.direct_amendment);
+  assert.deepEqual(author.input.criteria, [criterion, amended, latest]);
+  assert.match(author.input.human_direction ?? '', /すでに満たす場合は変更せず/);
+
+  // A reply without an edit answers the order, so the same version is observed again.
+  const observers = await reply(author, edit({}, '単位は表示されています'));
+  const lenses = observers.map(({ input }) => input.lens);
+  assert.deepEqual(lenses, ['acceptance', 'scope', 'maintenance']);
+  const { candidate, direct_amendment: order, problem } = await current();
+  assert.deepEqual([candidate?.digest, order, problem], [paused.candidate?.digest, undefined, undefined]);
+  const judge = only(await observe(), 'decide');
+  assert.deepEqual(judge.input.criteria, [criterion, amended, latest]);
+});
+
+test('one repair receives every failure, and then all checks run again', async () => {
+  const checks = [
+    ['npm', 'test'],
+    ['npm', 'run', 'lint'],
+    ['npm', 'run', 'types'],
+  ];
+  const project = { ...stock, checks, collect_failures: true };
+  const { current, observe, reply, start, verify } = createHandover(project);
+  const author = only(await start(), 'implement');
+  const checking = only(await reply(author, edit({ 'src/stock.ts': file('空\n') })), 'verify');
+  assert.equal(checking.collect_failures, true);
+
+  const failures = ['未使用の変数があります', '型が一致しません'];
+  const repairing = only(await verify(checking, ...failures), 'implement');
+  assert.match(repairing.input.repair ?? '', /検証 2 が終了コード 1 .*検証 3 が終了コード 1 /);
+  const evidence = repairing.input.evidence?.map(({ command, exit, output }) => [command, exit, output]);
+  assert.deepEqual(evidence, [
+    [checks[0], 0, '1 件成功'],
+    [checks[1], 1, failures[0]],
+    [checks[2], 1, failures[1]],
+  ]);
+
+  const repeated = only(await reply(repairing, edit({ 'src/stock.ts': file('0\n') })), 'verify');
+  assert.deepEqual([repeated.checks, repeated.collect_failures], [checks, true]);
+  await verify(repeated);
+  await reply(only(await observe(), 'decide'), pass());
+  const { reworks, state, verifications = [] } = await current();
+  assert.deepEqual([state, reworks, verifications.length], ['ready', 1, 2]);
+});

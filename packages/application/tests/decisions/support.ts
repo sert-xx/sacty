@@ -1,0 +1,187 @@
+import type { Agent, Auth, Config } from '@sacty/contracts/config';
+import { digest } from '@sacty/contracts/digest';
+import type { DecisionRecord, Judgment } from '@sacty/contracts/policy';
+import type { Object as StoredObject } from '@sacty/contracts/store';
+import type { Action, Attempt, Pinned, PinnedProject, Task, Version } from '@sacty/contracts/task';
+import { bindObservation, observerLenses } from '@sacty/domain/policy';
+import { judgmentBasis, target } from '@sacty/domain/task';
+import { recordVerification } from '@sacty/domain/verification';
+
+import { createDecisions } from '../../src/decisions.js';
+import { evidence } from '../../src/evidence.js';
+import type { Execution, GitHub, ReadSettings, Release } from '../../src/ports.js';
+import { openTasks } from '../../src/tasks.js';
+import { memoryStore, newTask, pinnedSettings, requester } from '../support.js';
+
+const auth: Auth = { mode: 'subscription' };
+const agent: Agent = { provider: 'codex' };
+
+export const stock: PinnedProject = {
+  path: '/synthetic',
+  branch: 'main',
+  github: 'example/stock',
+  checks: [['npm', 'test']],
+  max_files: 0,
+  max_lines: 0,
+};
+export const version: Version = { delta: { 'src/stock.ts': { data: 'MA==' } }, patch: '+0\n' };
+export const draftUrl = 'https://github.com/example/stock/pull/1';
+
+export const attempt: Attempt = {
+  spec: { id: 'verify', image: 'worker', stage: 'verify', ttl_seconds: 60 },
+  digest: digest(version),
+  started: 1,
+  deadline: 2,
+  created: true,
+  confirmed: true,
+  dispatched: true,
+};
+
+/** What a test can replace while the task exists. */
+interface Outside {
+  time: number;
+  settings: ReadSettings;
+  publish: GitHub['publish'];
+  publisher: Execution['publisher'];
+}
+
+/** One store with one accepted task, and settings that a test can change afterwards. */
+export function createWorld(project: PinnedProject = stock) {
+  const assignment = { agent, auth };
+  const pinned: Pinned = {
+    ...pinnedSettings(60),
+    project,
+    roles: { respond: assignment, plan: assignment, implement: assignment, decide: assignment },
+  };
+  const config: Config = {
+    version: 1,
+    defaults: {
+      context: 'base',
+      backend: 'local',
+      agent: 'lead',
+      plan_agent: 'lead',
+      review_agent: 'lead',
+      orchestrator: 'lead',
+      timeout_seconds: 60,
+      concurrency: 1,
+      max_reworks: 2,
+    },
+    projects: { stock: project },
+    contexts: { base: {} },
+    backends: { local: pinned.backend },
+    providers: { codex: { auth } },
+    agents: { lead: agent },
+  };
+  const memory = memoryStore();
+  const tasks = openTasks(memory);
+  const releases: Release[] = [];
+  const outside: Outside = {
+    time: 1_000_000,
+    settings: async () => ({ config, revision: 0 }),
+    publish: async () => draftUrl,
+    publisher: () => {
+      throw new Error('この実行先からは公開できません');
+    },
+  };
+  const unused = async (): Promise<never> => {
+    throw new Error('この試験では使いません');
+  };
+  const decisions = createDecisions({
+    tasks,
+    settings: (signal) => outside.settings(signal),
+    now: () => outside.time,
+    execution: { open: unused, publisher: (backend) => outside.publisher(backend) },
+    github: {
+      issue: unused,
+      publish(release, signal) {
+        releases.push(release);
+        return outside.publish(release, signal);
+      },
+    },
+  });
+
+  function draft(changes: Partial<Task>): Task {
+    return {
+      ...newTask({
+        github: project.github,
+        pin_digest: digest(pinned),
+        agent_names: { respond: 'lead', plan: 'lead', implement: 'lead', decide: 'lead' },
+      }),
+      revision: 0,
+      created: 0,
+      updated: 0,
+      ...changes,
+    };
+  }
+
+  async function keep(changes: Partial<Task>, objects: StoredObject[] = []): Promise<Task> {
+    const task = { ...draft(changes), created_by: requester };
+    const stored = await tasks.create({ key: 'key', input_hash: 'hash' }, task, {
+      event: { kind: 'created', detail: '' },
+      objects: [evidence('pin', pinned), ...objects],
+    });
+    return stored.task;
+  }
+
+  return {
+    config,
+    memory,
+    tasks,
+    outside,
+    releases,
+    pinned,
+    keep,
+
+    /** A version whose checks passed and that the orchestrator has judged. */
+    judged(changes: Partial<Task> = {}, judgment: Partial<Judgment> = {}): Promise<Task> {
+      const checks = project.checks.map((command) => ({
+        command,
+        exit: 0,
+        output: '1 件成功',
+        truncated: false,
+        duration_ms: 1,
+      }));
+      const next = draft({
+        state: 'ready',
+        stage: 'decide',
+        candidate: {
+          id: 'edit',
+          digest: digest(version),
+          paths: ['src/stock.ts'],
+          added: 1,
+          deleted: 0,
+          summary: '0 を表示する',
+        },
+        checks,
+        checked: digest(version),
+        check_seal: digest(checks),
+        ...changes,
+      });
+      const { verification } = recordVerification({ ...next, active: attempt }, checks, undefined);
+      next.verifications = [verification];
+      const reports = observerLenses().map((lens) =>
+        bindObservation({ summary: '確認しました', signals: [] }, lens, target(next)),
+      );
+      next.reports = Object.fromEntries(reports.map((report) => [report.lens, report]));
+      const decision: DecisionRecord = {
+        id: 'decide',
+        candidate_id: 'edit',
+        digest: digest(version),
+        ...judgmentBasis(next, []),
+        judgment: { verdict: 'pass', action: '条件を満たします', responses: [], ...judgment },
+      };
+      next.decisions = [decision];
+      return keep(next, [
+        evidence('version/edit', version),
+        evidence('checks/verify', { digest: digest(version), checks }),
+        evidence('decision/decide', decision),
+      ]);
+    },
+
+    act(task: Task, action: Omit<Action, 'revision'>, signal?: AbortSignal): Promise<Task> {
+      return decisions.act(task.id, { ...action, revision: task.revision }, signal);
+    },
+  };
+}
+
+export type World = ReturnType<typeof createWorld>;

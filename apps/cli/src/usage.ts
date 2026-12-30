@@ -1,0 +1,74 @@
+export const productVersion = '2.0.0-dev';
+
+export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を受け取る
+
+  sacty-v2 [-config sacty-v2.yaml] [-state DIR] [-driver sqlite|postgres|mysql] [-dsn-ref env:NAME] [-json] <command>
+  sacty-v2 -server URL -access-ref env:NAME [-admin-ref env:NAME] <command>
+
+  -state の既定は SACTY_V2_STATE、なければホームディレクトリの .sacty-v2 です。
+  -driver と -dsn-ref は設定ファイルの database の代わりに使います。
+  -admin-ref は遠隔から Git の規約と知識を提案するときに指定します。
+  -json は機械向けの JSON で表示します。共通の引数はコマンド名の前に置きます。
+
+準備と運用
+  check                     設定と規約を検査（秘密は取得しない）
+  survey PROJECT            言語、依存、CI、利用できる作業環境を調査
+  prepare -project NAME [-environment NAME] [-backend NAME]  未変更の版で環境を検証
+  context [NAME]            規約とスキルの合成結果と Git の版を確認
+  context-edit -name NAME -layer ID -commit SHA -file PATH [-preview HASH]   標準入力で変更を確認・保存
+  serve [-listen HOST:PORT] ブラウザーと API、タスクの進行を起動
+    [-public-origin https://HOST -token-ref env:NAME]  共有 DB と HTTPS 入口を使う場合だけ指定
+  work [-drain]             画面なしで処理（-drain で判断待ちまで）
+  bridge -backend NAME -token-ref env:NAME  コンテナ実行 API を起動
+  manager -backend NAME [-as manager] [-publish] [-health-port N]  同居する Agent Manager を起動
+  catalog                   遠隔サービスで選べる対象を表示（-server を指定した場合だけ）
+  version                   版を表示
+
+依頼
+  create -project NAME -title TITLE [-criterion TEXT ...] [-body TEXT]
+  create -project NAME -issue N
+    [-mode ask|research|epic|research-epic|page|inspect|plan|quick|auto] [-from ID@版 ...] [-context NAME] [-backend NAME] [-environment NAME]
+    [-lenses acceptance,scope,maintenance] [-path PATH ...] [-key KEY]
+    -body - で本文を標準入力から読みます。-key は重複送信を防ぐ識別子です。
+    総合判断では常に3観点を確認します。-lenses は統括を使わない設定（defaults.orchestration: false）でだけ有効です。
+
+確認
+  list                      直近のタスクと作成者
+  show ID                   結果と次の操作
+  show ID -context          受付時の Git の版とプロジェクトの決定（-json で規約全体）
+  show ID -context -compare  現在の設定と Git で決定の追加、変更、適用外を調べる
+  artifact ID@版           指定した成果と元の依頼・根拠
+  sharing ID@版 -rev N -mode stop|resume    指定した版の引き継ぎを停止・再開
+  redirect ID -rev N [-mode 種類] [-note 補足]    相談の種類や前提を訂正（種類の既定は ask）
+  page-preview ID -target 名前    公開先、外部に送る本文と照合用の値を表示
+  page-publish ID -rev N -target 名前 -preview 照合値    確認した本文を反映
+  page-reconcile ID -rev N [-page-id ID]    再送せず反映結果を照合
+  page-release ID -rev N -edition 資料版 -stopped -absent    処理の停止と未反映を確認した保留を解除（再送しない）
+  decisions ID              観測の根拠、指摘の採否、過去の判断と人の回答
+  logs ID                   現在の差分の検証コマンドと記録した出力
+  recall ID [-q 検索語] [-offset N]    依頼の原文・訂正・判断・検証を検索
+  recall ID -ref 原典番号 [-diff]     当時の記録や修正前の差分を確認
+  feedback ID -rev N -ref 原典番号 -mode watch|withdraw|reject|clear -reason 理由
+  learn ID -rev N -ref 原典番号 [-note 補足] [-key 再送キー]    選んだ記録から知識案を依頼
+  knowledge 知識案ID -rev N -layer 層 -name 名前 [-preview 確認値]   Git への提案
+  knowledge ID -rev N -ref 原典 -when 場面 -rule 決定 -layer 層 -name 名前 [-preview 確認値]
+  history ID                進行履歴
+  diff ID                   未承認も含む現在の差分
+  patch ID                  検証済みのパッチを標準出力へ
+
+操作
+  approve ID [-note 回答]    提案を承認（直接編集時は -rev N -brief - で標準入力の JSON を使用）
+  revise ID -note 指示 [-path FILE ...]  修正を依頼（現在の差分から修正先を限定可能）
+  replan ID -rev N -note 理由      目的を保ち、残作業の順序と分担を見直す
+  amend ID -rev N -criterion 条件 [-replace 番号] [-implement-if-needed|-implement-now]  条件を変更し再判定
+  recheck ID -rev N               設定末尾に追加した検証を同じ差分で実行
+  answer ID -note 回答       判断を保留した質問に回答
+  pause | resume | retry | cleanup | cancel ID
+  accept ID                 検証済みの差分を承認
+  publish ID [-docker-gh IMAGE]    承認済みの差分からドラフト PR を作成
+  reconcile ID [-docker-gh IMAGE]  中断した公開を照合
+    -docker-gh は、この端末の gh の認証を渡してよいローカル Docker のイメージです。Git 操作だけをそのコンテナで行います。
+
+各操作で -rev N を指定すると、その版のときだけ処理します。
+コマンド名の後に -help を付けると、実行せずに使い方を表示します。
+`;

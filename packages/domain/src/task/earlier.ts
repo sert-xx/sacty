@@ -1,0 +1,136 @@
+import type { DecisionRecord, Report, Signal } from '@sacty/contracts/policy';
+import { ControllerReport } from '@sacty/contracts/policy';
+import type { Task } from '@sacty/contracts/task';
+
+import type { AdoptedProblem } from '../policy.js';
+import {
+  adoptedProblems,
+  amendmentRevision,
+  bindObservation,
+  correctionText,
+  decisionRef,
+  openProblems as unsettled,
+  problemsToAsk,
+  problemsToHandOver,
+  repairText,
+  retractedVersion,
+} from '../policy.js';
+import { rejectedThrough } from './feedback.js';
+import { shorten } from './text.js';
+import { target } from './version.js';
+
+/**
+ * The problems that a decision chose to fix and that no valid withdrawal has
+ * settled since. Always empty if the task does not carry corrections.
+ */
+export function openProblems(
+  task: Task,
+  records: readonly DecisionRecord[] = task.decisions ?? [],
+): AdoptedProblem[] {
+  if (task.carry_corrections !== true) return [];
+  return unsettled(adoptedProblems(records, rejectedThrough(task)), amendmentRevision(task.amendments));
+}
+
+function origin(problem: AdoptedProblem, revision: number): string {
+  const { decision, number, digest, rewrite_in: rewriteIn, rewrite, rejected, withdrawn } = problem;
+  let text = `総合判断 ${decision} の修正 ${number}（差分 ${digest.slice(0, 12)}）。今回の差分に残るかは未確認です。`;
+  if (rewriteIn > 0) text += `総合判断 ${rewriteIn} の修正 ${rewrite} に書き直しあり。`;
+  if (rejected > 0) text += `総合判断 ${rejected} が不採用のため、取り下げは無効です。`;
+  else if (withdrawn > 0) text += `総合判断 ${withdrawn} で取り下げました。`;
+  if (problem.revision !== revision) text += 'その後に条件が訂正されました。';
+  return text;
+}
+
+/**
+ * Asks the next decision about the open problems. `left` counts those over the
+ * limit. Every current judgment is compared with this report again, so a change
+ * to its wording or order makes the stored decisions stale.
+ */
+export function earlierReport(
+  task: Task,
+  records: readonly DecisionRecord[],
+): { report: Report; left: number } | undefined {
+  const open = openProblems(task, records);
+  if (open.length === 0) return undefined;
+  const { asked, left } = problemsToAsk(open);
+  const revision = amendmentRevision(task.amendments);
+  let summary = `以前の総合判断で修正対象とし、今も有効な取り下げがない問題は ${open.length} 件です。`;
+  if (left > 0) summary += `件数の上限のため、残りの ${left} 件は今回の一覧にありません。`;
+  const signals = asked.map((problem): Signal => ({
+    file: decisionRef(problem.decision),
+    line: problem.number,
+    fact: problem.fix.example,
+    impact: problem.fix.expected,
+    uncertainty: shorten(`${origin(problem, revision)}根拠\u3000${problem.fix.source}`, 200),
+  }));
+  return { report: bindObservation({ summary, signals }, ControllerReport.earlier, target(task)), left };
+}
+
+/**
+ * Reads where a problem was adopted from a signal of the earlier report. The
+ * signal cites a decision and one of its corrections, never a file.
+ */
+export function earlierPosition({ file, line }: Signal): { decision: number; item: number } | undefined {
+  const decision = Number(file.slice(file.indexOf('-') + 1));
+  if (!Number.isSafeInteger(decision) || decision < 1 || line < 1) return undefined;
+  return file === decisionRef(decision) ? { decision, item: line } : undefined;
+}
+
+const unasked = '以前の判断で修正対象とした問題のうち';
+
+/**
+ * The notes on the current version, with the number of problems that the next
+ * decision is not asked about. Call it before that decision is recorded.
+ */
+export function notesWithUnasked(task: Task): string[] {
+  // The same version can be judged again after an answer.
+  const notes = (task.check_notes ?? []).filter((note) => !note.startsWith(unasked));
+  const left = earlierReport(task, task.decisions ?? [])?.left ?? 0;
+  if (left > 0) {
+    notes.push(
+      `${unasked} ${left} 件は、件数の上限のため今回の総合判断で個別に確認していません。総合判断の履歴を確認してください。`,
+    );
+  }
+  return notes;
+}
+
+function heading(problem: AdoptedProblem, included: number): string {
+  const { decision, number, waiting, rejected, rewrite_in: rewriteIn, rewrite } = problem;
+  let text = `以前の総合判断 ${decision} の修正 ${number}`;
+  if (waiting !== '') text += '（確認中だった問題。人の指示を優先）';
+  else if (rejected > 0) {
+    text += `（総合判断 ${rejected} の不採用で取り下げが無効になった問題。人の指示を優先）`;
+  }
+  if (rewriteIn > 0) {
+    const place = rewriteIn === included ? '今回の' : `総合判断 ${rewriteIn} の`;
+    text += `（${place}修正 ${rewrite} に書き直しあり）`;
+  }
+  return text;
+}
+
+/**
+ * The open problems in their adopted wording, for an author who already
+ * receives `repair`. A failed check or the return to an older version must not
+ * lose them. Empty if there is nothing to add.
+ */
+export function standingRepair(task: Task, repair: string): string {
+  const records = task.decisions ?? [];
+  const last = records.at(-1);
+  const repeated = last?.judgment.verdict === 'change' && repair.includes(repairText(last));
+  const included = repeated ? records.length : 0;
+  const revision = amendmentRevision(task.amendments);
+  const problems = problemsToHandOver(openProblems(task), revision, included);
+  if (problems.length === 0) return '';
+  let guide =
+    '以前の総合判断で修正対象とし、今も有効な取り下げがない問題です。以前の差分での記録なので、今の作業領域に残っているか、今回の修正で戻らないかを確かめ、必要な結果を満たしてください。以前と同じ直し方にする必要はありません。書き直しがあれば、元の問題例が解消する範囲で新しい文面に合わせます。新しい依頼、人の指示、今回の修正を優先し、両立できなければ理由を summary に書いてください。';
+  if ((task.parts ?? []).length > 0) guide += '分担中は、自分の担当に関わるものだけを扱ってください。';
+  const items = problems.map((problem) => `${heading(problem, included)}\n${correctionText(problem.fix)}`);
+  return `${repair === '' ? '' : '\n'}${[guide, ...items].join('\n')}`;
+}
+
+/** Whether every problem found in a version has been withdrawn, so that it may return. */
+export function retracted(task: Task, digest: string): boolean {
+  if (task.carry_corrections !== true) return false;
+  const problems = adoptedProblems(task.decisions ?? [], rejectedThrough(task));
+  return retractedVersion(problems, digest, amendmentRevision(task.amendments));
+}

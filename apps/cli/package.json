@@ -1,0 +1,22 @@
+{
+  "name": "@sacty/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsx ../../scripts/node/build.ts cli",
+    "typecheck": "tsc",
+    "test": "tsx --test \"tests/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@sacty/application": "*",
+    "@sacty/bootstrap": "*",
+    "@sacty/config": "*",
+    "@sacty/contracts": "*",
+    "@sacty/domain": "*",
+    "@sacty/integrations": "*"
+  },
+  "devDependencies": {
+    "@sacty/system": "*"
+  }
+}

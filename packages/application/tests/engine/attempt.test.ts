@@ -1,0 +1,299 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { Spec, Status } from '@sacty/contracts/job';
+import type { Assignment, Attempt, Pinned, Task } from '@sacty/contracts/task';
+import { createFile } from '@sacty/domain/worktree';
+
+import { advance } from '../../src/engine/attempt.js';
+import { reserve } from '../../src/engine/reserve.js';
+import type { EngineDependencies } from '../../src/engine/turn.js';
+import type { NewTask } from '../../src/tasks.js';
+import {
+  createExecution,
+  failed,
+  files,
+  manifestDigest,
+  pinned,
+  shared,
+  space,
+  transitionOf,
+} from './execution-support.js';
+
+type Phase = Status['phase'];
+
+const instance = space.spec.instance;
+const unsent: Partial<Attempt> = { confirmed: false, dispatched: false };
+
+/** A task whose shared environment is ready for its attempts. */
+function loaded(active: Attempt, changes: Partial<NewTask> = {}): Partial<NewTask> {
+  return { workspace: space, manifest_digest: manifestDigest, active, ...changes };
+}
+
+/** A task whose environment exists but has no files yet. */
+function unloaded(changes: Partial<NewTask> = {}): Partial<NewTask> {
+  const active = shared('a', unsent, { instance: undefined });
+  const spec = { ...space.spec, instance: undefined };
+  return { workspace: { ...space, spec, loaded: false }, active, ...changes };
+}
+
+function report(phase: Phase, changes: Partial<Status> = {}): (spec: Spec) => Promise<Status> {
+  return async ({ id }) => ({ id, phase, instance, ...changes });
+}
+
+test('an interruption before any save neither repeats the work nor loses it', async () => {
+  const world = createExecution();
+  world.outside.exists = false;
+  let stored = await world.keep({ state: 'queued' });
+  stored = await world.save(stored, transitionOf(reserve(world.deps, world.turn(stored.task))));
+
+  const kinds: string[] = [];
+  for (;;) {
+    // The first process ends before it can save. The next one only knows the stored attempt.
+    await advance(world.deps, world.turn(stored.task));
+    const outcome = await advance(world.deps, world.turn(stored.task));
+    if (outcome === 'waiting') break;
+    const transition = transitionOf(outcome);
+    kinds.push(transition.change.event.kind);
+    stored = await world.save(stored, transition);
+  }
+  assert.deepEqual(kinds, ['prepared', 'workspace', 'dispatch', 'running']);
+  assert.deepEqual(world.calls, ['ensure', 'ensure', 'load', 'load', 'start']);
+  const { active, runs, traffic, workspace } = stored.task;
+  assert.deepEqual([active?.dispatched, active?.confirmed, runs, traffic.loads], [true, true, 1, 1]);
+  assert.equal(workspace?.loaded, true);
+  assert.deepEqual([workspace?.spec.instance, active?.spec.instance], [instance, instance]);
+
+  world.outside.inspect = report('finished', { result: failed });
+  const collected = await advance(world.deps, world.turn(stored.task));
+  assert.deepEqual(collected, { result: failed });
+  // Adopting the result and its usage is left to the caller.
+  assert.equal(stored.task.usage.input_tokens, 0);
+});
+
+test('a request is recorded before it is sent, and sent again unchanged', async () => {
+  const world = createExecution();
+  let stored = await world.keep(loaded(shared('a', unsent)));
+  const intent = transitionOf(await advance(world.deps, world.turn(stored.task)));
+  assert.equal(intent.change.event.kind, 'dispatch');
+  assert.deepEqual(world.requests, []);
+  stored = await world.save(stored, intent);
+
+  // The environment accepts the request, but its answer is lost before anyone can see that it runs.
+  world.outside.answer = async () => {
+    throw new Error('connection reset');
+  };
+  const { inspect } = world.outside;
+  world.outside.inspect = report('ready');
+  const lost = transitionOf(await advance(world.deps, world.turn(stored.task)));
+  assert.deepEqual([lost.change.event.kind, lost.next.active?.confirmed], ['reconnecting', false]);
+  stored = await world.save(stored, lost);
+
+  world.outside.answer = async () => {};
+  const again = transitionOf(await advance(world.deps, world.turn(stored.task)));
+  assert.equal(again.change.event.kind, 'started');
+  assert.deepEqual(world.requests[1], world.requests[0]);
+  assert.deepEqual(world.calls, ['start']);
+
+  world.outside.inspect = inspect;
+  const found = transitionOf(await advance(world.deps, world.turn(stored.task)));
+  assert.equal(found.change.event.kind, 'running');
+  assert.deepEqual([found.next.active?.confirmed, found.next.active?.faults], [true, undefined]);
+});
+
+test('work that may have started is never started again', async () => {
+  const cases: [Phase, Partial<Attempt>][] = [
+    ['missing', {}],
+    ['lost', {}],
+    ['ready', {}],
+    ['missing', { confirmed: false }],
+    ['missing', unsent],
+  ];
+  for (const [phase, changes] of cases) {
+    const world = createExecution();
+    world.outside.inspect = report(phase);
+    const { task } = await world.keep(loaded(shared('a', changes)));
+    const { next } = transitionOf(await advance(world.deps, world.turn(task)));
+    assert.deepEqual([next.state, next.after, next.problem?.code], ['cleaning', 'blocked', 'lost'], phase);
+    assert.deepEqual(world.calls, [], phase);
+  }
+});
+
+test('an observed lack of memory is shown without calling it the cause', async () => {
+  const world = createExecution();
+  world.outside.inspect = report('lost', { observed_reason: 'oom' });
+  const { task } = await world.keep(loaded(shared('a')));
+  const { next } = transitionOf(await advance(world.deps, world.turn(task)));
+  assert.match(next.problem?.message ?? '', /メモリ不足を観測しました。ほかの原因も考えられます。.*2048 MiB/);
+});
+
+test('a result that arrives after the deadline is not collected', async () => {
+  const world = createExecution();
+  const { task } = await world.keep(loaded(shared('a')));
+  world.outside.inspect = async (spec) => {
+    world.outside.now = 121_000;
+    return report('finished', { result: failed })(spec);
+  };
+  const late = transitionOf(await advance(world.deps, world.turn(task)));
+  assert.deepEqual([late.next.after, late.next.problem?.code], ['blocked', 'deadline']);
+
+  world.outside.inspect = async () => assert.fail('nothing is left to ask');
+  const over = transitionOf(await advance(world.deps, world.turn(task)));
+  assert.equal(over.next.problem?.code, 'deadline');
+});
+
+test('an answer that cannot belong to the attempt is refused at once', async () => {
+  const answers: Record<string, [Partial<Attempt>, (spec: Spec) => Promise<Status>]> = {
+    'running without a request': [unsent, report('running')],
+    'finished without a request': [unsent, report('finished', { result: failed })],
+    'another environment': [{}, report('finished', { result: failed, instance: 'container-2' })],
+    'an unknown environment': [{}, report('running', { instance: undefined })],
+    'another attempt': [{}, async () => ({ id: 'b'.repeat(32), phase: 'running', instance })],
+    'no result': [{}, report('finished')],
+  };
+  for (const [name, [changes, answer]] of Object.entries(answers)) {
+    const world = createExecution();
+    world.outside.inspect = answer;
+    const { task } = await world.keep(loaded(shared('a', changes)));
+    const { next } = transitionOf(await advance(world.deps, world.turn(task)));
+    assert.deepEqual([next.state, next.problem?.code], ['cleaning', 'backend'], name);
+    assert.deepEqual(world.calls, [], name);
+  }
+});
+
+test('an unreachable backend is asked three more times with growing pauses', async () => {
+  const world = createExecution();
+  world.outside.inspect = async () => {
+    throw new Error('connect ECONNREFUSED 192.0.2.1:2375');
+  };
+  let { task }: { task: Task } = await world.keep(loaded(shared('a')));
+  const pauses: number[] = [];
+  for (let contact = 1; contact <= 3; contact++) {
+    const { next, change } = transitionOf(await advance(world.deps, world.turn(task)));
+    assert.equal(change.event.kind, 'reconnecting');
+    pauses.push((next.active?.not_before ?? 0) - world.outside.now);
+    task = next;
+  }
+  assert.deepEqual(pauses, [1_000, 2_000, 4_000]);
+
+  const { next } = transitionOf(await advance(world.deps, world.turn(task)));
+  assert.deepEqual([next.state, next.after, next.problem?.code], ['cleaning', 'blocked', 'backend']);
+  assert.match(next.problem?.message ?? '', /送信済み/);
+  assert.doesNotMatch(next.problem?.message ?? '', /192\.0\.2\.1/);
+});
+
+test('a cause that the backend states is shown and not tried again', async () => {
+  const world = createExecution();
+  world.outside.inspect = async () => {
+    throw Object.assign(new Error('実行イメージを取得できません'), { code: 'image' });
+  };
+  const { task } = await world.keep(loaded(shared('a')));
+  const { next } = transitionOf(await advance(world.deps, world.turn(task)));
+  assert.equal(next.problem?.code, 'backend');
+  assert.match(next.problem?.message ?? '', /^実行イメージを取得できません。/);
+});
+
+test('an interruption by the caller is not a failure of the backend', async () => {
+  const world = createExecution();
+  const controller = new AbortController();
+  world.outside.inspect = async () => {
+    controller.abort();
+    throw new Error('closed');
+  };
+  const { task } = await world.keep(loaded(shared('a')));
+  await assert.rejects(advance(world.deps, world.turn(task), controller.signal), { name: 'AbortError' });
+});
+
+test('the first load names the environment that was just observed', async () => {
+  const world = createExecution();
+  const { task } = await world.keep(unloaded());
+  assert.equal(task.active?.spec.instance, undefined);
+  const { next, change } = transitionOf(await advance(world.deps, world.turn(task)));
+  assert.deepEqual([change.event.kind, next.problem], ['workspace', undefined]);
+  assert.deepEqual(world.calls, ['load']);
+});
+
+test('every attempt that shares a loaded environment is bound to it', async () => {
+  const world = createExecution();
+  const peer = shared('b', unsent, { instance: undefined });
+  const { task } = await world.keep(unloaded({ peers: [peer] }));
+  const { next, change } = transitionOf(await advance(world.deps, world.turn(task)));
+  assert.equal(next.manifest_digest, manifestDigest);
+  assert.equal(next.peers?.[0].spec.instance, instance);
+  assert.deepEqual([next.traffic.files, next.traffic.source_bytes], [1, 23]);
+  // The controller already has these files.
+  assert.deepEqual(change.objects, []);
+});
+
+test('a fetched base is described once and has to stay the same', async () => {
+  const remote: Pinned = {
+    ...pinned,
+    project: { ...pinned.project, source: 'github', path: '', github: 'example/stock' },
+  };
+  const world = createExecution(remote);
+  let stored = await world.keep(unloaded({ remote_source: true, github: 'example/stock' }));
+  const first = transitionOf(await advance(world.deps, world.turn(stored.task)));
+  assert.deepEqual(
+    first.change.objects?.map(({ name }) => name),
+    ['manifest'],
+  );
+  assert.equal(first.next.excluded, 3);
+  stored = await world.save(stored, first);
+
+  // The next environment starts empty again.
+  const renewed: Task = { ...stored.task, ...unloaded() };
+  const second = transitionOf(await advance(world.deps, world.turn(renewed)));
+  assert.deepEqual(second.change.objects, []);
+
+  world.outside.files = { ...files, 'src/other.mjs': createFile(Buffer.from('changed\n')) };
+  await assert.rejects(advance(world.deps, world.turn(renewed)), { code: 'snapshot' });
+});
+
+test('a source other than the accepted one is never loaded', async () => {
+  const world = createExecution();
+  const { task } = await world.keep(unloaded({ remote_source: true, github: 'example/stock' }));
+  await assert.rejects(advance(world.deps, world.turn(task)), { code: 'snapshot' });
+  assert.deepEqual(world.calls, []);
+});
+
+test('a backend that cannot share an environment stops the task', async () => {
+  const world = createExecution();
+  const { open, publisher } = world.deps.execution;
+  const deps: EngineDependencies = {
+    ...world.deps,
+    execution: { publisher, open: async (config) => ({ ...(await open(config)), load: undefined }) },
+  };
+  const { task } = await world.keep(unloaded());
+  const { next } = transitionOf(await advance(deps, world.turn(task)));
+  assert.deepEqual([next.state, next.after, next.problem?.code], ['cleaning', 'blocked', 'backend']);
+  assert.deepEqual(world.calls, []);
+});
+
+test('an early observer without a credential only spares the verification if nothing was sent', async () => {
+  const role: Assignment = { agent: { provider: 'codex' }, auth: { mode: 'subscription' } };
+  const peers = [shared('a')];
+  for (const dispatched of [false, true]) {
+    // Reading a secret always fails in these tests.
+    const world = createExecution({ ...pinned, roles: { observe: role } });
+    const early: Partial<Attempt> = { ...unsent, dispatched, lens: 'scope', verify_id: peers[0].spec.id };
+    const { task } = await world.keep(loaded(shared('b', early, { stage: 'observe' }), { peers }));
+    const { next } = transitionOf(await advance(world.deps, world.turn(task)));
+    assert.deepEqual(world.requests, []);
+    assert.deepEqual([next.state, next.after], ['cleaning', dispatched ? 'blocked' : 'queued']);
+    // The answer to a request can be lost, so that observer may still arrive in the environment.
+    const { problem, deferred_problem: deferred, workspace } = next;
+    const expected = dispatched ? ['auth', undefined, true] : [undefined, 'auth', undefined];
+    assert.deepEqual([problem?.code, deferred?.code, workspace?.retire], expected);
+  }
+});
+
+test('the last running check lets observers start in free slots', async () => {
+  const world = createExecution();
+  const { task } = await world.keep(loaded(shared('a')));
+  world.outside.inspect = report('running');
+  assert.equal(await advance(world.deps, world.turn(task)), 'waiting');
+  world.outside.inspect = report('running', { passed_checks: 1 });
+  assert.equal(await advance(world.deps, world.turn(task, 0)), 'spare');
+  const { change } = transitionOf(await advance(world.deps, world.turn(task)));
+  assert.equal(change.event.kind, 'overlap');
+});

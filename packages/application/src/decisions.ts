@@ -1,0 +1,96 @@
+import { validateAction } from '@sacty/domain/input';
+import { actions } from '@sacty/domain/task';
+
+import { amend } from './decisions/amendment.js';
+import { accept, approve } from './decisions/approval.js';
+import type { Operation, Outcome } from './decisions/operation.js';
+import { cleanUp, resume, stop } from './decisions/progress.js';
+import { publish } from './decisions/publication.js';
+import { recheck } from './decisions/recheck.js';
+import { redirect } from './decisions/redirect.js';
+import { replan } from './decisions/replan.js';
+import { answer, revise } from './decisions/revision.js';
+import { ApplicationError, checkInput } from './errors.js';
+import { confirmPermission } from './permission.js';
+import type { Decisions, Dependencies } from './service.js';
+
+type DecisionDependencies = Pick<Dependencies, 'tasks' | 'settings' | 'execution' | 'github' | 'now'>;
+
+/**
+ * Carries out what a person decides about a task. Every action is stored at
+ * once or not at all. Only a publication has two steps, because the outcome on
+ * GitHub can stay unknown.
+ */
+export function createDecisions(deps: DecisionDependencies): Decisions {
+  return {
+    async act(id, input, signal) {
+      const action = checkInput(() => validateAction(input));
+      const stored = await deps.tasks.get(id);
+      const { task } = stored;
+      if (action.revision !== task.revision) throw new ApplicationError('conflict');
+      if (!actions(task).includes(action.kind)) throw new ApplicationError('action');
+      if (action.kind === 'publish' || action.kind === 'reconcile') return publish(deps, stored, signal);
+
+      const next = structuredClone(task);
+      const { kind = action.kind, detail, objects } = await perform(deps, { task, next, action }, signal);
+      signal?.throwIfAborted();
+      const { note } = action;
+      const event = { kind, detail: note === undefined ? detail : `${detail.replace(/。$/, '')}。${note}` };
+      return (await deps.tasks.save(stored, next, { event, objects })).task;
+    },
+  };
+}
+
+/** Changes only the copy. If it rejects, nothing has been stored. */
+async function perform(
+  deps: DecisionDependencies,
+  operation: Operation,
+  signal: AbortSignal | undefined,
+): Promise<Outcome> {
+  switch (operation.action.kind) {
+    // Stopping needs no permission. It must also work while the settings are out of reach.
+    case 'pause':
+    case 'cancel':
+      return stop(operation);
+    case 'cleanup':
+      return cleanUp(operation);
+    default:
+      return proceed(deps, operation, signal);
+  }
+}
+
+/** Everything that leads to another step requires that the current settings still permit the task. */
+async function proceed(
+  { tasks, settings: read }: DecisionDependencies,
+  operation: Operation,
+  signal: AbortSignal | undefined,
+): Promise<Outcome> {
+  const { task, action } = operation;
+  const pinned = await tasks.pinned(task);
+  const settings = await confirmPermission({ settings: read }, task, pinned, signal);
+  // The whole action uses the settings that were confirmed here.
+  const deps = { tasks, settings: async () => settings };
+  switch (action.kind) {
+    case 'resume':
+    case 'retry':
+      return resume(operation);
+    case 'answer':
+      return answer(operation);
+    case 'revise':
+      return revise(operation);
+    case 'amend':
+      return amend(operation);
+    case 'approve':
+      return approve(deps, operation, pinned, signal);
+    case 'accept':
+      return accept(deps, operation, signal);
+    case 'replan':
+      return replan(deps, operation);
+    case 'recheck':
+      return recheck(deps, operation, pinned, settings.config);
+    case 'redirect':
+      return redirect(operation, pinned);
+    default:
+      throw new ApplicationError('action');
+  }
+}

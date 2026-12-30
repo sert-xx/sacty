@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, test } from 'node:test';
+import type { TestContext } from 'node:test';
+
+import { callApi, createVisible, systemGh } from '../../src/github/gh.js';
+import { failsWith } from './support.js';
+
+const originalEnv = new Map<string, string | undefined>();
+
+/** Keeps the first value, so that a test can set a variable repeatedly. */
+function setEnv(name: string, value: string): void {
+  if (!originalEnv.has(name)) originalEnv.set(name, process.env[name]);
+  process.env[name] = value;
+}
+
+afterEach(() => {
+  for (const [name, value] of originalEnv) {
+    if (value === undefined) Reflect.deleteProperty(process.env, name);
+    else process.env[name] = value;
+  }
+  originalEnv.clear();
+});
+
+/** Replaces gh on the search path. HOME collects what the command received. */
+async function fakeGh(t: TestContext, body: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'sacty-gh-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'gh'), `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+  setEnv('PATH', `${dir}:/usr/bin:/bin`);
+  setEnv('HOME', dir);
+  return dir;
+}
+
+test('the command is fixed to github.com and does not receive unrelated secrets', async (t) => {
+  setEnv('SACTY_SYNTHETIC', 'synthetic');
+  setEnv('GH_HOST', 'other.example');
+  const dir = await fakeGh(
+    t,
+    `[ -z "$SACTY_SYNTHETIC" ] || exit 3
+[ "$GH_HOST" = github.com ] && [ "$GH_PROMPT_DISABLED" = 1 ] || exit 4
+printf '%s\\n' "$@" >"$HOME/args"
+cat >"$HOME/input"
+printf '{"sha":"created"}'`,
+  );
+  const reply = await callApi(systemGh, 'repos/sample/test/git/trees', undefined, { text: '日本語' });
+  assert.deepEqual(reply, { sha: 'created' });
+  assert.deepEqual((await readFile(join(dir, 'args'), 'utf8')).trim().split('\n'), [
+    'api',
+    '--hostname',
+    'github.com',
+    'repos/sample/test/git/trees',
+    '--method',
+    'POST',
+    '--input',
+    '-',
+  ]);
+  // The payload can be large or private, so it is not an argument.
+  assert.equal(await readFile(join(dir, 'input'), 'utf8'), '{"text":"日本語"}');
+});
+
+test('a failure exposes neither the output nor the cause', async (t) => {
+  await fakeGh(t, 'printf synthetic\nprintf synthetic >&2\nexit 1');
+  await assert.rejects(systemGh(['api']), (error: unknown) => {
+    assert.ok(failsWith('unavailable')(error));
+    assert.doesNotMatch(String(error), /synthetic/);
+    return true;
+  });
+});
+
+test('a visible write is only refused if GitHub answers so', async (t) => {
+  const create = (): Promise<void> => createVisible(systemGh, 'repos/sample/test/pulls', {}, undefined);
+  const cases = [
+    ['HTTP/2.0 403 Forbidden', 'refused'],
+    ['HTTP/1.1 422 Unprocessable Entity', 'refused'],
+    ['HTTP/2.0 408 Request Timeout', 'unavailable'],
+    ['HTTP/2.0 502 Bad Gateway', 'unavailable'],
+    ['synthetic HTTP/2.0 403 Forbidden', 'unavailable'],
+    ['', 'unavailable'],
+  ] as const;
+  for (const [status, code] of cases) {
+    // Without the headers the command succeeds, which fails the test.
+    const requested = `printf '%s\\n' "$@" | grep -qx -- --include || exit 0`;
+    await fakeGh(t, `${requested}\nprintf '${status}\\n\\r\\n{}'\nexit 1`);
+    await assert.rejects(create(), failsWith(code), status);
+  }
+  await fakeGh(t, "printf 'HTTP/2.0 201 Created\\n\\r\\n{}'");
+  await create();
+});
+
+test('a missing command and a canceled call are failures', async (t) => {
+  const dir = await fakeGh(t, 'exit 0');
+  await assert.rejects(systemGh(['api'], { signal: AbortSignal.abort() }), failsWith('unavailable'));
+  await rm(join(dir, 'gh'));
+  // Another gh may be installed next to the system commands.
+  setEnv('PATH', dir);
+  await assert.rejects(systemGh(['api']), failsWith('unavailable'));
+});
+
+test('an ambiguous reply is rejected', async () => {
+  for (const reply of ['', '{', '{"sha":"1","sha":"2"}']) {
+    await assert.rejects(
+      callApi(async () => reply, 'repos/sample/test', undefined),
+      failsWith('unavailable'),
+    );
+  }
+});

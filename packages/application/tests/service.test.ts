@@ -1,0 +1,19 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { Decisions, Engine, Guidance, Intake, PagePublishing, Records, Service } from '../src/service.js';
+
+type Parts = [Intake, Decisions, Records, Guidance, PagePublishing, Engine];
+
+type Keys<Part> = Part extends unknown ? keyof Part : never;
+type Missing = Exclude<keyof Service, Keys<Parts[number]>>;
+type Repeated<List extends unknown[], Seen = never> = List extends [infer Head, ...infer Rest]
+  ? (keyof Head & Seen) | Repeated<Rest, Seen | keyof Head>
+  : never;
+type Empty<T> = [T] extends [never] ? true : false;
+
+// The type check rejects these values if a method is added to the service alone.
+test('exactly one part implements each method of the service', () => {
+  const complete: [Empty<Missing>, Empty<Repeated<Parts>>] = [true, true];
+  assert.deepEqual(complete, [true, true]);
+});

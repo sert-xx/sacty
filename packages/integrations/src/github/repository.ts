@@ -1,0 +1,153 @@
+import type { Creator, Issue } from '@sacty/contracts/task';
+import type { Entry } from '@sacty/contracts/worktree';
+import { short } from '@sacty/domain/policy';
+import { inSources, maxFile, validateSourcePaths } from '@sacty/system/worktree';
+
+import { GitHubError } from './error.js';
+import { callApi, fields, items } from './gh.js';
+import type { Gh } from './gh.js';
+
+const shaPattern = /^[0-9a-f]{40}$/;
+const repoPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/;
+/** GitHub shows this one account in place of every deleted one. */
+const ghostId = 10137;
+
+export function validSha(value: unknown): value is string {
+  return typeof value === 'string' && shaPattern.test(value);
+}
+
+export function readSha(value: unknown): string {
+  if (!validSha(value)) throw new GitHubError('unavailable');
+  return value;
+}
+
+export function validRepo(repo: string): boolean {
+  return repoPattern.test(repo) && !repo.includes('..') && !repo.endsWith('/.');
+}
+
+function requireRepo(repo: string): void {
+  if (!validRepo(repo)) throw new GitHubError('unavailable');
+}
+
+/** A renamed or transferred repository answers with another address. */
+export function sameUrl(value: unknown, expected: string): value is string {
+  return typeof value === 'string' && value.toLowerCase() === expected.toLowerCase();
+}
+
+/** The login can be changed and reused by someone else. Only the number is stable. */
+function issueAuthor(user: unknown): Creator | undefined {
+  if (user === undefined || user === null) return undefined;
+  const { id, login } = fields(user);
+  if (id === ghostId) return undefined;
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new GitHubError('unavailable');
+  if (typeof login !== 'string' || !short(login, 100)) throw new GitHubError('unavailable');
+  return { id: String(id), name: login, source: 'github' };
+}
+
+export async function readIssue(gh: Gh, repo: string, number: number, signal?: AbortSignal): Promise<Issue> {
+  requireRepo(repo);
+  if (!Number.isSafeInteger(number) || number < 1) throw new GitHubError('issue');
+  const issue = fields(await callApi(gh, `repos/${repo}/issues/${number}`, signal));
+  const { title, body, html_url: url, state, pull_request: pull, user } = issue;
+  // The API also returns a pull request as an issue.
+  const isPull = pull !== undefined && pull !== null;
+  const expected = `https://github.com/${repo}/issues/${number}`;
+  if (isPull || issue.number !== number || state !== 'open' || !sameUrl(url, expected)) {
+    throw new GitHubError('issue');
+  }
+  if (typeof title !== 'string' || (typeof body !== 'string' && body !== null && body !== undefined)) {
+    throw new GitHubError('unavailable');
+  }
+  const author = issueAuthor(user);
+  return { title, body: body ?? '', url, ...(author === undefined ? {} : { author }) };
+}
+
+/** Returns nothing if the branch does not exist. */
+export async function findBranch(
+  gh: Gh,
+  repo: string,
+  branch: string,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  // Unlike a missing branch, a failed request must not look like an empty result.
+  const path = `repos/${repo}/git/matching-refs/heads/${encodeURIComponent(branch)}`;
+  const found = items(await callApi(gh, path, signal)).find(({ ref }) => ref === `refs/heads/${branch}`);
+  return found === undefined ? undefined : readSha(fields(found.object).sha);
+}
+
+export async function resolveBranch(
+  gh: Gh,
+  repo: string,
+  branch: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  requireRepo(repo);
+  const head = branch === '' ? undefined : await findBranch(gh, repo, branch, signal);
+  if (head === undefined) throw new GitHubError('unavailable');
+  return head;
+}
+
+export interface Commit {
+  tree: string;
+  parents: string[];
+  message: unknown;
+}
+
+export async function readCommit(gh: Gh, repo: string, sha: string, signal?: AbortSignal): Promise<Commit> {
+  const commit = fields(await callApi(gh, `repos/${repo}/git/commits/${sha}`, signal));
+  if (commit.sha !== sha) throw new GitHubError('unavailable');
+  return {
+    tree: readSha(fields(commit.tree).sha),
+    parents: items(commit.parents).map((parent) => readSha(parent.sha)),
+    message: commit.message,
+  };
+}
+
+/** Lists the files of a commit without their content. The runtime fetches the source itself. */
+export async function listFiles(
+  gh: Gh,
+  repo: string,
+  commit: string,
+  paths: readonly string[] | undefined,
+  signal?: AbortSignal,
+): Promise<Entry[]> {
+  requireRepo(repo);
+  readSha(commit);
+  validateSourcePaths(paths);
+  const { tree } = await readCommit(gh, repo, commit, signal);
+  const listing = fields(await callApi(gh, `repos/${repo}/git/trees/${tree}?recursive=1`, signal));
+  if (listing.sha !== tree || listing.truncated !== false) throw new GitHubError('unavailable');
+  const entries: Entry[] = [];
+  for (const { path, type, mode, sha, size } of items(listing.tree)) {
+    // Links and submodules are left out, like in a local inventory.
+    if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) continue;
+    if (typeof path !== 'string') throw new GitHubError('unavailable');
+    if (!inSources(path, paths)) continue;
+    if (!validSize(size)) throw new GitHubError('unavailable');
+    entries.push({ path, oid: readSha(sha), size });
+  }
+  return entries;
+}
+
+function validSize(size: unknown): size is number {
+  return typeof size === 'number' && Number.isSafeInteger(size) && size >= 0;
+}
+
+/** Reads one listed file, such as a dependency manifest. */
+export async function readFile(gh: Gh, repo: string, entry: Entry, signal?: AbortSignal): Promise<Buffer> {
+  requireRepo(repo);
+  const oid = readSha(entry.oid);
+  if (!inSources(entry.path) || !validSize(entry.size) || entry.size > maxFile) {
+    throw new GitHubError('unavailable');
+  }
+  const blob = fields(await callApi(gh, `repos/${repo}/git/blobs/${oid}`, signal));
+  if (blob.sha !== oid || blob.encoding !== 'base64' || typeof blob.content !== 'string') {
+    throw new GitHubError('unavailable');
+  }
+  const content = blob.content.replace(/[\r\n]/g, '');
+  const data = Buffer.from(content, 'base64');
+  if (data.length !== entry.size || data.toString('base64') !== content) {
+    throw new GitHubError('unavailable');
+  }
+  return data;
+}

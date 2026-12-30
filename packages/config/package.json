@@ -1,0 +1,19 @@
+{
+  "name": "@sacty/config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "tsx --test \"tests/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@sacty/contracts": "*",
+    "@sacty/domain": "*",
+    "@sacty/system": "*",
+    "yaml": "^2.8.0"
+  }
+}

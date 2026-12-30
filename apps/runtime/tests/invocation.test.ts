@@ -1,0 +1,305 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+
+import type { ProviderName } from '@sacty/contracts/config';
+import type { Credential, Request } from '@sacty/contracts/job';
+
+import { baseEnv, type Invocation, prepare, SourceIndexError } from '../src/invocation.js';
+import { document, file, sample, secret } from './prompt/requests.js';
+
+const providers: ProviderName[] = ['claude', 'codex'];
+const login = JSON.stringify({ auth_mode: 'chatgpt', tokens: { access_token: secret } });
+
+async function temporary(t: TestContext): Promise<string> {
+  const path = await mkdtemp(join(tmpdir(), 'sacty-invocation-'));
+  t.after(() => rm(path, { recursive: true, force: true }));
+  return path;
+}
+
+async function start(t: TestContext, request: Request): Promise<Invocation & { home: string }> {
+  const home = await temporary(t);
+  return { ...(await prepare(request, '/workspace', home, '/tmp/guide')), home };
+}
+
+function option({ args }: Invocation, name: string): string | undefined {
+  const at = args.indexOf(name);
+  return at < 0 ? undefined : args[at + 1];
+}
+
+/** The settings that Codex receives on its command line. */
+function settings({ args }: Invocation): string[] {
+  return args.filter((_, i) => args[i - 1] === '-c');
+}
+
+test('the base environment passes on nothing but the search path', (t) => {
+  process.env.SACTY_TEST_UNRELATED = 'unrelated';
+  t.after(() => delete process.env.SACTY_TEST_UNRELATED);
+  const { PATH, ...env } = baseEnv('/home', '/home/tmp');
+  assert.equal(PATH, process.env.PATH);
+  assert.deepEqual(env, {
+    HOME: '/home',
+    TMPDIR: '/home/tmp',
+    LANG: 'C.UTF-8',
+    CI: '1',
+    NO_COLOR: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  });
+});
+
+const claudeNames = [
+  'CLAUDE_CONFIG_DIR',
+  'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
+  'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+  'DISABLE_AUTOUPDATER',
+];
+const region = 'us-east-2';
+const connections: {
+  provider: ProviderName;
+  credential: Omit<Credential, 'value'>;
+  key: string;
+  others?: string[];
+  url?: string;
+}[] = [
+  { provider: 'claude', credential: { mode: 'subscription' }, key: 'CLAUDE_CODE_OAUTH_TOKEN' },
+  { provider: 'claude', credential: { mode: 'api-key' }, key: 'ANTHROPIC_API_KEY' },
+  {
+    provider: 'claude',
+    credential: { mode: 'bedrock', region },
+    key: 'AWS_BEARER_TOKEN_BEDROCK',
+    others: ['AWS_REGION', 'CLAUDE_CODE_USE_BEDROCK'],
+  },
+  { provider: 'codex', credential: { mode: 'api-key' }, key: 'CODEX_API_KEY' },
+  {
+    provider: 'codex',
+    credential: { mode: 'bedrock', region },
+    key: 'AWS_BEARER_TOKEN_BEDROCK',
+    others: ['AWS_REGION'],
+    url: 'https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1',
+  },
+  {
+    provider: 'codex',
+    credential: { mode: 'bedrock', region, endpoint: 'mantle' },
+    key: 'AWS_BEARER_TOKEN_BEDROCK',
+    others: ['AWS_REGION'],
+    url: 'https://bedrock-mantle.us-east-2.api.aws/openai/v1',
+  },
+  {
+    provider: 'codex',
+    credential: { mode: 'bedrock', region, endpoint: 'mantle', mantle_path: '/v1' },
+    key: 'AWS_BEARER_TOKEN_BEDROCK',
+    others: ['AWS_REGION'],
+    url: 'https://bedrock-mantle.us-east-2.api.aws/v1',
+  },
+  {
+    provider: 'codex',
+    credential: { mode: 'openai-compatible', base_url: 'https://example.invalid/v1/' },
+    key: 'SACTY_PROVIDER_API_KEY',
+    url: 'https://example.invalid/v1',
+  },
+];
+
+for (const { provider, credential, key, others = [], url } of connections) {
+  const { endpoint, mantle_path: path, mode } = credential;
+  const name = [provider, mode, endpoint, path].filter(Boolean).join(' ');
+  test(`only the environment holds the key: ${name}`, async (t) => {
+    const request = sample('implement', {}, provider);
+    const run = await start(t, { ...request, credential: { ...credential, value: secret } });
+    assert.equal(run.command, provider);
+
+    const own = provider === 'claude' ? claudeNames : ['CODEX_HOME'];
+    const expected = [...Object.keys(baseEnv('', '')), ...own, ...others, key];
+    assert.deepEqual(Object.keys(run.env).sort(), expected.sort());
+    assert.deepEqual(
+      Object.keys(run.env).filter((entry) => run.env[entry]?.includes(secret)),
+      [key],
+    );
+    assert.equal(run.env.AWS_REGION, credential.region);
+    assert.ok(!run.args.join('\n').includes(secret));
+    assert.ok(!run.input.includes(secret));
+
+    const routes = settings(run).filter((setting) => setting.startsWith('model_provider'));
+    const route = `model_providers.sacty={name="Sacty",base_url="${url}",env_key="${key}",wire_api="responses"}`;
+    assert.deepEqual(routes, url === undefined ? [] : ['model_provider="sacty"', route]);
+  });
+}
+
+test('a Codex login is only written to a private file', async (t) => {
+  const request = sample('implement', {}, 'codex');
+  const run = await start(t, { ...request, credential: { mode: 'subscription', value: login } });
+  const path = join(run.home, 'codex', 'auth.json');
+  assert.equal(run.env.CODEX_HOME, join(run.home, 'codex'));
+  assert.equal(await readFile(path, 'utf8'), login);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.equal((await stat(join(run.home, 'codex'))).mode & 0o777, 0o700);
+  assert.ok(!JSON.stringify([run.args, run.env, run.input]).includes(secret));
+});
+
+test('an unusable connection is rejected before anything is written', async (t) => {
+  const invalid: Request[] = [
+    { ...sample('implement'), credential: undefined },
+    { ...sample('verify'), agent: { provider: '' } },
+    { ...sample('implement', {}, 'codex'), credential: { mode: 'subscription', value: secret } },
+    {
+      ...sample('implement'),
+      credential: { mode: 'openai-compatible', value: secret, base_url: 'https://example.invalid/v1' },
+    },
+  ];
+  for (const request of invalid) {
+    const home = await temporary(t);
+    await assert.rejects(prepare(request, '/workspace', home, '/tmp/guide'), (error) => {
+      assert.ok(error instanceof Error);
+      assert.ok(!error.message.includes(secret));
+      return true;
+    });
+    assert.deepEqual(await readdir(home), []);
+  }
+});
+
+test('the model and the effort are exactly those of the request', async (t) => {
+  for (const provider of providers) {
+    const request = sample('plan', {}, provider);
+    const chosen = await start(t, {
+      ...request,
+      agent: { provider, model: 'test-model', reasoning_effort: 'medium' },
+    });
+    assert.equal(option(chosen, '--model'), 'test-model');
+    const effort =
+      provider === 'claude'
+        ? option(chosen, '--effort')
+        : settings(chosen).find((setting) => setting.startsWith('model_reasoning_effort'));
+    assert.equal(effort, provider === 'claude' ? 'medium' : 'model_reasoning_effort="medium"');
+
+    const unspecified = await start(t, request);
+    assert.ok(!unspecified.args.includes('--model'));
+    assert.ok(!unspecified.args.includes('--effort'));
+    assert.ok(!unspecified.args.join('\n').includes('model_reasoning_effort'));
+  }
+});
+
+test('Codex reads the prompt from its input and writes a separate answer file', async (t) => {
+  const run = await start(t, sample('implement', {}, 'codex'));
+  assert.equal(run.args[0], 'exec');
+  assert.deepEqual(run.args.slice(-2), ['--', '-']);
+  assert.equal(run.last, join(run.home, 'answer.json'));
+  assert.equal(option(run, '--output-last-message'), run.last);
+  assert.equal(option(run, '--sandbox'), 'danger-full-access');
+  const schema = await readFile(option(run, '--output-schema') ?? '', 'utf8');
+  assert.ok(run.input.endsWith(schema));
+  for (const setting of ['approval_policy="never"', 'web_search="disabled"', 'project_doc_max_bytes=0']) {
+    assert.ok(settings(run).includes(setting), setting);
+  }
+});
+
+test('the role decides the number of turns unless the operator sets it', async (t) => {
+  const turns = async (stage: Request['stage'], max?: number): Promise<string | undefined> => {
+    const request = sample(stage);
+    const agent = { provider: 'claude' as const, ...(max !== undefined && { max_turns: max }) };
+    return option(await start(t, { ...request, agent }), '--max-turns');
+  };
+  assert.equal(await turns('implement'), '24');
+  assert.equal(await turns('plan'), '12');
+  assert.equal(await turns('implement', 9), '9');
+});
+
+test('Claude Code receives only the tools that its stage needs', async (t) => {
+  const tools = async (request: Request): Promise<(string | undefined)[]> => {
+    const run = await start(t, request);
+    assert.equal(run.last, '');
+    return [option(run, '--tools'), option(run, '--allowedTools')];
+  };
+  const large = { 'large.txt': file('a'.repeat(65 * 1024)) };
+  assert.deepEqual(await tools(sample('plan')), ['Read', 'Read']);
+  assert.deepEqual(await tools({ ...sample('plan'), files: large }), ['Read,Glob,Grep', 'Read,Glob,Grep']);
+  const all = 'Read,Glob,Grep,Edit,Write';
+  assert.deepEqual(await tools(sample('implement')), [all, all]);
+  // The whole input is in the prompt. The empty list must still be passed on.
+  const inline = sample('review', { source_paths: ['src'], lens: 'scope', patch: '+a\n' });
+  assert.deepEqual(await tools(inline), ['', undefined]);
+});
+
+test('Codex has no shell when the prompt holds the whole input', async (t) => {
+  const input = { lens: 'scope', patch: '+a\n' };
+  const inline = await start(t, sample('observe', { ...input, source_paths: ['src'] }, 'codex'));
+  const partial = await start(t, sample('observe', input, 'codex'));
+  for (const feature of ['shell_tool', 'unified_exec', 'shell_snapshot']) {
+    assert.ok(inline.args.includes(feature), feature);
+    assert.ok(!partial.args.includes(feature), feature);
+  }
+});
+
+test('Claude Code can open the guide directory only if it holds a guide', async (t) => {
+  const request = sample('review', { lens: 'scope', patch: '+a\n' });
+  assert.ok(!(await start(t, request)).args.includes('--add-dir'));
+  const guided = { ...request, context: { rules: [], skills: { style: document('書き方') } } };
+  assert.equal(option(await start(t, guided), '--add-dir'), '/tmp/guide');
+});
+
+test('a consultation reads nothing but the frozen text', async (t) => {
+  for (const provider of providers) {
+    const request: Request = {
+      ...sample('respond', { mode: 'ask' }, provider),
+      context: { rules: [], skills: { report: document('スキルの本文') } },
+    };
+    const run = await start(t, request);
+    const args = run.args.join('\n');
+    const index = join(run.home, 'sources.json');
+    assert.ok(args.includes(JSON.stringify(['sources', index])));
+    assert.ok(args.includes('/usr/local/bin/sacty-runtime'));
+    assert.ok(run.input.includes('/guide/report/SKILL.md'));
+    assert.ok(!run.input.includes('/tmp/guide'));
+    assert.ok(!(await readFile(index, 'utf8')).includes(secret));
+    if (provider === 'codex') {
+      assert.equal(option(run, '--sandbox'), 'read-only');
+      assert.ok(run.args.includes('shell_tool'));
+      assert.ok(args.includes('required=true'));
+    } else {
+      assert.equal(option(run, '--tools'), '');
+      assert.equal(option(run, '--allowedTools'), 'mcp__sacty__lookup');
+      assert.equal(option(run, '--setting-sources'), '');
+      assert.ok(run.args.includes('--strict-mcp-config'));
+      assert.ok(!run.args.includes('--add-dir'));
+    }
+  }
+});
+
+test('discovery adds a lookup without replacing the usual tools', async (t) => {
+  const modes = { respond: 'discovery', plan: 'candidates', implement: 'candidates' } as const;
+  for (const provider of providers) {
+    for (const [stage, mode] of Object.entries(modes)) {
+      const consulting = stage === 'respond';
+      const base = sample(stage as keyof typeof modes, consulting ? { mode: 'research' } : {}, provider);
+      const run = await start(t, { ...base, discovery: true });
+      const args = run.args.join('\n');
+      assert.ok(run.input.includes('operation=related'), stage);
+      assert.ok(args.includes(JSON.stringify([mode, join(run.home, 'sources.json')])), stage);
+      if (provider === 'codex') assert.ok(args.includes(`required=${consulting}`), stage);
+      if (provider === 'claude' && stage === 'implement') {
+        assert.equal(option(run, '--allowedTools'), 'Read,Glob,Grep,Edit,Write,mcp__sacty__lookup');
+      }
+      const plain = await start(t, base);
+      assert.ok(!plain.input.includes('operation=related'), stage);
+      assert.equal(plain.args.join('\n').includes('sacty-runtime'), consulting, stage);
+    }
+  }
+});
+
+test('only a consultation depends on the frozen text', async (t) => {
+  const prepareBlocked = async (request: Request): Promise<Invocation> => {
+    const home = await temporary(t);
+    await mkdir(join(home, 'sources.json'));
+    return prepare({ ...request, discovery: true }, '/workspace', home, '/tmp/guide');
+  };
+  await assert.rejects(prepareBlocked(sample('respond', { mode: 'research' })), SourceIndexError);
+  const run = await prepareBlocked(sample('implement'));
+  assert.ok(!run.args.join('\n').includes('sacty-runtime'));
+  assert.ok(!run.input.includes('operation=related'));
+
+  const empty = await start(t, { ...sample('respond', { mode: 'research' }), files: {}, discovery: true });
+  assert.ok(!empty.args.join('\n').includes('sacty-runtime'));
+  assert.ok(empty.input.includes('参照できるファイルはありません'));
+});
