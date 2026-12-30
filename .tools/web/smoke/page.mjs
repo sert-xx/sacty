@@ -59,6 +59,8 @@ export function pageTools() {
     }
     return [];
   };
+  const matching = (kind, wanted, within) =>
+    kind === 'css' ? list(scope(within), wanted).filter(shown) : find(kind, wanted, within);
 
   const names = (issues) => {
     const controls = 'a[href], button, input, select, textarea, summary, [tabindex="0"]';
@@ -114,11 +116,19 @@ export function pageTools() {
   return {
     /** Marks the only match for the next MCP call. Returns why it cannot be used. */
     locate(kind, wanted, within) {
-      const found = kind === 'css' ? list(scope(within), wanted).filter(shown) : find(kind, wanted, within);
+      const found = matching(kind, wanted, within);
       if (found.length !== 1) return `該当 ${found.length} 件`;
       if (found[0].matches(':disabled, [aria-disabled=true]')) return '操作できない状態';
       marked()?.removeAttribute('data-smoke-target');
       found[0].setAttribute('data-smoke-target', '');
+      return '';
+    },
+    /** Scrolls the only match to the top, a field with its label, so that an image shows what follows it. */
+    reveal(kind, wanted, within) {
+      const found = matching(kind, wanted, within);
+      if (found.length !== 1) return `該当 ${found.length} 件`;
+      const [el] = found;
+      (kind === 'field' ? el.parentElement : el).scrollIntoView({ block: 'start' });
       return '';
     },
     unfolded: () => Boolean(marked()?.parentElement?.open),

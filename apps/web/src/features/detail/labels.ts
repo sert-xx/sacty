@@ -8,6 +8,7 @@ import type {
   JudgmentResponse,
   Lens,
   OutputKind,
+  Preparation,
   Sample,
   Stage,
   TaskState,
@@ -41,9 +42,13 @@ export const STATES: Labels<TaskState> = {
   canceled: { label: '取り消し済み', tone: 'idle' },
 };
 
-/** receive は、差分ができた後に人が受け取る段階。工程ではないが、進行状況の最後に並べる。 */
-export const STAGES: Names<Stage | 'receive'> = {
+/**
+ * 工程ではないが、進行状況に並べる段階を含む。baseline は、実装の前に元の版で行う検証。
+ * receive は、差分ができた後に人が受け取る段階。
+ */
+export const STAGES: Names<Stage | 'baseline' | 'receive'> = {
   choose: '作業環境の選択',
+  baseline: '変更前の検証',
   respond: '相談',
   plan: '要件・設計',
   replan: '分担の見直し',
@@ -172,6 +177,22 @@ export const NOTE_MODES: Names<FeedbackMode> = {
   clear: '追記を解除',
 };
 
+/** 作業環境を決めた人や仕組み。受付時の記録から示す。 */
+export const SELECTIONS: Names<NonNullable<Preparation['method']>> = {
+  requested: '依頼した人が指定',
+  single: '条件に合うものが 1 つ',
+  rule: '登録した情報と優先順から決定',
+  agent: 'AI が候補から選択',
+};
+
+/** 受付の後に許可や登録が変わった保留。戻れば、受付時に固定した内容から続けられる。 */
+export const REFUSALS: Names = {
+  revoked: '受付時の許可が、今の設定にありません',
+  unregistered: 'このプロジェクトの登録を使えません',
+  moved: 'このプロジェクトの登録先が変わっています',
+  forbidden: '今の設定では許可されていない内容です',
+};
+
 export const EVENTS: Names = {
   created: '依頼を登録',
   proposal: '提案が完成',
@@ -222,6 +243,18 @@ export const EVENTS: Names = {
   resume: '処理を再開',
   retry: '再試行',
   retry_output: '出力を再取得',
+  unmet: '未実施の作業を報告',
+  selected: '作業環境を選択',
+  selection_missing: '作業環境を決められず',
+  base_image: '基本の作業環境を固定',
+  environment_ready: '作業環境を固定',
+  baseline_start: '変更前の検証を開始',
+  baseline_reused: '変更前の検証を再利用',
+  environment: '作業環境を確認',
+  revoked: '許可の取り消しで保留',
+  unregistered: 'プロジェクトの登録を使えず保留',
+  moved: 'プロジェクトの登録先が変わり保留',
+  forbidden: '許可されていないため保留',
   reconnecting: '再接続',
   cleanup_blocked: '片付けを保留',
   cleanup: '片付けを再開',

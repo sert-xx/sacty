@@ -97,3 +97,14 @@ test('an operator can only append checks for the same version', () => {
   const full = { ...project, checks: many.slice(0, 8) };
   assert.throws(() => extendChecks(full, { ...project, checks: many }), /8件/);
 });
+
+test('added checks have to fit in next to every conditional check', () => {
+  const { project } = accepted().pinned;
+  const extend = (...added: string[][]) =>
+    extendChecks(project, { ...project, checks: [...project.checks, ...added] }, environment);
+  const four = Array.from({ length: 4 }, (_, index) => [`check-${index}`]);
+  assert.equal(extend(...four).checks.length, 6);
+  // Both conditional checks count, whichever paths the current version has.
+  assert.throws(() => extend(...four, ['check-4']), /checks_on_change も含めて8件/);
+  assert.throws(() => extend(['unit']), /同じ検証.*checks_on_change/);
+});

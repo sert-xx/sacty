@@ -13,14 +13,16 @@ export interface ControlArguments extends AccessOptions {
 
 export const usage = `sacty-control [-config sacty-v2.yaml] [-state DIR] [-driver sqlite|postgres|mysql] [-dsn-ref env:NAME] [serve の指定]
 
-  -config         設定ファイル
+  -config         運用設定のファイル。省略時は sacty-v2.yaml、なければ手元の Docker を使う既定の設定
   -state          履歴と成果の保存先（SACTY_V2_STATE）
   -driver         設定ファイルの代わりに使う DB の種類（SACTY_V2_DB_DRIVER）
   -dsn-ref        DB 接続文字列の参照（SACTY_V2_DSN_REF）
   -listen         待ち受け先。省略時は 127.0.0.1:4780（SACTY_V2_LISTEN）
   -token-ref      固定の接続トークンの参照。省略時は起動ごとに生成（SACTY_V2_ACCESS_REF）
   -public-origin  信頼済みの HTTPS 入口のオリジン（SACTY_V2_PUBLIC_ORIGIN）
-  -admin-ref      Git への提案に使う管理用トークンの参照（SACTY_V2_ADMIN_REF）`;
+  -admin-ref      Git への提案に使う管理用トークンの参照（SACTY_V2_ADMIN_REF）
+
+プロジェクトの登録は ~/.sacty/config.yaml、SACTY_CONFIG のファイル、SACTY_PROJECTS_JSON のどれか 1 つから読みます。`;
 
 /**
  * Takes the same options as the serve command of the main program. The name of

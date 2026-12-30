@@ -1,13 +1,17 @@
+import { dirname } from 'node:path';
+
 import type { Request, Result } from '@sacty/contracts/job';
 import { maxResponse } from '@sacty/contracts/job';
-import type { Delta } from '@sacty/contracts/worktree';
+import type { Delta, Files } from '@sacty/contracts/worktree';
 import { fail, validateResult } from '@sacty/domain/job';
+import { forbidsChange } from '@sacty/domain/job/prohibitions';
 import { type OutputName, ProcessError, run, type RunResult } from '@sacty/system/process';
 import { collect, limitMessage, materialize, unchanged } from '@sacty/system/worktree';
 
-import { formatChanges } from '../checks.js';
+import { checkFormatter, formatChanges } from '../checks.js';
 import { decodeAgent } from '../decode.js';
-import { type Invocation, maxAgentOutput, prepare, SourceIndexError } from '../invocation.js';
+import { helperIndex } from '../helpers.js';
+import { type Invocation, maxAgentOutput, prepare, ProhibitionError, SourceIndexError } from '../invocation.js';
 import { guideFiles } from '../prompt.js';
 import { type Area, remove } from './area.js';
 import { containsCredential } from './credential.js';
@@ -15,26 +19,44 @@ import { containsCredential } from './credential.js';
 /** Leaves room for the status that carries the result. */
 const maxResult = maxResponse - 2048;
 
-/** Runs the CLI of one worker and accepts its answer only as a whole. */
-export async function runAgent(request: Request, area: Area, signal: AbortSignal): Promise<Result> {
+/**
+ * Runs the CLI of one worker and accepts its answer only as a whole. `pack` has
+ * already been compared with the request. Each attempt gets its own copy of it,
+ * because the workers of one environment could change a shared one. `formatter`
+ * replaces the one of the image.
+ */
+export async function runAgent(
+  request: Request,
+  area: Area,
+  signal: AbortSignal,
+  pack?: Files,
+  formatter?: string,
+): Promise<Result> {
+  // Comes before prepare, which can write the login below this directory.
+  const unusable = await checkFormatter(request, dirname(area.source), signal, formatter);
+  if (unusable) return unusable;
   if (request.stage !== 'respond') {
     try {
-      await materialize(area.guide, guideFiles(request));
+      await materialize(area.guide, guideFiles(request, pack));
     } catch {
       return fail('context', '規約または差分を展開できません。');
     }
   }
   let invocation: Invocation;
   try {
-    invocation = await prepare(request, area.source, area.home, area.guide);
+    const helpers = pack && (await helperIndex(pack, area.home));
+    // The promise about the changes is kept by withChanges.
+    const support = { pack, helpers, checksChanges: true };
+    invocation = await prepare(request, area.source, area.home, area.guide, support);
   } catch (error) {
+    if (error instanceof ProhibitionError) return fail('context', error.message);
     if (error instanceof SourceIndexError) return fail('workspace', error.message);
     // The credential has already been checked, so this is about the environment.
     return fail('workspace', '担当の実行を準備できません。空き容量と実行環境を確認してください。');
   }
   const { out, problem } = await launch(invocation, area.source, signal);
-  const answer = await decodeAgent(request, out, invocation.last);
-  const result = problem ?? (await accept(request, answer, area, signal));
+  const answer = await decodeAgent(request, out, invocation.last, pack);
+  const result = problem ?? (await accept(request, answer, area, signal, formatter));
   // A turn is paid for even if its answer is rejected.
   return { ...result, usage: answer.usage };
 }
@@ -78,17 +100,25 @@ function interruption(error: unknown): Result {
   }
 }
 
-async function accept(request: Request, answer: Result, area: Area, signal: AbortSignal): Promise<Result> {
+async function accept(
+  request: Request,
+  answer: Result,
+  area: Area,
+  signal: AbortSignal,
+  formatter?: string,
+): Promise<Result> {
   if (answer.problem) return answer;
   if (request.stage !== 'implement') return deliverable(request, answer);
   const collected = await withChanges(request, answer, area.source);
   if (collected.problem) return collected;
   const accepted = deliverable(request, collected);
-  if (accepted.problem) return accepted;
+  // Unfinished work is only kept for a person. A formatter that fails would
+  // replace the report and lose the edits.
+  if (accepted.problem || accepted.unmet) return accepted;
   // The formatter must not find the login. A read-only cache in the home would
   // stop formatChanges from removing it, and that reports a home that is left.
   await remove(area.home).catch(() => undefined);
-  const formatted = await formatChanges(request, accepted, area.source, area.home, signal);
+  const formatted = await formatChanges(request, accepted, area.source, area.home, signal, formatter);
   return formatted.problem ? formatted : deliverable(request, formatted);
 }
 
@@ -114,6 +144,9 @@ async function withChanges(request: Request, answer: Result, dir: string): Promi
       '生成物として扱うフォルダー（target や coverage など）にある既存ファイルの変更は回収できません。変更の対象を確認してください。',
     );
   }
+  if (Object.keys(changes).some((name) => forbidsChange(request, name))) {
+    return fail('scope', '規約が変更を禁止しているファイルへの変更があるため、成果を採用できません。');
+  }
   if (answer.question && Object.keys(changes).length > 0) {
     return fail('invalid_output', '依頼者に選択を求める場合はファイルを変更しないでください。');
   }
@@ -126,7 +159,8 @@ function deliverable(request: Request, result: Result): Result {
     return fail('credential_output', '認証情報を含む可能性のある成果を破棄しました。');
   }
   try {
-    validateResult(result, request.stage);
+    // The report of unmet work is handed on together with whatever was done.
+    validateResult(result, request.stage, { holdsUnmet: true });
   } catch {
     return fail('invalid_output', '成果が工程の形式に一致しません。この工程だけを再試行できます。');
   }

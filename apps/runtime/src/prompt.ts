@@ -1,13 +1,15 @@
 import type { Request } from '@sacty/contracts/job';
 
 import { suppliedData } from './prompt/data.js';
+import { environmentGuide } from './prompt/environment.js';
 import { focus } from './prompt/focus.js';
 import { handoff } from './prompt/handoff.js';
 import { material } from './prompt/material.js';
 import { role } from './prompt/roles.js';
 import { requestSchema } from './prompt/schema.js';
+import { unmetGuide } from './prompt/unmet.js';
 
-export { guideFiles, skillGuidePath } from './prompt/guide.js';
+export { guideFiles, skillGuidePath, usesGuide } from './prompt/guide.js';
 export { biomeBinary } from './prompt/implementation.js';
 export { smallInventory } from './prompt/inventory.js';
 export type { Inventory } from './prompt/inventory.js';
@@ -21,8 +23,10 @@ export { requestSchema } from './prompt/schema.js';
 export function prompt(request: Request, guide: string, inventory: string): string {
   return [
     role(request),
+    environmentGuide(request),
     handoff(request),
     material(request, guide),
+    unmetGuide(request),
     inventory,
     suppliedData(request, guide),
     focus(request),

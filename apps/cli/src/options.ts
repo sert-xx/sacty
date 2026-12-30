@@ -1,6 +1,15 @@
-import { type Option, Options } from './extra/arguments.js';
+import { invalid, type Option, Options } from './extra/arguments.js';
 
 const namePattern = /^--?([^-=][^=]*)(=)?/;
+
+/**
+ * An empty value often comes from an unset variable of a script. Without an
+ * error, the work could start elsewhere or without the requested comparison.
+ */
+export function stated(name: string, [value, ...others]: readonly string[]): string | undefined {
+  if (value === '' || others.length > 0) throw invalid(`-${name} には空でない値を1回だけ指定してください`);
+  return value;
+}
 
 /** Adds options that can repeat, and options in front of the name of a command. */
 export class CommandOptions extends Options {

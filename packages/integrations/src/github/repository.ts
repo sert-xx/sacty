@@ -115,10 +115,60 @@ export async function listFiles(
   readSha(commit);
   validateSourcePaths(paths);
   const { tree } = await readCommit(gh, repo, commit, signal);
-  const listing = fields(await callApi(gh, `repos/${repo}/git/trees/${tree}?recursive=1`, signal));
-  if (listing.sha !== tree || listing.truncated !== false) throw new GitHubError('unavailable');
+  const whole = await readTree(gh, repo, tree, true, signal);
+  if (!whole.truncated) return selectFiles(whole.items, paths);
+  // GitHub cuts off the list of a very large repository. Parts of it can still be complete.
+  if (paths === undefined) throw new GitHubError('truncated');
+  const found = new Map<string, Entry>();
+  for (const path of paths) {
+    const part = await listPath(gh, repo, tree, path, signal);
+    for (const entry of selectFiles(part, paths)) found.set(entry.path, entry);
+  }
+  return [...found.values()];
+}
+
+type Fields = ReturnType<typeof fields>;
+
+async function readTree(
+  gh: Gh,
+  repo: string,
+  tree: string,
+  recursive: boolean,
+  signal: AbortSignal | undefined,
+): Promise<{ items: Fields[]; truncated: boolean }> {
+  const query = recursive ? '?recursive=1' : '';
+  const listing = fields(await callApi(gh, `repos/${repo}/git/trees/${tree}${query}`, signal));
+  const { sha, truncated } = listing;
+  if (sha !== tree || typeof truncated !== 'boolean') throw new GitHubError('unavailable');
+  return { items: items(listing.tree), truncated };
+}
+
+/** Goes down to one file or directory, so that the rest of the repository is not listed. */
+async function listPath(
+  gh: Gh,
+  repo: string,
+  root: string,
+  path: string,
+  signal: AbortSignal | undefined,
+): Promise<Fields[]> {
+  const parts = path.split('/');
+  let tree = root;
+  for (const [index, part] of parts.entries()) {
+    const level = await readTree(gh, repo, tree, false, signal);
+    if (level.truncated) throw new GitHubError('truncated');
+    const entry = level.items.find((item) => item.path === part);
+    if (entry === undefined) return [];
+    if (entry.type !== 'tree') return index === parts.length - 1 ? [{ ...entry, path }] : [];
+    tree = readSha(entry.sha);
+  }
+  const { items: below, truncated } = await readTree(gh, repo, tree, true, signal);
+  if (truncated) throw new GitHubError('truncated');
+  return below.map((entry) => ({ ...entry, path: `${path}/${String(entry.path)}` }));
+}
+
+function selectFiles(listed: readonly Fields[], paths: readonly string[] | undefined): Entry[] {
   const entries: Entry[] = [];
-  for (const { path, type, mode, sha, size } of items(listing.tree)) {
+  for (const { path, type, mode, sha, size } of listed) {
     // Links and submodules are left out, like in a local inventory.
     if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) continue;
     if (typeof path !== 'string') throw new GitHubError('unavailable');

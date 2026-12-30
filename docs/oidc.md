@@ -123,7 +123,7 @@ unset SACTY_OIDC_PROXY_IMAGE
 
 ```sh
 export SACTY_IMAGE=registry.example.org/team/sacty-v2:1
-export SACTY_CONFIG=/absolute/path/to/sacty-v2.yaml
+export SACTY_SETTINGS_FILE=/absolute/path/to/sacty-v2.yaml
 export SACTY_V2_PUBLIC_ORIGIN=https://factory.example.org
 export SACTY_OIDC_ISSUER=https://idp.example.org
 export SACTY_OIDC_CLIENT_ID=sacty

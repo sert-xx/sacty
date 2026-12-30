@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test';
 
 import type { Request } from '@sacty/contracts/job';
 import type { File, Files } from '@sacty/contracts/worktree';
+import { locate } from '@sacty/domain/job';
 import { createFile } from '@sacty/system/worktree/files';
 
 import { isLookup, serveSources, sourceIndex } from '../src/sources.js';
@@ -68,6 +69,40 @@ test('sourceIndex freezes text files and gives a consultation its guides', async
 
   const plan = await sourceIndex(request('plan', files), await temporary(t));
   assert.deepEqual(JSON.parse(await readFile(plan, 'utf8')), { 'a.txt': '本文', ['__proto__']: 'x' });
+});
+
+test('a consultation finds the files of a packed skill under the name that a citation needs', async (t) => {
+  const path = 'skills/stock/data/table.csv';
+  const source = `@guide:${path}`;
+  const pack = {
+    'skills/stock/SKILL.md': text('在庫表を読む。\n'),
+    [path]: text('品番,在庫\nR-356,25\n'),
+    'skills/stock/photo.png': createFile(Buffer.from([0, 0xff])),
+  };
+  const base = request('respond', { [path]: text('プロジェクトの別の表\n') });
+  const stock = { source: 'org/skills/stock', text: '', locked: false, packed: true as const };
+  const consultation: Request = {
+    ...base,
+    context: { rules: [], skills: { stock } },
+    input: { ...base.input, mode: 'ask' },
+  };
+  const index = await sourceIndex(consultation, await temporary(t), pack);
+
+  const input = `${call(1, { operation: 'list' })}\n${call(2, { operation: 'search', pattern: 'R-356' })}\n`;
+  const { status, stdout, stderr } = serve('sources', index, input);
+  assert.equal(status, 0, stderr);
+  const [list = '', found = ''] = stdout.split('\n');
+  // The image cannot be shown, but it is not dropped without notice.
+  const names = ['@guide:skills/stock/SKILL.md', source, '@guide:skills/stock/photo.png', path];
+  assert.ok(list.includes(JSON.stringify(`${names.join('\n')}\n`)), list);
+  assert.ok(found.includes(JSON.stringify(`${source}:2: R-356,25\n`)), found);
+
+  const evidence = [{ source, quote: 'R-356,25', fact: '在庫数', line: 0 }];
+  const answer = { reason: '表を読んだ', answer: '25個', evidence, assumptions: [], unknowns: [] };
+  const located = locate(consultation.input, answer, consultation.files, undefined, undefined, true, pack);
+  assert.equal(located.evidence[0].line, 2);
+  const plan = await sourceIndex({ ...consultation, stage: 'plan' }, await temporary(t), pack);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(plan, 'utf8'))), [path]);
 });
 
 test('sourceIndex returns nothing without any text', async (t) => {

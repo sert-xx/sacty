@@ -29,6 +29,7 @@ import type { Files } from '@sacty/contracts/worktree';
 import { observerLenses } from '@sacty/domain/policy';
 import { checked, currentJudgment, openProblems, target } from '@sacty/domain/task';
 
+import { missingCheck } from '../../src/added-checks.js';
 import { repair } from '../../src/engine/conclude.js';
 import { acceptJudgment } from '../../src/engine/judgment.js';
 import { acceptObservation } from '../../src/engine/observation.js';
@@ -343,6 +344,13 @@ test('a missing check waits for the operator and uses up no repair', async () =>
   assert.deepEqual([task.after, task.problem?.code, task.reworks], ['blocked', 'needs_check', 0]);
   assert.equal(task.amend_request, candidate.digest);
   assert.equal(task.outputs, undefined);
+  // Another check cannot confirm what only another environment can show.
+  assert.match(task.problem?.message ?? '', /再検証も、この依頼に固定した作業環境で行います/);
+  assert.match(task.problem?.message ?? '', /設定の checks 末尾に追加/);
+  // A change in Git would not reach a task that keeps its accepted definition.
+  const definition = { url: 'https://git.example/team/context', commit: 'c', digest: 'd' };
+  const registered = missingCheck({ definition, input: { ...task.input, target: 'web' } });
+  assert.match(registered, /運用設定の git_access\.added_checks（登録名 stock、対象 web）に追加/);
 });
 
 test('one implementation approved by a person differs from the automatic repairs', async () => {

@@ -87,6 +87,7 @@ async function runContainer(args: readonly string[], input: CallOptions['input']
     },
     readMounts: async () => (options.length === 0 ? mounts : ''),
     stopSignal: () => assert.fail('常駐はしない'),
+    exitOnSignal: () => assert.fail('補助は実行しない'),
     stdin: Readable.from([]),
     stdout,
     stderr: collect('stderr'),

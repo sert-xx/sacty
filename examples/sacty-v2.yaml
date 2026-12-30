@@ -43,7 +43,7 @@ providers: # 担当とモデルは接続先から決まる。両方あれば cod
 backends:
   local:
     kind: docker
-    workspace: task     # 一つの依頼で実行環境を共有する
+    workspace: task     # 一つの依頼で実行環境を共有する。検証中の通信は止まらない
     image: sacty-v2-worker:dev
   # cluster:
   #   kind: kubernetes

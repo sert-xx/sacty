@@ -73,17 +73,22 @@ export function lab(t: TestContext, config: BackendConfig, changes: Partial<Spec
   return { backend, spec, until, finished };
 }
 
-/** Starts a shared environment. Returns its observed identity and the digest of its base. */
+/**
+ * Starts a shared environment. Returns its observed identity and the digest of
+ * its base, which covers the packed skills.
+ */
 export async function open(
   { backend, spec, until }: Lab,
   files: Files,
+  pack?: Files,
 ): Promise<{ observed: Spec; base: string }> {
   await backend.ensure(spec);
   const { instance } = await until(spec, 'ready');
   assert.match(instance ?? '', /^[0-9a-f]{64}$/);
   const observed: Spec = { ...spec, instance };
   assert.ok(backend.load);
-  return { observed, base: digest(await backend.load(observed, { commit, files })) };
+  const source = { commit, files, ...(pack && { pack }) };
+  return { observed, base: digest(await backend.load(observed, source)) };
 }
 
 export function another(spec: Spec, stage: Spec['stage'] = 'verify'): Spec {

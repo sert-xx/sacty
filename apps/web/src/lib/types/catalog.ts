@@ -8,9 +8,12 @@ export type {
   DamagedTask,
   OutputKind,
   OutputRow,
+  ProjectPreview,
+  RegisteredProject,
   State as TaskState,
   Survey,
   TaskMode,
   TaskRow,
 } from '@sacty/contracts/task';
 export type { Lens, Stage } from '@sacty/contracts/policy';
+export type { ProjectFault, TargetDefinition } from '@sacty/contracts/project';

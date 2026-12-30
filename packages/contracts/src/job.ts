@@ -78,16 +78,66 @@ export interface Answer {
   revision?: number;
 }
 
+/** A tool that the work needs, as far as the project states it. */
+export interface ToolNeed {
+  tool: string;
+  /** As it was written, such as ">=24". Absent if no version is stated. */
+  version?: string;
+  /** The file or the check that states it. */
+  source: string;
+}
+
+/** The most places that one choice can offer or name. */
+export const maxPlaces = 32;
+/** The most notes about one place, and the most characters in each of them. */
+export const maxPlaceNotes = 2;
+export const maxNoteLength = 160;
+
+/** What the project says about one of its places. It is neither confirmed nor an instruction. */
+export interface PlaceNote {
+  text: string;
+  /** The file that says it. */
+  source: string;
+}
+
+/** A part of the project that may change. That it is listed does not mean that it has to. */
+export interface WorkPlace {
+  /** Relative to the project. A dot stands for whatever no other place covers. */
+  path: string;
+  /** What the definitions of this place state. */
+  needs?: ToolNeed[];
+  /** The names of the dependency definitions found there. Their content is not sent. */
+  definitions?: string[];
+  /** Only to tell the places apart. Absent if nothing short was found, which says nothing about the place. */
+  notes?: PlaceNote[];
+}
+
 export interface Option {
   name: string;
   purpose?: string;
   context: string;
   confirmed_files?: string[];
+  /** As registered for the environment. Absent if the operator has not stated them. */
+  tools?: Record<string, string>;
 }
 
+/**
+ * Where the checks of a change run, as the operator has registered it. None of
+ * this was measured. Without tools, nothing is known about them.
+ */
+export type CheckEnvironment = Pick<Option, 'name' | 'tools'>;
+
 export interface Choice {
+  /** Empty if nothing can be chosen. Only a listed name is ever used. */
   name: string;
   reason: string;
+  /** Only without a name. What a person has to supply or register. */
+  missing?: string[];
+  /**
+   * The offered places that the request is about. Empty if it does not settle
+   * them, and then there is no name. Absent if no places were offered.
+   */
+  places?: string[];
 }
 
 /**
@@ -130,6 +180,12 @@ export interface Instructions {
   comparison?: string;
   options?: Option[];
   languages?: string[];
+  /** Only for a choice, like the options. With places, only what belongs to none of them. */
+  needs?: ToolNeed[];
+  /** Only for a choice, and only if there is more than one. */
+  places?: WorkPlace[];
+  /** Only for a worker that can propose a change or decides on one. Absent if the task has no environment. */
+  environment?: CheckEnvironment;
   mode?: InstructionMode;
   notes_only?: boolean;
   references?: Reference[];
@@ -260,8 +316,29 @@ export interface Sample {
   value?: string;
 }
 
+/**
+ * Something that the request requires and that could not be done here, such as a
+ * query to an external service. An estimate or older data never replaces it. An
+ * open point that the request can do without is not one of these.
+ */
+export interface Unmet {
+  /** The name of the unavailable feature, or what else is missing. */
+  feature: string;
+  /** Why the request cannot be completed without it. */
+  reason: string;
+  /** What was established nevertheless. Empty if nothing was. */
+  done: string;
+  /** What is still to be done, so that a person can decide about it. */
+  remaining: string;
+}
+
 /** A problem excludes every regular outcome. The stage determines which one is set. */
 export interface Result {
+  /**
+   * Stops the task for a person. A regular outcome is then optional and counts as
+   * unverified. Never from a choice or a verification.
+   */
+  unmet?: Unmet[];
   sample?: Sample;
   schedule?: Schedule;
   dependency?: string;
@@ -289,6 +366,11 @@ export interface Source {
   paths?: string[];
   /** Null if and only if the runtime fetches the commit from GitHub. */
   files: Files | null;
+  /**
+   * The packed skills by their path in the guide directory, as "skills/name/...".
+   * They always come from the controller and never become part of the base.
+   */
+  pack?: Files;
 }
 
 /** Describes a file without its content. */
@@ -304,6 +386,11 @@ export interface Manifest {
   entries: Record<string, Entry>;
   reserved_dirs?: Record<string, true>;
   excluded?: number;
+  /**
+   * Describes the pack that has arrived. The runtime computes it from the files,
+   * and its digest has to be the one in the material. Absent without a pack.
+   */
+  pack?: Record<string, Entry>;
 }
 
 /** One exchange with a running environment. Source and request exclude each other. */

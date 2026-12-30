@@ -1,14 +1,27 @@
 import { namePattern } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
-import type { Result, Usage } from '@sacty/contracts/job';
+import type { Choice, Result, Unmet, Usage } from '@sacty/contracts/job';
+import { maxPlaces } from '@sacty/contracts/job';
 import { Stage } from '@sacty/contracts/policy';
 import type { Delta } from '@sacty/contracts/worktree';
 
 import { short, validateSchedule } from '../policy.js';
-import { checkDelta, checkFiles } from './files.js';
+import { checkDelta, checkFiles, maxPath } from './files.js';
 import { validSample } from './sample.js';
 import { validDigest } from './source.js';
 import { isResult } from './wire.js';
+
+/** The entries of one list that a person has to work through. */
+const maxListed = 32;
+
+export interface ResultOptions {
+  /**
+   * The caller hands a report of unmet work on, or stops the task for it. Without
+   * this promise such a result is rejected, because its outcome could otherwise
+   * be delivered as if the work had been done.
+   */
+  holdsUnmet?: boolean;
+}
 
 /** The message is shown to people. It must contain neither secrets nor raw process output. */
 export function fail(code: string, message: string): Result {
@@ -51,10 +64,18 @@ export function touchesBiomeConfig(delta: Delta): boolean {
  * Checks that the outcome belongs to the stage and does not mix success with
  * failure. The content of each outcome is judged later, against the request.
  */
-export function validateResult(value: unknown, stage: Stage): asserts value is Result {
+export function validateResult(
+  value: unknown,
+  stage: Stage,
+  { holdsUnmet = false }: ResultOptions = {},
+): asserts value is Result {
   if (!Object.values(Stage).includes(stage)) throw new Error('不明な工程です');
   if (!isResult(value)) throw new Error('成果の形式が不正です');
-  const { sample, problem, changes = {}, originals = {} } = value;
+  const { sample, problem, unmet, changes = {}, originals = {} } = value;
+  if (unmet !== undefined) {
+    if (!holdsUnmet) throw new Error('未実施の作業があるため、この成果は採用できません');
+    checkUnmet(unmet, value, stage);
+  }
   checkDelta(changes);
   const implementing = stage === 'implement' && problem === undefined;
   if (sample !== undefined && (stage !== 'verify' || problem !== undefined || !validSample(sample))) {
@@ -85,8 +106,25 @@ export function validateResult(value: unknown, stage: Stage): asserts value is R
   else checkOutcome(value, stage);
 }
 
-function checkSchedule({ schedule, problem }: Result, stage: Stage): void {
-  if ((schedule !== undefined) !== (stage === 'replan' && problem === undefined)) {
+/** A task stops for one reason at a time, so that a person never misses the other one. */
+function checkUnmet(items: readonly Unmet[], result: Result, stage: Stage): void {
+  const { problem, question = '', dependency = '' } = result;
+  if (stage === 'choose' || stage === 'verify') throw new Error('この工程は未実施の作業を報告できません');
+  if (problem !== undefined || question !== '' || dependency !== '') {
+    throw new Error('未実施の作業は、異常終了、質問、依存関係の報告と分けてください');
+  }
+  // An empty list could be read as nothing left to do.
+  const listed = items.length > 0 && items.length <= maxListed;
+  const complete = ({ feature, reason, done, remaining }: Unmet): boolean =>
+    short(feature, 120) && short(reason, 600) && (done === '' || short(done, 600)) && short(remaining, 600);
+  if (!listed || !items.every(complete)) {
+    throw new Error('未実施の作業には、使えない機能、必要な理由、残りの作業が必要です');
+  }
+}
+
+function checkSchedule({ schedule, problem, unmet }: Result, stage: Stage): void {
+  const expected = stage === 'replan' && problem === undefined;
+  if (schedule === undefined ? expected && unmet === undefined : !expected) {
     throw new Error('計画変更の内容と担当が一致しません');
   }
   if (schedule !== undefined) validateSchedule(schedule);
@@ -119,20 +157,42 @@ function checkProblem({ problem, summary = '', changes = {}, checks = [], ...res
   }
 }
 
+/**
+ * Either one name, or no name and what is missing. A list beside a name would
+ * leave open whether the environment can be used, and so would a name without
+ * the place that it is for. Whether the places were offered is up to the caller.
+ */
+function validChoice({ name, reason, missing, places }: Choice): boolean {
+  if (!short(reason, 240) || (places !== undefined && !validPlaces(places))) return false;
+  if (name !== '' && places?.length === 0) return false;
+  if (name !== '') return namePattern.test(name) && missing === undefined;
+  const items = missing ?? [];
+  return items.length > 0 && items.length <= maxListed && items.every((item) => short(item, 240));
+}
+
+function validPlaces(places: readonly string[]): boolean {
+  const distinct = new Set(places).size === places.length;
+  return distinct && places.length <= maxPlaces && places.every((path) => short(path, maxPath));
+}
+
 function checkOutcome(result: Result, stage: Stage): void {
-  const { choice, sample, checks = [], changes = {}, summary = '', question = '' } = result;
-  if (
-    (choice !== undefined) !== (stage === 'choose') ||
-    (choice !== undefined && (!namePattern.test(choice.name) || !short(choice.reason, 240)))
-  ) {
-    throw new Error('選択した環境と短い理由が必要です');
+  const { choice, sample, unmet, checks = [], changes = {}, summary = '', question = '' } = result;
+  if ((choice !== undefined) !== (stage === 'choose') || (choice !== undefined && !validChoice(choice))) {
+    throw new Error('選択した環境か不足しているものと、短い理由が必要です');
   }
+  const outcomes: [Stage, unknown][] = [
+    ['respond', result.response],
+    ['plan', result.brief],
+    ['review', result.opinion],
+    ['observe', result.observation],
+    ['decide', result.judgment],
+  ];
+  // Only unmet work excuses a missing outcome. Nothing excuses that of another stage.
+  const misplaced = outcomes.some(([owner, outcome]) =>
+    outcome === undefined ? owner === stage && unmet === undefined : owner !== stage,
+  );
   if (
-    (result.response !== undefined) !== (stage === 'respond') ||
-    (result.brief !== undefined) !== (stage === 'plan') ||
-    (result.opinion !== undefined) !== (stage === 'review') ||
-    (result.observation !== undefined) !== (stage === 'observe') ||
-    (result.judgment !== undefined) !== (stage === 'decide') ||
+    misplaced ||
     (checks.length > 0 || sample !== undefined) !== (stage === 'verify') ||
     (checks.length > 0 && sample !== undefined) ||
     (stage !== 'implement' && Object.keys(changes).length > 0)
@@ -143,8 +203,10 @@ function checkOutcome(result: Result, stage: Stage): void {
     if (summary !== '') throw new Error('変更点は実装工程でのみ受け取れます');
     return;
   }
-  // A question comes before any edit, so there may be nothing to summarize.
-  if ((question === '' || summary !== '') && !short(summary, 240)) {
+  // A question comes before any edit, and unmet work can prevent one, so there
+  // may be nothing to summarize.
+  const optional = question !== '' || unmet !== undefined;
+  if ((!optional || summary !== '') && !short(summary, 240)) {
     throw new Error('変更点を240文字以内で記載してください');
   }
 }

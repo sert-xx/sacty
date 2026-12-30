@@ -15,6 +15,8 @@ export interface PathOptions {
 
 export interface StartOptions {
   config: string;
+  /** Nobody has selected this file. Without it, the standard settings apply. */
+  optionalConfig?: true;
   /** Empty without a home directory. Then only a database on a server can be used. */
   state: string;
   /** Replaces the database of the settings file as a whole. */
@@ -39,6 +41,8 @@ export function resolvePaths(options: PathOptions = {}, env: NodeJS.ProcessEnv =
     config: resolve(options.config || 'sacty-v2.yaml'),
     state: state === '' ? '' : resolve(state),
   };
+  // A selected file that is missing is a mistake, never a reason to use other settings.
+  if (!options.config) paths.optionalConfig = true;
   const driver = options.driver || env.SACTY_V2_DB_DRIVER || '';
   const dsn = options.dsn || env.SACTY_V2_DSN_REF || '';
   if (driver !== '' || dsn !== '') paths.database = checkInput(() => selectDatabase(driver, dsn));

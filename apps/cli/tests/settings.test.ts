@@ -41,6 +41,36 @@ test('the settings are checked without a journal or a secret', async (t) => {
   await refused(start(['-config', join(file, '../missing.yaml'), 'check']).done, /設定ファイル/);
 });
 
+test('registered projects are checked before an AI is connected', async (t) => {
+  const file = join(await directory(t), 'operation.yaml');
+  await writeFile(file, 'version: 1\n');
+  const url = 'https://github.com/example/project-context.git';
+  const register = (projects: Record<string, string>) => ({
+    env: { SACTY_PROJECTS_JSON: JSON.stringify(projects) },
+  });
+
+  const good = start(['-config', file, 'check'], {}, register({ sacty: url }));
+  await good.done;
+  includes(good.output, [
+    '対象 0 / 規約 1 / 実行先 1 / 担当 0\n登録 1（Git の内容は未確認）\n',
+    '案内　AI の接続先がない',
+  ]);
+  includes(good.output, ['内容の確認　projects 名前']);
+  assert.equal(good.opened.length, 0);
+  const guidance = start(['-config', file, 'context', 'sacty'], {}, register({ sacty: url }));
+  await refused(guidance.done, /projects sacty -context/);
+
+  const mixed = { sacty: url, broken: 'https://synthetic@github.com/example/app', local: '/srv/app' };
+  for (const json of [[], ['-json']]) {
+    const started = start([...json, '-config', file, 'check'], {}, register(mixed));
+    await refused(started.done, /使えない登録が 2 件/);
+    // Everything is listed at once, and never the text that can hold a token.
+    includes(started.output, ['broken: ', 'local: ']);
+    assert.ok(!started.output.includes('synthetic'));
+  }
+  await refused(start(['-config', file, 'check'], {}, { env: { HOME: '' } }).done, /登録がありません/);
+});
+
 test('the composed guidance can be read by name or by default', async (t) => {
   const file = await fixture(t);
   for (const args of [['context'], ['context', 'base']]) {

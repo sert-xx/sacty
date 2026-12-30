@@ -2,13 +2,21 @@ import { digest } from '@sacty/contracts/digest';
 import { maxResponse } from '@sacty/contracts/job';
 import type { Request, Result } from '@sacty/contracts/job';
 import { canonicalJson } from '@sacty/contracts/json';
+import type { Files } from '@sacty/contracts/worktree';
 import { fail } from '@sacty/domain/job';
 
-/** Runs one stage. Everything that goes wrong is a problem in the result. */
+/**
+ * Runs one stage. Everything that goes wrong is a problem in the result.
+ *
+ * `pack` holds the files of the packed skills by their path in the guide
+ * directory. It is present if and only if the material of the request names it.
+ * Every attempt of the environment shares these files, so never change them.
+ */
 export type Run = (
   request: Request,
   signal?: AbortSignal,
   onProgress?: (passed: number) => void,
+  pack?: Files,
 ) => Promise<Result>;
 
 /** Room for the rest of the reply that carries a result. */

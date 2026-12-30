@@ -84,6 +84,8 @@ test('no change replaces the origin of a task', async () => {
     (task) => (task.issue_author = requester),
     (task) => (task.input.project = 'another'),
     (task) => (task.input.issue = 1),
+    (task) => (task.input.target = 'web'),
+    (task) => (task.definition = { url: 'https://git.example/team/context', commit: 'c', digest: 'd' }),
   ];
   for (const change of changes) {
     const next = structuredClone(stored.task);
@@ -194,4 +196,7 @@ test('people have their own keys, but share those of an issue', () => {
   assert.notEqual(manualKey(requester, 'a'), manualKey({ ...requester, source: 'local' }, 'a'));
   assert.equal(issueKey('Example/Stock', 1), issueKey('example/stock', 1));
   assert.notEqual(issueKey('example/stock', 1), issueKey('example/stock', 11));
+  assert.equal(issueKey('Example/Stock', 1, 'a'), issueKey('example/stock', 1, 'a'));
+  const keys = [undefined, 'a', 'b'].map((canceled) => issueKey('example/stock', 1, canceled));
+  assert.equal(new Set(keys).size, 3);
 });

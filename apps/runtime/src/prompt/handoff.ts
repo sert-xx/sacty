@@ -1,6 +1,6 @@
 import type { Request } from '@sacty/contracts/job';
 
-import { citationGuide } from './consultation.js';
+import { citationGuide, skillCitations } from './consultation.js';
 import { isDirected, isRevising } from './implementation.js';
 
 const amendments =
@@ -36,7 +36,7 @@ earlier に限り use の意味は次のとおりです。fix は今回も起き
 
 /** Which parts of the input are agreements, and which are only history. */
 export function handoff(request: Request): string {
-  const { input, stage } = request;
+  const { context, input, stage } = request;
   const parts: string[] = [];
   if ((input.amendments ?? []).length > 0) parts.push(amendments);
   if (hasAnswers(request)) parts.push(answers);
@@ -45,6 +45,7 @@ export function handoff(request: Request): string {
   if (count > 0) parts.push(references);
   if (count > 1) parts.push(severalReferences);
   if (count > 0 && stage === 'respond') parts.push(citationGuide(input));
+  if (context.pack !== undefined && stage === 'respond') parts.push(skillCitations);
   if ((input.prior_decisions ?? []).length > 0) parts.push(priorDecisions);
   if (stage === 'decide') {
     const reports = input.reports ?? {};

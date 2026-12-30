@@ -74,9 +74,13 @@ export function manualKey({ source, id }: Creator, key: string): string {
   return `manual/${digest([source, id])}/${key}`;
 }
 
-/** An issue has one task, whoever hands it in. */
-export function issueKey(repository: string, issue: number): string {
-  return `github/${repository.toLowerCase()}/${issue}`;
+/**
+ * An issue has one task, whoever hands it in. The one that takes the place of a
+ * canceled task is found by the ID of that task, so there is only one as well.
+ */
+export function issueKey(repository: string, issue: number, canceled?: string): string {
+  const key = `github/${repository.toLowerCase()}/${issue}`;
+  return canceled === undefined ? key : `${key}/after/${canceled}`;
 }
 
 export function openTasks(store: TaskStore): Tasks {
@@ -158,8 +162,9 @@ export function openTasks(store: TaskStore): Tasks {
 }
 
 /** What a later change can never alter, whoever makes it. */
-function identity({ id, revision, created_by, issue_author, input }: Task): string {
-  return canonicalJson({ id, revision, created_by, issue_author, project: input.project, issue: input.issue });
+function identity({ id, revision, created_by, issue_author, definition, input }: Task): string {
+  const { issue, project, target } = input;
+  return canonicalJson({ id, revision, created_by, issue_author, definition, project, target, issue });
 }
 
 function restore(record: TaskRecord): StoredTask {

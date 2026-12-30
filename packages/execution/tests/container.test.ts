@@ -3,16 +3,16 @@ import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { Backend as BackendConfig } from '@sacty/contracts/config';
-import { newId } from '@sacty/contracts/digest';
+import { digest, newId } from '@sacty/contracts/digest';
 import type { Spec } from '@sacty/contracts/job';
-import { name, owner } from '@sacty/domain/job';
+import { describeFiles, name, owner, packDigest } from '@sacty/domain/job';
 
 import { type Runner, systemRunner } from '../src/cli.js';
 import { DockerBackend } from '../src/docker.js';
 import { ExecutionError } from '../src/errors.js';
 import { attemptLabel } from '../src/protocol.js';
 import { another, lab, open, outcomes, text, verification } from './container-support.js';
-import { image } from './support.js';
+import { commit, image } from './support.js';
 
 const container = {
   skip: process.env.SACTY_TEST_DOCKER === '1' ? false : `set SACTY_TEST_DOCKER=1 after building ${image}`,
@@ -180,6 +180,27 @@ console.log(JSON.stringify([fs.readFileSync('own.txt', 'utf8'), list('.'), list(
     ['first', ['built-first', 'own.txt', 'package.json'], ['first']],
     ['second', ['built-second', 'own.txt', 'package.json'], ['second']],
   ]);
+});
+
+test('packed skills are loaded once and stay apart from the project', container, async (t) => {
+  const { backend, spec, until, finished } = lab(t, shared);
+  await backend.ensure(spec);
+  const { instance } = await until(spec, 'ready');
+  const observed: Spec = { ...spec, instance };
+  const pack = {
+    'skills/audit/SKILL.md': text('手順\n'),
+    'skills/audit/scripts/count.mjs': { ...text('console.log(1);\n'), executable: true },
+  };
+  assert.ok(backend.load);
+  const manifest = await backend.load(observed, { commit, files, pack });
+  assert.equal(packDigest(manifest.pack), packDigest(describeFiles(pack)));
+  assert.deepEqual(await backend.load(observed, { commit, files, pack }), manifest);
+  await assert.rejects(backend.load(observed, { commit, files }), { code: 'conflict' });
+
+  const list = `console.log(JSON.stringify(require('node:fs').readdirSync('.')));`;
+  const workspace = { digest: digest(manifest) };
+  await backend.submit(observed, verification(observed, [list], { workspace }));
+  assert.deepEqual(outcomes(await finished(observed)), [[0, '["package.json"]']]);
 });
 
 test('an interrupted check leaves no process, and a detached one is reported', container, async (t) => {

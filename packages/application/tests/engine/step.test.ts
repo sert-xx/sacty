@@ -16,7 +16,7 @@ import { evidence } from '../../src/evidence.js';
 import type { Change, Tasks } from '../../src/tasks.js';
 import { newTask } from '../support.js';
 import { candidate, createExecution, pinned as sharing, shared, space } from './execution-support.js';
-import { attempt, configured, createWorld, pinned, unused } from './step-support.js';
+import { attempt, configured, createWorld, image, pinned, unused } from './step-support.js';
 
 const failed: Result = {
   problem: { code: 'cli', message: '担当の処理が終了しました。' },
@@ -83,6 +83,16 @@ test('a withdrawn permission stops a waiting task and removes a running attempt'
   assert.deepEqual(running.calls, []);
 });
 
+test('a task of a registered project keeps the reason and its fixed definition', async () => {
+  const world = createWorld();
+  const definition = { url: 'https://git.example/team/context', commit: 'c0ffee', digest: 'd1' };
+  await world.keep({ definition, state: 'running', active: attempt('a') });
+  assert.equal(await step(world.deps, 'task', 1), 'stored');
+  const stopped = await world.current();
+  assert.deepEqual([stopped.state, stopped.problem?.code], ['cleaning', 'unregistered']);
+  assert.deepEqual(stopped.definition, definition);
+});
+
 test('unreadable settings neither revoke nor advance a task', async () => {
   const world = createWorld();
   await world.keep({ state: 'running', active: attempt('a') });
@@ -110,6 +120,63 @@ test('a removal that failed waits for its next attempt', async () => {
   await world.keep({ state: 'cleaning', after: 'blocked', active });
   assert.equal(await step(world.deps, 'task', 0), 'waiting');
   assert.deepEqual(world.calls, []);
+});
+
+test('a refused start is cleaned up, and a person can try it again once it is permitted', async () => {
+  const world = createExecution({ ...sharing, roles: pinned.roles });
+  world.outside.exists = false;
+  const { open, publisher } = world.deps.execution;
+  let permitted = false;
+  let refusals = 0;
+  const deps: EngineDependencies = {
+    ...world.deps,
+    execution: {
+      publisher,
+      async open(config) {
+        const backend = await open(config);
+        return {
+          ...backend,
+          async ensure(spec, signal) {
+            if (permitted) return backend.ensure(spec, signal);
+            refusals += 1;
+            throw Object.assign(new Error('許可を確認してください'), { code: 'access' });
+          },
+        };
+      },
+    },
+  };
+  const decisions = createDecisions({ ...deps, github: { issue: unused, publish: unused } });
+  const retry = async (): Promise<void> => {
+    const { revision } = (await deps.tasks.get('task')).task;
+    await decisions.act('task', { kind: 'retry', revision });
+  };
+
+  await world.keep({ state: 'queued', base_image: image });
+  for (const round of [1, 2]) {
+    if (round > 1) await retry();
+    // The reservation, the refusal and the removal. Nobody asks again without a person.
+    for (const expected of ['stored', 'stored', 'stored', 'idle']) {
+      assert.equal(await step(deps, 'task', 1), expected);
+    }
+    const { task } = await deps.tasks.get('task');
+    const message = '許可を確認してください。';
+    assert.deepEqual([task.state, task.problem], ['blocked', { code: 'backend', message }]);
+    assert.deepEqual([task.active, task.peers, task.workspace], [undefined, undefined, undefined]);
+    const offered = actions(task);
+    assert.deepEqual(
+      ['retry', 'cancel', 'cleanup'].map((kind) => offered.some((other) => other === kind)),
+      [true, true, false],
+    );
+    assert.equal(refusals, round);
+  }
+  // Nothing was started or loaded.
+  const removal = `remove ${image.id}`;
+  assert.deepEqual(world.calls, [removal, removal]);
+
+  permitted = true;
+  await retry();
+  for (let i = 0; i < 5; i++) assert.equal(await step(deps, 'task', 1), 'stored');
+  assert.deepEqual(world.calls.slice(2), ['ensure', 'load', 'start']);
 });
 
 test('an attempt for another version is neither sent nor collected', async () => {
@@ -380,9 +447,34 @@ test('the other tasks go on beside one whose result is too large', async () => {
   assert.equal(leases, 1);
 });
 
+test('a task without an environment keeps its image after the tag has moved', async () => {
+  const world = createExecution({ ...sharing, roles: pinned.roles });
+  await world.keep({ state: 'queued' });
+  assert.equal(await step(world.deps, 'task', 1), 'stored');
+
+  const opened = new Set<string>();
+  const moved: EngineDependencies = {
+    ...world.deps,
+    images: { resolve: async () => ({ reference: image.reference, id: `sha256:${'b'.repeat(64)}` }) },
+    execution: {
+      ...world.deps.execution,
+      open(backend) {
+        opened.add(backend.image);
+        return world.deps.execution.open(backend);
+      },
+    },
+  };
+  for (let i = 0; i < 5; i++) assert.equal(await step(moved, 'task', 1), 'stored');
+  assert.deepEqual(world.calls, ['ensure', 'load', 'start']);
+  assert.deepEqual([...opened], [image.id]);
+  const { task } = await moved.tasks.get('task');
+  assert.deepEqual([task.base_image, task.active?.spec.image], [image, image.id]);
+  assert.equal((await moved.tasks.pinned(task)).backend.image, image.reference);
+});
+
 test('without a grant, a task may use the whole limit', async () => {
   const granted = createWorld();
-  await granted.keep();
+  await granted.keep({ base_image: image });
   assert.equal(await step(granted.deps, 'task', 0), 'waiting');
   assert.equal(await step(granted.deps, 'task', undefined), 'stored');
   const { state, runs } = await granted.current();

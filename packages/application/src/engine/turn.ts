@@ -8,13 +8,14 @@ import type { Transition } from '../transitions.js';
 /** What the stages of the engine need together. Each function asks only for its own part. */
 export type EngineDependencies = Pick<
   Dependencies,
-  'tasks' | 'store' | 'settings' | 'secrets' | 'images' | 'execution' | 'diff' | 'now'
+  'tasks' | 'store' | 'settings' | 'secrets' | 'images' | 'execution' | 'diff' | 'statedVersions' | 'now'
 >;
 
 /** Everything that one step has confirmed before it advances or accepts an attempt. */
 export interface Turn {
   /** Never changed. `active` is the attempt of this turn and `peers` are the others. */
   readonly task: Task;
+  /** With the image that really runs. Without an environment, it differs from the stored reference. */
   readonly pinned: Pinned;
   /** The settings in force, which still permit the pinned ones. */
   readonly settings: Settings;

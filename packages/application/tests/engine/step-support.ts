@@ -3,7 +3,7 @@ import type { Agent, Auth, Config } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { Spec, Status } from '@sacty/contracts/job';
 import type { Store } from '@sacty/contracts/store';
-import type { Attempt, Pinned, Task } from '@sacty/contracts/task';
+import type { Attempt, EnvironmentImage, Pinned, Task } from '@sacty/contracts/task';
 
 import type { EngineDependencies } from '../../src/engine/turn.js';
 import { evidence } from '../../src/evidence.js';
@@ -18,6 +18,9 @@ export const pinned: Pinned = {
   ...pinnedSettings(60),
   roles: { respond: { agent, auth }, decide: { agent, auth } },
 };
+
+/** What the image of the backend names while a task is prepared. */
+export const image: EnvironmentImage = { reference: 'worker', id: `sha256:${'a'.repeat(64)}` };
 
 /** The settings that every task of these tests was accepted under. */
 export function configured(concurrency = 2): Config {
@@ -101,7 +104,7 @@ export function createWorld() {
     store,
     settings: () => outside.settings(),
     secrets: { resolve: unused, subscription: unused },
-    images: { resolve: unused },
+    images: { resolve: async () => image },
     execution: {
       open: async () => backend,
       publisher: () => {

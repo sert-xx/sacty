@@ -1,10 +1,10 @@
 import type { Project } from '@sacty/contracts/config';
 import { maxRequest, type Answer, type InstructionMode, type Reference } from '@sacty/contracts/job';
 import type { Artifact, Output, Task } from '@sacty/contracts/task';
-import { lookup } from '@sacty/domain/policy/shape';
-import { coversInspections, readable } from '@sacty/domain/project';
+import { coversInspections, registeredUrl, settingsProject, sourceWithdrawal } from '@sacty/domain/project';
 
 import { ApplicationError, callPort, checkInput } from '../errors.js';
+import type { Settings } from '../ports.js';
 import type { Dependencies } from '../service.js';
 import { findOutput, isInternal, readArtifact, type OutputDependencies } from './artifact.js';
 import { confirmStudy } from './study.js';
@@ -51,7 +51,7 @@ export async function resolveReferences(
   if (new Set(refs).size !== refs.length) {
     throw new ApplicationError('invalid', '同じ成果の版が複数回指定されています');
   }
-  return collect(deps, project, await currentProject(deps, project, signal), refs, 'reference', signal);
+  return collect(deps, project, await currentSettings(deps, project, signal), refs, 'reference', signal);
 }
 
 /**
@@ -67,14 +67,16 @@ export async function checkSources(
   signal?: AbortSignal,
 ): Promise<Sources> {
   const { project: name, context, backend, from = [] } = task.input;
-  const project = await currentProject(deps, name, signal);
-  if (!permits(project.contexts, context) || !permits(project.backends, backend)) {
+  const current = await currentSettings(deps, name, signal);
+  // The settings only narrow these names for a project that they describe themselves.
+  const project = settingsProject(current.config, name);
+  if (!permits(project?.contexts, context) || !permits(project?.backends, backend)) {
     throw new ApplicationError('sharing');
   }
   await confirmStudy(deps, task, signal);
   // The workspace of the task can be wider than the sources that it cites.
-  await confirmScope(deps, project, task);
-  return collect(deps, name, project, from, 'snapshot', signal);
+  await confirmScope(deps, current, task);
+  return collect(deps, name, current, from, 'snapshot', signal);
 }
 
 /** Rejects with `sharing` unless the project may still read what the task was based on. */
@@ -83,7 +85,7 @@ export async function confirmTransfer(
   task: Task,
   signal?: AbortSignal,
 ): Promise<void> {
-  await confirmScope(deps, await currentProject(deps, task.input.project, signal), task);
+  await confirmScope(deps, await currentSettings(deps, task.input.project, signal), task);
 }
 
 /**
@@ -128,21 +130,27 @@ function forOthers(mode: InstructionMode | undefined): boolean {
   return mode === 'ask' || mode === 'page';
 }
 
-async function currentProject(
+/** The settings in force, if they still know the project in either form. */
+async function currentSettings(
   { settings }: SourceDependencies,
   name: string,
   signal: AbortSignal | undefined,
-): Promise<Project> {
-  const { config } = await callPort(() => settings(signal), signal);
-  const project = lookup(config.projects, name);
-  if (project === undefined) throw new ApplicationError('sharing');
-  return project;
+): Promise<Settings> {
+  const current = await callPort(() => settings(signal), signal);
+  const { config } = current;
+  const known = settingsProject(config, name) !== undefined || registeredUrl(config, name) !== undefined;
+  if (!known) throw new ApplicationError('sharing');
+  return current;
 }
 
-/** Another repository behind the same name, or a narrower scope, permits no use of earlier results. */
-async function confirmScope({ tasks }: OutputDependencies, project: Project, task: Task): Promise<void> {
-  const pinned = await tasks.pinned(task);
-  if (!readable(pinned.project, project)) throw new ApplicationError('sharing');
+/**
+ * Another repository behind the same name, or a narrower scope, permits no use
+ * of earlier results. A registered project shares them between its targets, as
+ * long as the operator permits the one that each result was based on.
+ */
+async function confirmScope({ tasks }: OutputDependencies, current: Settings, task: Task): Promise<void> {
+  const withdrawn = sourceWithdrawal(task, await tasks.pinned(task), current);
+  if (withdrawn !== undefined) throw new ApplicationError('sharing');
 }
 
 /** Without a list, the project accepts every registered name. */
@@ -153,7 +161,7 @@ function permits(names: readonly string[] = [], name: string): boolean {
 async function collect(
   deps: SourceDependencies,
   name: string,
-  project: Project,
+  current: Settings,
   selected: readonly string[],
   missing: 'reference' | 'snapshot',
   signal: AbortSignal | undefined,
@@ -169,7 +177,7 @@ async function collect(
     const { task } = stored;
     if (output.withdrawn === true) throw new ApplicationError('sharing');
     await confirmStudy(deps, task, signal);
-    await confirmScope(deps, project, task);
+    await confirmScope(deps, current, task);
 
     const source = describe(task, output, await readArtifact(deps, task, output), ancestor);
     size += Buffer.byteLength(source.reference.text);

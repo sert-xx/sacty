@@ -1,6 +1,7 @@
-import type { Detail, QuoteChange, SourceChange, SourceOutline } from '@sacty/contracts/task';
+import type { Detail, QuoteChange, SourceChange, SourceOutline, Task } from '@sacty/contracts/task';
 
 import { row } from '../extra/output.js';
+import { requestCommand } from './labels.js';
 
 /**
  * Reports newer editions of the artifacts that a task refers to. The task keeps
@@ -20,7 +21,7 @@ export function sourceLines(detail: Detail): string[] {
     else if (change.status === 'withdrawn') lines.push('  新版の引き継ぎは停止中です。');
     else {
       lines.push(...contentLines(change));
-      lines.push(...offerLines(change, task.input.project, task.input.from ?? []));
+      lines.push(...offerLines(change, task));
     }
   }
   return lines;
@@ -65,13 +66,13 @@ function position({ position: found, new_line: line = 0 }: QuoteChange): string 
   }
 }
 
-function offerLines({ ref, latest }: SourceChange, project: string, from: readonly string[]): string[] {
+function offerLines({ ref, latest }: SourceChange, task: Task): string[] {
+  const { from = [] } = task.input;
   if (from.includes(latest)) return ['  新版も直接選択済みです。'];
   const direct = from.includes(ref);
   const refs = direct ? from.map((known) => (known === ref ? latest : known)) : [...from, latest];
-  const command = `create -project ${project} -from ${refs.join(' -from ')} -title '…'`;
   return [
     ...(direct ? [] : ['  間接の出典は置き換えず、新版を直接の参照に加えます。']),
-    row('  別の依頼を作る例', command),
+    row('  別の依頼を作る例', requestCommand(task, refs)),
   ];
 }

@@ -13,6 +13,7 @@ import { inspectionReport } from '@sacty/domain/project';
 import { evidence } from '../../src/evidence.js';
 import { addInspection, addResponse } from '../../src/outputs.js';
 import type { NewTask } from '../../src/tasks.js';
+import { pack, packed } from '../pack-support.js';
 import { newTask } from '../support.js';
 import {
   attemptId,
@@ -100,6 +101,30 @@ test('every stage has one valid request, and only the time left and the secret c
     const second = await request();
     assert.equal(second.timeout_seconds, 21);
     assert.deepEqual(lasting(second), lasting(first), stage);
+  }
+});
+
+test('a proposal and a decision are told where the checks run, and no other work is', async () => {
+  const tools = { node: '24', git: '' };
+  const registered = { image: 'registry.example/worker', description: '画面', context: 'team', tools };
+  const sent = async (stage: Stage, fixed: Partial<Pinned>): Promise<Request> => {
+    const { changes, fixed: usual, attempt: started } = stages[stage];
+    const setup = { changes: { ...changes, environment }, fixed: { ...usual, ...fixed }, attempt: started };
+    const { request } = await createWorld(setup);
+    return request();
+  };
+  for (const stage of ['respond', 'plan', 'decide'] as const) {
+    const { input } = await sent(stage, { environment: registered });
+    assert.deepEqual(input.environment, { name: 'node', tools }, stage);
+    // Unknown tools are left out, so that they do not look like an empty list.
+    const unlisted = await sent(stage, { environment: { image: 'worker' } });
+    assert.deepEqual(unlisted.input.environment, { name: 'node' }, stage);
+    const { request } = await createWorld(stages[stage]);
+    assert.equal((await request()).input.environment, undefined, stage);
+  }
+  for (const stage of ['choose', 'replan', 'implement', 'review', 'observe'] as const) {
+    const { input } = await sent(stage, { environment: registered });
+    assert.equal(input.environment, undefined, stage);
   }
 });
 
@@ -350,6 +375,21 @@ test('an aid ends when the current settings withdraw it', async () => {
   assert.equal((await request()).discovery, true);
   config.projects.stock = pinned.project;
   assert.equal((await request()).discovery, false);
+});
+
+test('a request only names packed skills, which need a shared environment', async () => {
+  const { material } = packed(pack);
+  const fixed: Partial<Pinned> = { context: { implement: material } };
+  const changes: Partial<NewTask> = { stage: 'implement', manifest_digest, workspace: space };
+  const shared = await createWorld({ changes, fixed, attempt: { spec: sharedSpec('implement') } });
+  const sent = await shared.request();
+  assert.deepEqual(sent.context, material);
+  for (const { data } of Object.values(pack)) assert.ok(!JSON.stringify(sent).includes(data));
+
+  const separate = await createWorld({ changes: { stage: 'implement' }, fixed });
+  const { code, message } = await separate.problem();
+  assert.equal(code, 'request');
+  assert.match(message, /workspace: task/);
 });
 
 test('a shared environment only receives the difference to the base that it holds', async () => {

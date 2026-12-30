@@ -1,14 +1,75 @@
 import type { Bundle, ContextVersion, GitDocument, GitLayer } from '../config.js';
+import type { Entry } from '../job.js';
 import type { Citation } from '../policy.js';
 
-/** Composed guidance, bound to the versions it was read from. */
+/** What became of one rule or skill that a layer contains. */
+export const ItemUse = {
+  adopted: 'adopted',
+  /** A later layer defines the same name. */
+  replaced: 'replaced',
+  /** A later layer has removed it. */
+  removed: 'removed',
+  /** An earlier layer protects the name, so that its own item stays in use. */
+  refused: 'refused',
+  /** Another item of the same layer takes precedence. */
+  shadowed: 'shadowed',
+} as const;
+export type ItemUse = (typeof ItemUse)[keyof typeof ItemUse];
+
+export interface LayerItem {
+  kind: 'rule' | 'skill';
+  /** Absent for a rule, which has no name. */
+  name?: string;
+  source: string;
+  use: ItemUse;
+  /** The source or the layer that decided against the item. */
+  by?: string;
+  locked?: boolean;
+}
+
+/** Something that a person should know although it does not stop the work. */
+export interface ContextWarning {
+  source: string;
+  /** Contains neither a value of a setting nor a path on the host. */
+  message: string;
+}
+
+/**
+ * How guidance in the format sacty-v1 was composed. The preview and the task
+ * show the same record. Guidance in any other format has none.
+ */
+export interface ContextRecord {
+  format: 'sacty-v1';
+  /** Changes whenever the same layers could lead to another result. */
+  reader: number;
+  /** Every rule and skill that was found, in the order of the layers. */
+  items: LayerItem[];
+  /** Describes the packed files by their path in the guide directory. Its digest identifies the pack. */
+  files?: Record<string, Entry>;
+  /** The packed files that are executable. A worker cannot run any other one. */
+  scripts?: string[];
+  warnings: ContextWarning[];
+}
+
+/** Composed guidance, bound to the versions it was read from. Not part of any response. */
 export interface ContextSnapshot {
   /** Only when the text is edited. */
   documents?: GitDocument[];
   versions?: ContextVersion[];
   stages: Bundle;
-  /** Identifies the stages only. */
+  /** Identifies the stages only. They name the pack, so its files are covered as well. */
   digest: string;
+  record?: ContextRecord;
+  /**
+   * Every repository URL and every directory of this host that was read. Compare
+   * all of them with the access that the operator grants now.
+   */
+  origins?: string[];
+  /**
+   * At least one origin was only permitted because it can be read without a
+   * login. If absent, the operator had granted all of them, and still has to.
+   */
+  anonymous?: true;
 }
 
 /** The guidance of a task or of the current settings. */
@@ -16,6 +77,7 @@ export interface ContextMaterial {
   digest: string;
   stages: Bundle;
   versions: ContextVersion[];
+  record?: ContextRecord;
 }
 
 /** A layer without its path on the host, which must not leave the control process. */

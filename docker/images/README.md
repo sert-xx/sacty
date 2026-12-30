@@ -7,7 +7,7 @@ Sacty のワーカーに言語ごとの道具を加えたイメージです。CI
 | `sacty-base` | Node.js の公式イメージ | [標準ワーカー](../Dockerfile)（`worker` ターゲット）。Git、GitHub CLI、ripgrep、Node.js、npm、tini、Claude Code、Codex CLI |
 | `sacty-nodejs` | `sacty-base` | ネイティブ拡張の構築に使う g++、make、Python |
 | `sacty-nodejs-playwright` | `sacty-nodejs` | Playwright と Chromium |
-| `sacty-java` | `sacty-base` | JDK と Maven |
+| `sacty-java` | `sacty-base` | JDK、Maven とその標準のプラグイン、JUnit 5 |
 | `sacty-go` | `sacty-base` | Go、gcc、make |
 | `sacty-python` | `sacty-base` | Python と pip |
 
@@ -22,7 +22,7 @@ sh scripts/images.sh check
 
 名前を付けると対象を絞れます。例は `sh scripts/images.sh build base java` です。書いた順に構築するので、`base` は先頭に置きます。
 
-`check` はワーカーの既定と同じ制限（一般ユーザー、読み取り専用、通信なし、メモリ 2 GiB）で、道具の起動と小さなプログラムの構築・テストを行います。ソース、ホーム、一時ファイルのディレクトリもワーカーと同じように分けます。Playwright では Chromium を起動し、画面を操作して撮影し、終了後にプロセスが残らないことまで確認します。
+`check` は、ワーカーの既定の制限（一般ユーザー、読み取り専用、メモリ 2 GiB）に通信なしの条件を加え、道具の起動と小さなプログラムの構築・テストを行います。ソース、ホーム、一時ファイルのディレクトリもワーカーと同じように分けます。Playwright では Chromium を起動し、画面を操作して撮影し、終了後にプロセスが残らないことまで確認します。Java では `mvn test` が、正しいコードで合格し、誤ったコードでテストの失敗を報告することを確認します。
 
 親を失って終了したプロセスは、コンテナの init が回収します。Docker では `--init` を使います。Kubernetes にはこの指定がないため、`/usr/local/bin/sacty-runtime` が最初のプロセスになったときだけ、イメージ内の `tini` を挟みます。Pod の設定は不要です。
 
@@ -38,7 +38,7 @@ sh scripts/images.sh check
 | `ARCH` | `amd64` または `arm64`。既定は Docker サーバーと同じ |
 | `SACTY_PARENT_IMAGE` | `sacty-base` の親。標準ワーカーの構築引数 `BASE_IMAGE` に渡す。Node.js の版もここで決まる |
 | `SACTY_BASE_IMAGE` | 構築済みの `sacty-base` か、それを継いだ独自イメージ。指定すると `sacty-base` を構築せず、言語別イメージの親にする |
-| `SACTY_JAVA_IMAGE` | `/opt/java/openjdk` と `/usr/share/maven` を持つイメージ |
+| `SACTY_JAVA_IMAGE` | `/opt/java/openjdk` と、`/usr/share/maven` に Maven 3.9 系を持つイメージ |
 | `SACTY_GO_IMAGE` | `/usr/local/go` を持つイメージ |
 | `SACTY_PYTHON_IMAGE` | `/usr/local` に Python を持つイメージ。`sacty-base` の親と同じ Debian の世代を選ぶ |
 | `SACTY_PLAYWRIGHT_VERSION` | 対象プロジェクトの Playwright と同じ版 |
@@ -46,7 +46,9 @@ sh scripts/images.sh check
 | `SACTY_CODEX_VERSION`、`SACTY_CLAUDE_VERSION` | AI CLI の版 |
 
 - 構築引数になるのは `SACTY_` で始まる変数だけです。`CODEX_VERSION` のような一般的な名前の環境変数がほかの用途で設定されていても、版は変わりません。
+- 規約にある[コマンドの禁止](../../docs/git-project.md#codex-cli-のコマンドの禁止)は、Codex CLI が拒否します。既定と違う版では、同じように拒否するかを確かめていません。禁止に頼るなら、既定の版を使ってください。
 - `SACTY_PARENT_IMAGE` は Debian 系で、`/usr/local` に Node.js 24.22 以降と npm があるものを使います。apt、npm、pip のミラーや独自の証明書をこの親に設定すると、6 種すべてに引き継がれます。
+- Maven はこの親の設定を使いません。構築時の取得元は既定で Maven Central です。ミラー、プロキシ、独自の証明書が必要なら、`SACTY_JAVA_IMAGE` に指定するイメージの `/usr/share/maven/conf/settings.xml` と、JDK の証明書ストアに設定します。
 - 外部から取得する親と言語のイメージは、既定で `名前:タグ@sha256:ダイジェスト` に固定しています。変えるときも同じ形で指定してください。ダイジェストは `docker buildx imagetools inspect 名前:タグ` で確認できます。複数の CPU に対応した索引のダイジェストを使います。
 - 認証情報を構築引数や親イメージに入れないでください。イメージの履歴に残ります。
 
@@ -87,7 +89,7 @@ docker buildx imagetools create -t registry.example.com/team/sacty-java:1.0.0 \
 
 ## プロジェクトの依存を用意する
 
-検証は既定で通信できず、依頼の実行中にイメージを構築することもありません。プロジェクトの依存は、言語別イメージを継いだイメージに先に入れておきます。
+依頼の実行中にイメージを構築することはありません。プロジェクトの依存は、言語別イメージを継いだイメージに先に入れておきます。[検証中に通信できるか](../../docs/configuration.md#検証中の通信)は実行先で変わり、標準の構成では止まりません。不足した依存を検証中に取得して合格することもあるので、合格だけで依存がそろったと判断しないでください。
 
 npm の依存は、同梱の [Dockerfile.npm](../Dockerfile.npm) で追加できます。`inputs` に置くファイルは[作業イメージの準備](../../docs/environments.md#作業イメージを事前に用意する)を参照してください。
 
@@ -109,19 +111,64 @@ USER 1000:1000
 
 ホームは実行のたびに空の状態で作られます。依存は `/opt` や `/usr/local` など、ホームと `/tmp` 以外に置いてください。
 
+### Java の検証を用意する
+
+`sacty-java` だけで検証できるのは、小さな Maven プロジェクトです。構築時に[見本](java/pom.xml)のテストを一度実行し、Maven が取得したものを `/opt/maven-repository` に残しています。
+
+| 対象 | `sacty-java` のまま通信なしで検証できるか |
+|---|---|
+| 直下に `pom.xml` がある jar 形式で、プラグインの版を書かず、依存がないか、見本と同じ版の JUnit 5 だけ | できる |
+| ほかの依存、別の版の JUnit、親の POM、版を指定したプラグインを使う | できない。下の手順で依存を入れる |
+| Gradle、Maven Wrapper を使う | できない。Gradle はイメージになく、Wrapper は Maven 自体を取得する |
+
+依存を入れるには、信頼できるプロジェクトのソースを `project` に置き、構築時に一度テストを実行します。テスト用の部品には実行時に初めて決まるものがあるため、依存の一覧を取得するだけでは不足することがあります。
+
+```dockerfile
+FROM sacty-java:dev
+USER root
+COPY project/ /tmp/project/
+RUN cd /tmp/project \
+  && MAVEN_SKIP_RC=1 mvn --batch-mode --strict-checksums -Dmaven.repo.local=/opt/maven-repository test \
+  && rm -rf /tmp/project \
+  && chmod -R a+rX /opt/maven-repository
+USER 1000:1000
+```
+
+`mvn` は検証のときも `/opt/maven-repository` を読むので、検証コマンドに保存先を書く必要はありません。登録するイメージを替えても、標準の `java` と同じ名前と検証を使えます。
+
+```yaml
+environments:
+  java:
+    image: shop-java:dev
+    tools: { java: "21", maven: "3.9", node: "26" }
+    requires: [pom.xml]
+    selectable_checks:
+      - [mvn, --batch-mode, --offline, test]
+```
+
+プロジェクトの定義では、同じ検証を対象の `checks` に選びます。最初の依頼の前に、[変更前の検証](../../docs/environments.md#登録と準備)が通ることを確かめてください。`pom.xml` の依存やプラグインを変えるときは、イメージを作り直します。
+
+- 非公開の取得元の認証は、BuildKit の secret として構築時だけ渡します。イメージの中に残さないでください。
+- `--strict-checksums` で見つかるのは転送中の破損です。取得元が正しいことの証明にはなりません。
+- イメージをレジストリで配ると、入っているプラグインと依存も再配布することになります。それぞれのライセンスを確認してください。
+
 ## 作業環境に登録する
 
-依存を入れたイメージを、[作業環境](../../docs/environments.md)の `image` に指定します。Kubernetes と Agent Manager ではダイジェストが必要です。
+既定の名前と版で構築した 6 種は、運用設定で `backends` と `environments` を省けば、[標準の作業環境](../../docs/settings.md#運用設定を省いたとき)として使えます。
+
+それ以外では、依存を入れたイメージを[作業環境](../../docs/environments.md)の `image` に指定します。`tools` には、検証で使う道具と版をすべて書きます。書いていない道具はないものとして扱い、`tools` を省くと不明として扱います。Kubernetes と Agent Manager ではダイジェストが必要です。
 
 ```yaml
 environments:
   python:
     image: shop-python:dev
+    tools: { python: "3.13", node: "26" }
     requires: [requirements.txt]
     checks:
       - [python3, -m, unittest]
   browser:
     image: shop-browser:dev
+    tools: { node: "26", playwright: "1.61.0", sacty-npm: "" }
     requires: [package.json, package-lock.json]
     checks:
       - [sacty-playwright, sacty-npm, playwright, test, --workers=1]

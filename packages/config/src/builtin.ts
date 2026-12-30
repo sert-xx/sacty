@@ -43,18 +43,15 @@ export function builtinAgents(providers: Readonly<Config['providers']>): Record<
 }
 
 /**
- * The agents and their assignment for resolved settings. The providers are the
- * only input, so that no setting can replace an agent or a model.
+ * The role for every kind of work. No setting can assign another one, and it is
+ * the same for all providers, even before one is connected.
  */
-export function useBuiltinAgents(
-  providers: Readonly<Config['providers']>,
-  orchestrated: boolean,
-): { agents: Record<AgentRole, Agent>; defaults: AgentDefaults } {
+export function builtinDefaults(orchestrated: boolean): AgentDefaults {
   const defaults: AgentDefaults = {
     agent: AgentRole.author,
     plan_agent: AgentRole.lead,
     review_agent: AgentRole.reviewer,
   };
   if (orchestrated) defaults.orchestrator = AgentRole.lead;
-  return { agents: builtinAgents(providers), defaults };
+  return defaults;
 }

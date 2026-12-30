@@ -6,12 +6,14 @@ import { Button } from '@/components/ui/button';
 import type { Api } from '@/lib/api';
 import { splitTasks } from '@/lib/tasks';
 import type { DamagedTask, Detail, TaskRow } from '@/lib/types';
-import { describeRef, messageOf, ownerOf, selectable } from './draft';
+import { continuedMode, describeRef, messageOf, ownerOf, selectable } from './draft';
 import { selectClass } from './fields';
 
 interface Loaded {
   rows: TaskRow[];
   project: string;
+  /** 最初の参照元に合う種類の初期値。決めないときは空文字列。 */
+  mode: string;
   error: string;
 }
 
@@ -32,28 +34,28 @@ export function useSources(api: Api, first: string, enabled: boolean): Sources {
     const { signal } = request;
     const load = async (): Promise<Loaded> => {
       const { rows } = splitTasks(await api.get<(TaskRow | DamagedTask)[]>('/api/tasks', { signal }));
-      let project = rows.find((row) => row.id === owner)?.project ?? '';
-      if (owner && !project) {
-        // 一覧の件数から外れた古い依頼も参照元にできる。
-        const detail = await api.get<Detail>(`/api/tasks/${encodeURIComponent(owner)}`, { signal });
-        project = detail.task.input.project;
-      }
-      return { rows, project, error: '' };
+      const row = rows.find(({ id }) => id === owner);
+      if (row) return { rows, project: row.project, mode: continuedMode(row, first), error: '' };
+      if (!owner) return { rows, project: '', mode: '', error: '' };
+      // 一覧の件数から外れた古い依頼も参照元にできる。
+      const { task } = await api.get<Detail>(`/api/tasks/${encodeURIComponent(owner)}`, { signal });
+      return { rows, project: task.input.project, mode: continuedMode(task, first), error: '' };
     };
     load().then(
       (next) => {
         if (!signal.aborted) setLoaded(next);
       },
       (error: unknown) => {
-        if (!signal.aborted) setLoaded({ rows: [], project: '', error: messageOf(error) });
+        if (!signal.aborted) setLoaded({ rows: [], project: '', mode: '', error: messageOf(error) });
       },
     );
     return () => request.abort();
-  }, [api, owner, enabled, attempt]);
+  }, [api, first, owner, enabled, attempt]);
 
   return {
     rows: loaded?.rows ?? [],
     project: loaded?.project ?? '',
+    mode: loaded?.mode ?? '',
     error: loaded?.error ?? '',
     loading: enabled && !loaded,
     reload: () => {

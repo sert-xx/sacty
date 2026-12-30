@@ -1,5 +1,5 @@
-import type { Sample, Spec } from '../job.js';
-import type { ObserverName, Schedule } from '../policy.js';
+import type { Sample, Spec, Unmet } from '../job.js';
+import type { ObserverName, Schedule, Stage } from '../policy.js';
 import type { Delta } from '../worktree.js';
 
 /** One execution, recorded before it starts so that a restart can find it again. */
@@ -38,6 +38,19 @@ export interface Traffic {
   source_bytes: number;
   sent_bytes: number;
   received_bytes: number;
+}
+
+/**
+ * What a stage could not do although the request requires it. A task that has
+ * this record can be neither delivered, approved nor published. Only a decision
+ * by a person removes it.
+ */
+export interface UnmetRecord {
+  /** The attempt that reported it. */
+  id: string;
+  stage: Stage;
+  /** Never empty. */
+  items: Unmet[];
 }
 
 /** The current version of the change. */

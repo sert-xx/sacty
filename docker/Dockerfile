@@ -53,7 +53,9 @@ RUN dpkg-deb -x /tmp/kubectl.deb /out && dpkg-deb -x /tmp/plugin.deb /out
 # that replaces the entry point can start any of them behind /usr/bin/tini too.
 FROM base AS service
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates tini \
+# Git starts ssh for a repository with an SSH URL. The operator provides the agent
+# and /etc/ssh/ssh_known_hosts. The image contains neither keys nor known hosts.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates openssh-client tini \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=github-cli --chmod=0755 /tmp/gh /usr/local/bin/gh
 ARG KUBECTL_MINOR=1.37

@@ -68,16 +68,20 @@ function docker(args, data) {
 }
 async function handle(op, input) {
   const { spec: s, source, request } = input;
-  requireThat(!input.publication && !s?.remote, 'access');
+  requireThat(!input.publication, 'access');
   requireThat(
     s &&
       key.test(s.runtime) &&
       key.test(s.id) &&
+      typeof s.image === 'string' &&
       Number.isInteger(s.ttl_seconds) &&
       s.ttl_seconds >= 5 &&
       s.ttl_seconds <= 7500,
   );
-  requireThat(s.image === image, 'access');
+  // Only the permitted image starts or receives work. A task that was refused, or
+  // whose image was withdrawn, must still be able to give up its own container.
+  const permitted = s.image === image && !s.remote;
+  requireThat(permitted || op === 'inspect' || op === 'remove', 'access');
   const name = 'sacty-v2-' + s.runtime;
   const args = ['runtime', s.runtime, 'local', String(Math.min(86400, s.ttl_seconds * 10))];
   const state = (phase) => ({ status: { phase, id: s.id } });
@@ -93,7 +97,8 @@ async function handle(op, input) {
     requireThat(
       /^[a-f0-9]{64}$/.test(id) &&
         owner === s.runtime &&
-        tag === image &&
+        tag === s.image &&
+        !s.remote &&
         (!s.instance || s.instance === id) &&
         entry === JSON.stringify([worker]) &&
         actual === JSON.stringify(args),
@@ -150,8 +155,9 @@ async function handle(op, input) {
     pod = await inspect();
   }
   const { id, phase } = pod;
+  const live = phase === 'created' || phase === 'running';
   if (op === 'ensure') {
-    requireThat(phase === 'created' || phase === 'running', 'conflict');
+    requireThat(live, 'conflict');
     if (phase === 'created') await docker(['container', 'start', id]);
     return {};
   }
@@ -160,6 +166,8 @@ async function handle(op, input) {
     return {};
   }
   requireThat(['inspect', 'load', 'submit'].includes(op));
+  // Without the permission, only the end of the container is disclosed.
+  requireThat(permitted || !live, 'access');
   if (phase !== 'running') {
     if (op === 'inspect') return state(phase === 'created' ? 'starting' : 'lost');
     throw Error('unavailable');

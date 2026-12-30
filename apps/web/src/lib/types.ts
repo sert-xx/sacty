@@ -20,7 +20,8 @@
 //   GET  /api/artifacts/{ref}                  Artifact
 //   POST /api/artifacts/{ref}/sharing          SharingInput → Task
 //   GET  /api/contexts/{name}?project=         ContextMaterial（現在の規約）
-//   GET  /api/projects/{name}/survey           Survey
+//   GET  /api/projects/{name}/survey?target=&backend=  Survey（backend は依頼で送る実行先。省けば既定）
+//   GET  /api/projects/{name}/preview          ProjectPreview（Git で登録した案件だけ。呼ぶたびに Git を読む）
 //   GET  /api/admin/contexts/{name}            ContextFiles（admin が必要）
 //   POST /api/admin/context-edit               ContextEditInput → ContextChange（admin が必要）
 //   POST /api/admin/tasks/{id}/knowledge       KnowledgeInput → KnowledgePreview（admin が必要）

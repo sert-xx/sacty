@@ -10,11 +10,11 @@
 
 ```sh
 make demo-setup
-id=$(scripts/demo.sh create -title '残数が負になる条件を調べて' | awk '{print $1}')
+id=$(scripts/demo.sh create -title '残数が負になる条件を調べて' | awk 'NR==1{print $1}')
 scripts/demo.sh work -drain
 ref=$(scripts/demo.sh -json show "$id" | jq -er '.artifact.ref')
 scripts/demo.sh artifact "$ref"
-next=$(scripts/demo.sh create -from "$ref" -title '改善エピックを起案して' | awk '{print $1}')
+next=$(scripts/demo.sh create -from "$ref" -title '改善エピックを起案して' | awk 'NR==1{print $1}')
 scripts/demo.sh work -drain
 scripts/demo.sh show "$next"
 ```
@@ -29,7 +29,7 @@ scripts/demo.sh show "$next"
 
 ```sh
 epic=$(scripts/demo.sh -json show "$next" | jq -er '.artifact.ref')
-page=$(scripts/demo.sh create -from "$ref" -from "$epic" -title '出庫後の残数を案内して' -mode page | awk '{print $1}')
+page=$(scripts/demo.sh create -from "$ref" -from "$epic" -title '出庫後の残数を案内して' -mode page | awk 'NR==1{print $1}')
 scripts/demo.sh work -drain
 scripts/demo.sh show "$page"
 ```
@@ -46,11 +46,11 @@ Issue から依頼する場合も `create -project NAME -issue 42 -from ID@版 -
 
 ```sh
 prototype=$(scripts/demo.sh create -mode quick -from "$ref" -title '残数の下限を0にする試作' \
-  -criterion '出庫数が在庫を超えたら 0 を返す' | awk '{print $1}')
+  -criterion '出庫数が在庫を超えたら 0 を返す' | awk 'NR==1{print $1}')
 scripts/demo.sh work -drain
 trial=$(scripts/demo.sh -json show "$prototype" | jq -er '.task.outputs[-1] | select(.kind=="trial") | .ref')
 plan=$(scripts/demo.sh create -mode plan -from "$ref" -from "$trial" \
-  -title '調査と試作をもとに出庫後の下限を0にする開発提案をまとめて' | awk '{print $1}')
+  -title '調査と試作をもとに出庫後の下限を0にする開発提案をまとめて' | awk 'NR==1{print $1}')
 scripts/demo.sh work -drain
 scripts/demo.sh show "$plan"
 ```
@@ -89,7 +89,7 @@ scripts/demo.sh show "$plan"
 make demo-setup
 id=$(scripts/demo.sh create -mode quick -title '残数が負になる' \
   -criterion '出庫数が在庫を超えたら 0 を返す' \
-  -criterion '通常の出庫では差し引いた数を返す' | awk '{print $1}')
+  -criterion '通常の出庫では差し引いた数を返す' | awk 'NR==1{print $1}')
 scripts/demo.sh work -drain
 scripts/demo.sh decisions "$id"
 scripts/demo.sh show "$id"
@@ -116,7 +116,7 @@ id=$(bin/sacty-v2 -config examples/sacty-v2.local.yaml create -project app \
   -title '空の一覧で件数が空欄になる' \
   -criterion '一覧が空なら 0 件と表示する' \
   -criterion 'データがあれば従来の件数を保つ' \
-  -path src -context team -backend local -key empty-count-1 | awk '{print $1}')
+  -path src -context team -backend local -key empty-count-1 | awk 'NR==1{print $1}')
 
 bin/sacty-v2 -config examples/sacty-v2.local.yaml list
 bin/sacty-v2 -config examples/sacty-v2.local.yaml -json show "$id"
@@ -124,6 +124,7 @@ bin/sacty-v2 -config examples/sacty-v2.local.yaml -json show "$id"
 
 - `-body -` で標準入力を読み取れます。`-key` が同じ再送は重複登録しません。別の内容には別のキーを使います。
 - 統括がある場合は `ask` が既定です。開発を明示する `-mode auto` は、条件があれば直接実装し、なければ提案します。統括がない場合はこの動作が既定です。`plan` は必ず提案を経由し、`quick` は条件が必須です。`-criterion` は最大 5 件、各 140 文字までです。
+- Git の URL で登録したプロジェクトに作業対象が複数あるときは、`repositories.yaml` に書かれた名前を `-target` で指定します。名前は [`projects プロジェクト名`](settings.md#依頼する前に内容を確かめる) で確認できます。`show ID` には、受付時に固定した定義の Git の版と作業対象が出ます。
 - `-path` は設定の範囲をさらに絞ります。相対パスと配下を対象にし、ワイルドカードは解釈しません。
 - 統括があれば、受け入れ条件、委任範囲、既存動作の 3 観点をそれぞれ独立した CLI で確認します。`-lenses` では減らせません。[統括を使わない設定](configuration.md#担当とモデル)では `acceptance` が必須で、`scope` と `maintenance` を追加できます。
 - `show ID` は現在の結論と次の操作、`decisions ID` は指摘ごとの採否と理由、人の回答、過去の判断、`logs ID` は実行した検証の出力を返します。`-json decisions ID` の `judgment` が `null` なら未確定です。
@@ -164,6 +165,7 @@ bin/sacty-v2 -config examples/sacty-v2.local.yaml -json show "$id"
 
 提案の **提案を承認** を開き、必要なら **承認前に内容を編集** で目的・条件・方針・対象外を訂正します。例えば「5,000 円以下」を「5,000 円未満」に直した場合、**編集して承認** を押すと実装とレビューにその訂正が渡ります。再提案の呼び出しはありません。相談からの提案は **依頼を訂正**、開発モードで作った提案は **修正を依頼** でやり直せます。
 
+- Git の URL で登録したプロジェクトでは、相談から出た提案を承認できません。作業環境を決めずに受け付けているためです。`show ID` の「開発に進める」に出る `create … -mode plan -from ID@版` で、提案を引き継いだ依頼を作り、届いた提案を承認します。最初から開発と決まっていれば、`-mode plan` を付けて頼むと 1 回で済みます。
 - 依頼時に指定した条件は残します。提案時の確認事項は書き換えられません。質問には別の回答欄で答えます。
 - 目的は 160 文字、各項目は 140 文字まで。確認事項を含む合計は 800 文字までです。条件は 1〜5 件、方針は 1〜3 件、対象外は 0〜3 件です。
 - 総合判断を使う依頼では、独立した 2～3 件の方針を分担できます。編集時に分担を外すと 1 人で実装します。CLI では `brief.parallel` の値を `false` にします。分担しても、機械検証と観測は統合した差分で行います。
@@ -242,7 +244,9 @@ CLI では `show ID` で変わったファイルを、`history ID` で指摘と�
 bin/sacty-v2 -config examples/sacty-v2.local.yaml create -project app -issue 42
 ```
 
-未完了の Issue を明示的に取り込みます。同じリポジトリと番号は一つのタスクを指し、再取得で元の依頼を書き換えません。`## 受け入れ条件`、`## 受入条件` または `## Acceptance Criteria` の下の短い箇条書きを条件として採用します。本文直下の見出しが 1 件で、各条件は 1 行です。引用、コメント、コード例の中の見出しは対象外です。条件欄が複数ある場合や補足の段落・入れ子がある場合は、自動で条件に変換しません。統括がある場合、Issue のチェックリストだけで直接実装を許可することはありません。
+番号の代わりに、`-issue https://github.com/owner/repository/issues/42` のように URL も指定できます。コメントへのリンクなど、番号の後ろに続きがある URL は受け付けません。Git の URL で登録したプロジェクトでは、`repositories.yaml` から URL のリポジトリと一致する作業対象を使います。一つに決まらないときは `-target 名前` を添えてください。
+
+未完了の Issue を明示的に取り込みます。同じリポジトリと番号は一つのタスクを指し、再取得で元の依頼を書き換えません。プロジェクトに登録した Git の URL を変えたときだけは、前の依頼を取り消すと、同じ Issue を新しく依頼できます。前の依頼が完了しているか、PR の作成を始めていた場合は、成果と GitHub の PR を確認し、続きを手入力で依頼してください。`## 受け入れ条件`、`## 受入条件` または `## Acceptance Criteria` の下の短い箇条書きを条件として採用します。本文直下の見出しが 1 件で、各条件は 1 行です。引用、コメント、コード例の中の見出しは対象外です。条件欄が複数ある場合や補足の段落・入れ子がある場合は、自動で条件に変換しません。統括がある場合、Issue のチェックリストだけで直接実装を許可することはありません。
 
 ```md
 ## 受け入れ条件
@@ -285,7 +289,7 @@ backends:
 
 ### ローカル Docker からドラフト PR を作る
 
-上の `source: github` では `bin/sacty-v2 publish ID -rev N` だけで、依頼に固定したイメージを使います。明示する場合はそのイメージとの一致が必要です。依存関係を準備した後の ID は `bin/sacty-v2 -json show ID` の `task.environment.image` で確認できます。元のタグと異なる場合は、認証を渡す前に停止します。
+上の `source: github` では `bin/sacty-v2 publish ID -rev N` だけで、依頼に固定したイメージを使います。明示する場合はそのイメージとの一致が必要です。固定した ID は `bin/sacty-v2 -json show ID` で確認できます。作業環境を使う依頼では `task.environment.image`、使わない依頼では `task.base_image.id` です。元のタグと異なる場合は、認証を渡す前に停止します。
 
 `path` で手元のソースを使い、Git 操作だけ Docker に任せたい場合は次のように指定します。
 
@@ -303,15 +307,16 @@ Git 操作用コンテナが GitHub から基準版を部分クローンし、�
 
 ## 停止したとき
 
-`show ID` は検証の成否、失敗時の短い抜粋、次の操作を示します。`logs ID` で現在の差分について保存した検証ログを、`history ID` で進行履歴を読めます。`-json logs ID` は実行したコマンド順の配列を返します。出力が長く、中間を省いた場合は `truncated` が `true` になります。画面では「要確認」で絞り込めます。
+`show ID` は検証の成否、失敗時の短い抜粋、次の操作を示します。`logs ID` で現在の差分について保存した検証ログを、`history ID` で進行履歴を読めます。[変更前の検証で保留になったとき](environments.md#作業イメージを事前に用意する)は、`-json show ID` で記録を読みます。`-json logs ID` は実行したコマンド順の配列を返します。出力が長く、中間を省いた場合は `truncated` が `true` になります。画面では「要確認」で絞り込めます。
 
 | 状況 | 操作 |
 |---|---|
-| 提案を確認 | `approve ID` で着手。質問があれば `-note '回答'` を添える。方針の変更は `revise ID -note '変更点'` |
+| 提案を確認 | `show ID` の「次の操作」に `approve` があれば、`approve ID` で着手。質問があれば `-note '回答'` を添える。方針の変更は `revise ID -note '変更点'`、相談からの提案なら `redirect ID -rev N -mode plan -note '変更点'`。`approve` がなければ、[新しい依頼で開発に進める](#提案を直して承認する) |
 | 着手前の質問（`planning_question`） | `revise ID -rev N -note '回答'` で判断を伝え、作業を再開 |
 | 判断を保留 | `answer ID -note '回答'` で総合判断だけを再実行。統括を使わない設定なら保留した観点だけ再確認。実装も直すときは[`revise`](#差分を見て直してもらう) |
+| 必要な作業を実施できない（`unmet`） | `show ID` の「残る作業」に挙がった対象ごとに、確かめた結果か、不要という判断を `answer ID -rev N -note '…'` で伝える。止まった工程からやり直す。一部だけ答えたときは、必要なら残りの対象だけを確認する。回答するまで納品と承認には進まない |
 | 検証の追加待ち | 管理者が [必須の検証を追加](#必須の検証を追加する) し、`recheck ID -rev N` で同じ差分を再検証。回答や修正の依頼では代用できない |
-| 認証や接続の問題 | 同じ参照先の認証や接続を直し、`retry ID` で該当工程を再試行 |
+| 認証や接続の問題、実行先での拒否 | 同じ参照先の認証や接続、[実行先の許可](manager.md#接続条件)を直し、`retry ID` で該当工程を再試行 |
 | Claude Code のターン上限 | 途中の編集は破棄します。範囲を絞る補足を付けて `retry ID -note '…'`。上限は設定では変えられない |
 | 自動修正の上限、範囲外 | 指摘やログを読み、方針を明示して `revise`。上限を増やす場合は設定を見直して新規依頼 |
 | 変更なし、以前の差分に戻った | 停止理由と「未採用の実装報告」を読む。直すなら困る例を足して `revise`。検証に合格した今の差分や以前の版でよいときも、そう書いて `revise`。[止めた版](#使わせたくない版を止める)は先に解除する |
@@ -322,7 +327,8 @@ Git 操作用コンテナが GitHub から基準版を部分クローンし、�
 | 結果が大きく保存できない（`too_large`） | その依頼だけが止まり、ほかは進む。今回の結果は採用せず、保存済みの成果と使用量は残る。管理者が[保存先の上限](configuration.md#履歴と成果を保存する)を広げて `serve` と `work` を再起動してから `retry ID`。工程は新しい試行でやり直す |
 | 保存内容の破損 | 一覧に ID と理由が出る。そのタスクだけが止まり、ほかは進む。[復旧の手順](#保存内容が壊れたタスク)に従う |
 | 後片付けの保留 | 接続先と資源の所有を確認し `cleanup ID`。結果が保存済みの工程は繰り返さない |
-| 許可の変更で保留（`revoked`） | 外した許可を戻して[再起動](settings.md#変更して反映する)し、`retry ID`。戻さない場合は新しい設定で依頼し直す |
+| 許可、登録、使用中の検証、作業先の割り当ての変更で保留（`revoked`、`unregistered`、`forbidden`） | 変えた項目を元に戻して[再起動](settings.md#変更して反映する)し、`retry ID`。戻さない場合は新しい設定で依頼し直す |
+| 登録した Git の URL の変更で保留（`moved`） | 続けるなら、管理者が元の URL に戻して再起動し、`retry ID`。今の Git でやり直すなら、`cancel ID` で取り消してから依頼し直す。[Issue からの依頼](#github-issue-とドラフト-pr)も、PR の作成を始めていなければ同じ Issue を指定できる |
 | PR 作成中に切断、公開の結果が不明 | `publishing` なら[公開の結果を照合](#公開の結果を確認できないとき)。`approved` に戻った場合は、理由と GitHub のブランチ・PR を確かめてから `publish ID` |
 | 基準ブランチが更新済み | この依頼の PR が GitHub にないことを確かめ、対象のローカルブランチを最新化して別の手入力依頼でやり直す。既存のタスクは元の版を保持する |
 
@@ -363,7 +369,17 @@ PR の作成中に通信や `serve` が止まると、GitHub に反映された�
 
 最初の `publish` が、ログインや権限の不足でブランチを作る前に失敗した場合や、GitHub に作成を拒否された場合は、`publishing` に残らず `approved` に戻ります。Docker、Kubernetes、Manager から公開する構成では、公開用のコンテナがその理由を確認できた場合に限ります。標準の Manager が `-publish` なしで動いている場合や、公開先のリポジトリと基準ブランチを登録していない場合も、何も書き込まずに `approved` に戻ります。設定を直して Manager を再起動し、もう一度 `publish ID` を実行してください。コンテナの起動や Manager との接続に失敗した場合、理由を返さない以前の版のイメージや Manager を使った場合は、`publishing` のまま照合を待ちます。
 
-照合が「許可が変更されました」と拒否されたら、公開中に設定から許可が外れています。GitHub には接続せず、依頼は `publishing` のまま残ります。**外した許可を受付時の設定に戻し、再起動してから照合してください。** Manager を使っていれば、同じ設定で先に再起動します。改めて許可を外すのは、照合が終わってからにします。
+照合が次の表示で断られたら、今の設定が、受付時の許可や登録と合わなくなっています。GitHub には接続せず、依頼は `publishing` のまま残ります。
+
+| 表示に含まれる文 | 元に戻すもの |
+|---|---|
+| 「現在の運用設定では許可されていません」 | 続けて表示される設定項目のうち、変えたもの |
+| 「このプロジェクトの登録がないか、登録に不備があります」 | 同じ名前と Git の URL の登録 |
+| 「同じ名前に別の Git の URL が登録されています」 | その名前に登録していた元の URL |
+
+**受付時の内容に戻し、再起動してから、もう一度照合してください。** Manager を使っていれば、同じ設定で先に再起動します。表示の「再試行」は、ここでは `retry` ではなく照合を指します。改めて許可を外すのは、照合が終わってからにします。
+
+**表示に「新しい依頼を作成してください」とあっても、すぐには作らないでください。** 前の公開の PR と重複することがあります。設定を戻せない場合や、戻しても断られる場合は、結果が分からなかった最後の公開か照合から 10 分以上あけて、GitHub にこの依頼の PR がないことを確かめます。なければ、手入力の新しい依頼で作り直せます。その後は、元の依頼を照合しないでください。同じ差分の PR が作られることがあります。
 
 ### 途中で条件を変える
 
@@ -419,8 +435,13 @@ sacty-v2 replan ID -rev 37 -note '共通の計算を先に直してから、画�
 
 テストコードはあるのに指定したテストの実行記録がない場合、総合判断が **検証の追加待ち** になることがあります。**修正を依頼** に「手元で通った」と書いても、変更なしで返ってくれば同じ待ちに戻ります。
 
-1. 管理者が信頼できる検証を `projects.<名前>.checks` の末尾に追加します。作業環境の `checks` も含め、常時実行する検証を現在の順で並べてから追加します。`checks_on_change` は転記せず、作業環境の設定も変えません。同じ差分に合致する追加検査は今回も自動で選ばれます。変更後は[サービスを再起動](settings.md#変更して反映する)します。
-2. **追加して再検証** を押すか、`sacty-v2 recheck ID -rev N` で同じ差分に全件を実行します。成功後は [同じコードだけを調べた観測](environments.md) を再利用できる場合があります。総合判断は新しい検証結果を確認します。実装と自動修正の回数は検証の追加だけでは増えません。
+1. 管理者が、追加する検証を先に確かめます。基準版に `diff ID` の差分を当てた写しを用意し、依頼に[固定したイメージ](#ローカル-docker-からドラフト-pr-を作る)で実行して、狙ったテストが動くことを見ます。**再検証に取り込んだ検証は、後から直せません。** スクリプト名の誤りなども、コードの失敗とみなして自動修正に進むことがあります。取り込んだ後に誤りに気付いたら、差分を控えて依頼を取り消し、新しく依頼してください。
+2. 確かめた検証を、運用設定に追加します。追加する場所は、プロジェクトの登録方法で違います。
+   - 運用設定の `projects` にあるプロジェクトでは、`projects.<名前>.checks` の末尾に追加します。作業環境の `checks` も含め、常時実行する検証を現在の順で並べてから追加します。
+   - Git の URL で登録したプロジェクトでは、[`git_access.added_checks`](git-project.md#受付済みの依頼に検証を追加する) に、登録名と対象ごとに追加します。登録した Git の定義を直しても、受付済みの依頼には届きません。
+
+   どちらの場合も、`checks_on_change` は転記せず、作業環境の設定も変えません。同じ差分に合致する追加検査は今回も自動で選ばれます。変更後は[サービスを再起動](settings.md#変更して反映する)します。
+3. **追加して再検証** を押すか、`sacty-v2 recheck ID -rev N` で同じ差分に全件を実行します。成功後は [同じコードだけを調べた観測](environments.md) を再利用できる場合があります。総合判断は新しい検証結果を確認します。実装と自動修正の回数は検証の追加だけでは増えません。
 
 作業範囲や実行イメージ、認証は元の設定のままです。必要なファイルやツールがない場合は、設定を整えて新しい依頼として始めてください。
 
@@ -450,6 +471,6 @@ bin/sacty-v2 -config examples/sacty-v2.local.yaml revise ID -rev 25 -path src/ca
 - [送信範囲](configuration.md#送信と変更の範囲) を `source_paths` で選べます。選んだ入力も修正後の内容も、20,000 ファイル、合計 32 MiB、各 4 MiB までです。変更で増える分の余裕を確保してください。上限で止まったら変更を小さくするか、不要な資料などを送信範囲から外して新しく依頼します。
 - 差分はテキストと実行ビットの変更が対象で、パッチの上限は 2 MiB。120 KiB を超える差分は、削除した行を含む全文をワーカー内の別ファイルに置きます。担当は必要な箇所を読み取れます。
 - `allowed_paths` は**変更**の上限です。既存テストを保護するには、テストを送信範囲に含め、変更範囲から外します。
-- `workspace: task` のときは実装と検証が同じコンテナの別セッションになります。工程別起動では別のコンテナを使います。依存を必要とする場合は [ワーカーの準備](configuration.md#実行イメージ) を参照してください。
+- `workspace: task` のときは実装と検証が同じコンテナの別セッションになります。工程別起動では別のコンテナを使います。[検証中に通信できるか](configuration.md#検証中の通信)も変わります。依存を必要とする場合は [ワーカーの準備](configuration.md#実行イメージ) を参照してください。
 - 再起動で並列上限を引き下げると、新しい試行は空きができるまで待ちます。すでに予約済みの試行はすべて照合し、停止と回収を続けます。
 - 既定の SQLite の保存先は、設定ファイルの場所によらず `~/.sacty-v2` です。`-state` か `SACTY_V2_STATE` で変更できます。権限 0700 のローカル専用ディレクトリを使い、進行プロセスは保存先ごとに一つにします。デモは `.local/demo/sacty-v2` を使います。複数の統括で引き継ぐ手順は [DB の設定](configuration.md#履歴と成果を保存する) を参照してください。

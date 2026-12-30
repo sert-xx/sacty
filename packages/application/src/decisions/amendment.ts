@@ -1,11 +1,13 @@
 import type { Amendment } from '@sacty/contracts/policy';
 import type { Task } from '@sacty/contracts/task';
 import { applyAmendments } from '@sacty/domain/policy';
+import { preflight } from '@sacty/domain/project';
 import { criteria, currentDigest, originalCriteria, target, verified } from '@sacty/domain/task';
 
 import { ApplicationError, checkInput } from '../errors.js';
 import { evidence } from '../evidence.js';
 import { clearObservations } from '../transitions.js';
+import { settleUnmet } from './answers.js';
 import { clear, enqueue, type Operation, type Outcome } from './operation.js';
 
 const directRepair =
@@ -18,15 +20,23 @@ const directRepair =
  */
 export function amend({ task, next, action }: Operation): Outcome {
   const { criterion = '', replace, implement_if_needed: ifNeeded, implement_now: now } = action;
+  if (task.unmet !== undefined && replace === undefined) {
+    throw new ApplicationError(
+      'invalid',
+      '条件を追加しても未実施の作業は残ります。対象の条件を差し替えるか、回答してください',
+    );
+  }
   const change = amendmentOf(task, criterion, replace);
   const amendments = [...(task.amendments ?? []), change];
   checkInput(() => applyAmendments(amendments, originalCriteria(task)));
 
   // Someone may pause a revision before the author submits it. Checking the
-  // previous version cannot fulfil that request.
+  // previous version cannot fulfil that request, nor complete a draft that only
+  // unmet work has stopped.
+  const drafted = task.unmet !== undefined && task.merge !== undefined;
   const pending =
     (task.stage === 'implement' || task.stage === 'replan') &&
-    ((task.guidance ?? '') !== '' || task.work_order !== undefined);
+    ((task.guidance ?? '') !== '' || task.work_order !== undefined || drafted);
   if ((ifNeeded || now) && (pending || !verified(task))) {
     throw new ApplicationError(
       'action',
@@ -36,8 +46,15 @@ export function amend({ task, next, action }: Operation): Outcome {
 
   next.amendments = amendments;
   clearObservations(next);
-  // Unfinished work was made for the earlier criteria.
-  clear(next, 'work_order', 'merge', 'parts', 'repair', 'amend_request', 'tried');
+  // Unfinished work was made for the earlier criteria. Only a draft that waits
+  // for this decision goes on, and its author checks it against the new ones.
+  clear(next, 'work_order', 'parts', 'repair', 'amend_request', 'tried');
+  if (drafted) next.auto_planned = true;
+  else clear(next, 'merge');
+  settleUnmet(next, change.after);
+  // Other criteria do not answer what the base has left open. Without this
+  // record, the same outcome asks again instead of passing as confirmed.
+  if (preflight(task) && task.state === 'blocked') delete next.environment?.baseline;
   if (task.candidate !== undefined) next.tried = [currentDigest(task)];
   if (ifNeeded) next.amend_request = target(next);
   if (now || (pending && (task.direct_amendment ?? '') !== '')) {
@@ -56,6 +73,7 @@ export function amend({ task, next, action }: Operation): Outcome {
       : `条件 ${number} を変更しました。${before} → ${after}`;
   if (ifNeeded) detail += '。必要ならこの条件での実装を1回依頼';
   if (now) detail += '。先に実装を1回依頼';
+  if (preflight(task)) detail += '。実装の前に、変更前の検証を実行し直します';
   return { detail, objects: [evidence(`amendment/${revision}`, change)] };
 }
 
@@ -73,6 +91,8 @@ function amendmentOf(task: Task, after: string, replace: number | undefined): Am
 function stageAfter(task: Task, pending: boolean): Task['stage'] {
   // Nothing can run before the environment has been chosen.
   if (task.stage === 'choose') return 'choose';
+  // Nor may an implementation start before the unchanged base has been checked.
+  if (preflight(task)) return 'verify';
   if (task.candidate === undefined || pending) return 'implement';
   return verified(task) ? 'observe' : 'verify';
 }

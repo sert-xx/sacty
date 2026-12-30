@@ -50,12 +50,12 @@ function decisions(): { acted: Action[]; methods: Partial<Service> } {
   };
 }
 
-const settings = (...projects: string[]): Pick<Service, 'current'> => ({
-  current: async () => {
-    const config = { projects: Object.fromEntries(projects.map((name) => [name, {}])) };
-    return { config: config as unknown as Config, revision: 0 };
-  },
+const configured = (config: object): Pick<Service, 'current'> => ({
+  current: async () => ({ config: config as unknown as Config, revision: 0 }),
 });
+
+const settings = (...projects: string[]): Pick<Service, 'current'> =>
+  configured({ projects: Object.fromEntries(projects.map((name) => [name, {}])) });
 
 test('a request carries only what was given, and the local creator', async () => {
   const { created, methods } = intake();
@@ -108,6 +108,84 @@ test('a single project is the default, but never a guess between several', async
     await refused(started.done, /-project/);
   }
   assert.equal(created.length, 1);
+});
+
+test('a registered project counts as one, even with an error', async () => {
+  const { created, methods } = intake();
+  const url = 'https://github.com/example/context.git';
+  const fault = { code: 'invalid', message: '登録を確認してください' };
+  const create = (config: object) => start(['create', '-title', '残数'], { ...methods, ...configured(config) });
+  await create({ projects: {}, registrations: { shop: url } }).done;
+  await create({ projects: {}, registration_faults: { broken: fault } }).done;
+  assert.deepEqual(
+    created.map(({ input }) => input.project),
+    ['shop', 'broken'],
+  );
+  for (const config of [
+    { projects: { app: {} }, registrations: { shop: url } },
+    { projects: {}, registrations: { shop: url }, registration_faults: { broken: fault } },
+  ]) {
+    await refused(create(config).done, /-project/);
+  }
+  assert.equal(created.length, 2);
+});
+
+test('the target, the address of an issue and the preview reach the service', async () => {
+  const { created, methods } = intake();
+  const issue_url = 'https://github.com/example/warehouse/issues/42';
+  const preview = 'c'.repeat(64);
+  const choices = ['-project', 'app', '-target', 'web', '-preview', preview];
+  await output(['create', ...choices, '-issue', issue_url], methods);
+  await output(['prepare', ...choices], methods);
+  assert.deepEqual(wire(created.map(({ input }) => input)), [
+    { project: 'app', target: 'web', issue_url, preview },
+    { project: 'app', target: 'web', preview, mode: 'prepare', title: '実装前の作業環境を確認' },
+  ]);
+});
+
+test('an accepted request names the version and the target that were selected for it', async () => {
+  const definition = { url: 'https://github.com/example/context.git', commit: 'd'.repeat(40), digest: 'e' };
+  const { input } = task();
+  const accepted = task({ definition, github: 'example/warehouse', input: { ...input, target: 'web' } });
+  const create = async () => accepted;
+  assert.equal(
+    await output(['create', '-project', 'app', '-title', '残数'], { create }),
+    `${id}  delivered  respond  r5\n` +
+      '定義の Git の版　https://github.com/example/context.git@dddddddddddd\n' +
+      '作業対象　web　example/warehouse　main@bbbbbbbbbbbb\n',
+  );
+});
+
+test('a refused request can be sent again with a new preview', async () => {
+  const outdated = new ApplicationError('conflict', '確認した後に更新されました');
+  const seen: (string | undefined)[] = [];
+  const create = async ({ preview }: NewInput) => {
+    seen.push(preview);
+    if (preview !== 'b'.repeat(64)) throw outdated;
+    return task();
+  };
+  const args = ['create', '-project', 'app', '-title', '残数', '-key', 'again', '-preview'];
+  await refused(start([...args, 'a'.repeat(64)], { create }).done, /^確認した後に更新されました$/);
+  await output([...args, 'b'.repeat(64)], { create });
+  assert.deepEqual(seen, ['a'.repeat(64), 'b'.repeat(64)]);
+});
+
+test('a choice of the work is never dropped silently', async () => {
+  const issue = 'https://github.com/example/warehouse/issues/42';
+  for (const [args, expected] of [
+    [['-target', ''], /-target には/],
+    [['-target='], /-target には/],
+    [['-target', 'web', '-target', 'api'], /-target には/],
+    [['-preview', ''], /-preview には/],
+    [['-issue', ''], /-issue には/],
+    [['-issue', '42', '-issue', issue], /-issue には/],
+    [['-issue', issue, '-issue', '42'], /-issue には/],
+    [['-issue', `${issue}#issuecomment-1`], /Issue の URL は/],
+    [['-issue', 'https://github.com/example/warehouse/pull/42'], /Issue の URL は/],
+  ] as const) {
+    // The input is not read either, so nobody types a text in vain.
+    await refused(start(['create', '-project', 'app', ...args]).done, expected, args.join(' '));
+  }
 });
 
 test('a preparation has a fixed purpose', async () => {

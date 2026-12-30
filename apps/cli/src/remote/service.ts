@@ -12,7 +12,13 @@ export function createRemoteService(client: RemoteClient): Service {
     create: async (input, key, _creator, signal) => client.call('tasks', signal, { body: input, key }),
     learn: async (id, request, key, _creator, signal) =>
       client.call(`tasks/${segment(id)}/learn`, signal, { body: request, key }),
-    survey: async (project, signal) => client.call(`projects/${segment(project)}/survey`, signal),
+    survey: async (project, signal, target, backend) => {
+      const choices = Object.entries({ target, backend }).flatMap(([name, value]) =>
+        value === undefined ? [] : [`${name}=${segment(value)}`],
+      );
+      const query = choices.length === 0 ? '' : `?${choices.join('&')}`;
+      return client.call(`projects/${segment(project)}/survey${query}`, signal);
+    },
 
     act: async (id, action, signal) => client.call(`tasks/${segment(id)}/actions`, signal, { body: action }),
 
@@ -25,6 +31,7 @@ export function createRemoteService(client: RemoteClient): Service {
     sharing: async (ref, revision, mode, signal) =>
       client.call(`artifacts/${segment(ref)}/sharing`, signal, { body: { revision, mode } }),
 
+    previewProject: async (project, signal) => client.call(`projects/${segment(project)}/preview`, signal),
     projectContext: async (project, context, signal) => {
       const query = project === '' ? '' : `?project=${segment(project)}`;
       return client.call(`contexts/${segment(context)}${query}`, signal);

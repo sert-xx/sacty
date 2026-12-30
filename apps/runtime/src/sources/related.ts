@@ -1,3 +1,5 @@
+import { guideSource } from '@sacty/domain/job';
+
 import { type Collection, LookupError, type Query } from './query.js';
 import { excerpt, fold, paginate } from './text.js';
 
@@ -46,8 +48,7 @@ export function related(collection: Collection, query: Query, limit = defaultFil
   }
   const files: Candidate[] = [];
   for (const [name, text] of collection) {
-    // Guides are read on purpose. They are not examples of existing code.
-    if (!name.startsWith('/') && (path === '' || path === name)) files.push({ name, text, score: 0 });
+    if (!isGuide(name) && (path === '' || path === name)) files.push({ name, text, score: 0 });
   }
   if (path !== '' && files.length === 0) throw new LookupError('path not found in selected text');
 
@@ -56,6 +57,11 @@ export function related(collection: Collection, query: Query, limit = defaultFil
   const found = files.filter((file) => file.score > 0);
   found.sort((a, b) => b.score - a.score || (a.name < b.name ? -1 : 1));
   return paginate(describe(found, terms, weights), offset, limit, maxBytes);
+}
+
+/** Guides are read on purpose. They are not examples of existing code. */
+function isGuide(name: string): boolean {
+  return name.startsWith('/') || name.startsWith(guideSource(''));
 }
 
 /**

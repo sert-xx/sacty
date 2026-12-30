@@ -14,6 +14,7 @@ import { acceptResponse } from './response.js';
 import { acceptReview } from './review.js';
 import { payloadSize } from './traffic.js';
 import { activeAttempt, type EngineDependencies, type Turn } from './turn.js';
+import { acceptUnmet } from './unmet.js';
 import { acceptVerification } from './verification.js';
 
 type Accept = (
@@ -60,7 +61,8 @@ export async function collect(
   signal?: AbortSignal,
 ): Promise<Transition> {
   const { stage } = activeAttempt(turn.task).spec;
-  checkInput(() => validateResult(result, stage));
+  // A report of unmet work stops the task below, so it can be received here.
+  checkInput(() => validateResult(result, stage, { holdsUnmet: true }));
 
   const task = structuredClone(turn.task);
   delete task.problem;
@@ -80,6 +82,9 @@ export async function collect(
     return early ? postpone(task, result.problem) : problem(task, result.problem);
   }
   try {
+    if (result.unmet !== undefined) {
+      return await acceptUnmet(deps, { ...turn, task }, result, result.unmet, signal);
+    }
     return await accept[stage](deps, { ...turn, task }, result, signal);
   } catch (error) {
     return settle(task, error);

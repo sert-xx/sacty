@@ -28,6 +28,15 @@ Ctrl+C で止め、同じコマンドで再開できます。ポートが使用�
 
 ## 実プロジェクトで使う
 
+始め方は 2 つあります。
+
+| 始め方 | 向いている場合 |
+|---|---|
+| [Git の URL で登録する](docs/git-project.md) | 規約やプロジェクトの定義を Git に置く。v1.31.0 のコンテキストリポジトリも、書き換えずに読める |
+| 手元のリポジトリを指定する（下の手順） | 手元に複製したリポジトリ 1 つで、すぐに試す |
+
+URL で登録する場合も、AI の認証と[使ってよい Git](docs/settings.md#使ってよい-git-を決める) は運用設定に 1 回書きます。下の手順で作る設定には `projects` があるため、そのままでは `~/.sacty/config.yaml` の登録を読みません。
+
 ### 1. 準備する
 
 ```sh
@@ -105,6 +114,7 @@ v1.31.0 とは別のプログラムで、設定と履歴は引き継ぎません
 |---|---|
 | 常駐 | v1.31.0 の daemon は使わない。`serve` か `work` を起動している間だけ進む |
 | 設定 | YAML ファイルだけを使い、Git で管理する。画面では[運用設定を変更できない](docs/settings.md) |
+| 規約 | コンテキストリポジトリは [URL の登録](docs/git-project.md)で読める。[動作が変わる点](docs/git-project.md#v1310-の規約との違い)がある |
 | AI への接続 | v1.31.0 の Gateway は使わない。[登録した認証](docs/configuration.md#認証を選ぶ)で Claude Code か Codex CLI を動かす。担当とモデルは接続先から決まる |
 | 実行先 | 既定は Docker。Kubernetes と独自のコンテナ API も選べる |
 | コンテナ | **構築済みのイメージだけを使う。** 依頼の実行中にイメージをビルドせず、Compose も起動しない |
@@ -114,7 +124,7 @@ v1.31.0 とは別のプログラムで、設定と履歴は引き継ぎません
 
 | 目的 | 読むもの |
 |---|---|
-| 手元で使う | [操作・復旧](docs/guide.md) · [認証・規約・検証の設定](docs/configuration.md) · [作業環境の準備](docs/environments.md) · [言語別の作業イメージ](docker/images/README.md) |
+| 手元で使う | [Git の URL で登録して始める](docs/git-project.md) · [操作・復旧](docs/guide.md) · [認証・規約・検証の設定](docs/configuration.md) · [作業環境の準備](docs/environments.md) · [言語別の作業イメージ](docker/images/README.md) |
 | 開発以外の仕事を頼む | [調査・企画](docs/guide.md#調査から次の依頼へ) · [Confluence と Notion](docs/pages.md) · [点検と修正](docs/inspections.md) |
 | 任せる範囲を決める | [着手前の質問と回答](docs/guide.md#どこまで任せられるか) · [手本になる実装を探す](docs/configuration.md#手本になる実装を探す) |
 | 修正の往復を減らす（既定は無効） | [操作の比較](docs/comparison.md) · [修正の引き継ぎ](docs/corrections.md) · [対の操作の規約](docs/paired-operations.md) |
@@ -142,4 +152,4 @@ make check
 
 `make build` は依存を入れ、`bin/` に 4 つのプログラムを、`apps/web/out/` に画面を作ります。起動時は両方を使うため、配置を変えないでください。`make check` は書式、lint、依存の向き、型、テスト、ビルドを確かめます。どちらも Docker は不要です。
 
-[MIT License](LICENSE) · Claude Code、Codex CLI、GitHub CLI は作業イメージのビルド時に取得します。
+[MIT License](LICENSE) · Claude Code、Codex CLI、GitHub CLI は作業イメージのビルド時に取得します。Java のイメージでは、Maven のプラグインと JUnit 5 も取得します。

@@ -17,6 +17,7 @@ import {
   isApplicationError,
 } from '../errors.js';
 import { fixedContext } from '../fixed-context.js';
+import { packUnsupported } from '../pack.js';
 import type { Dependencies } from '../service.js';
 import { currentVersion } from '../versions.js';
 import { confirmedReferences, currentProject } from './input.js';
@@ -146,6 +147,12 @@ async function agentWork(
   if (role === undefined || carried !== (task.carry_corrections === true)) {
     throw new ApplicationError('snapshot');
   }
+  // The choice of an environment has no rules.
+  const context = material.stages[guides[stage] ?? stage] ?? noGuidance;
+  // Only a shared environment holds the files that these skills consist of.
+  if (context.pack !== undefined && task.workspace === undefined) {
+    throw new ApplicationError('invalid', packUnsupported);
+  }
   await confirmDecisions(deps, task);
 
   const implementing = stage === 'implement';
@@ -153,8 +160,7 @@ async function agentWork(
   const discovery = [pinned.project, currentProject(turn)].every((project) => project.discovery === true);
   return {
     ...role,
-    // The choice of an environment has no rules.
-    context: material.stages[guides[stage] ?? stage] ?? noGuidance,
+    context,
     input: await workerInput(deps, turn, stage, version, signal),
     discovery: discovery && task.notes_only !== true && supportsDiscovery(stage),
     format: implementing && task.environment ? formatter(pinned, version?.delta ?? {}) : undefined,

@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { Brief, Stage } from '@sacty/contracts/policy';
+import type { ChangeCheck, Environment } from '@sacty/contracts/config';
+import { digest } from '@sacty/contracts/digest';
+import type { Assessment, Brief, Stage } from '@sacty/contracts/policy';
 import { StoreError } from '@sacty/contracts/store';
-import { ActionKind, type Action, type Candidate, type Task } from '@sacty/contracts/task';
-import { actions } from '@sacty/domain/task';
+import { ActionKind, type Action, type Candidate, type Task, type UnmetRecord } from '@sacty/contracts/task';
+import type { GitRules } from '@sacty/domain/project';
+import { actions, currentJudgment, unmetQuestion } from '@sacty/domain/task';
 
 import { describeFailure } from '../src/errors.js';
-import { attempt, createWorld, stock } from './decisions/support.js';
+import { attempt, createWorld, stock, version } from './decisions/support.js';
+import { newTask } from './support.js';
 
 const brief: Brief = {
   goal: '在庫がない商品も表示する',
@@ -42,6 +46,7 @@ test('an action that the task does not offer is refused and changes nothing', as
     { state: 'paused', stage: 'implement' },
     { state: 'proposal', stage: 'plan', brief },
     { state: 'blocked', stage: 'implement', problem: { code: 'scope', message: '' } },
+    { state: 'blocked', stage: 'implement', problem: { code: 'forbidden', message: '' } },
     { state: 'blocked', stage: 'verify', problem: { code: 'timeout', message: '' }, active: attempt },
     { state: 'delivered', stage: 'respond' },
     { state: 'canceled', stage: 'implement' },
@@ -65,6 +70,7 @@ test('every offered action continues the task', async () => {
     { state: 'proposal', stage: 'plan', brief },
     { state: 'proposal', stage: 'respond', brief },
     { state: 'blocked', stage: 'implement', problem: { code: 'timeout', message: '' } },
+    { state: 'blocked', stage: 'implement', problem: { code: 'forbidden', message: '' } },
     { state: 'blocked', stage: 'verify', problem: { code: 'timeout', message: '' }, active: attempt },
   ];
   for (const state of states) {
@@ -279,6 +285,98 @@ test('an answer repeats only the judgment of the same version', async () => {
   assert.equal(next.answers?.['decision-00000001'].answer, '不要です');
 });
 
+const unmet: UnmetRecord = {
+  id: 'attempt',
+  stage: 'implement',
+  items: [{ feature: '在庫API', reason: '最新の値が必要', done: '', remaining: '現在の在庫数を照会する' }],
+};
+const stopped: Partial<Task> = { state: 'blocked', problem: { code: 'unmet', message: '' }, unmet };
+const merge = { id: 'draft', digest: 'd3', summary: '表示だけを直した' };
+
+test('an answer about unmet work continues the same stage, and later roles can read both', async () => {
+  for (const stage of ['respond', 'plan', 'implement', 'replan', 'observe', 'decide'] as const) {
+    const world = createWorld();
+    const task = await world.judged({ ...stopped, stage, retries: 1 });
+    await assert.rejects(world.act(task, { kind: 'answer' }), { code: 'invalid' }, stage);
+    const next = await world.act(task, { kind: 'answer', note: '在庫数は 3 件でした' });
+    assert.deepEqual([next.state, next.stage, next.retries], ['queued', stage, 0]);
+    assert.deepEqual([next.unmet, next.problem], [undefined, undefined], stage);
+    assert.deepEqual(next.answers, {
+      'unmet-00000001': { question: unmetQuestion(unmet), answer: '在庫数は 3 件でした', revision: 2 },
+    });
+    assert.deepEqual([next.candidate, next.checks], [task.candidate, task.checks], stage);
+    // What was decided without the answer is no longer a judgment on this version.
+    assert.equal(currentJudgment(next), undefined, stage);
+  }
+});
+
+test('an answer hands an unfinished draft on as unverified', async () => {
+  const world = createWorld();
+  const parts = [{ id: 'first', digest: 'd4', summary: '在庫' }, { retry: '形式が違います' }];
+  const task = await world.keep({ ...stopped, stage: 'implement', merge, auto_planned: true, parts });
+  const next = await world.act(task, { kind: 'answer', note: '照会は不要です' });
+  assert.deepEqual([next.stage, next.merge], ['implement', merge]);
+  assert.deepEqual(next.parts, [parts[0], {}]);
+  const [{ question }] = Object.values(next.answers ?? {});
+  assert.match(question, /未検証.*表示だけを直した/);
+});
+
+test('reviewers receive the answer about unmet work in order as well, if they are still permitted', async () => {
+  const world = createWorld();
+  const { config, pinned, tasks } = world;
+  config.agents.critic = config.agents.lead;
+  pinned.roles.review = pinned.roles.decide;
+  const scope: Assessment = {
+    lens: 'scope',
+    digest: digest(version),
+    opinion: { verdict: 'pass', summary: '範囲内です', findings: [] },
+  };
+  const record: UnmetRecord = { ...unmet, stage: 'review' };
+  const task = await world.judged({
+    ...stopped,
+    stage: 'review',
+    unmet: record,
+    agent_names: { implement: 'lead', review: 'critic' },
+    input: { ...newTask().input, lenses: ['acceptance', 'scope'] },
+    reviews: { scope },
+  });
+  const answer = { kind: 'answer', note: '照会は不要です' } as const;
+
+  // An answer decides about the work, never about the permission of the reviewer.
+  const { critic } = config.agents;
+  delete config.agents.critic;
+  await assert.rejects(world.act(task, answer), { code: 'scope' });
+  assert.deepEqual((await tasks.get(task.id)).task, task);
+
+  config.agents.critic = critic;
+  const next = await world.act(task, answer);
+  assert.deepEqual([next.state, next.stage, next.unmet], ['queued', 'review', undefined]);
+  assert.deepEqual([next.candidate, next.reviews], [task.candidate, { scope }]);
+  assert.deepEqual(next.answers, {
+    'unmet-00000001': { question: unmetQuestion(record), answer: answer.note, revision: 2 },
+  });
+});
+
+test('only a replaced criterion settles unmet work, and the draft goes on under it', async () => {
+  const world = createWorld();
+  const work_order = { trigger: '在庫数を照会できません' };
+  const task = await world.keep({ ...stopped, stage: 'replan', merge, work_order });
+  const criterion = '在庫数は表の値で表示する';
+  await assert.rejects(world.act(task, { kind: 'amend', criterion }), { code: 'invalid' });
+  assert.deepEqual((await world.tasks.get(task.id)).task, task);
+
+  const next = await world.act(task, { kind: 'amend', criterion, replace: 1 });
+  assert.deepEqual([next.state, next.stage, next.unmet], ['queued', 'implement', undefined]);
+  assert.deepEqual([next.merge, next.auto_planned, next.work_order], [merge, true, undefined]);
+  assert.equal(next.answers?.['unmet-00000001'].answer, criterion);
+
+  // A verified version without a draft is only judged again.
+  const other = createWorld();
+  const verified = await other.judged({ ...stopped, stage: 'decide' });
+  const judged = await other.act(verified, { kind: 'amend', criterion, replace: 1 });
+  assert.deepEqual([judged.stage, judged.unmet, judged.reports], ['observe', undefined, undefined]);
+});
+
 test('an amendment keeps the checks and asks for new reports', async () => {
   const world = createWorld();
   const task = await world.judged();
@@ -348,6 +446,115 @@ test('a recheck takes over only commands that the operator has added', async () 
   assert.equal(next.pin_revision, 2);
   assert.deepEqual((await world.tasks.pinned(next)).project.checks, checks);
   assert.deepEqual(next.candidate, task.candidate);
+});
+
+const contextUrl = 'https://git.example/team/context';
+const codeUrl = 'https://git.example/team/stock';
+
+/** A verified version for a target of a registered project, whose judgment asks for another check. */
+async function lacking(rules: ChangeCheck[] = []) {
+  const world = createWorld();
+  const { config, outside, pinned } = world;
+  const environment: Environment = {
+    image: 'worker',
+    selectable_checks: stock.checks,
+    checks_on_change: rules,
+  };
+  const accepted = { url: contextUrl, commit: 'c'.repeat(40), digest: 'd'.repeat(64) };
+  config.projects = {};
+  config.registrations = { stock: contextUrl };
+  config.environments = { node: environment };
+  pinned.environment = environment;
+  pinned.definition = {
+    ...accepted,
+    definition: {
+      name: '在庫管理',
+      context: { format: 'sacty-v1', path: '.' },
+      base_environment: 'sacty-base',
+      targets: { web: { repository: codeUrl, checks: stock.checks } },
+    },
+  };
+  const git: GitRules = {
+    sameRepository: (a, b) => a === b,
+    permission: () => 'granted',
+    permitsDirectory: () => false,
+    assignsCheckout: () => true,
+  };
+  outside.settings = async () => ({ config, revision: 0, git });
+  const task = await world.judged(
+    {
+      state: 'blocked',
+      problem: { code: 'needs_check', message: '' },
+      definition: accepted,
+      input: { ...newTask().input, context: 'stock', target: 'web', environment: 'node' },
+      environment: {
+        name: 'node',
+        image: 'worker',
+        reason: '依頼時の指定',
+        survey: { commit: 'c0ffee', files: 1, bytes: 1, tests: 1 },
+        resolved: { reference: 'worker', id: `sha256:${'a'.repeat(64)}` },
+      },
+    },
+    { verdict: 'needs_check' },
+  );
+  const add = (...checks: string[][]): void => {
+    config.git_access = { added_checks: { stock: { web: { url: contextUrl, repository: codeUrl, checks } } } };
+  };
+  return { ...world, task, add };
+}
+
+test('a registered project verifies the same version again with a check added for its target', async () => {
+  const { act, add, config, memory, task, tasks } = await lacking();
+  const extra = ['npm', 'run', 'lint'];
+  const refused = { code: 'invalid', message: /git_access\.added_checks（登録名 stock、対象 web）/ };
+  await assert.rejects(act(task, { kind: 'recheck' }), refused);
+  // The target runs this one already.
+  add(...stock.checks);
+  await assert.rejects(act(task, { kind: 'recheck' }), refused);
+  add(extra);
+  const web = config.git_access?.added_checks?.stock.web;
+  assert.ok(web);
+  web.repository = 'https://git.example/team/other';
+  await assert.rejects(act(task, { kind: 'recheck' }), refused);
+  assert.deepEqual((await tasks.get(task.id)).task, task);
+
+  add(extra);
+  const next = await act(task, { kind: 'recheck' });
+  assert.deepEqual([next.state, next.stage], ['queued', 'verify']);
+  const { project } = await tasks.pinned(next);
+  assert.deepEqual(project, { ...stock, checks: [...stock.checks, extra] });
+  for (const field of ['candidate', 'definition', 'environment', 'context_digest', 'input'] as const) {
+    assert.deepEqual(next[field], task[field], field);
+  }
+  // Neither the earlier results nor an approval of them count any more.
+  assert.deepEqual([next.checks, next.checked, next.check_seal, next.reports], Array(4).fill(undefined));
+  await assert.rejects(act(next, { kind: 'accept' }), { code: 'action' });
+  assert.ok(memory.contents.has('task/pin') && memory.contents.has('task/version/edit'));
+
+  // From now on, the task depends on the addition.
+  const paused = await act(next, { kind: 'pause' });
+  delete config.git_access;
+  await assert.rejects(act(paused, { kind: 'resume' }), { code: 'scope' });
+  assert.deepEqual((await tasks.get(task.id)).task, paused);
+  add(extra);
+  assert.equal((await act(paused, { kind: 'resume' })).state, 'queued');
+});
+
+test('an addition that does not fit in with the conditional checks changes nothing', async () => {
+  const rules = Array.from({ length: 6 }, (_, index) => ({ paths: ['docs'], command: [`docs-${index}`] }));
+  const { act, add, memory, task, tasks } = await lacking(rules);
+  const cases: [checks: string[][], message: RegExp][] = [
+    [[['lint'], ['types']], /8件/],
+    [[['docs-0']], /同じ検証/],
+  ];
+  for (const [checks, message] of cases) {
+    add(...checks);
+    await assert.rejects(act(task, { kind: 'recheck' }), { code: 'invalid', message });
+  }
+  assert.deepEqual((await tasks.get(task.id)).task, task);
+  assert.equal(memory.contents.has('task/pin/2'), false);
+  add(['lint']);
+  assert.equal((await act(task, { kind: 'recheck' })).stage, 'verify');
 });
 
 test('a redirected consultation replaces the proposal, not the results', async () => {

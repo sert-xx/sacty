@@ -28,6 +28,7 @@ docker/*
 !docker/sacty-github
 !docker/demo-cli.mjs
 !docker/test-provider.mjs
+!docker/test-skill.mjs
 !docker/review/
 docker/review/*
 !docker/review/*.mjs

@@ -6,11 +6,13 @@ import {
   actionLabel,
   arrangeActions,
   availableActions,
+  awaitsUnmet,
   canRequestWithAmend,
   footerNote,
   openQuestion,
   opensDialog,
   publishNote,
+  questionFor,
   redirectModes,
 } from '../src/features/actions/available';
 import { TaskActions } from '../src/features/actions/index';
@@ -25,6 +27,7 @@ import {
   sendDirection,
   StaleTaskError,
 } from '../src/features/actions/request';
+import { DirectionGuide } from '../src/features/actions/direction-dialog';
 import { DirectionNotes } from '../src/features/actions/review-notes';
 import { recordAfter, UnsentStore, unsentFor } from '../src/features/actions/unsent';
 import type { Api } from '../src/lib/api';
@@ -147,7 +150,43 @@ describe('使える操作', () => {
     assert.equal(openQuestion('revise', detail(asked)), '下限はいくつですか？');
   });
 
+  it('未実施の作業への回答に、以前の総合判断の質問を付けない', () => {
+    const remaining = '棚 A と棚 B の在庫数を調べる';
+    const items = [{ feature: '在庫システム', reason: '最新の数が条件に必要', done: '', remaining }];
+    const problem = { code: 'unmet', message: '止めました' };
+    const unmet = { id: 'attempt-a', stage: 'decide' as const, items };
+    const judgment = { verdict: 'unsure' as const, action: '以前の質問', responses: [] };
+    const stopped = detail({ state: 'blocked', problem, unmet }, { judgment });
+    assert.equal(awaitsUnmet(stopped.task), true);
+    assert.equal(questionFor('answer', stopped), '');
+    assert.equal(openQuestion('answer', stopped), `未実施の作業: 「在庫システム」${remaining}`);
+    const guide = renderToStaticMarkup(createElement(DirectionGuide, { kind: 'answer', detail: stopped }));
+    for (const part of ['在庫システム', remaining, '必要な理由: 最新の数が条件に必要'])
+      assert.ok(guide.includes(part), part);
+    assert.match(footerNote(stopped.task), /未実施の作業への回答/);
+    // 片付けが先に要る間と、処理が再び動いている間は、回答を求めない。
+    assert.equal(awaitsUnmet({ ...stopped.task, active: { started: 0, deadline: 1 } }), false);
+    assert.equal(awaitsUnmet({ ...stopped.task, state: 'running' }), false);
+  });
+
+  it('承認できない相談の提案は、新しい依頼への引き継ぎを主操作にする', () => {
+    const definition = { url: 'https://github.com/example/shop', commit: 'c', digest: 'd' };
+    const base: Partial<Task> = { state: 'proposal', stage: 'respond', candidate: undefined, definition };
+    const outputs = [output({ kind: 'plan' })];
+    const actions: ActionKind[] = ['cancel', 'redirect'];
+    const open = detail({ ...base, outputs }, { actions });
+    assert.equal(arrangeActions(availableActions(open, true)).primary, 'follow');
+    // 承認できる提案と従来のプロジェクトでは、今までどおり引き継ぎを出さない。
+    const approvable = detail({ ...base, outputs }, { actions: ['approve', 'cancel'] });
+    assert.deepEqual(availableActions(approvable, true), ['approve', 'cancel']);
+    const former = detail({ ...base, definition: undefined, outputs }, { actions });
+    assert.deepEqual(availableActions(former, true), actions);
+  });
+
   it('補足を添えられる再試行だけダイアログを開く', () => {
+    const undecided = { code: 'environment', message: '' };
+    assert.equal(opensDialog('retry', task({ stage: 'choose', problem: undecided })), true);
+    assert.equal(opensDialog('retry', task({ stage: 'implement', problem: undecided })), false);
     const limited = { code: 'timeout', message: '' };
     assert.equal(opensDialog('retry', task({ stage: 'implement', problem: limited })), true);
     assert.equal(opensDialog('retry', task({ stage: 'verify', problem: limited })), false);

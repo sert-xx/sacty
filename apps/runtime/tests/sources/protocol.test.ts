@@ -4,6 +4,7 @@ import { test } from 'node:test';
 
 import { replies } from '../../src/sources/protocol.js';
 import type { Collection, LookupMode } from '../../src/sources/query.js';
+import { lookupTool } from '../../src/sources/tool.js';
 
 const files: Collection = new Map([['x.go', 'start 開始']]);
 
@@ -12,7 +13,7 @@ async function exchange(input: string, mode: LookupMode, chunkSize = 64 * 1024):
   const chunks: Buffer[] = [];
   for (let at = 0; at < bytes.length; at += chunkSize) chunks.push(bytes.subarray(at, at + chunkSize));
   const lines: string[] = [];
-  for await (const line of replies(Readable.from(chunks), files, mode)) lines.push(line);
+  for await (const line of replies(Readable.from(chunks), lookupTool(files, mode))) lines.push(line);
   return lines;
 }
 
@@ -80,7 +81,7 @@ test('an oversized or malformed line does not affect the following requests', as
 
 test('a request is answered while the input stays open', { timeout: 10_000 }, async () => {
   const input = new PassThrough();
-  const output = replies(input, files, 'sources');
+  const output = replies(input, lookupTool(files, 'sources'));
   input.write('{"id":1,"method":"ping"}\n');
   assert.equal((await output.next()).value, '{"jsonrpc":"2.0","id":1,"result":{}}\n');
   input.end();

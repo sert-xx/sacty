@@ -1,34 +1,61 @@
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Credential } from '@sacty/contracts/job';
+import type { Prohibitions } from '@sacty/domain/job/prohibitions';
 
-import { guideFiles, requestSchema } from '../prompt.js';
-import { type Launch, type Lookup, runtimeBinary, type Start, wireName } from './provider.js';
+import { requestSchema, usesGuide } from '../prompt.js';
+import { ProhibitionError } from './prohibitions.js';
+import {
+  helperCommand,
+  helperServer,
+  helperTool,
+  type Launch,
+  runtimeBinary,
+  type Start,
+  wireName,
+} from './provider.js';
 
 const defaultTurns = 12;
 /** An author also needs turns to edit files. */
 const authorTurns = 24;
 
 export async function claude(start: Start): Promise<Launch> {
-  const { access, agent, consulting, credential, guide, home, request } = start;
+  const { access, agent, consulting, credential, guide, helpers, home, prohibitions, request } = start;
   const { lookup } = access;
   const { max_turns: turns = 0, model = '', reasoning_effort: effort } = agent;
   const authoring = request.stage === 'implement';
   const tools = fileTools(start);
+  const limits = tools.length > 0 ? limitRules(prohibitions, authoring) : [];
   const args = ['-p', '--output-format', 'json', '--no-session-persistence'];
   args.push('--restricted', '--strict-mcp-config', '--permission-mode', 'dontAsk');
   // An empty list disables every built-in tool. Leaving it out would allow all.
   args.push('--tools', tools.join(','));
   args.push('--max-turns', String(turns || (authoring ? authorTurns : defaultTurns)));
   args.push('--json-schema', requestSchema(request));
+  const servers: Record<string, object> = {};
   if (lookup !== undefined) {
-    args.push('--mcp-config', lookupServer(lookup));
+    servers[wireName] = server(lookup.mode, lookup.index);
     tools.push(`mcp__${wireName}__lookup`);
   }
+  if (helpers !== undefined) {
+    servers[helperServer] = server(helperCommand, helpers);
+    tools.push(`mcp__${helperServer}__${helperTool}`);
+  }
+  if (Object.keys(servers).length > 0) args.push('--mcp-config', JSON.stringify({ mcpServers: servers }));
   if (tools.length > 0) args.push('--allowedTools', tools.join(','));
+  if (limits.length > 0) {
+    // The CLI ignores a file that it cannot parse, without any notice. An author
+    // must not be able to change this one.
+    if (authoring) limits.push(`Edit(/${home}/**)`);
+    const path = join(home, 'limits.json');
+    const settings = JSON.stringify({ permissions: { deny: limits } });
+    await writeFile(path, settings, { flag: 'wx', mode: 0o400 });
+    args.push('--settings', path);
+  }
   if (consulting) {
     args.push('--setting-sources', '', '--disable-slash-commands');
-  } else if (Object.keys(guideFiles(request)).length > 0) {
+  } else if (usesGuide(request)) {
     args.push('--add-dir', guide);
   }
   if (effort !== undefined) args.push('--effort', effort);
@@ -43,12 +70,38 @@ export async function claude(start: Start): Promise<Launch> {
   return { args, env, last: '' };
 }
 
-function fileTools({ access: { complete, listed }, request }: Start): string[] {
+function fileTools({ access: { complete, listed }, prohibitions, request }: Start): string[] {
+  const authoring = request.stage === 'implement';
   const tools: string[] = [];
   if (!complete) tools.push('Read');
   if (!complete && !listed) tools.push('Glob', 'Grep');
-  if (request.stage === 'implement') tools.push('Edit', 'Write');
-  return tools;
+  if (authoring) tools.push('Edit');
+  const missing = tools.filter((tool) => prohibitions.tools.has(tool));
+  if (missing.length > 0) {
+    throw new ProhibitionError(`この工程に必要な道具（${missing.join('、')}）が禁止されています。`);
+  }
+  const optional: string[] = [];
+  // The prompt lists the files of the project, but not those of a packed skill.
+  if (!complete && listed && request.context.pack !== undefined) optional.push('Glob', 'Grep');
+  // Existing files can still be edited without it.
+  if (authoring) optional.push('Write');
+  return [...tools, ...optional.filter((tool) => !prohibitions.tools.has(tool))];
+}
+
+/**
+ * Tells the worker early what it cannot do. Only the forms that were seen to
+ * work are used, and nothing relies on them alone. An author must not overwrite
+ * what it cannot read either.
+ */
+function limitRules({ paths }: Prohibitions, authoring: boolean): string[] {
+  const rules = paths.flatMap(({ host, segments, tool }) => {
+    const root = host ? '//' : './';
+    const path = `${segments[0] === '**' && !host ? '' : root}${segments.join('/')}`;
+    const covered = segments.at(-1) === '**' ? [path] : [path, `${path}/**`];
+    const tools = [...(tool === 'Read' ? ['Read'] : []), ...(authoring ? ['Edit'] : [])];
+    return tools.flatMap((name) => covered.map((pattern) => `${name}(${pattern})`));
+  });
+  return [...new Set(rules)];
 }
 
 function connection({ mode, region = '', value }: Credential): Record<string, string> {
@@ -64,7 +117,6 @@ function connection({ mode, region = '', value }: Credential): Record<string, st
   }
 }
 
-function lookupServer({ index, mode }: Lookup): string {
-  const server = { type: 'stdio', command: runtimeBinary, args: [mode, index] };
-  return JSON.stringify({ mcpServers: { [wireName]: server } });
+function server(...args: string[]): object {
+  return { type: 'stdio', command: runtimeBinary, args };
 }

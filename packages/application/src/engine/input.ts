@@ -1,8 +1,7 @@
 /** What the instructions of several stages have in common. */
-import type { Project } from '@sacty/contracts/config';
 import type { Instructions, Reference } from '@sacty/contracts/job';
-import type { Task } from '@sacty/contracts/task';
-import { lookup } from '@sacty/domain/policy/shape';
+import type { Pinned, PinnedProject, Task } from '@sacty/contracts/task';
+import { currentProject as projectInForce } from '@sacty/domain/project';
 import { criteria, originalCriteria } from '@sacty/domain/task';
 import { testChanges } from '@sacty/domain/verification';
 
@@ -23,6 +22,20 @@ export function agreement(task: Task): Instructions {
   const agreed: Instructions = { ...statement(task), criteria: criteria(task), approved_brief: brief };
   if (amendments.length === 0) return agreed;
   return { ...agreed, original_criteria: originalCriteria(task), amendments };
+}
+
+/**
+ * Where the checks of a change run, as it was registered at intake. It leaves
+ * out the image and every other setting, because nobody needs them to notice
+ * that the request is about another place.
+ */
+export function checkEnvironment(
+  { environment: preparation }: Pick<Task, 'environment'>,
+  { environment }: Pick<Pinned, 'environment'>,
+): Instructions['environment'] {
+  if (preparation === undefined || environment === undefined) return undefined;
+  const { tools } = environment;
+  return { name: preparation.name, ...(tools !== undefined && { tools }) };
 }
 
 /** How the tests of the current version differ, if that needs an explanation. */
@@ -50,8 +63,8 @@ export async function confirmedReferences(
 }
 
 /** The project under the settings in force. They can have withdrawn what was fixed at intake. */
-export function currentProject({ task, settings }: Pick<Turn, 'task' | 'settings'>): Project {
-  const project = lookup(settings.config.projects, task.input.project);
+export function currentProject({ task, pinned, settings }: Omit<Turn, 'slots'>): PinnedProject {
+  const project = projectInForce(task, pinned, settings);
   if (project === undefined) throw new ApplicationError('sharing');
   return project;
 }

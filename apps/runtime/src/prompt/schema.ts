@@ -1,16 +1,20 @@
 import type { InstructionMode, Request } from '@sacty/contracts/job';
 import { counterexample } from '@sacty/contracts/policy';
 
+import { reportsUnmet } from './unmet.js';
+
+interface ObjectSchema {
+  type: 'object';
+  additionalProperties: false;
+  required: string[];
+  properties: Record<string, Schema>;
+}
+
 type Schema =
   | { type: 'string'; enum?: readonly string[] }
   | { type: 'integer' | 'boolean' | 'null' }
   | { type: 'array'; items: Schema }
-  | {
-      type: 'object';
-      additionalProperties: false;
-      required: string[];
-      properties: Record<string, Schema>;
-    }
+  | ObjectSchema
   | { anyOf: Schema[] };
 
 const text: Schema = { type: 'string' };
@@ -27,7 +31,7 @@ function list(items: Schema): Schema {
 }
 
 // Every field is required. The providers do not support omitted fields.
-function object(properties: Record<string, Schema>): Schema {
+function object(properties: Record<string, Schema>): ObjectSchema {
   return { type: 'object', additionalProperties: false, required: Object.keys(properties), properties };
 }
 
@@ -87,8 +91,10 @@ const consultation = {
   unknowns: texts,
 };
 
+const unmet = list(object({ feature: text, reason: text, done: text, remaining: text }));
+
 /** Only an open request can choose the deliverable or ask for the inspection report. */
-function deliverable(mode: InstructionMode | undefined): Schema {
+function deliverable(mode: InstructionMode | undefined): ObjectSchema {
   switch (mode) {
     case 'research':
       return object({ ...consultation, answer: text });
@@ -113,7 +119,7 @@ function deliverable(mode: InstructionMode | undefined): Schema {
   }
 }
 
-function judgment({ input }: Request): Schema {
+function judgment({ input }: Request): ObjectSchema {
   const uses = Object.hasOwn(input.reports ?? {}, 'earlier')
     ? ['fix', 'keep', 'dismiss', 'ask']
     : ['fix', 'dismiss', 'ask'];
@@ -135,10 +141,19 @@ function judgment({ input }: Request): Schema {
   });
 }
 
-function schemaFor(request: Request): Schema {
+/**
+ * The place comes first, because the needed tools depend on it. The offered
+ * paths are names from the project, so they stay with the data.
+ */
+function choice({ input }: Request): ObjectSchema {
+  const answer = { name: text, reason: text, missing: texts };
+  return object(input.places === undefined ? answer : { places: texts, ...answer });
+}
+
+function schemaFor(request: Request): ObjectSchema {
   switch (request.stage) {
     case 'choose':
-      return object({ name: text, reason: text });
+      return choice(request);
     case 'respond':
       return deliverable(request.input.mode);
     case 'plan':
@@ -163,5 +178,6 @@ function schemaFor(request: Request): Schema {
  * and the approved conditions are checked after the reply has been parsed.
  */
 export function requestSchema(request: Request): string {
-  return JSON.stringify(schemaFor(request));
+  const schema = schemaFor(request);
+  return JSON.stringify(reportsUnmet(request) ? object({ ...schema.properties, unmet }) : schema);
 }

@@ -20,6 +20,7 @@ const shop = collection({
   irrelevant: '注文\n'.repeat(301),
   'OrderLabel.json': '{}',
   '/guide/knowledge/note.md': '注文 orderLabel private-guide',
+  '@guide:skills/labels/SKILL.md': '注文 orderLabel private-guide',
 });
 
 test('combined terms rank above repetition, and a matching name is enough', () => {
@@ -75,5 +76,7 @@ test('the number of terms and an unknown path are checked', () => {
     assert.throws(() => related(shop, bad), LookupError, JSON.stringify(bad));
   }
   // A guide is not an example of existing code.
-  assert.throws(() => related(shop, query('注文', { path: '/guide/knowledge/note.md' })), LookupError);
+  for (const path of ['/guide/knowledge/note.md', '@guide:skills/labels/SKILL.md']) {
+    assert.throws(() => related(shop, query('注文', { path })), LookupError, path);
+  }
 });

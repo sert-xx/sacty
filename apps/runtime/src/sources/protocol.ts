@@ -1,42 +1,54 @@
+import { once } from 'node:events';
+import type { Writable } from 'node:stream';
+
 import { parseJson } from '@sacty/contracts/json';
 
-import { lookup } from './lookup.js';
-import {
-  type Collection,
-  isRecord,
-  lookupCandidates,
-  LookupError,
-  type LookupMode,
-  lookupSources,
-  parseQuery,
-  type Query,
-} from './query.js';
+import { isRecord } from './query.js';
 
-const toolName = 'lookup';
-/** The size of one request in bytes. A valid query is far smaller. */
+/** The size of one request in bytes. A valid call is far smaller. */
 const maxFrame = 64 * 1024;
+
+export interface ToolReply {
+  /** Shown to the agent. For an error, it says how to go on. */
+  text: string;
+  isError: boolean;
+}
+
+/** The only tool of a local server. */
+export interface Tool {
+  name: string;
+  /** What a client is told about the tool, apart from its name. */
+  definition: object;
+  /** Returns undefined for arguments that do not fit the definition. Must not fail. */
+  call: (args: unknown) => ToolReply | undefined | Promise<ToolReply | undefined>;
+}
 
 type Id = string | number;
 type Reply = { id: Id; result: object } | { id: Id | null; error: { code: number; message: string } };
 
 /**
  * Answers the part of the Model Context Protocol that a local tool needs, with
- * one JSON message per line. It offers no command, network or write access.
+ * one JSON message per line and in the order of the requests.
  */
-export async function* replies(
-  input: AsyncIterable<Uint8Array>,
-  collection: Collection,
-  mode: LookupMode,
-): AsyncGenerator<string> {
+export async function* replies(input: AsyncIterable<Uint8Array>, tool: Tool): AsyncGenerator<string> {
   for await (const frame of frames(input)) {
-    const reply =
-      frame === undefined ? failure(null, -32600, 'request too large') : answer(frame, collection, mode);
-    if (reply !== undefined) yield `${JSON.stringify({ jsonrpc: '2.0', ...reply })}\n`;
+    const reply = await respond(frame, tool);
+    if (reply !== undefined) yield reply;
   }
 }
 
+/** Returns undefined for a message that must not be answered. */
+export async function respond(frame: string | undefined, tool: Tool): Promise<string | undefined> {
+  const reply = frame === undefined ? failure(null, -32600, 'request too large') : await answer(frame, tool);
+  return reply && `${JSON.stringify({ jsonrpc: '2.0', ...reply })}\n`;
+}
+
+export async function send(output: Writable, reply: string): Promise<void> {
+  if (!output.write(reply)) await once(output, 'drain');
+}
+
 /** Yields undefined in place of an oversized line, so that later lines still work. */
-async function* frames(input: AsyncIterable<Uint8Array>): AsyncGenerator<string | undefined> {
+export async function* frames(input: AsyncIterable<Uint8Array>): AsyncGenerator<string | undefined> {
   let parts: Uint8Array[] = [];
   let size = 0;
   const finish = (): string | undefined => {
@@ -61,7 +73,7 @@ async function* frames(input: AsyncIterable<Uint8Array>): AsyncGenerator<string 
   if (size > 0) yield finish();
 }
 
-function answer(frame: string, collection: Collection, mode: LookupMode): Reply | undefined {
+async function answer(frame: string, tool: Tool): Promise<Reply | undefined> {
   let message: unknown;
   try {
     message = JSON.parse(frame);
@@ -85,11 +97,12 @@ function answer(frame: string, collection: Collection, mode: LookupMode): Reply 
     case 'ping':
       return { id, result: {} };
     case 'tools/list':
-      return { id, result: { tools: [describeTool(mode)] } };
+      return { id, result: { tools: [{ name: tool.name, ...tool.definition }] } };
     case 'tools/call': {
-      const query = isUnambiguous(frame) ? parseCall(params) : undefined;
-      if (query === undefined) return failure(id, -32602, 'invalid lookup');
-      return { id, result: callTool(collection, query, mode) };
+      const called = isRecord(params) && params.name === tool.name && isUnambiguous(frame);
+      const reply = called ? await tool.call(params.arguments) : undefined;
+      if (reply === undefined) return failure(id, -32602, `invalid ${tool.name}`);
+      return { id, result: { isError: reply.isError, content: [{ type: 'text', text: reply.text }] } };
     }
     default:
       return failure(id, -32601, 'method not found');
@@ -108,60 +121,4 @@ function isUnambiguous(frame: string): boolean {
   } catch {
     return false;
   }
-}
-
-function parseCall(params: unknown): Query | undefined {
-  if (!isRecord(params)) return undefined;
-  const { name, arguments: query } = params;
-  return name === toolName ? parseQuery(query) : undefined;
-}
-
-function callTool(collection: Collection, query: Query, mode: LookupMode): object {
-  try {
-    return toolResult(lookup(collection, query, mode), false);
-  } catch (error) {
-    return toolResult(error instanceof LookupError ? error.message : 'lookup failed', true);
-  }
-}
-
-function toolResult(text: string, isError: boolean): object {
-  return { isError, content: [{ type: 'text', text }] };
-}
-
-function describeTool(mode: LookupMode): object {
-  const basic =
-    'Look up approved source text. list filters file names by regular expression, search finds matching lines (optionally in one path), read shows lines at the exact path. Start a pattern with (?i) to ignore case. offset skips that many results or lines. Omit pattern to match all.';
-  const related =
-    'Prioritize likely examples, callers or tests with related: 1-16 space-separated literal terms in pattern, case insensitive. Combine UI words and identifiers. Ranks by term rarity and name or call matches, not proof. Returns up to two lines per file. offset skips files. Default: 8 files per page.';
-  let description = basic;
-  let operations = ['list', 'search', 'read'];
-  if (mode === lookupCandidates) {
-    description = `Stage-start snapshot only. Check current files before acting. ${related}`;
-    operations = ['related'];
-  } else if (mode !== lookupSources) {
-    description = `${related} Narrow read and search with limit (default 30 entries). ${basic}`;
-    operations.push('related');
-  }
-  const limit = {
-    type: 'integer',
-    minimum: 1,
-    description: 'Requested page size. Large replies continue at the returned offset.',
-  };
-  return {
-    name: toolName,
-    description,
-    inputSchema: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        operation: { type: 'string', enum: operations },
-        path: { type: 'string' },
-        pattern: { type: 'string' },
-        offset: { type: 'integer', minimum: 0 },
-        ...(mode === lookupSources ? {} : { limit }),
-      },
-      required: ['operation'],
-    },
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  };
 }

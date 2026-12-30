@@ -174,6 +174,22 @@ test('a manifest must describe the source that was sent', async (t) => {
   await assert.rejects(backend.load(bound, { commit, files: { 'a.txt': { data: '' } } }), failure('invalid'));
 });
 
+test('packed skills are sent with the base, and a manager that loses them is noticed', async (t) => {
+  const base = { commit, files: { 'a.txt': { data: 'YQo=' } } };
+  const pack = { 'skills/audit/SKILL.md': { data: 'YQo=' } };
+  const manifest = index({ ...base, excluded: 0 }, pack);
+  const received: Received[] = [];
+  const url = await serve(
+    t,
+    recorder(received, (response) => json(response, 200, { manifest })),
+  );
+  assert.deepEqual(await connect({ base_url: url }).load(bound, { ...base, pack }), manifest);
+  assert.deepEqual(JSON.parse(received[0].body), { spec: bound, source: { ...base, pack } });
+
+  const lost = await reply(t, 200, { manifest: index({ ...base, excluded: 0 }) });
+  await assert.rejects(lost.load(bound, { ...base, pack }), failure('invalid'));
+});
+
 test('only known error codes are passed on', async (t) => {
   const cases: [string, number, unknown][] = [
     ['missing', 404, { error: 'missing' }],

@@ -1,7 +1,8 @@
 import type { Backend, WorkspaceBackend } from '@sacty/contracts/backend';
 import { defaultMemoryMiB } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
-import type { Manifest, Problem, Result, Source, Status } from '@sacty/contracts/job';
+import { maxRequest } from '@sacty/contracts/job';
+import type { Manifest, Problem, Result, Source, Spec, Status } from '@sacty/contracts/job';
 import type { Attempt, Pinned, Task } from '@sacty/contracts/task';
 import { validateManifest } from '@sacty/domain/job';
 import { earlyObserver } from '@sacty/domain/task';
@@ -9,6 +10,8 @@ import { earlyObserver } from '@sacty/domain/task';
 import { ApplicationError } from '../errors.js';
 import { evidence } from '../evidence.js';
 import { checkSources } from '../outputs.js';
+import { packOf, readPack } from '../pack.js';
+import { exceedsTransfer } from '../ports.js';
 import type { Dependencies } from '../service.js';
 import { postpone, problem, type Transition } from '../transitions.js';
 import {
@@ -24,13 +27,17 @@ import { reserveObservers } from './reserve.js';
 import { countLoad, countRequest } from './traffic.js';
 import { activeAttempt, type Outcome, type Turn } from './turn.js';
 
-type AttemptDependencies = Pick<Dependencies, 'execution' | 'now' | 'settings' | 'tasks'> &
+type AttemptDependencies = Pick<Dependencies, 'execution' | 'now' | 'settings' | 'store' | 'tasks'> &
   Parameters<typeof buildRequest>[0];
 
 const overdue: Readonly<Problem> = {
   code: 'deadline',
   message: '制限時間を超えたため、結果を採用せずに実行環境を回収します。完了済みの成果は残ります。',
 };
+
+/** Base64 leaves three quarters of a transfer to the files. Their paths take a little more. */
+const loadMiB = Math.floor((maxRequest * 3) / 4 / 1024 ** 2);
+const oversizedLoad = `コードとスキル一式は、合わせて約 ${loadMiB} MiB までが目安です。コードの送信範囲（source_paths）を絞るか、スキルの大きな補助ファイルを減らして、新しく依頼してください`;
 
 /**
  * Moves the active attempt on by one step, or returns its result, which is not
@@ -65,7 +72,7 @@ async function contact(
   // An environment that has been loaded also exists for every later attempt.
   if (!created && workspace?.loaded !== true) {
     await callBackend((limit) => backend.ensure(spec, limit), signal);
-    return proceed(contacted(task), 'prepared', '隔離した実行環境を準備しました');
+    return proceed(contacted(task), 'prepared', '実行環境を準備しました');
   }
 
   const status = confirmStatus(await callBackend((limit) => backend.inspect(spec, limit), signal), spec);
@@ -97,9 +104,10 @@ async function contact(
 }
 
 /**
- * Loads the base into the environment that the attempts of the task share. The
- * manifest identifies it from then on, so another environment has to give the
- * same one. Repeating it changes nothing, because no attempt has started yet.
+ * Loads the base and the packed skills into the environment that the attempts of
+ * the task share. The manifest identifies both from then on, so another
+ * environment has to give the same one. Repeating it changes nothing, because no
+ * attempt has started yet.
  */
 async function load(
   deps: AttemptDependencies,
@@ -119,8 +127,7 @@ async function load(
   if (workspace === undefined || workspace.spec.runtime !== runtime) throw new ApplicationError('snapshot');
   await checkSources(deps, task, signal);
   const source = await sourceOf(deps, task, pinned);
-  const manifest = await callBackend((limit) => backend.load(spec, source, limit), signal);
-  confirmManifest(manifest, source);
+  const manifest = await transfer(backend, spec, source, signal);
   const identity = digest(manifest);
   if (known !== undefined && known !== identity) throw new ApplicationError('snapshot');
 
@@ -176,17 +183,47 @@ async function submit(
 
 /** What the environment has to contain. Only the settings fixed at intake select it. */
 async function sourceOf(
-  { tasks }: Pick<Dependencies, 'tasks'>,
+  deps: Pick<Dependencies, 'store' | 'tasks'>,
   task: Task,
-  { project }: Pinned,
+  { context, project }: Pinned,
 ): Promise<Source> {
   const { base, branch, github, remote_source: remote = false, source_digest, stage } = task;
   if (remote !== (project.source === 'github')) throw new ApplicationError('snapshot');
+  // The choice can still lead to other rules, so it gets no skills either.
   if (stage === 'choose') return { commit: base, files: {} };
   const paths = project.source_paths;
-  if (!remote) return { commit: base, paths, files: await tasks.read(task, 'base', source_digest) };
-  if (project.github !== github || project.branch !== branch) throw new ApplicationError('snapshot');
-  return { commit: base, github, paths, files: null };
+  if (remote && (project.github !== github || project.branch !== branch)) {
+    throw new ApplicationError('snapshot');
+  }
+  const named = packOf(context);
+  const pack = named === undefined ? undefined : await readPack(deps, task, named);
+  if (remote) return { commit: base, github, paths, files: null, pack };
+  return { commit: base, paths, files: await deps.tasks.read(task, 'base', source_digest), pack };
+}
+
+/** Sends the source and confirms that all of it has arrived. */
+async function transfer(
+  backend: WorkspaceBackend,
+  spec: Spec,
+  source: Source,
+  signal: AbortSignal | undefined,
+): Promise<Manifest> {
+  try {
+    const manifest = await callBackend((limit) => backend.load(spec, source, limit), signal);
+    confirmManifest(manifest, source);
+    return manifest;
+  } catch (error) {
+    if (source.pack === undefined || !(error instanceof ExecutionFailure) || error.code !== 'invalid') {
+      throw error;
+    }
+    // Nothing was sent, so the versions of the other side are not the cause.
+    if (exceedsTransfer(error.cause)) {
+      throw new ExecutionFailure('configuration', `${error.message}。${oversizedLoad}`, { cause: error });
+    }
+    // An older runtime or manager refuses a pack or drops it. The work must not start without it.
+    const message = `${error.message}。スキルの補助ファイルを搬入できたか確認できません。Runtime と Manager を制御側と同じ版にそろえてください`;
+    throw new ExecutionFailure('configuration', message, { cause: error });
+  }
 }
 
 function confirmManifest(manifest: Manifest, source: Source): void {

@@ -107,6 +107,13 @@ test('プロジェクトで選べる規約だけを初期値にする', () => {
   assert.equal(initialContext(catalog, 'app', 'team'), 'team');
   assert.equal(initialContext(catalog, 'docs', 'team'), 'study');
   assert.equal(initialContext(catalog, 'none'), '');
+
+  // 登録したプロジェクトの規約は 1 つで、登録名で読む。不備があれば読みに行かない。
+  const fault = { code: 'invalid', message: '登録に不備があります' } as const;
+  const registered = { ...catalog, registered: { shop: {}, broken: { fault } } };
+  assert.equal(initialContext(registered, 'shop', 'base'), 'shop');
+  assert.equal(initialContext(registered, 'broken'), '');
+  assert.equal(initialContext(registered, 'app'), 'base');
 });
 
 test('決定、書き込み方法、リンク先を推測で広げない', () => {

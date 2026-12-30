@@ -34,12 +34,12 @@ export async function runControl(options: ControlOptions, signal: AbortSignal, p
   // Checked before the journal is opened, so that a mistake leaves no trace.
   // Ctrl+C also ends the program that asks for a secret, which is no failure.
   const access = await callPort(() => resolveAccess(options, parts.env, parts.secret), signal);
-  const { service, close } = await parts.openService(options.paths, signal);
+  const opened = await parts.openService(options.paths, signal);
   try {
-    if (access.mode !== 'local') await checkShared(service, signal);
-    await serve(service, access, options.webRoot, signal, parts);
+    if (access.mode !== 'local') await checkShared(opened.service, signal);
+    await serve(opened, access, options.webRoot, signal, parts);
   } finally {
-    await close();
+    await opened.close();
   }
 }
 
@@ -49,7 +49,7 @@ export function isInterruption(error: unknown, signal: AbortSignal): boolean {
 }
 
 async function serve(
-  service: Service,
+  { notices = [], service }: OpenedService,
   access: Access,
   webRoot: string,
   signal: AbortSignal,
@@ -72,6 +72,7 @@ async function serve(
     // A name such as localhost can lead to another address.
     if (access.mode !== 'service') checkLoopback(bound.host);
     info(`Sacty v2 ${access.url(bound)}`);
+    for (const notice of notices) info(notice);
     working = work(service, stop);
     await Promise.race([working, listener.failed, aborted(stop)]);
   } finally {

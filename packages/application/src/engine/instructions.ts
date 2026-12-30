@@ -1,8 +1,8 @@
 import type { Instructions } from '@sacty/contracts/job';
 import { counterexample, type Stage } from '@sacty/contracts/policy';
-import type { Task, Version } from '@sacty/contracts/task';
+import type { Version } from '@sacty/contracts/task';
 import { lookup } from '@sacty/domain/policy/shape';
-import { earlyObserver, exploring, orchestrated, readyToJudge, verified } from '@sacty/domain/task';
+import { criteria, earlyObserver, exploring, orchestrated, readyToJudge, verified } from '@sacty/domain/task';
 import { workerEvidence } from '@sacty/domain/verification';
 
 import { confirmRuns } from '../content.js';
@@ -11,7 +11,8 @@ import type { Dependencies } from '../service.js';
 import { authorInput } from './author-input.js';
 import { consultationInput } from './consultation.js';
 import { decisionInput } from './decision-input.js';
-import { agreement, changedTests, confirmedReferences, statement } from './input.js';
+import { agreement, changedTests, checkEnvironment, confirmedReferences, statement } from './input.js';
+import { placeNeeds } from './places.js';
 import { activeAttempt, type Turn } from './turn.js';
 
 type InstructionDependencies = Pick<Dependencies, 'tasks' | 'settings'>;
@@ -65,7 +66,7 @@ function changeInput(
 ): Instructions | Promise<Instructions> {
   switch (stage) {
     case 'plan':
-      return planInput(turn.task);
+      return planInput(turn);
     case 'implement':
     case 'replan':
       return authorInput(deps, turn, version);
@@ -77,22 +78,31 @@ function changeInput(
   }
 }
 
-/** The options were fixed at intake. Neither the source nor an earlier result can influence the choice. */
+/**
+ * The options were fixed at intake. Neither the source nor an earlier result can
+ * influence the choice, but what a person has added or amended since then does.
+ */
 function choiceInput({ task, pinned }: Turn): Instructions {
-  const { environment, input } = task;
+  const { environment } = task;
   const { selection } = pinned;
   if (selection === undefined || environment === undefined) throw new ApplicationError('snapshot');
-  const { title, request, criteria = [], allowed_paths } = input;
-  const { languages } = environment.survey;
-  return { title, request, criteria, allowed_paths, options: selection.choices, languages };
+  const { survey } = environment;
+  return {
+    ...statement(task),
+    criteria: criteria(task),
+    options: selection.choices,
+    languages: survey.languages,
+    ...placeNeeds(survey, task.input.allowed_paths),
+  };
 }
 
 /** Nobody has approved the previous proposal, so its criteria are not those of the person. */
-function planInput(task: Task): Instructions {
+function planInput({ task, pinned }: Turn): Instructions {
   const { brief, input } = task;
   return {
     ...statement(task),
     criteria: input.criteria ?? [],
+    environment: checkEnvironment(task, pinned),
     previous_proposal: brief,
     can_split: orchestrated(task),
   };
@@ -140,6 +150,8 @@ async function judgeInput(
   await confirmRuns(deps, task, pinned);
   return {
     ...decisionInput(task),
+    // Not part of what a ruling may quote, because nobody has agreed on it.
+    environment: checkEnvironment(task, pinned),
     source_paths: pinned.project.source_paths,
     patch: version.patch,
     evidence: workerEvidence(task),

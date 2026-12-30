@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { chmod, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -24,6 +24,18 @@ const spec: Spec = {
   stage: 'verify',
   ttl_seconds: 30,
 };
+
+/** 呼び出しを記録し、container に書いた内容の照会と、その削除にだけ応じる docker の代役。 */
+const docker = `#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+printf '%s\\n' "$*" >>calls
+for name do :; done
+case "$1 $2" in
+  'container inspect') cat container 2>/dev/null || { echo "No such container: $name" >&2; exit 1; } ;;
+  'container rm') rm container ;;
+  *) exit 1 ;;
+esac
+`;
 
 async function directory(t: TestContext): Promise<string> {
   const local = path.join(root, '.local');
@@ -51,6 +63,56 @@ test('独立した実装は契約外の要求を拒み、強制終了の後も�
 
   await manager.stop();
   await assert.rejects(lstat(socket), { code: 'ENOENT' });
+});
+
+test('独立した実装は、許可していない作業を始めず、その作業が残した環境だけを片付ける', async (t) => {
+  const dir = await directory(t);
+  const socket = path.join(dir, 'api.sock');
+  await writeFile(path.join(dir, 'docker'), docker, { mode: 0o755 });
+  const search = `PATH=${dir}${path.delimiter}${process.env.PATH ?? ''}`;
+  const command = ['/usr/bin/env', search, process.execPath, example, socket, image];
+  const manager = new ManagerProcess(command, socket);
+  t.after(() => manager.abandon());
+  await manager.start();
+  const client = connect(socket);
+
+  const retired: Spec = { ...spec, image: 'sacty-v2-demo:retired' };
+  // 起動を断られた依頼は、環境がないことを確かめて終われる。
+  for (const refused of [retired, { ...spec, remote: true }]) {
+    await client.refused('ensure', { spec: refused }, 403, 'access');
+    await client.remove(refused);
+    assert.deepEqual(await client.inspect(refused), { id: spec.id, phase: 'missing' });
+  }
+
+  const id = 'c'.repeat(64);
+  const entry = JSON.stringify(['/usr/local/bin/sacty-runtime']);
+  const args = JSON.stringify(['runtime', spec.runtime, 'local', '300']);
+  const place = (phase: string, owner = spec.runtime, used = retired.image) =>
+    writeFile(path.join(dir, 'container'), [id, owner, phase, used, entry, args].join('|'));
+
+  await place('running');
+  for (const operation of ['ensure', 'inspect', 'load', 'submit'] as const) {
+    await client.refused(operation, { spec: retired }, 403, 'access');
+  }
+  // 別の実体、取得方法、所有者、イメージの環境は消さない。
+  for (const change of [{ instance: 'd'.repeat(64) }, { remote: true }]) {
+    await client.refused('remove', { spec: { ...retired, ...change } }, 409, 'conflict');
+  }
+  await place('running', 'f'.repeat(32));
+  await client.refused('remove', { spec: retired }, 409, 'conflict');
+  await place('running', spec.runtime, image);
+  await client.refused('remove', { spec: retired }, 409, 'conflict');
+
+  await place('exited');
+  assert.deepEqual(await client.inspect(retired), { id: spec.id, phase: 'lost' });
+  await place('running');
+  await client.remove({ ...retired, instance: id });
+  assert.deepEqual(await client.inspect(retired), { id: spec.id, phase: 'missing' });
+
+  const calls = (await readFile(path.join(dir, 'calls'), 'utf8')).trim().split('\n');
+  const changes = calls.filter((call) => !call.startsWith('container inspect '));
+  assert.deepEqual(changes, [`container rm -f ${id}`]);
+  await manager.stop();
 });
 
 test('独立した実装は、ほかの利用者も入れるディレクトリでは起動しない', async (t) => {

@@ -6,9 +6,10 @@ import { test, type TestContext } from 'node:test';
 
 import { parseJson } from '@sacty/contracts/json';
 
+import { row } from '../src/extra/output.js';
 import { RemoteClient } from '../src/remote/client.js';
 import { detail, id, task } from './extra/support.js';
-import { output, refused, start } from './support.js';
+import { includes, output, refused, start } from './support.js';
 
 const access = 'synthetic-test-regular-access';
 const operator = 'synthetic-test-operator-access';
@@ -78,14 +79,14 @@ async function remote(t: TestContext, answer: (call: Call) => Answer): Promise<R
 }
 
 test('commands for a service never use anything of this machine', async (t) => {
-  const row = { id, title: '出庫' };
+  const listed = { id, title: '出庫' };
   const { calls, env } = await remote(t, ({ method, url }) => {
     if (method === 'POST') return { body: task({ created_by: { id: '1', name: '山田', source: 'oidc' } }) };
-    return { body: url === '/api/tasks' ? [row] : detail() };
+    return { body: url === '/api/tasks' ? [listed] : detail() };
   });
   const settings = { env, input: '本文' };
 
-  assert.deepEqual(parseJson(await output(['list'], {}, settings)), [row]);
+  assert.deepEqual(parseJson(await output(['list'], {}, settings)), [listed]);
   assert.deepEqual(parseJson(await output(['show', id], {}, settings)), detail());
   await output(['catalog'], {}, settings);
   await output(['context', 'base'], {}, settings);
@@ -117,6 +118,94 @@ test('commands for a service never use anything of this machine', async (t) => {
   assert.deepEqual(calls[5].body, { project: 'app', title: '残数', request: '本文' });
   assert.equal(calls[5].key, 'k1');
   assert.deepEqual(calls[6].body, { kind: 'cancel', revision: 3 });
+});
+
+test('a remote request keeps what selects the work, and is repeated unchanged', async (t) => {
+  const { calls, env } = await remote(t, () => ({ body: task() }));
+  const issue_url = 'https://github.com/example/warehouse/issues/42';
+  const preview = 'c'.repeat(64);
+  const args = ['create', '-project', 'app', '-target', 'web', '-issue', issue_url];
+  for (let count = 0; count < 2; count++) {
+    await output([...args, '-preview', preview, '-key', 'k1'], {}, { env });
+  }
+  const sent = { key: 'k1', body: { project: 'app', target: 'web', issue_url, preview } };
+  assert.deepEqual(
+    calls.map(({ key, body }) => ({ key, body })),
+    [sent, sent],
+  );
+});
+
+test('a remote survey sends the chosen target and backend, and never one that could change the call', async (t) => {
+  const report = { commit: 'c', files: 1, bytes: 2, tests: 0 };
+  const { calls, env } = await remote(t, ({ url = '' }) =>
+    url.endsWith('/survey')
+      ? { status: 400, body: { error: '対象が 2 件あります。web、api から選んでください' } }
+      : { body: report },
+  );
+  await refused(start(['survey', 'stock'], {}, { env }).done, /web、api/);
+  const chosen = await output(['survey', 'stock', '-target', 'web'], {}, { env });
+  assert.deepEqual(parseJson(chosen), { target: 'web', ...report });
+  for (const target of ['', '../admin', 'web&target=api']) {
+    const started = start(['survey', 'stock', '-target', target], {}, { env });
+    await refused(started.done, /-target には|名前を確認/, target);
+  }
+  await refused(start(['survey', 'stock', '-backend', 'a&target=api'], {}, { env }).done, /名前を確認/);
+  await output(['survey', 'stock', '-backend', 'cluster'], {}, { env });
+  await output(['survey', 'stock', '-target', 'web', '-backend', 'cluster'], {}, { env });
+  assert.deepEqual(
+    calls.map(({ url }) => url),
+    [
+      '/api/projects/stock/survey',
+      '/api/projects/stock/survey?target=web',
+      '/api/projects/stock/survey?backend=cluster',
+      '/api/projects/stock/survey?target=web&backend=cluster',
+    ],
+  );
+});
+
+test('projects of a service are shown like those of this machine', async (t) => {
+  const url = 'https://github.com/example/context.git';
+  const checked = { at: 0, title: '在庫管理', commit: 'b'.repeat(40) };
+  const fault = { code: 'invalid', message: 'URL を確認してください' };
+  const registered = { stock: { url, checked }, broken: { fault } };
+  const definition = {
+    name: '在庫管理',
+    context: { format: 'kouba', path: '.' },
+    base_environment: 'sacty-base',
+    targets: {},
+  };
+  const version = { name: 'stock', url, ref: '', commit: 'c', digest: 'e' };
+  const context = { digest: 'd', stages: {}, versions: [version] };
+  const seal = 'f'.repeat(64);
+  const preview = { url, commit: 'b'.repeat(40), digest: 'a', preview: seal, definition, context };
+  const { calls, env } = await remote(t, ({ url: path = '' }) => {
+    if (path === '/api/catalog') return { body: { projects: { app: {} }, registered } };
+    if (path === '/api/projects/stock/preview') return { body: preview };
+    if (path.startsWith('/api/contexts/')) return { body: context };
+    return { status: 503, body: { error: 'Git に接続できません' } };
+  });
+
+  const list = await output(['projects'], {}, { env });
+  includes(list, [
+    'app     運用設定で定義',
+    'broken  使えません　URL を確認してください',
+    `stock   ${row(url, '')}`,
+    '在庫管理@bbbbbbbbbbbb',
+  ]);
+  includes(await output(['projects', 'stock'], {}, { env }), ['在庫管理（stock）', row('確認値', seal)]);
+  includes(await output(['projects', 'stock', '-context'], {}, { env }), ['新しい依頼で使う規約　d']);
+  // One that cannot be read keeps nobody from the others.
+  await refused(start(['projects', 'broken'], {}, { env }).done, /^Git に接続できません$/);
+  await refused(start(['projects', '../admin'], {}, { env }).done, /プロジェクト名/);
+  assert.deepEqual(
+    calls.map((call) => `${call.method} ${call.url}`),
+    [
+      'GET /api/catalog',
+      'GET /api/projects/stock/preview',
+      'GET /api/contexts/stock?project=stock',
+      'GET /api/projects/broken/preview',
+    ],
+  );
 });
 
 test('the administrative token is limited to proposals', async (t) => {

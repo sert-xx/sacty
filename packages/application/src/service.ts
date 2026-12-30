@@ -19,6 +19,7 @@ import type {
   NewInput,
   PagePreview,
   PageReleaseRequest,
+  ProjectPreview,
   SharingMode,
   Survey,
   Task,
@@ -43,7 +44,13 @@ export interface Service {
   create(input: NewInput, key: string, creator: Creator, signal?: AbortSignal): Promise<Task>;
   /** Starts a task that derives a lesson from one record of this task. */
   learn(id: string, request: LearnRequest, key: string, creator: Creator, signal?: AbortSignal): Promise<Task>;
-  survey(project: string, signal?: AbortSignal): Promise<Survey>;
+  /**
+   * What one repository needs and which environments fit. Nothing is stored or
+   * run. Only a registered project has targets. If it has several, the call is
+   * refused unless it names one. The environments are judged for the backend
+   * that a request with the same choice would use, and the result names it.
+   */
+  survey(project: string, signal?: AbortSignal, target?: string, backend?: string): Promise<Survey>;
 
   act(id: string, action: Action, signal?: AbortSignal): Promise<Task>;
 
@@ -66,7 +73,15 @@ export interface Service {
 
   /** The settings in force. For decisions of the caller, never as a response. */
   current(signal?: AbortSignal): Promise<Settings>;
-  /** The guidance for a new task. An empty project leaves out all decisions. */
+  /**
+   * What a registered project defines now. It reads Git and stores nothing. A
+   * new request that repeats the preview is only accepted for the same content.
+   */
+  previewProject(project: string, signal?: AbortSignal): Promise<ProjectPreview>;
+  /**
+   * The guidance for a new task. An empty project leaves out all decisions. The
+   * guidance of a registered project has the name of that project.
+   */
   projectContext(project: string, context: string, signal?: AbortSignal): Promise<ContextMaterial>;
   /** The guidance that was fixed for this task. */
   snapshotContext(id: string, signal?: AbortSignal): Promise<ContextMaterial>;
@@ -120,6 +135,7 @@ export type Records = Pick<
 export type Guidance = Pick<
   Service,
   | 'current'
+  | 'previewProject'
   | 'projectContext'
   | 'snapshotContext'
   | 'decisionChanges'

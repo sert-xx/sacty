@@ -248,12 +248,19 @@ test('a withdrawn permission keeps a publication open until the settings are res
 
 test('a source fetched by the runtime is published by the runtime', async () => {
   const world = createWorld();
-  const task = await world.judged({ state: 'approved', remote_source: true });
+  const base_image = { reference: 'worker', id: `sha256:${'a'.repeat(64)}` };
+  const task = await world.judged({ state: 'approved', remote_source: true, base_image });
   await assert.rejects(world.act(task, { kind: 'publish' }), { code: 'external', message: /実行先/ });
   assert.deepEqual((await world.tasks.get(task.id)).task, task);
 
   const publisher: Publisher = async () => attempt.digest;
-  world.outside.publisher = () => publisher;
+  const images: string[] = [];
+  world.outside.publisher = ({ image }) => {
+    images.push(image);
+    return publisher;
+  };
   await world.act(task, { kind: 'publish' });
   assert.equal(world.releases[0].publisher, publisher);
+  // The login goes to the content that the task has fixed, not to what the tag names by now.
+  assert.deepEqual(images, [base_image.id]);
 });

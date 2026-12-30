@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { Check, Request } from '@sacty/contracts/job';
+import type { Files } from '@sacty/contracts/worktree';
+import { describeFiles, packDigest } from '@sacty/domain/job';
+import { createFile } from '@sacty/system/worktree/files';
 
-import { guideFiles, prompt, smallInventory } from '../../src/prompt.js';
+import { guideFiles, prompt, smallInventory, usesGuide } from '../../src/prompt.js';
 import { decision, document, file, sample } from './requests.js';
 
 function guideText(request: Request, name: string): string | undefined {
@@ -96,4 +99,48 @@ test('a skill and a note never share a guide path', () => {
   assert.equal(guideText(request, 'skills/knowledge/SKILL.md'), '調べ方');
   const text = prompt(request, '/guide', '');
   for (const name of Object.keys(guideFiles(request))) assert.ok(text.includes(`/guide/${name}`), name);
+});
+
+const pack: Files = {
+  'skills/knowledge/SKILL.md': file('用語の調べ方\n'),
+  'skills/stock/SKILL.md': file('在庫の調べ方。references/table.csv を読む。\n'),
+  'skills/stock/references/table.csv': file('R-1,3\n'),
+  'skills/stock/scripts/count.sh': createFile(Buffer.from('#!/bin/sh\n'), true),
+};
+
+function packed(request: Request): Request {
+  const skill = { source: 'team/skills', text: '', locked: false, packed: true as const };
+  const skills = { stock: { ...skill, description: '在庫を\n調べる <とき>' }, knowledge: skill };
+  const knowledge = { SKILL: document('決定の内容') };
+  return { ...request, context: { rules: [], skills, knowledge, pack: packDigest(describeFiles(pack)) } };
+}
+
+test('packed skills keep their files, their layout and their executable bit', () => {
+  const request = packed(sample('plan'));
+  assert.deepEqual(guideFiles(request, pack), { 'knowledge/SKILL.md': file('決定の内容'), ...pack });
+  // An empty text must never stand in for the instructions of a skill.
+  assert.deepEqual(Object.keys(guideFiles(request)), ['knowledge/SKILL.md']);
+
+  const text = prompt(request, '/guide', '');
+  const stock = '/guide/skills/stock/SKILL.md "在庫を\\n調べる \\u003cとき\\u003e"';
+  assert.ok(text.includes(`\n/guide/skills/knowledge/SKILL.md\n${stock}\n`));
+  assert.ok(text.includes('作業ディレクトリではなく、その SKILL.md があるフォルダーから'));
+});
+
+test('a consultation finds packed skills under the names of the lookup', () => {
+  const text = prompt(packed(sample('respond', { mode: 'research' })), '/guide', '');
+  assert.ok(text.includes('\n@guide:skills/knowledge/SKILL.md\n@guide:skills/stock/SKILL.md "'));
+  assert.ok(!text.includes('/guide/skills/'));
+  // Otherwise the general rule of a consultation would keep the helpers unused.
+  assert.ok(text.includes('補助の道具だけには当てはまりません'));
+});
+
+test('the guide directory is needed for packed skills even before their files are at hand', () => {
+  assert.equal(usesGuide(sample('plan')), false);
+  const { context, ...request } = packed(sample('plan'));
+  assert.equal(usesGuide({ ...request, context: { ...context, knowledge: {} } }), true);
+  const single = sample('plan');
+  single.context.skills = { style: { ...document('書き方'), description: '文章を書くとき' } };
+  assert.equal(usesGuide(single), true);
+  assert.ok(prompt(single, '/guide', '').includes('\n/guide/style/SKILL.md "文章を書くとき"\n'));
 });

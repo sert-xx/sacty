@@ -2,12 +2,13 @@ import type { Task } from '@sacty/contracts/task';
 import { awaited, currentDigest, currentJudgment, decision, orchestrated, shorten } from '@sacty/domain/task';
 
 import { ApplicationError } from '../errors.js';
-import { answerKey, direct, remember, rememberDirection } from './answers.js';
+import { answerKey, direct, remember, rememberDirection, settleUnmet } from './answers.js';
 import { clear, enqueue, type Operation, type Outcome } from './operation.js';
 
 /** Settles an open question. The version stays the same and only its judgment is repeated. */
 export function answer({ task, next, action }: Operation): Outcome {
   const { note = '' } = action;
+  if (task.unmet !== undefined) return continueStage(task, next, note);
   if (orchestrated(task)) {
     const question = openQuestion(task);
     if (question === undefined) throw new ApplicationError('action');
@@ -26,6 +27,20 @@ export function answer({ task, next, action }: Operation): Outcome {
   }
   enqueue(next);
   return { detail: '回答を受け、判断を保留した観点だけを確認します' };
+}
+
+/**
+ * Repeats the stage that could not do its work, now with the answer. Nothing
+ * that it reported counts as its outcome. If the answer is not enough, the next
+ * report stops the task again, so this never repeats by itself.
+ */
+function continueStage(task: Task, next: Task, note: string): Outcome {
+  settleUnmet(next, note);
+  clear(next, 'observer_retries');
+  for (const part of next.parts ?? []) delete part.retry;
+  if (orchestrated(task) && task.candidate !== undefined) next.tried = [currentDigest(task)];
+  enqueue(next);
+  return { detail: '未実施の作業への回答を受け、止めた工程から再開します' };
 }
 
 /**

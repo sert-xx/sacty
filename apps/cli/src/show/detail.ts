@@ -1,6 +1,15 @@
 import type { Config } from '@sacty/contracts/config';
 import { Stage } from '@sacty/contracts/policy';
-import { ActionKind, type Artifact, type Detail, OutputKind, State, type Task } from '@sacty/contracts/task';
+import {
+  ActionKind,
+  type Artifact,
+  type Detail,
+  OutputKind,
+  SelectionMethod,
+  State,
+  type Task,
+  TaskMode,
+} from '@sacty/contracts/task';
 import { amendmentRevision } from '@sacty/domain/policy';
 import { latest, orchestrated } from '@sacty/domain/task';
 
@@ -8,14 +17,35 @@ import { row, shortDigest } from '../extra/output.js';
 import { overviewLines } from './artifact.js';
 import { evidenceLines } from './evidence.js';
 import { judgmentLines } from './judgment.js';
-import { brief, creatorName, publishUnconfirmed, taskStatus } from './labels.js';
+import {
+  baselineRecord,
+  brief,
+  creatorName,
+  definitionLines,
+  publishUnconfirmed,
+  requestCommand,
+  splitAnswers,
+  taskStatus,
+} from './labels.js';
 import { pageLines } from './page.js';
 import { sourceLines } from './sources.js';
+
+const methodNames: Readonly<Record<SelectionMethod, string>> = {
+  requested: '依頼で指定',
+  single: '使える環境が 1 件',
+  rule: '登録内容と調査結果から決定',
+  agent: 'AI が選択',
+};
 
 /** Without the settings, the suggestions that depend on them are left out. */
 export function detailLines(detail: Detail, config: Config | undefined): string[] {
   const { task, artifact } = detail;
-  const lines = [...headingLines(task), ...environmentLines(task), ...sourceLines(detail)];
+  const lines = [
+    ...headingLines(task),
+    ...environmentLines(task),
+    ...unmetLines(detail),
+    ...sourceLines(detail),
+  ];
   const stopped = (task.outputs ?? []).filter(({ withdrawn }) => withdrawn === true);
   lines.push(...stopped.map(({ ref }) => row('引き継ぎ停止中', ref)));
   if (artifact !== undefined) return [...lines, ...deliveredLines(detail, artifact, config)];
@@ -39,21 +69,58 @@ function headingLines(task: Task): string[] {
   // The author of an issue is often not the person who made the request.
   if (task.issue_author !== undefined) lines.push(row('Issue の著者', task.issue_author.name));
   if (task.issue_url) lines.push(row('Issue', task.issue_url));
-  return lines;
+  return [...lines, ...definitionLines(task)];
 }
 
-function environmentLines({ environment, input }: Task): string[] {
+function environmentLines(task: Task): string[] {
+  const { base_image: base, environment, input, runs } = task;
   const lines: string[] = [];
-  if (environment !== undefined) {
-    const { name, reason, image, baseline } = environment;
+  if (environment === undefined) {
+    if (base !== undefined) lines.push(row('基本の作業環境', base.reference, `固定した実体 ${base.id}`));
+    // Earlier records only have the reference, which can stand for another content by now.
+    else if (runs > 0) lines.push(row('基本の作業環境', 'イメージの実体は記録されていません'));
+  } else {
+    const { name, reason, image, baseline, resolved } = environment;
     lines.push(row(`作業環境 ${name}`, reason, image));
+    const agent = environment.chosen_by_orchestrator === true ? SelectionMethod.agent : undefined;
+    const method = environment.method ?? agent;
+    if (method !== undefined) lines.push(row('  選び方', methodNames[method]));
+    if (resolved !== undefined) lines.push(row('  固定した実体', resolved.id));
     if (baseline !== undefined) {
       const { passed, checks, owner } = baseline;
       const result = passed ? '合格' : '変更前から失敗あり';
-      lines.push(row('基準版の検証', result, `${checks.length} 件（記録 ${owner}）`));
+      lines.push(row('変更前の検証', result, `${checks.length} 件（記録 ${owner}）`));
+      // The first failure ends the run, so only the last check can have failed.
+      const failed = passed ? undefined : checks.at(-1);
+      if (failed !== undefined) {
+        lines.push(row(`  検証 ${checks.length}`, `終了コード ${failed.exit} で失敗`));
+        lines.push(row('  コマンドと出力', baselineRecord(task)));
+      }
     }
   }
   return [...lines, ...(input.from ?? []).map((ref, i) => row(`参照元 @${i + 1}`, `artifact ${ref}`))];
+}
+
+/** Shown beside a result as well, because nothing can be delivered before a person has answered. */
+function unmetLines({ actions, task }: Detail): string[] {
+  const { answers, id, revision, unmet } = task;
+  const lines = splitAnswers(answers).unmet.flatMap(({ answer, question, revision: at = 0 }) => [
+    row('未実施の作業への回答', `r${at}`, brief(answer)),
+    row('  問い', brief(question)),
+  ]);
+  if (unmet === undefined) return lines;
+  lines.push('依頼に必要な作業を実施できないため、納品や承認に進めません。');
+  for (const { done, feature, reason, remaining } of unmet.items) {
+    lines.push(row('未実施', feature), row('  残る作業', remaining), row('  必要な理由', reason));
+    if (done !== '') lines.push(row('  分かったこと（未検証）', done));
+  }
+  if (actions.includes(ActionKind.answer)) {
+    lines.push(
+      row('回答', `answer ${id} -rev ${revision} -note '…'`),
+      '  確かめた結果を書きます。不要な作業は、不要と書きます。',
+    );
+  }
+  return lines;
 }
 
 function deliveredLines(detail: Detail, artifact: Artifact, config: Config | undefined): string[] {
@@ -63,9 +130,14 @@ function deliveredLines(detail: Detail, artifact: Artifact, config: Config | und
   if (artifact.content.page !== undefined) lines.push(...pageLines(task, config));
   lines.push('', row('原文と訂正', `artifact ${artifact.ref}`));
   if (latest(task)?.withdrawn !== true && !warning) {
-    lines.push(row('次の依頼', `create -project ${task.input.project} -from ${artifact.ref} -title '…'`));
+    lines.push(row('次の依頼', requestCommand(task, [artifact.ref])), ...targetLines(task));
   }
   return [...lines, row(`実行 ${task.runs} 回`, `入力 ${received} / 出力 ${sent} トークン`)];
+}
+
+function targetLines({ definition, input }: Task): string[] {
+  if (definition === undefined || input.target !== undefined) return [];
+  return [row('  開発に進めるとき', '-target で対象を加える', `名前は projects ${input.project}`)];
 }
 
 function progressLines(detail: Detail): string[] {
@@ -83,7 +155,9 @@ function progressLines(detail: Detail): string[] {
   lines.push(...paths('変更範囲', task.input.allowed_paths), ...paths('修正先', task.revision_paths));
   if (task.runs > 0) lines.push(runLine(task));
   if (task.demo) lines.push('デモ応答を使用。検証コマンドは実行されます。');
-  if (task.problem !== undefined) lines.push(task.problem.message);
+  // The list of unmet work is already shown in full, and this message only shortens it.
+  const listed = task.unmet !== undefined && task.problem?.code === 'unmet';
+  if (task.problem !== undefined && !listed) lines.push(task.problem.message);
   return lines;
 }
 
@@ -169,20 +243,43 @@ function outputLines(detail: Detail, config: Config | undefined): string[] {
   }
   // Only an orchestrator can continue from a trial.
   if (!warning && config?.defaults.orchestrator) {
-    lines.push(row('試作から依頼', `create -project ${task.input.project} -from ${output.ref} -title '…'`));
+    lines.push(row('試作から依頼', requestCommand(task, [output.ref])));
   }
   return lines;
 }
 
-function nextLines({ task, actions, history }: Detail): string[] {
+function nextLines(detail: Detail): string[] {
+  const { task, actions, history } = detail;
   const lines = task.published_url ? [task.published_url] : [];
   if (actions.length > 0) lines.push(row('次の操作', actions.join(' / ')));
+  lines.push(...continuationLines(detail));
   if (actions.includes(ActionKind.cleanup)) {
     const reason = history.at(-1)?.detail;
     lines.push('未処理の片付けがあります。', ...(reason ? [reason] : []));
   }
   if (actions.includes(ActionKind.reconcile)) lines.push(...reconciliationLines(task));
   return lines;
+}
+
+/**
+ * A question about a registered project has no environment, and a redirection
+ * adds none. Only a new request can turn its proposal into a change.
+ */
+function continuationLines({ task, actions, source_warning: warning }: Detail): string[] {
+  const { definition, state, unmet } = task;
+  if (state !== State.proposal || definition === undefined || unmet !== undefined) return [];
+  if (actions.includes(ActionKind.approve)) return [];
+  const lines = [
+    '作業環境を決めずに受け付けた相談のため、この提案は承認できません。redirect でやり直しても同じです。',
+  ];
+  const output = latest(task);
+  if (output === undefined || output.withdrawn === true || warning) return lines;
+  return [
+    ...lines,
+    row('開発に進める', requestCommand(task, [output.ref], TaskMode.plan)),
+    ...targetLines(task),
+    '  この提案を引き継いだ新しい依頼です。届いた提案は approve で承認できます。',
+  ];
 }
 
 /** A lost reply does not mean that nothing was written, so nobody should start over. */

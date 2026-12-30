@@ -1,18 +1,35 @@
 import { ApiError } from '@/lib/api';
 import { lookup } from '@/lib/lookup';
+import { initialProject, projectNames, registration } from '@/lib/projects';
 import type {
   Catalog,
   CatalogBackend,
   CatalogProject,
   Lens,
   NewTaskInput,
+  ProjectPreview,
+  TargetDefinition,
   TaskMode,
   TaskRow,
 } from '@/lib/types';
+import type { Option } from './fields';
+import {
+  issueRepositories,
+  limitOf,
+  needsCode,
+  onlyTarget,
+  readIssueUrl,
+  type Targets,
+  targetsOf,
+} from './registered';
 
 /** 入力中の内容。空の選択は「設定の既定値に従う」を表す。選択欄の値は settle で候補に照らす。 */
 export interface Draft {
   project: string;
+  /** Git で登録したプロジェクトの作業対象。空なら、コードを読まないか、1 つに決まる対象を使う。 */
+  target: string;
+  /** 読み直す前に使うことになっていた作業対象。読み直した後、自動で別の対象に替わるのを防ぐ。 */
+  shown: string;
   mode: string;
   source: 'manual' | 'issue';
   request: string;
@@ -36,21 +53,63 @@ export interface Plan {
   contexts: string[];
   context: string;
   backends: string[];
+  /** 人が選んだ名前は、候補から消えても残す。黙って既定に替えず、lostChoice で見つけて止める。 */
   backend: string;
   environments: string[];
+  /** 空なら自動選択。人が選んだ名前は、backend と同じく残す。 */
   environment: string;
   github: string;
   notes: boolean;
   preparing: boolean;
   issue: boolean;
   demo: boolean;
+  /** Git で登録したプロジェクトのときだけある。 */
+  registered?: RegisteredPlan;
 }
 
-export type FieldName = 'project' | 'request' | 'title' | 'criteria' | 'issue' | 'paths';
+export interface RegisteredPlan extends Targets {
+  /** 実際に使う対象。空なら、コードを取得しない。 */
+  target: string;
+  /** 選んでいたが、今は使えない対象。別の対象や「対象なし」に黙って置き換えない。 */
+  lost: string;
+  /** 人が選ばなくても 1 つに決まった。 */
+  automatic: boolean;
+  /** 対象の定義で絞られた変更範囲。空ならリポジトリ全体。 */
+  scope: string[];
+  /** Issue を読み込める GitHub のリポジトリ。対象の名前で引く。 */
+  repositories: Record<string, string>;
+  /** 確認した内容の識別値。空なら、まだ確認できていない。 */
+  preview: string;
+  /** 規約を読めない理由。ある間は受け付けられない。 */
+  unready: string;
+}
+
+export type FieldName =
+  | 'project'
+  | 'mode'
+  | 'target'
+  | 'request'
+  | 'title'
+  | 'criteria'
+  | 'issue'
+  | 'paths'
+  | 'backend'
+  | 'environment';
 
 export interface Problem {
   field?: FieldName;
   message: string;
+  /** 入力ではなく、プロジェクトの確認で止まっている。確認が進んだら案内を替える。 */
+  unchecked?: true;
+  /** 確認した内容が更新されたために断られた。変更点の案内が出たら、そちらに任せる。 */
+  outdated?: boolean;
+}
+
+/** 選んでいたが、今は使えないもの。別のものに替えず、選び直すまで送らない。 */
+export interface LostChoice {
+  field: 'target' | 'environment' | 'backend';
+  label: string;
+  name: string;
 }
 
 export const modeLabels: Record<TaskMode, string> = {
@@ -92,6 +151,8 @@ const backendKinds: Record<CatalogBackend['kind'], string> = {
 export function blank(refs: string[] = []): Draft {
   return {
     project: '',
+    target: '',
+    shown: '',
     mode: '',
     source: 'manual',
     request: '',
@@ -107,9 +168,24 @@ export function blank(refs: string[] = []): Draft {
   };
 }
 
+/**
+ * 引き継ぐ成果に合う種類の初期値。承認していない開発の提案は、開発の提案として続ける。
+ * 自動で選ぶ種類のまま送ると、作業環境を決めない相談になり、また承認できない提案になり得る。
+ */
+export function continuedMode({ outputs, state }: Pick<TaskRow, 'outputs' | 'state'>, ref: string): string {
+  const kind = outputs?.find((output) => output.ref === ref)?.kind;
+  return state === 'proposal' && kind === 'plan' ? 'plan' : '';
+}
+
 /** 書いた文章は残し、プロジェクトごとに意味が変わる選択だけを既定に戻す。 */
 export function changeProject(draft: Draft, project: string): Draft {
-  return { ...draft, project, context: '', backend: '', environment: '', refs: [] };
+  return { ...draft, project, target: '', shown: '', context: '', backend: '', environment: '', refs: [] };
+}
+
+/** 読み直す前に、使うことになっていた対象を控える。まだ決まっていなければ、前に控えたものを残す。 */
+export function rememberTarget(draft: Draft, plan: Plan): Draft {
+  const target = plan.registered?.target;
+  return target ? { ...draft, shown: target } : draft;
 }
 
 function choose(value: string, list: string[], fallback = ''): string {
@@ -118,13 +194,21 @@ function choose(value: string, list: string[], fallback = ''): string {
 }
 
 /**
- * 入力を現在の設定に照らす。fixed は参照元で決まるプロジェクトで、確認中は空文字列。
+ * 依頼するプロジェクト。fixed は参照元で決まるプロジェクトで、確認中は空文字列。
  * 指定したプロジェクトが設定にないときは、別のものへ黙って切り替えず空にする。
  */
-export function settle(catalog: Catalog, draft: Draft, fixed?: string): Plan {
-  const projects = Object.keys(catalog.projects).sort();
-  const wanted = fixed ?? (draft.project || (projects[0] ?? ''));
-  const project = projects.includes(wanted) ? wanted : '';
+export function projectOf(catalog: Catalog, draft: Draft, fixed?: string): string {
+  const wanted = fixed ?? (draft.project || initialProject(catalog));
+  return projectNames(catalog).includes(wanted) ? wanted : '';
+}
+
+/** 入力を現在の設定に照らす。preview は、Git で登録したプロジェクトを確認できたときだけ渡す。 */
+export function settle(catalog: Catalog, draft: Draft, fixed?: string, preview?: ProjectPreview): Plan {
+  const projects = projectNames(catalog);
+  const project = projectOf(catalog, draft, fixed);
+  if (registration(catalog, project)) {
+    return settleRegistered(catalog, draft, { projects, project }, fixed !== undefined, preview);
+  }
   const p: CatalogProject | undefined = catalog.projects[project];
   const notes = p?.source === 'notes';
   const environments = p?.environments ?? [];
@@ -139,7 +223,7 @@ export function settle(catalog: Catalog, draft: Draft, fixed?: string): Plan {
   const mode = modes.find((name) => name === draft.mode) ?? modes[0];
   const preparing = mode === 'prepare';
   const automatic = environments.length > 0 && !contexts.includes(draft.context);
-  const backend = choose(draft.backend, backends, catalog.backend);
+  const backend = (p && draft.backend) || choose('', backends, catalog.backend);
   return {
     projects,
     project,
@@ -150,7 +234,7 @@ export function settle(catalog: Catalog, draft: Draft, fixed?: string): Plan {
     backends,
     backend,
     environments,
-    environment: environments.includes(draft.environment) ? draft.environment : '',
+    environment: p ? draft.environment : '',
     github,
     notes,
     preparing,
@@ -159,7 +243,142 @@ export function settle(catalog: Catalog, draft: Draft, fixed?: string): Plan {
   };
 }
 
+/**
+ * 前に使うことになっていた対象が、使えなくなったか、自動で別の対象に替わるときの、前の対象。
+ * 人が選んでいたものとして扱い、残った対象へ黙って替えずに選び直してもらう。
+ */
+function replaced(shown: string, single: string, usable: string[]): string {
+  if (shown === single) return '';
+  return single || !usable.includes(shown) ? shown : '';
+}
+
+/** 確認が済むまでは、対象の有無で変わる種類と Issue の欄も残し、読み直す間に書きかけの入力を隠さない。 */
+function settleRegistered(
+  catalog: Catalog,
+  draft: Draft,
+  chosen: Pick<Plan, 'projects' | 'project'>,
+  child: boolean,
+  preview: ProjectPreview | undefined,
+): Plan {
+  const codable = !preview || targetsOf(preview, true).usable.length > 0;
+  const modes: TaskMode[] = catalog.orchestrator
+    ? [...questions, ...development].filter((mode) => codable || !needsCode(mode))
+    : ['auto', 'plan', 'quick'];
+  if (codable && !child) modes.push('prepare');
+  const mode = modes.find((name) => name === draft.mode) ?? modes[0];
+  const preparing = mode === 'prepare';
+  // 読み直して開発を選べなくなったときは、本人が選び直すまで、控えた対象を読むだけの相談に替えない。
+  const coding = needsCode(mode) || (draft.shown !== '' && needsCode(draft.mode));
+  const targets: Targets = preview ? targetsOf(preview, coding) : { usable: [], readable: [], broken: [] };
+  const repositories = preview ? issueRepositories(preview, coding) : {};
+  const github = [...new Set(Object.values(repositories))].join('、');
+  const issue = draft.source === 'issue' && (!preview || github !== '') && !preparing;
+
+  let single = '';
+  if (preview && !draft.target) {
+    const link = issue ? readIssueUrl(draft.issue) : null;
+    if (link) single = onlyTarget(preview, coding, link.github);
+    else if (!issue && needsCode(mode)) single = onlyTarget(preview, coding);
+  }
+  // 使える対象がなくなると選べる種類も減るため、選んでいた種類でも、対象が要る依頼かを確かめる。
+  const needed = draft.source === 'issue' || needsCode(mode) || needsCode(draft.mode);
+  const wanted = draft.target || (needed ? replaced(draft.shown, single, targets.usable) : '');
+  const picked = targets.usable.includes(wanted) ? wanted : '';
+  const lost = preview && !picked ? wanted : '';
+  const found = wanted ? '' : single;
+  const target = picked || found;
+  const defined: TargetDefinition | undefined = preview?.definition.targets[target];
+  // コードを変えない依頼は、対象があっても基本の環境で動く。
+  const selecting = defined !== undefined && needsCode(mode);
+  // 許可された名前はサーバーが決める。定義で環境を省いた対象でも、ここから指定できる。
+  const permitted = lookup(preview?.environments ?? {}, target) ?? defined?.environments ?? [];
+  const environments = selecting ? permitted : [];
+  const backends = Object.keys(catalog.backends).sort();
+  const backend = draft.backend || choose('', backends, catalog.backend);
+  return {
+    ...chosen,
+    modes,
+    mode,
+    contexts: [],
+    context: '',
+    backends,
+    backend,
+    environments,
+    environment: selecting ? draft.environment : '',
+    github,
+    notes: !issue && !wanted && !needsCode(mode),
+    preparing,
+    issue,
+    demo: Boolean(catalog.backends[backend]?.demo),
+    registered: {
+      ...targets,
+      target,
+      lost,
+      automatic: found !== '',
+      scope: defined?.allowed_paths ?? [],
+      repositories,
+      preview: preview?.preview ?? '',
+      unready: preview?.context_fault?.message ?? '',
+    },
+  };
+}
+
+/** 選び直しが要るもののうち、先に直すもの。使える作業環境は作業対象で決まるので、対象から直す。 */
+export function lostChoice(plan: Plan): LostChoice | null {
+  const { backend, backends, environment, environments, registered } = plan;
+  if (registered?.lost) return { field: 'target', label: '作業対象', name: registered.lost };
+  if (environment && !environments.includes(environment))
+    return { field: 'environment', label: '作業環境', name: environment };
+  if (backend && !backends.includes(backend)) return { field: 'backend', label: '実行先', name: backend };
+  return null;
+}
+
+/** 選んでいた名前が候補になければ、使えないことを添えて先頭に残す。 */
+export function keepLost(value: string, options: Option[]): Option[] {
+  if (!value || options.some(([name]) => name === value)) return options;
+  return [[value, `${value}（今は使えません）`], ...options];
+}
+
+/** 作業対象の選択欄。決まらないうちは、次にすることが分かる空の項目を選んだ状態にする。 */
+export function targetField(draft: Draft, plan: Plan): { value: string; options: Option[] } | null {
+  if (!plan.registered) return null;
+  const { automatic, lost, preview, target, usable } = plan.registered;
+  if (!preview) return draft.target ? { value: draft.target, options: [[draft.target, draft.target]] } : null;
+  if (!usable.length && !lost) return null;
+  const options = keepLost(
+    lost,
+    usable.map((name): Option => [name, name]),
+  );
+  // 対象が要る依頼では、未選択に戻すと残った 1 つに決まってしまうので、名前で選んでもらう。
+  const unselectable = automatic || (lost !== '' && needsCode(plan.mode));
+  if (unselectable && !plan.issue) return { value: target || lost, options };
+  let first = needsCode(plan.mode) ? '選んでください' : '作業先なし（コードを読みません）';
+  if (plan.issue) first = automatic ? `Issue に合わせる（${target}）` : 'Issue のリポジトリに合わせる';
+  return { value: automatic ? '' : target || lost, options: [['', first], ...options] };
+}
+
+/**
+ * 構成を調べる作業対象。決まらない間は null にして、選んだ対象と違うものを調べない。
+ * 登録を使わないプロジェクトでは、対象が運用設定で決まるので空文字列にする。
+ */
+export function surveyTarget(plan: Plan): string | null {
+  if (!plan.project || plan.notes) return null;
+  if (!plan.registered) return '';
+  const { target } = plan.registered;
+  // 適合する作業環境も調べるので、読むだけの対象では受け付けられない。
+  return target && !limitOf(plan.registered, target) ? target : null;
+}
+
+/** 使える作業環境は実行先ごとに違うので、依頼で送るものと同じ実行先を渡す。 */
+export function surveyPath(project: string, target: string, backend: string): string {
+  const choices = Object.entries({ target, backend }).filter(([, value]) => value);
+  const query = choices.map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join('&');
+  return `/api/projects/${encodeURIComponent(project)}/survey${query ? `?${query}` : ''}`;
+}
+
 export function modeNote(plan: Plan): string {
+  if (plan.notes && plan.registered)
+    return '依頼文・規約・資料だけを使い、コードは取得しません。開発に進むときは、できた成果から作業対象を選んで依頼します。';
   if (plan.notes) return '依頼文と資料だけを使います。コードは変更できません。';
   return modeNotes[plan.mode];
 }
@@ -173,6 +392,13 @@ export function backendLabel(catalog: Catalog, name: string): string {
 /** 変更できる範囲と、実行先へ渡す範囲の説明。 */
 export function scopeNote(catalog: Catalog, plan: Plan): string {
   if (plan.notes) return 'Git リポジトリの読み込みと検証コマンドの実行はありません。';
+  if (plan.registered) {
+    const { scope, target } = plan.registered;
+    if (!target) return '作業対象が決まると、変更できる範囲を確認できます。';
+    return scope.length
+      ? `作業対象 ${target} の変更範囲は ${scope.join('、')} です。`
+      : `作業対象 ${target} は、リポジトリ全体が変更範囲です。`;
+  }
   const p: CatalogProject | undefined = catalog.projects[plan.project];
   if (!p) return '';
   const remote = p.source === 'github';
@@ -228,13 +454,84 @@ export function titleOf(draft: Draft): string {
   return clean(draft.title) || titleFrom(draft.request);
 }
 
+/** 今の内容を確認できていなければ、その理由を返す。 */
+function checkPreview({ preview, unready }: RegisteredPlan): Problem | null {
+  if (!preview)
+    return {
+      field: 'project',
+      message: 'プロジェクトの今の内容を確認できてから依頼してください。入力した内容は残っています。',
+      unchecked: true,
+    };
+  if (unready)
+    return {
+      field: 'project',
+      message: `規約を読めないため、まだ依頼できません。${unready}`,
+      unchecked: true,
+    };
+  return null;
+}
+
+/** 対象を黙って決めずに、選び直す欄と理由を返す。 */
+function checkTarget(draft: Draft, plan: Plan, registered: RegisteredPlan): Problem | null {
+  const { repositories, target, usable } = registered;
+  if (plan.issue) {
+    const link = readIssueUrl(draft.issue);
+    if (!link)
+      return {
+        field: 'issue',
+        message:
+          'Issue の URL を https://github.com/所有者/リポジトリ/issues/番号 の形で入力してください。番号の後ろは含めません。',
+      };
+    if (!Object.values(repositories).includes(link.github))
+      return {
+        field: 'issue',
+        message: `この Issue のリポジトリに合う、使える作業対象がありません。読み込めるのは ${plan.github} の Issue です。`,
+      };
+    if (!target)
+      return { field: 'target', message: 'この Issue に合う作業対象を 1 つに決められません。選んでください。' };
+    if (repositories[target] !== link.github)
+      return {
+        field: 'target',
+        message: `作業対象 ${target} は、この Issue とは別のリポジトリです。どちらかを直してください。`,
+      };
+    return null;
+  }
+  if (target || !needsCode(plan.mode)) return null;
+  return {
+    field: usable.length ? 'target' : 'mode',
+    message: usable.length
+      ? '作業対象を選んでください。複数の候補から自動では決めません。'
+      : 'このプロジェクトには、今使える作業対象がありません。調査や企画を選ぶか、対象の定義を直してもらってください。',
+  };
+}
+
 /** 画面だけで分かる不足を、送る前に返す。権限や範囲はサーバーが判断する。 */
 export function check(draft: Draft, plan: Plan): Problem | null {
-  if (!plan.project) return { field: 'project', message: '対象のプロジェクトを確認してください。' };
+  if (!plan.project)
+    return {
+      field: 'project',
+      message: plan.projects.length
+        ? '対象のプロジェクトを確認してください。'
+        : '今は依頼できるプロジェクトがありません。運用者に登録を確認してください。入力した内容は残っています。',
+    };
+  const unchecked = plan.registered ? checkPreview(plan.registered) : null;
+  if (unchecked) return unchecked;
+  const lost = lostChoice(plan);
+  if (lost) {
+    const { field, label, name } = lost;
+    const limit = plan.registered && field === 'target' ? limitOf(plan.registered, name) : '';
+    const message = limit
+      ? `作業対象 ${name} は、今は相談や調査だけに使えます。種類か作業対象を選び直してください。${limit}`
+      : `選んでいた${label} ${name} は、今は使えません。選び直してください。`;
+    return { field, message };
+  }
+  const found = plan.registered ? checkTarget(draft, plan, plan.registered) : null;
+  if (found) return found;
   if (plan.preparing) return null;
   if (!plan.notes && split(draft.paths).length > 64)
     return { field: 'paths', message: '変更可能なパスは 64 件以内で入力してください。' };
   if (plan.issue) {
+    if (plan.registered) return null;
     const text = draft.issue.trim();
     const valid = /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= 2147483647;
     return valid ? null : { field: 'issue', message: 'Issue 番号を半角の数字で入力してください。' };
@@ -254,17 +551,21 @@ export function check(draft: Draft, plan: Plan): Problem | null {
 }
 
 export function toInput(catalog: Catalog, draft: Draft, plan: Plan): NewTaskInput {
-  const input: NewTaskInput = {
-    project: plan.project,
-    mode: plan.mode,
-    context: plan.context,
-    backend: plan.backend,
-  };
+  const { registered } = plan;
+  const input: NewTaskInput = { project: plan.project, mode: plan.mode, backend: plan.backend };
+  if (registered) {
+    // 規約は登録した Git で決まる。見た内容と違えば、サーバーが受け付けずに知らせる。
+    input.preview = registered.preview;
+    if (registered.target) input.target = registered.target;
+  } else {
+    input.context = plan.context;
+  }
   if (plan.environment) input.environment = plan.environment;
   if (!catalog.orchestrator) input.lenses = ['acceptance', ...draft.lenses];
   if (plan.preparing) return { ...input, title: '実装前の作業環境を確認' };
   if (catalog.orchestrator && draft.refs.length) input.from = draft.refs;
   if (!plan.notes) input.allowed_paths = split(draft.paths);
+  if (plan.issue && registered) return { ...input, issue_url: draft.issue.trim() };
   if (plan.issue) return { ...input, issue: Number(draft.issue.trim()) };
   return {
     ...input,
@@ -329,4 +630,22 @@ export function messageOf(error: unknown): string {
  */
 export function needsNewKey(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409;
+}
+
+/**
+ * 登録したプロジェクトの、見せた内容が古い可能性がある断り。対象の改名、削除、許可の取消しは 400 で届き、
+ * 入力の誤りと区別できないので、どちらも今の内容を読み直す。依頼は自動で送り直さない。
+ */
+export function needsReread(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 400 || error.status === 409);
+}
+
+/**
+ * 断られた理由が、確認した内容の更新だけか。API は理由を文でしか返さないので、サーバーの文で見分ける。
+ * 文が変わって見分けられなければ、変更点の案内と重なっても、エラーを隠さず残す。
+ */
+export function isOutdated(error: unknown): boolean {
+  return (
+    needsReread(error) && /確認した後に更新されました|^指定した対象は .+ にありません/.test(messageOf(error))
+  );
 }

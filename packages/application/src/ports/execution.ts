@@ -29,3 +29,11 @@ export function executionCode(error: unknown): ManagerErrorCode | undefined {
   if (!(error instanceof Error) || !('code' in error) || !codes.has(error.code)) return undefined;
   return error.code as ManagerErrorCode;
 }
+
+/**
+ * Whether the backend has not sent the data because of its size. A receiver that
+ * refuses it for the same reason only answers `invalid`, so this stays false.
+ */
+export function exceedsTransfer(error: unknown): boolean {
+  return error instanceof Error && 'oversized' in error && error.oversized === true;
+}

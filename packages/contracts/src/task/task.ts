@@ -10,8 +10,9 @@ import type {
   Reports,
   Stage,
 } from '../policy.js';
+import type { DefinitionVersion } from '../project.js';
 import type { Basis, Output } from './artifact.js';
-import type { Preparation } from './environment.js';
+import type { EnvironmentImage, Preparation } from './environment.js';
 import type { Creator, Input, TaskMode } from './input.js';
 import type { Feedback } from './journal.js';
 import type { KnowledgePR, Study } from './knowledge.js';
@@ -25,6 +26,7 @@ import type {
   SentBack,
   Space,
   Traffic,
+  UnmetRecord,
   Verification,
 } from './progress.js';
 
@@ -66,10 +68,14 @@ export interface Task {
   /** The state to enter once the active attempt has been removed. */
   after?: State;
   problem?: Problem;
+  /** Stays after the problem until a person has decided about it. */
+  unmet?: UnmetRecord;
   /** When the current publication started. */
   action_at?: number;
 
   // The base and the settings, fixed at intake.
+  /** Only for a registered project. */
+  definition?: DefinitionVersion;
   base: string;
   /** The number of files left out of the base. */
   excluded: number;
@@ -99,6 +105,11 @@ export interface Task {
   carry_corrections?: boolean;
 
   // Execution.
+  /**
+   * The content behind the image of the backend, for every stage without an
+   * environment. Absent in earlier records and until such a stage is prepared.
+   */
+  base_image?: EnvironmentImage;
   environment?: Preparation;
   workspace?: Space;
   active?: Attempt;

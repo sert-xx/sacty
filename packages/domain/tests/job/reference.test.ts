@@ -6,7 +6,7 @@ import type { Instructions, Manifest } from '@sacty/contracts/job';
 import type { Citation, Deliverable } from '@sacty/contracts/policy';
 import type { Files } from '@sacty/contracts/worktree';
 
-import { describe, humanText, knowledgeSource, locate, orderedAnswers } from '../../src/job.js';
+import { describe, guideSource, humanText, knowledgeSource, locate, orderedAnswers } from '../../src/job.js';
 
 const file = (content: string) => ({ data: Buffer.from(content).toString('base64') });
 const instructions = (changes: Partial<Instructions> = {}): Instructions => ({
@@ -111,6 +111,43 @@ test('only the knowledge delivered to this stage can be cited', () => {
   for (const bad of [undefined, { fee: document('一律100円') }, { fee: document('# 再発行\n\n一律50円') }]) {
     assert.throws(() => locate(instructions(), resolved, undefined, manifest, bad, false));
   }
+});
+
+test('a file of a skill is cited from the pack, and never from the project', () => {
+  const path = 'skills/audit/table.csv';
+  const source = guideSource(path);
+  assert.equal(source, '@guide:skills/audit/table.csv');
+  const pack: Files = {
+    [path]: file('品名,在庫\nりんご,3\n'),
+    'skills/audit/photo.png': { data: Buffer.from([0x89, 0x50, 0xff]).toString('base64') },
+  };
+  const cite = (name: string, quote: string, line?: number): Deliverable =>
+    answer([{ source: name, quote, fact: '在庫数', line }]);
+  const input = instructions();
+  const resolved = locate(input, cite(source, 'りんご,3'), undefined, undefined, undefined, true, pack);
+  assert.equal(resolved.evidence[0]?.line, 2);
+
+  // The controller compares the quote as well, even if it has not seen the project.
+  const manifest: Manifest = {
+    commit: 'a'.repeat(40),
+    entries: { [path]: { digest: 'b'.repeat(64), bytes: 1000, lines: 10 } },
+  };
+  const confirm = (value: Deliverable, held?: Files) =>
+    locate(input, value, undefined, manifest, undefined, false, held);
+  confirm(resolved, pack);
+  assert.throws(() => confirm(resolved), Error, 'without a pack');
+  assert.throws(() => confirm(resolved, { [path]: file('品名,在庫\nりんご,5\n') }), Error, 'another pack');
+  assert.throws(() => confirm(cite(source, 'りんご,3', 1), pack), Error, 'another line');
+  for (const name of ['skills/audit/other.csv', 'skills/audit/photo.png', '../table.csv', 'toString', '']) {
+    assert.throws(() => confirm(cite(guideSource(name), 'P', 1), pack), Error, name);
+  }
+
+  // The same path in the project is another source with its own text.
+  const files: Files = { [path]: file('りんご,3は古い値\n') };
+  const own = locate(input, cite(path, '古い値'), files, undefined, undefined, true, pack);
+  assert.equal(own.evidence[0]?.line, 1);
+  assert.throws(() => locate(input, cite(source, '古い値'), files, undefined, undefined, true, pack), Error);
+  assert.throws(() => locate(input, cite(source, '古い値'), files, undefined, undefined, true), Error);
 });
 
 test('a withheld report can be requested but never cited', () => {

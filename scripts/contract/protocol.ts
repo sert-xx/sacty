@@ -28,6 +28,9 @@ const malformed: Record<string, Call> = {
   未知の操作: { path: '/v2/unknown', body: '{}' },
 };
 
+/** どの Manager にも登録されていない名前。 */
+export const unregisteredImage = 'sacty-v2-contract.invalid/unregistered:none';
+
 /** 環境を作る前に拒否すべき要求だけを送る。コンテナは起動しない。 */
 export async function checkProtocol(client: Client): Promise<void> {
   // 応答の不備や切断でも、どの入力で失敗したかを示す。
@@ -43,7 +46,7 @@ export async function checkProtocol(client: Client): Promise<void> {
   const spec: Spec = {
     runtime: newId(),
     id: newId(),
-    image: 'sacty-v2-contract.invalid/unregistered:none',
+    image: unregisteredImage,
     stage: 'verify',
     ttl_seconds: 5,
   };

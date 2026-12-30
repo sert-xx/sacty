@@ -4,13 +4,13 @@ import { runCommand } from './command.js';
 import { execute } from './execute.js';
 import { githubSnapshot, publishFromStdin } from './github.js';
 
+function onSignal(handle: () => void): void {
+  for (const name of ['SIGTERM', 'SIGINT'] as const) process.on(name, handle);
+}
+
 function stopSignal(): AbortSignal {
   const stop = new AbortController();
-  for (const name of ['SIGTERM', 'SIGINT'] as const) {
-    process.on(name, () => {
-      stop.abort();
-    });
-  }
+  onSignal(() => stop.abort());
   return stop.signal;
 }
 
@@ -21,6 +21,7 @@ process.exitCode = await runCommand(process.argv.slice(2), {
   publish: () => publishFromStdin(),
   readMounts: () => readFile('/proc/self/mountinfo', 'utf8'),
   stopSignal,
+  exitOnSignal: () => onSignal(() => process.exit(1)),
   stdin: process.stdin,
   stdout: process.stdout,
   stderr: process.stderr,

@@ -18,6 +18,7 @@ import {
 import { testIndices } from '@sacty/domain/verification';
 import { apply, compare, deltaPaths, inScope, limitMessage, touchesReserved } from '@sacty/domain/worktree';
 
+import { missingCheck } from '../added-checks.js';
 import { type Originals, startingPoint, workingFiles } from '../content.js';
 import { ApplicationError, callPort, isApplicationError } from '../errors.js';
 import { evidence } from '../evidence.js';
@@ -53,9 +54,6 @@ export interface Proposal {
    */
   origin: 'single' | 'merged' | 'group';
 }
-
-const missingCheck =
-  '必須の検証記録が足りません。管理者が確認済みの検証を設定の checks 末尾に追加し、同じ差分を再検証してください。';
 
 /**
  * The state to change, with everything that the reply adds besides its edits.
@@ -111,13 +109,32 @@ export function applyEdits(
   }
 }
 
+/** The files that the edits of a single author lead to, if all of them are permitted. */
+export async function editedFiles(
+  deps: Pick<CandidateDependencies, 'tasks'>,
+  work: Work,
+): Promise<{ files: Files } | { problem: Problem }> {
+  const { turn, result, base, accepted } = work;
+  const { task } = turn;
+  const { changes = {} } = result;
+  const outside = scopeProblem(work, changes);
+  if (outside !== undefined) return { problem: outside };
+
+  const current = await workingFiles(deps, task, base);
+  const edited = applyEdits(current, changes, '変更のパスとファイルの構成を確認してください。');
+  if ('problem' in edited || task.merge === undefined) return edited;
+  // The selected files also bind the work that was merged earlier.
+  const beyond = scopeProblem(work, compare(restore(base, accepted), edited.files));
+  return beyond === undefined ? edited : { problem: beyond };
+}
+
 /** Accepts the edits of an author who works on the whole change. */
 export async function acceptChange(
   deps: CandidateDependencies,
   work: Work,
   signal?: AbortSignal,
 ): Promise<Transition> {
-  const { turn, result, base, accepted } = work;
+  const { turn, result, base } = work;
   const { task } = turn;
   const { changes = {}, summary = '' } = result;
   const merged = task.merge !== undefined;
@@ -126,17 +143,8 @@ export async function acceptChange(
   if (Object.keys(changes).length === 0 && !merged && !restores) {
     return unchanged(deps, work, summary, '変更がありません。元の条件と修正内容を確認してください。');
   }
-  const outside = scopeProblem(work, changes);
-  if (outside !== undefined) return problem(task, outside);
-
-  const current = await workingFiles(deps, task, base);
-  const edited = applyEdits(current, changes, '変更のパスとファイルの構成を確認してください。');
+  const edited = await editedFiles(deps, work);
   if ('problem' in edited) return problem(task, edited.problem);
-  if (merged) {
-    // The selected files also bind the work that was merged earlier.
-    const beyond = scopeProblem(work, compare(restore(base, accepted), edited.files));
-    if (beyond !== undefined) return problem(task, beyond);
-  }
   const delta = compare(base, edited.files);
   return adopt(deps, work, { delta, summary, origin: merged ? 'merged' : 'single' }, signal);
 }
@@ -283,7 +291,7 @@ async function unchanged(
     // Another decision would hear the request but still lack the check.
     settleWork(next, 'decide');
     const reply = `足りない検証「${lacking}」 実装担当の説明「${summary}」`;
-    const message = `${missingCheck}修正の依頼や無変更の返答では代用できません。${reply}`;
+    const message = `${missingCheck(task)}修正の依頼や無変更の返答では代用できません。${reply}`;
     next.problem = { code: 'needs_check', message };
     // The history outlives the problem, so it only says what was missing then.
     const detail = `差分は同じです。この返答の時点で${reply}`;

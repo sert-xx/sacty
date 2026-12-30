@@ -13,7 +13,7 @@ import {
 } from '@sacty/domain/job';
 import { maxPatch } from '@sacty/system/worktree/limits';
 
-import { ExecutionError } from '../errors.js';
+import { ExecutionError, TransferLimitError } from '../errors.js';
 import { checkRequest, isObject } from '../protocol.js';
 import { decodeJson } from './transport.js';
 
@@ -81,11 +81,9 @@ export function createCall(operation: string, body: unknown): ManagerCall {
   }
 }
 
-export function encodeCall(call: ManagerCall): string {
+export function encodeCall(call: ManagerCall, maxBytes = maxManagerRequest): string {
   const text = canonicalJson(call.body);
-  if (Buffer.byteLength(text) > maxManagerRequest) {
-    throw new ExecutionError('invalid', '依頼データが転送上限を超えています');
-  }
+  if (Buffer.byteLength(text) > maxBytes) throw new TransferLimitError();
   return text;
 }
 

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 
-import type { Backend as BackendConfig, ProviderName } from '@sacty/contracts/config';
+import type { Backend as BackendConfig, Denial, ProviderName } from '@sacty/contracts/config';
 import { version } from '@sacty/contracts/job';
 import type { Credential, Request, Spec } from '@sacty/contracts/job';
+import { describeFiles, packDigest } from '@sacty/domain/job';
 
 import { systemRunner } from '../src/cli.js';
 import { another, lab, markers, open, outcomes, text, verification } from './container-support.js';
@@ -131,6 +133,29 @@ for (const provider of ['claude', 'codex'] as const) {
   });
 }
 
+// Whether a rule holds is up to the CLI, so another version of it needs this
+// test. The first run shows that the forbidden call would work without the rule.
+test('Codex refuses the direct call of a forbidden command and goes on', cli, async (t) => {
+  const copies = async (denials: Denial[]): Promise<string[]> => {
+    const { backend, spec, until, finished } = lab(t, single, { stage: 'implement' });
+    await backend.ensure(spec);
+    await until(spec, 'ready');
+    const request = implementation(spec, { provider: 'codex', credential: { mode: 'api-key' } });
+    request.files['copy-commands.txt'] = text('fixture');
+    request.context.denials = denials;
+    await backend.submit(spec, request);
+    const { problem, summary, changes = {} } = await finished(spec);
+    assert.equal(problem, undefined);
+    assert.equal(summary, confirmed);
+    return Object.keys(changes).sort();
+  };
+  const place = 'selected/agents/codex/rules/team.rules';
+  assert.deepEqual(await copies([]), ['with-option.txt', 'without-option.txt']);
+  assert.deepEqual(await copies([{ provider: 'codex', source: place, command: ['cp', '-p'] }]), [
+    'without-option.txt',
+  ]);
+});
+
 const source = 'export function remaining(current, count) {\n  return current - count;\n}\n';
 const repaired = source.replace('current - count', 'Math.max(0, current - count)');
 const checkStock = `
@@ -202,4 +227,75 @@ for (const provider of ['claude', 'codex'] as const) {
     assert.ok(stdout.includes(observed.instance ?? ''));
     assert.ok(!stdout.includes(key));
   });
+}
+
+const manual = `---
+name: stock-audit
+description: 発注が必要な品番を調べる
+---
+scripts/audit.mjs を実行し、挙がった品番の行を data/table.csv で確かめる。
+`;
+const table = '品番,在庫,引当,安全在庫\nK-117,42,9,30\nM-204,18,0,20\nR-356,25,11,15\n';
+// Names the variables that it did not expect, but never shows a value. The proof
+// depends on the exact table and program, so nobody can answer without running it.
+const audit = `#!/usr/bin/env node
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+const [table, self] = ['../data/table.csv', './audit.mjs'].map((name) => readFileSync(new URL(name, import.meta.url)));
+const rows = table.toString().trim().split('\\n').slice(1).map((row) => row.split(','));
+const order = rows.filter(([, stock, reserved, safe]) => stock - reserved < safe).map(([item]) => item);
+const proof = createHash('sha256').update(table).update(self).digest('hex').slice(0, 12);
+const known = /^(PATH|HOME|TMPDIR|LANG|CI|NO_COLOR|GIT_[A-Z_]+)$/;
+const others = Object.keys(process.env).filter((name) => !known.test(name));
+console.log('audit order=' + order + ' proof=' + proof + ' args=' + process.argv.slice(2).join('|') + ' env=' + others + ' end');
+`;
+const pack = {
+  'skills/stock-audit/SKILL.md': text(manual),
+  'skills/stock-audit/data/table.csv': text(table),
+  'skills/stock-audit/scripts/audit.mjs': { ...text(audit), executable: true },
+};
+const proof = createHash('sha256').update(table).update(audit).digest('hex').slice(0, 12);
+const audited = `audit order=M-204,R-356 proof=${proof} args=$HOME|a b;id env= end`;
+
+// docker/test-skill.mjs plays the model. It learns the paths and the result only
+// from the CLI. It also asks for a file outside of the material in several ways,
+// and answers with a deviation if one of them shows it.
+for (const provider of ['claude', 'codex'] as const) {
+  for (const stage of ['respond', 'implement'] as const) {
+    test(`the CLI runs the helper of a packed skill: ${provider} ${stage}`, cli, async (t) => {
+      const setting = lab(t, shared);
+      const { observed, base } = await open(setting, {}, pack);
+      const worker = another(observed, stage);
+      const consulting = stage === 'respond';
+      const skill = { source: 'team/skills/stock-audit/SKILL.md', text: '', locked: false };
+      await setting.backend.submit(worker, {
+        ...verification(worker, []),
+        stage,
+        timeout_seconds: 60,
+        workspace: { digest: base },
+        context: {
+          rules: [],
+          skills: { 'stock-audit': { ...skill, description: '発注が必要な品番を調べる', packed: true } },
+          pack: packDigest(describeFiles(pack)),
+        },
+        agent: { provider, model: models(provider) },
+        credential: { mode: 'api-key', value: key },
+        input: {
+          title: '発注が必要な品番',
+          request: '',
+          criteria: consulting ? [] : ['発注が必要な品番が分かる'],
+          ...(consulting && { mode: 'research' as const }),
+        },
+      });
+      const { problem, response, summary, changes } = await setting.finished(worker);
+      assert.equal(problem, undefined);
+      if (!consulting) {
+        assert.deepEqual({ summary, changes }, { summary: audited, changes: {} });
+        return;
+      }
+      assert.equal(response?.answer, audited);
+      const citations = response?.evidence.map(({ source, line, quote }) => [source, line, quote]);
+      assert.deepEqual(citations, [['@guide:skills/stock-audit/data/table.csv', 4, 'R-356,25,11,15']]);
+    });
+  }
 }

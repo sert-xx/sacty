@@ -2,7 +2,7 @@ import { join } from 'node:path';
 
 import { namePattern, type Skill } from '@sacty/contracts/config';
 import type { Request } from '@sacty/contracts/job';
-import { knowledgeSource } from '@sacty/domain/job/reference';
+import { guideSource, knowledgeSource } from '@sacty/domain/job/reference';
 import { short } from '@sacty/domain/policy';
 
 import { knowledgeGuidePath, skillGuidePath } from './guide.js';
@@ -20,20 +20,36 @@ const agreements =
 const boundaries =
   '合意が決めた点とその周辺を区別します。手直しで同じ用途の従来の挙動まで変えるなら、その変更が今回必要な根拠を確かめます。別の用途に揃えることだけでは根拠になりません。解釈によって利用者の結果が変わり、まだ決められない点は、差を示して確認の対象にします。\n';
 
+const packedFiles =
+  'スキルの中の相対パスは、作業ディレクトリではなく、その SKILL.md があるフォルダーから数えます。手順が指す資料とほかのスキルも、そこから開けます。\n';
+
+const packedSources =
+  'スキルの中の相対パスは、その SKILL.md があるフォルダーから数えます。手順が指す資料とほかのスキルは、.. を含まない @guide: からの名前に直して lookup で読みます。相談で実行をしない決まりは、このあとで案内する補助の道具だけには当てはまりません。\n';
+
 /** The selected rules, and an index of the documents that can be opened. */
 export function material(request: Request, guide: string): string {
-  const { rules, skills, references } = request.context;
+  const { rules, references } = request.context;
   const parts = rules.map((rule) => `\n規約 ${rule.source}\n${rule.text}\n`);
-  const names = Object.keys(skills).sort();
-  if (names.length > 0) {
-    const paths = names.map((name) => `${join(guide, skillGuidePath(name))}\n`);
-    parts.push('\n必要なスキルだけを参照できます。\n', ...paths);
-  }
-  parts.push(knowledge(request, guide));
+  parts.push(skillIndex(request, guide), knowledge(request, guide));
   if (references) {
     parts.push(`\n登録済み参照名（実行や接続の許可を表しません） ${encode(references)}\n`);
   }
   return parts.join('');
+}
+
+/** The description tells when a skill applies. Without one, only its name can. */
+function skillIndex({ context, stage }: Request, guide: string): string {
+  const skills = Object.entries(context.skills).sort(([a], [b]) => (a < b ? -1 : 1));
+  if (skills.length === 0) return '';
+  const consulting = stage === 'respond';
+  const lines = skills.map(([name, { description, packed }]) => {
+    const path = skillGuidePath(name, packed);
+    // The lookup lists the files of the pack under the name that a citation needs.
+    const place = packed && consulting ? guideSource(path) : join(guide, path);
+    return description === undefined ? `${place}\n` : `${place} ${encode(description)}\n`;
+  });
+  if (context.pack !== undefined) lines.push(consulting ? packedSources : packedFiles);
+  return `\n必要なスキルだけを参照できます。\n${lines.join('')}`;
 }
 
 function knowledge(request: Request, guide: string): string {

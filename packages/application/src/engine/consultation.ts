@@ -1,11 +1,12 @@
 import type { Instructions } from '@sacty/contracts/job';
 import type { Task } from '@sacty/contracts/task';
+import { supportsEnvironment } from '@sacty/domain/job';
 import { orchestrated } from '@sacty/domain/task';
 
 import { ApplicationError } from '../errors.js';
 import { checkSources, type Sources, visibleAnswers, visibleReferences } from '../outputs.js';
 import type { Dependencies } from '../service.js';
-import { statement } from './input.js';
+import { checkEnvironment, statement } from './input.js';
 import type { Turn } from './turn.js';
 
 /**
@@ -15,7 +16,7 @@ import type { Turn } from './turn.js';
  */
 export async function consultationInput(
   deps: Pick<Dependencies, 'tasks' | 'settings'>,
-  { task }: Turn,
+  { task, pinned }: Turn,
   signal?: AbortSignal,
 ): Promise<{ input: Instructions; sources: Sources }> {
   const mode = consultationMode(task);
@@ -25,6 +26,8 @@ export async function consultationInput(
     mode,
     notes_only: task.notes_only,
     criteria: task.input.criteria ?? [],
+    // An approved proposal is implemented and checked there without another plan.
+    environment: supportsEnvironment('respond', mode) ? checkEnvironment(task, pinned) : undefined,
     // Neither text may tell other readers what an inspection has found.
     answers: visibleAnswers(task, sources, mode),
     references: visibleReferences(sources, mode),

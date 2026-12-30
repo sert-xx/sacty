@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import type { Api } from '@/lib/api';
+import { projectLabel, projectNames, registration } from '@/lib/projects';
 import type { Catalog, Lens, Task } from '@/lib/types';
 import {
   backendLabel,
@@ -14,22 +15,33 @@ import {
   check,
   type Draft,
   type FieldName,
+  isOutdated,
+  keepLost,
+  lostChoice,
   messageOf,
   modeLabels,
   modeNote,
   needsNewKey,
+  needsReread,
   type Problem,
+  projectOf,
+  rememberTarget,
   sample,
   scopeNote,
   settle,
   split,
+  surveyPath,
+  surveyTarget,
+  targetField,
   titleFrom,
   titleOf,
   toInput,
 } from './draft';
-import { Field, hintId, named, Section, SelectField } from './fields';
-import { ContextPreview, ProjectSurvey } from './preview';
+import { Field, hintId, named, type Option, Section, SelectField } from './fields';
+import { ContextPreview, ProjectSurvey, RegisteredContext } from './preview';
+import { MissingOrigin, NoProjects, ProjectBrief, ProjectUpdate } from './project-brief';
 import { SourcePicker, useSources } from './sources';
+import { replacement, useProject } from './use-project';
 
 export interface NewTaskProps {
   api: Api;
@@ -46,20 +58,42 @@ const optionalLenses: [Lens, string][] = [
   ['maintenance', '保守性'],
 ];
 
-export function NewTask({ api, catalog, initialRefs, onCreated, onCancel, notify }: NewTaskProps) {
+export function NewTask(props: NewTaskProps) {
+  const listed = projectNames(props.catalog).length > 0;
+  // 書いている間に登録がすべてなくなっても、フォームを閉じて入力を捨てない。
+  const [started, setStarted] = useState(listed);
+  if (listed && !started) setStarted(true);
+  return started ? <RequestForm {...props} /> : <NoProjects onCancel={props.onCancel} />;
+}
+
+function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify }: NewTaskProps) {
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
   const requestKey = useRef('');
   const sending = useRef(false);
-  const [origin] = useState(() => (catalog.orchestrator ? initialRefs : []));
-  const [draft, setDraft] = useState(() => blank(origin));
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [origin, setOrigin] = useState(() => (catalog.orchestrator ? initialRefs : []));
+  const [entered, setDraft] = useState(() => blank(origin));
+  const [reported, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
 
   const orchestrated = Boolean(catalog.orchestrator);
   const child = origin.length > 0;
   const sources = useSources(api, origin[0] ?? '', orchestrated);
-  const plan = settle(catalog, draft, child ? sources.project : undefined);
+  const fixed = child ? sources.project : undefined;
+  // 本人が選ぶまでは、引き継ぐ成果に合う種類にしておく。
+  const draft: Draft = { ...entered, mode: entered.mode || (child ? sources.mode : '') };
+  const project = projectOf(catalog, draft, fixed);
+  const missing = project ? '' : (fixed ?? '');
+  const entry = registration(catalog, project);
+  const look = useProject(api, entry && !entry.fault ? project : '');
+  // 確認が進んで古くなったエラーや、変更点の案内と重なるエラーを残さない。
+  const note = replacement(reported, look);
+  const problem = note === null ? reported : null;
+  const held = busy || look.loading;
+  const plan = settle(catalog, draft, fixed, look.preview);
+  const lost = lostChoice(plan);
+  const target = targetField(draft, plan);
+  const surveyed = surveyTarget(plan);
   const manual = !plan.issue && !plan.preparing;
   const demo = child ? null : sample(catalog);
   const trying = demo !== null && draft.title === demo.title;
@@ -67,14 +101,19 @@ export function NewTask({ api, catalog, initialRefs, onCreated, onCancel, notify
   const written = Boolean(
     draft.request || draft.title || draft.criteria || draft.issue || draft.paths || draft.refs.length,
   );
+  const projects = plan.projects.map((name): Option => [name, projectLabel(catalog, name)]);
   const waiting = sources.loading ? '確認しています…' : '未選択';
-  const unselected = plan.project ? undefined : waiting;
+  if (!plan.project) projects.unshift(['', child ? waiting : '選んでください']);
 
   const replace = (next: Draft) => {
     setDraft(next);
     setProblem(null);
   };
   const edit = (change: Partial<Draft>) => replace({ ...draft, ...change });
+  const reread = () => {
+    setDraft((now) => rememberTarget(now, plan));
+    look.reload();
+  };
 
   const fieldId = (name: string) => `${id}-${name}`;
   const errorId = fieldId('error');
@@ -92,12 +131,23 @@ export function NewTask({ api, catalog, initialRefs, onCreated, onCancel, notify
     target?.focus();
   };
 
+  const release = () => {
+    setOrigin([]);
+    // 今はない名前を残し、本人が選ぶまで既定のプロジェクトに替えない。
+    replace(changeProject(draft, missing));
+    // 押したボタンは消え、選択欄は次の描画で使えるようになる。
+    window.requestAnimationFrame(() => reveal('project'));
+  };
+
   const submit = async () => {
     if (sending.current) return;
     const found = check(draft, plan);
+    // 読み直している間に続けて押されても、受け付けられなかった理由を消さない。
+    if (found?.unchecked && look.loading && reported) return;
     setProblem(found);
     if (found) {
-      if (found.field) reveal(found.field);
+      // 確認中は待つだけで、直す欄はない。フォーカスを動かさない。
+      if (found.field && !look.loading) reveal(found.field);
       return;
     }
     sending.current = true;
@@ -112,7 +162,9 @@ export function NewTask({ api, catalog, initialRefs, onCreated, onCancel, notify
       onCreated(task.id);
     } catch (error) {
       if (needsNewKey(error)) requestKey.current = '';
-      setProblem({ message: messageOf(error) });
+      setProblem({ message: messageOf(error), outdated: isOutdated(error) });
+      // 見た内容と食い違った可能性がある。入力はそのままにして、今の内容だけを読み直す。
+      if (plan.registered && needsReread(error)) reread();
     } finally {
       sending.current = false;
       setBusy(false);
@@ -175,24 +227,24 @@ export function NewTask({ api, catalog, initialRefs, onCreated, onCancel, notify
         {plan.issue ? (
           <Field
             id={fieldId('issue')}
-            label="Issue 番号"
-            hint={`${plan.github} の Issue を読み込みます。「受け入れ条件」の見出しに箇条書きがあれば、条件として扱います。`}
+            label={entry ? 'Issue の URL' : 'Issue 番号'}
+            hint={`${plan.github || 'GitHub'} の Issue を読み込みます。「受け入れ条件」の見出しに箇条書きがあれば、条件として扱います。`}
           >
             <Input
               id={fieldId('issue')}
               name="issue"
-              inputMode="numeric"
+              inputMode={entry ? 'url' : 'numeric'}
               autoComplete="off"
-              className="max-w-48"
+              className={entry ? undefined : 'max-w-48'}
               value={draft.issue}
-              placeholder="例: 42"
+              placeholder={entry ? '例: https://github.com/所有者/リポジトリ/issues/42' : '例: 42'}
               onChange={(event) => edit({ issue: event.target.value })}
               {...describe('issue', true)}
             />
           </Field>
         ) : null}
         {/* ダイアログが最初にフォーカスする要素を入力欄にするため、入力欄より後に置く。 */}
-        {plan.github && !plan.preparing ? (
+        {(plan.github || plan.issue) && !plan.preparing ? (
           <Button
             variant="link"
             size="sm"
@@ -203,6 +255,8 @@ export function NewTask({ api, catalog, initialRefs, onCreated, onCancel, notify
           </Button>
         ) : null}
 
+        {/* 選び直す欄と送信ボタンの間を空けないよう、変更点は選択欄より前に置く。 */}
+        <ProjectUpdate look={look} lost={lost} />
         <div className="space-y-2">
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             <SelectField
@@ -210,11 +264,11 @@ export function NewTask({ api, catalog, initialRefs, onCreated, onCancel, notify
               name="project"
               label="プロジェクト"
               value={plan.project}
-              options={named(plan.projects, unselected)}
+              options={projects}
               disabled={child}
               invalid={problem?.field === 'project'}
               describedBy={problem?.field === 'project' ? errorId : undefined}
-              onChange={(project) => replace(changeProject(draft, project))}
+              onChange={(name) => replace(changeProject(draft, name))}
             />
             <SelectField
               id={fieldId('mode')}
@@ -222,14 +276,33 @@ export function NewTask({ api, catalog, initialRefs, onCreated, onCancel, notify
               label="種類"
               value={plan.mode}
               options={plan.modes.map((mode) => [mode, modeLabels[mode]])}
-              describedBy={fieldId('mode-note')}
+              invalid={problem?.field === 'mode'}
+              describedBy={
+                problem?.field === 'mode' ? `${fieldId('mode-note')} ${errorId}` : fieldId('mode-note')
+              }
               onChange={(mode) => edit({ mode })}
             />
+            {target ? (
+              <SelectField
+                id={fieldId('target')}
+                name="target"
+                label="作業対象"
+                value={target.value}
+                options={target.options}
+                disabled={!look.preview}
+                invalid={problem?.field === 'target'}
+                describedBy={problem?.field === 'target' ? errorId : undefined}
+                // 開発を選べず相談として見せている間に選んだら、見えている種類で依頼する。
+                onChange={(name) => edit({ target: name, shown: '', mode: plan.mode })}
+              />
+            ) : null}
           </div>
           <p id={fieldId('mode-note')} className="text-sm text-muted-foreground">
             {modeNote(plan)}
           </p>
         </div>
+        {missing ? <MissingOrigin project={missing} onRelease={release} /> : null}
+        {entry ? <ProjectBrief entry={entry} look={{ ...look, reload: reread }} /> : null}
 
         {orchestrated && !plan.preparing ? (
           <SourcePicker
@@ -251,10 +324,14 @@ export function NewTask({ api, catalog, initialRefs, onCreated, onCancel, notify
         <p id={errorId} role="alert" className="text-sm wrap-anywhere text-destructive">
           {problem.message}
         </p>
+      ) : note ? (
+        <p role="status" className="text-sm wrap-anywhere">
+          {note}
+        </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         {/* 失敗後もキーボードの位置を保つため、disabled ではなく aria-disabled にする。 */}
-        <Button type="submit" size="lg" aria-disabled={busy} className={busy ? 'opacity-60' : undefined}>
+        <Button type="submit" size="lg" aria-disabled={held} className={held ? 'opacity-60' : undefined}>
           {busy ? '登録しています…' : '依頼する'}
         </Button>
         {demo && trying ? (
@@ -293,31 +370,53 @@ export function NewTask({ api, catalog, initialRefs, onCreated, onCancel, notify
           </Section>
         ) : null}
 
-        <Section title="実行の設定・変更範囲" note={pathsNote(draft, plan.notes || plan.preparing)}>
+        <Section
+          title="実行の設定・変更範囲"
+          note={
+            lost && lost.field !== 'target'
+              ? `${lost.label}を選び直してください`
+              : pathsNote(draft, plan.notes || plan.preparing)
+          }
+        >
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-            <SelectField
-              id={fieldId('context')}
-              name="context"
-              label="規約"
-              value={plan.context}
-              options={named(plan.contexts, plan.environments.length ? '作業環境に合わせる' : undefined)}
-              onChange={(context) => edit({ context })}
-            />
-            <SelectField
-              id={fieldId('backend')}
-              name="backend"
-              label="実行先"
-              value={plan.backend}
-              options={plan.backends.map((name) => [name, backendLabel(catalog, name)])}
-              onChange={(backend) => edit({ backend })}
-            />
-            {plan.environments.length ? (
+            {/* 登録したプロジェクトの規約は Git の定義で決まり、ここでは選ばない。 */}
+            {plan.contexts.length ? (
+              <SelectField
+                id={fieldId('context')}
+                name="context"
+                label="規約"
+                value={plan.context}
+                options={named(plan.contexts, plan.environments.length ? '作業環境に合わせる' : undefined)}
+                onChange={(context) => edit({ context })}
+              />
+            ) : null}
+            {plan.backends.length ? (
+              <SelectField
+                id={fieldId('backend')}
+                name="backend"
+                label="実行先"
+                value={plan.backend}
+                options={keepLost(
+                  plan.backend,
+                  plan.backends.map((name) => [name, backendLabel(catalog, name)]),
+                )}
+                invalid={problem?.field === 'backend'}
+                describedBy={problem?.field === 'backend' ? errorId : undefined}
+                onChange={(backend) => edit({ backend })}
+              />
+            ) : null}
+            {plan.environments.length || plan.environment ? (
               <SelectField
                 id={fieldId('environment')}
                 name="environment"
                 label="作業環境"
                 value={plan.environment}
-                options={named(plan.environments, '自動選択')}
+                options={keepLost(
+                  plan.environment,
+                  named(plan.environments, plan.environments.length ? '自動選択' : '指定しない'),
+                )}
+                invalid={problem?.field === 'environment'}
+                describedBy={problem?.field === 'environment' ? errorId : undefined}
                 onChange={(environment) => edit({ environment })}
               />
             ) : null}
@@ -334,7 +433,10 @@ export function NewTask({ api, catalog, initialRefs, onCreated, onCancel, notify
                 id={fieldId('paths')}
                 name="paths"
                 value={draft.paths}
-                placeholder={catalog.projects[plan.project]?.allowed_paths?.join('\n') || '例: src/stock.mjs'}
+                placeholder={
+                  (plan.registered?.scope ?? catalog.projects[plan.project]?.allowed_paths)?.join('\n') ||
+                  '例: src/stock.mjs'
+                }
                 onChange={(event) => edit({ paths: event.target.value })}
                 {...describe('paths', true)}
               />
@@ -374,15 +476,26 @@ export function NewTask({ api, catalog, initialRefs, onCreated, onCancel, notify
               </p>
             </fieldset>
           )}
-          {plan.project && !plan.notes ? (
+          {surveyed !== null ? (
             <ProjectSurvey
-              key={plan.project}
+              // 前の対象や実行先の結果を、選び直した後の結果として残さない。
+              key={surveyPath(plan.project, surveyed, plan.backend)}
               api={api}
               project={plan.project}
-              environments={plan.environments.length > 0}
+              target={surveyed}
+              backend={plan.backend}
+              environments={entry !== undefined || plan.environments.length > 0}
             />
           ) : null}
-          <ContextPreview api={api} project={plan.project} context={plan.context} orchestrated={orchestrated} />
+          {look.preview ? <RegisteredContext preview={look.preview} orchestrated={orchestrated} /> : null}
+          {plan.project && !entry ? (
+            <ContextPreview
+              api={api}
+              project={plan.project}
+              context={plan.context}
+              orchestrated={orchestrated}
+            />
+          ) : null}
         </Section>
       </fieldset>
     </form>

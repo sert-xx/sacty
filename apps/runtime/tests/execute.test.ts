@@ -7,9 +7,13 @@ import { test, type TestContext } from 'node:test';
 
 import type { ProviderName } from '@sacty/contracts/config';
 import type { Request, Result } from '@sacty/contracts/job';
-import { validateResult } from '@sacty/domain/job';
+import type { Files } from '@sacty/contracts/worktree';
+import { describeFiles, packDigest, validateResult } from '@sacty/domain/job';
+import { createFile } from '@sacty/system/worktree/files';
 
 import { execute } from '../src/execute.js';
+import { runAgent } from '../src/execute/agent.js';
+import { createArea } from '../src/execute/area.js';
 import { biomeBinary } from '../src/prompt.js';
 import { shell, verification } from './checks/support.js';
 import { file, sample, secret } from './prompt/requests.js';
@@ -56,18 +60,63 @@ async function install(
       ? { type: 'result', subtype: 'success', is_error: false, structured_output: reply, usage }
       : { type: 'turn.completed', usage };
   await writeFile(join(bin, 'reply'), `${JSON.stringify(turn)}\n`);
-  const lines = ['#!/bin/sh', `notes='${area.notes}'`, `reply() { cat '${join(bin, 'reply')}'; }`, script];
+  await writeFile(join(bin, 'answer'), JSON.stringify(reply));
+  // Codex writes its answer to a file instead of printing it.
+  const write = provider === 'codex' ? `cp '${join(bin, 'answer')}' "$HOME/answer.json"; ` : '';
+  const print = `reply() { ${write}cat '${join(bin, 'reply')}'; }`;
+  const lines = ['#!/bin/sh', `notes='${area.notes}'`, print, script];
   await writeFile(join(bin, provider), `${lines.join('\n')}\n`, { mode: 0o700 });
   setVariable(t, 'PATH', `${bin}:${process.env.PATH ?? ''}`);
   return area;
 }
 
 /** Checks what holds for every outcome. */
-async function start(area: Sandbox, request: Request, signal?: AbortSignal): Promise<Result> {
-  const result = await execute(request, signal);
-  validateResult(result, request.stage);
+async function start(area: Sandbox, request: Request, signal?: AbortSignal, pack?: Files): Promise<Result> {
+  const result = await execute(request, signal, undefined, pack);
+  validateResult(result, request.stage, { holdsUnmet: true });
   assert.deepEqual(await readdir(area.temporary), []);
   return result;
+}
+
+/** An implementation with a script in place of the formatter, which only the image has. */
+async function startFormatted(
+  { temporary }: Sandbox,
+  request: Request,
+  script: string,
+  pack?: Files,
+): Promise<Result> {
+  const root = join(temporary, 'attempt');
+  await mkdir(root, { mode: 0o700 });
+  const formatter = join(temporary, 'formatter');
+  await writeFile(formatter, `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+  const area = await createArea(root, request.files);
+  const result = await runAgent(request, area, AbortSignal.timeout(15_000), pack, formatter);
+  validateResult(result, request.stage, { holdsUnmet: true });
+  return result;
+}
+
+function formattable(request: Request): Request {
+  return { ...request, format: 'biome', files: { ...request.files, 'biome.json': file('{}') } };
+}
+
+/** Starts, but cannot format anything. */
+const failingFormatter = 'test "$1" = --version || exit 127';
+
+const table = 'skills/stock/references/table.csv';
+const counter = 'skills/stock/scripts/count.sh';
+const counterText = '#!/bin/sh\ncd "$(dirname "$0")" && cat ../references/table.csv ../../style/SKILL.md\n';
+const pack: Files = {
+  'skills/stock/SKILL.md': file('在庫の調べ方\n'),
+  [table]: file('R-1,3\n'),
+  [counter]: createFile(Buffer.from(counterText), true),
+  'skills/style/SKILL.md': file('結論から書く\n'),
+};
+
+/** The request names the skills of the pack, but does not hold any of their files. */
+function skilled(request: Request): Request {
+  const skill = { source: 'team/skills', text: '', locked: false, packed: true as const };
+  const skills = { stock: skill, style: skill };
+  return { ...request, context: { rules: [], skills, pack: packDigest(describeFiles(pack)) } };
 }
 
 test('an implementation returns every edit and leaves nothing behind', async (t) => {
@@ -153,6 +202,120 @@ test('a consultation finds no files in its workspace', async (t) => {
   assert.equal(await readFile(area.notes, 'utf8'), '');
 });
 
+for (const provider of ['claude', 'codex'] as const) {
+  test(`every attempt gets an unchanged copy of its skills: ${provider}`, async (t) => {
+    const script = `../guide/${counter} > "$notes" && basename "$PWD" >> "$notes"
+    printf changed > ../guide/${table}
+    reply`;
+    const area = await install(t, script, answer, provider);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await start(area, skilled(sample('implement', {}, provider)), undefined, pack);
+      // The skills are no part of the project, so nothing there is an edit.
+      assert.deepEqual(result, { summary: answer.summary, changes: {}, usage });
+      assert.equal(await readFile(area.notes, 'utf8'), 'R-1,3\n結論から書く\nsource\n');
+    }
+    await t.test('a task without skills finds nothing of them', async (t) => {
+      const other = await install(t, 'ls -A ../guide > "$notes"; reply', answer, provider);
+      assert.equal((await start(other, sample('implement', {}, provider))).problem, undefined);
+      assert.equal(await readFile(other.notes, 'utf8'), '');
+    });
+  });
+
+  test(`a consultation reads and cites the files of its skills: ${provider}`, async (t) => {
+    const source = `@guide:${table}`;
+    const citation = { criterion: 0, source, line: 0, quote: 'R-1,3', fact: '表の在庫数' };
+    const reply = {
+      reason: '在庫の質問です。',
+      evidence: [citation],
+      assumptions: [],
+      unknowns: [],
+      unmet: [],
+      answer: '表では 3 個です。',
+    };
+    const area = await install(t, 'cat "$HOME/sources.json" > "$notes"; reply', reply, provider);
+    const request = skilled(sample('respond', { mode: 'research' }, provider));
+    const { problem, response } = await start(area, request, undefined, pack);
+    assert.equal(problem, undefined);
+    assert.deepEqual(response?.evidence, [{ ...citation, line: 1 }]);
+    const texts = JSON.parse(await readFile(area.notes, 'utf8')) as Record<string, string>;
+    assert.equal(texts[source], 'R-1,3\n');
+    assert.equal(texts['@guide:skills/stock/SKILL.md'], '在庫の調べ方\n');
+  });
+}
+
+test('Claude Code can open, search and run the files of packed skills', async (t) => {
+  const area = await install(t, 'printf "%s\\n" "$@" > "$notes"; exit 3');
+  assert.equal((await start(area, skilled(sample('plan')), undefined, pack)).problem?.code, 'cli');
+  const given = (await readFile(area.notes, 'utf8')).split('\n');
+  const option = (name: string): string => given[given.indexOf(name) + 1] ?? '';
+  assert.equal(option('--tools'), 'Read,Glob,Grep');
+  assert.match(option('--add-dir'), /\/guide$/);
+  assert.match(option('--allowedTools'), /mcp__sacty_helper__run/);
+  assert.match(option('--mcp-config'), /helpers-[0-9a-f]{64}\.json/);
+});
+
+test('missing, altered or unexpected skills start nothing', async (t) => {
+  const area = await install(t, 'touch "$notes"; reply');
+  const request = skilled(sample('implement'));
+  const cases: [string, Request, Files | undefined][] = [
+    ['missing', request, undefined],
+    ['another content', request, { ...pack, [table]: file('R-1,4\n') }],
+    ['lost executable bit', request, { ...pack, [counter]: file(counterText) }],
+    ['another file', request, { ...pack, 'skills/stock/new.md': file('') }],
+    ['not asked for', sample('implement'), pack],
+  ];
+  for (const [name, asked, given] of cases) {
+    assert.equal((await start(area, asked, undefined, given)).problem?.code, 'context', name);
+  }
+  assert.equal(existsSync(area.notes), false);
+});
+
+test('a report of unmet work keeps the edits that were already made', async (t) => {
+  const unmet = [
+    {
+      feature: '在庫の照会',
+      reason: '最新の在庫数が必要です',
+      done: '登録の順序を直した',
+      remaining: '実際の在庫数との照合',
+    },
+  ];
+  const reply = { ...answer, unmet };
+  const area = await install(t, 'printf changed > src/save.mjs; reply', reply);
+  // A formatter that fails after the edits must not replace the report.
+  const request = formattable(skilled(sample('implement')));
+  assert.deepEqual(await startFormatted(area, request, failingFormatter, pack), {
+    unmet,
+    summary: answer.summary,
+    changes: { 'src/save.mjs': file('changed') },
+    usage,
+  });
+});
+
+test('files that the rules protect are neither shown, lost nor changed', async (t) => {
+  const protect = (rule: string): Request => {
+    const request = sample('implement');
+    request.files['private/plan.txt'] = file('hidden');
+    request.context.denials = [{ provider: 'claude', source: 'team/agents/claude/settings.json', rule }];
+    return request;
+  };
+  const rule = 'Read(./private/**)';
+  await t.test('left out without counting as deleted', async (t) => {
+    const area = await install(t, 'test ! -e private || exit 9; printf changed > src/save.mjs; reply');
+    assert.deepEqual((await start(area, protect(rule))).changes, { 'src/save.mjs': file('changed') });
+  });
+  await t.test('written unknowingly', async (t) => {
+    const area = await install(t, 'mkdir private; printf changed > private/plan.txt; reply');
+    assert.equal((await start(area, protect(rule))).problem?.code, 'scope');
+  });
+  await t.test('a rule that leaves nothing to read', async (t) => {
+    const area = await install(t, 'touch "$notes"; reply');
+    const { problem } = await start(area, protect('Read'));
+    assert.equal(problem?.code, 'context');
+    assert.match(problem?.message ?? '', /規約の禁止を守れない/);
+    assert.equal(existsSync(area.notes), false);
+  });
+});
+
 test('the edits of a planner never become changes', async (t) => {
   const plan = {
     goal: '順に登録する',
@@ -168,11 +331,35 @@ test('the edits of a planner never become changes', async (t) => {
   assert.equal(result.changes, undefined);
 });
 
-test('an unusable formatter does not pass as success', { skip: existsSync(biomeBinary) }, async (t) => {
-  const area = await install(t, 'printf changed > src/save.mjs; reply');
-  const request: Request = { ...sample('implement'), format: 'biome' };
-  request.files['biome.json'] = file('{}');
+test('a missing formatter stops the work before it costs', { skip: existsSync(biomeBinary) }, async (t) => {
+  const area = await install(t, 'touch "$notes"; reply');
+  const request = formattable(sample('implement'));
   const result = await start(area, request);
+  assert.equal(result.problem?.code, 'environment');
+  assert.deepEqual(result.usage, { input_tokens: 0, output_tokens: 0 });
+  // An interruption is not a reason to replace the image.
+  assert.equal((await start(area, request, AbortSignal.abort())).problem?.code, 'process');
+  assert.equal(existsSync(area.notes), false);
+
+  assert.equal((await start(area, { ...request, format: undefined })).problem, undefined);
+  assert.equal(existsSync(area.notes), true);
+});
+
+test('the formatter is tried before the login exists and formats the edits', async (t) => {
+  const area = await install(t, 'printf changed > src/save.mjs; reply');
+  const script = `case "$1" in
+    --version) test -z "$(ls -A home)" && test -z "$ANTHROPIC_API_KEY" ;;
+    *) printf formatted ;;
+  esac`;
+  const { changes, formatting, problem } = await startFormatted(area, formattable(sample('implement')), script);
+  assert.equal(problem, undefined);
+  assert.deepEqual(changes, { 'src/save.mjs': file('formatted') });
+  assert.equal(formatting?.count, 1);
+});
+
+test('a formatter that fails after the edits does not pass as success', async (t) => {
+  const area = await install(t, 'printf changed > src/save.mjs; reply');
+  const result = await startFormatted(area, formattable(sample('implement')), failingFormatter);
   assert.equal(result.problem?.code, 'environment');
   assert.deepEqual(result.usage, usage);
 });

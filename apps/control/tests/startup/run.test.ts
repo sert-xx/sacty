@@ -20,12 +20,15 @@ interface Setup {
   database?: Database;
   service?: Partial<Service>;
   createHandler?: Parts['createHandler'];
+  notices?: string[];
   /** Runs while the journal is being opened. */
   open?: (stop: AbortController) => void;
 }
 
 interface Running {
   events: string[];
+  /** Everything that is shown, beginning with the startup URL. */
+  lines: string[];
   stop: AbortController;
   done: Promise<void>;
   /** The startup URL. Rejects if the start fails. */
@@ -71,6 +74,7 @@ function settings(database: Database | undefined): Config {
 
 function start(t: TestContext, setup: Setup = {}): Running {
   const events: string[] = [];
+  const lines: string[] = [];
   const stop = new AbortController();
   const shown = Promise.withResolvers<URL>();
   const members: Partial<Service> = {
@@ -94,16 +98,23 @@ function start(t: TestContext, setup: Setup = {}): Running {
     openService: async () => {
       events.push('open');
       setup.open?.(stop);
-      return { service: members as Service, close: async () => void events.push('close') };
+      return {
+        service: members as Service,
+        ...(setup.notices && { notices: setup.notices }),
+        close: async () => void events.push('close'),
+      };
     },
     createHandler: setup.createHandler ?? createHandler,
-    info: (line) => shown.resolve(new URL(line.replace('Sacty v2 ', ''))),
+    info: (line) => {
+      lines.push(line);
+      if (lines.length === 1) shown.resolve(new URL(line.replace('Sacty v2 ', '')));
+    },
   });
   done.catch(() => undefined);
   t.after(() => stop.abort());
   const url = Promise.race([shown.promise, done.then(() => assert.fail('stopped without a start'))]);
   url.catch(() => undefined);
-  return { events, stop, done, url };
+  return { events, lines, stop, done, url };
 }
 
 function ask(url: URL, signal?: AbortSignal): Promise<Response> {
@@ -131,6 +142,16 @@ test('the startup URL works until the process is stopped in order', async (t) =>
   await running.done;
   assert.deepEqual(running.events, ['open', 'work recorded', 'close']);
   await assert.rejects(ask(url));
+});
+
+test('a registration that cannot be used is explained, but the console starts', async (t) => {
+  const notices = ['shop: 登録を確認してください', 'AI の接続先がありません'];
+  const running = start(t, { notices });
+  assert.equal(await (await ask(await running.url)).text(), 'local true');
+  // The URL stays the first line, because a person or a script looks for it there.
+  assert.deepEqual(running.lines.slice(1), notices);
+  running.stop.abort();
+  await running.done;
 });
 
 for (const leaves of [false, true]) {

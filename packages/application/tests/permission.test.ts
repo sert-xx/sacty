@@ -4,10 +4,11 @@ import test from 'node:test';
 import type { Agent, Auth, Backend, Config } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { Pinned, PinnedProject, Task } from '@sacty/contracts/task';
+import type { GitRules, RepositoryPermission } from '@sacty/domain/project';
 
 import { describeFailure } from '../src/errors.js';
 import { evidence } from '../src/evidence.js';
-import { confirmPermission, revoked } from '../src/permission.js';
+import { confirmPermission, revoked, WithdrawnError } from '../src/permission.js';
 import type { Settings } from '../src/ports.js';
 import { openTasks, type NewTask } from '../src/tasks.js';
 import { memoryStore, newTask, pinnedSettings } from './support.js';
@@ -119,6 +120,106 @@ test('a withdrawn permission stops the task without revealing the settings', asy
       name,
     );
   }
+  // One message stands for all of these causes, so it has to name every section behind them.
+  for (const section of ['projects', 'contexts', 'backends', 'providers']) {
+    assert.ok(revoked.message.includes(section), section);
+  }
+  assert.match(revoked.message, /新しい依頼を作成/);
+});
+
+test('a registered project tells who can restore its permission', async () => {
+  const url = 'https://git.example/team/context';
+  const web = 'https://git.example/team/web';
+  const version = { url, commit: 'c'.repeat(40), digest: 'd'.repeat(64) };
+  const { task: accepted, pinned: settled } = await accept({ settings_revision: 0 });
+  const task: Task = {
+    ...accepted,
+    definition: version,
+    input: { ...accepted.input, context: 'stock', target: 'web' },
+  };
+  const pinned: Pinned = {
+    ...settled,
+    // Nothing offers a check to a question, so none is fixed.
+    project: { ...settled.project, checks: [] },
+    definition: {
+      ...version,
+      definition: {
+        name: '在庫管理',
+        context: { format: 'sacty-v1', path: '.' },
+        base_environment: 'sacty-base',
+        targets: { web: { repository: web } },
+      },
+    },
+  };
+  const permissions = new Map<string, RepositoryPermission>([
+    [url, 'granted'],
+    [web, 'granted'],
+  ]);
+  const checkouts = new Map([[web, project.path]]);
+  const git: GitRules = {
+    sameRepository: (a, b) => a === b,
+    permission: (repository) => permissions.get(repository) ?? 'denied',
+    permitsDirectory: () => false,
+    assignsCheckout: (repository, path) => checkouts.get(repository) === path,
+  };
+  const provideUrl = (registrations: Record<string, string>) => {
+    const config = configured((next) => Object.assign(next, { projects: {}, registrations }));
+    return { settings: async (): Promise<Settings> => ({ config, revision: 0, git }) };
+  };
+  const stopped = async (registrations: Record<string, string>): Promise<string | undefined> => {
+    try {
+      await confirmPermission(provideUrl(registrations), task, pinned);
+      return undefined;
+    } catch (error) {
+      assert.ok(error instanceof WithdrawnError);
+      assert.equal(error.code, 'scope');
+      // The message is stored with the task, which others can read.
+      assert.doesNotMatch(error.message, /git\.example/);
+      return error.problem.code;
+    }
+  };
+
+  assert.equal(await stopped({ stock: url }), undefined);
+  assert.equal(await stopped({}), 'unregistered');
+  assert.equal(await stopped({ stock: web }), 'moved');
+
+  // Every step with the code uses the login of the operator, up to its publication.
+  permissions.set(web, 'anonymous');
+  assert.equal(await stopped({ stock: url }), 'forbidden');
+  permissions.delete(web);
+  assert.equal(await stopped({ stock: url }), 'forbidden');
+  await assert.rejects(confirmPermission(provideUrl({ stock: url }), task, pinned), {
+    // An operator who has removed the list has to learn that this is the reason.
+    message: /git_access\.repositories を項目ごと消した場合/,
+  });
+
+  // The work does not follow the operator to another local copy.
+  permissions.set(web, 'granted');
+  checkouts.set(web, '/another');
+  await assert.rejects(confirmPermission(provideUrl({ stock: url }), task, pinned), (error) => {
+    assert.ok(error instanceof WithdrawnError);
+    assert.equal(error.problem.code, 'forbidden');
+    assert.match(error.message, /git_access\.checkouts を変えるか消した場合/);
+    assert.doesNotMatch(error.message, /synthetic|another/);
+    return true;
+  });
+  checkouts.delete(web);
+  assert.equal(await stopped({ stock: url }), 'forbidden');
+  checkouts.set(web, project.path);
+  assert.equal(await stopped({ stock: url }), undefined);
+
+  // Nothing about Git brings back the connection of an agent.
+  const current = await provideUrl({ stock: url }).settings();
+  const switched: Config = {
+    ...current.config,
+    providers: { codex: { auth } },
+    agents: { lead: { provider: 'codex' } },
+  };
+  const settings = async (): Promise<Settings> => ({ ...current, config: switched });
+  await assert.rejects(confirmPermission({ settings }, task, pinned), {
+    code: 'scope',
+    message: /providers のうち変えた項目を元の内容に戻し.*新しい依頼を作成/,
+  });
 });
 
 test('every call reads the settings again', async () => {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { Agent, Auth, Config, Environment, Project } from '@sacty/contracts/config';
+import type { Task } from '@sacty/contracts/task';
 
 import { agentStands, allowed, currentGrant, validComparison } from '../../src/project.js';
 import { accepted } from './support.js';
@@ -85,22 +86,57 @@ test('an optional function has to stay granted once it was fixed', () => {
 test('a grant applies the environment without the page targets', () => {
   const { config, task, pinned } = accepted();
   config.projects.sample.pages = {};
-  const grant = currentGrant(task, pinned, config);
+  const grant = currentGrant(task, pinned, { config });
   assert.deepEqual(grant?.project.checks, [['node', '--test'], ['lint']]);
   assert.equal(grant?.project.pages, undefined);
   assert.equal(grant?.backend.image, 'web:stable');
   assert.equal(config.backends?.local.image, 'worker:dev');
 });
 
-test('a task without an environment needs a project without one', () => {
+test('only an answer may leave out the environments of a project', () => {
   const { config, task, pinned } = accepted();
+  const answer: Task = { ...task, stage: 'respond' };
   delete pinned.environment;
-  assert.equal(currentGrant(task, pinned, config), undefined);
-  delete task.environment;
-  delete task.input.environment;
-  assert.equal(currentGrant(task, pinned, config), undefined);
+  assert.equal(currentGrant(task, pinned, { config }), undefined);
+  // A preparation without its fixed settings proves nothing, whatever the stage is.
+  assert.equal(currentGrant(answer, pinned, { config }), undefined);
+  for (const each of [task, answer]) {
+    delete each.environment;
+    delete each.input.environment;
+  }
+  assert.equal(currentGrant(task, pinned, { config }), undefined);
+  assert.equal(currentGrant(answer, pinned, { config })?.backend.image, 'worker:dev');
   delete config.projects.sample.environments;
-  assert.equal(currentGrant(task, pinned, config)?.backend.image, 'worker:dev');
+  assert.equal(currentGrant(task, pinned, { config })?.backend.image, 'worker:dev');
+});
+
+test('the image of the backend has to stay granted until an environment is chosen', () => {
+  const { config, task, pinned } = accepted();
+  const local = config.backends?.local;
+  assert.ok(task.environment && local);
+  const settings = { config, revision: 0 };
+  task.stage = 'choose';
+  task.environment.image = 'worker:dev';
+  pinned.backend.image = 'worker:dev';
+  assert.equal(allowed(task, pinned, settings), true);
+  local.image = 'worker:next';
+  assert.equal(allowed(task, pinned, settings), false);
+  local.image = 'worker:dev';
+  assert.equal(allowed(task, pinned, settings), true);
+});
+
+test('only the image for the backend of the task counts', () => {
+  const cases: [Change, boolean][] = [
+    [editEnvironment({ images: { other: 'web:other' }, tools: { node: '24' } }), true],
+    [editEnvironment({ image: 'web:next', images: { local: 'web:stable' } }), true],
+    [editEnvironment({ images: { local: 'web:next' } }), false],
+    [editEnvironment({ image: '' }), false],
+  ];
+  for (const [index, [change, expected]] of cases.entries()) {
+    const { config, task, pinned } = accepted();
+    change(config);
+    assert.equal(allowed(task, pinned, { config, revision: 0 }), expected, `${index + 1}`);
+  }
 });
 
 test('an update may replace one shipped agent of a role by another', () => {

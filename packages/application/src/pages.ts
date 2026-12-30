@@ -3,6 +3,7 @@ import { digest } from '@sacty/contracts/digest';
 import type { PageSlot, Store } from '@sacty/contracts/store';
 import type { Output, PageLedger, PagePreview, PageReceipt, PendingPage, Task } from '@sacty/contracts/task';
 import { lookup } from '@sacty/domain/policy/shape';
+import { settingsProject } from '@sacty/domain/project';
 import { latest } from '@sacty/domain/task';
 
 import { ApplicationError, callPort } from './errors.js';
@@ -89,7 +90,7 @@ export function createPagePublishing(
         : await callPort(() => settings(signal), signal);
 
     const { project } = task.input;
-    const targets = lookup(config.projects, project)?.pages;
+    const targets = settingsProject(config, project)?.pages;
     const target = targets && lookup(targets, name);
     if (target === undefined) {
       if (pending !== undefined) throw new ApplicationError('conflict', messages.altered);

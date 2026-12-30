@@ -15,7 +15,7 @@ import type { EngineDependencies } from '../../src/engine/turn.js';
 import { evidence } from '../../src/evidence.js';
 import { createWorld, stock } from '../decisions/support.js';
 import { file } from '../engine/author-support.js';
-import { createWorld as createEngineWorld } from '../engine/step-support.js';
+import { createWorld as createEngineWorld, image } from '../engine/step-support.js';
 
 /** What a worker answers. None of these tests is about its usage. */
 type Outcome = Omit<Result, 'usage'>;
@@ -65,6 +65,7 @@ export function createHandover(project: PinnedProject = stock) {
   const { config, pinned, tasks } = world;
   config.defaults.concurrency = 4;
   pinned.roles.observe = pinned.roles.decide;
+  pinned.roles.review = pinned.roles.decide;
   // Observers can only join a verification within its environment.
   if (project.overlap_observations === true) pinned.backend.workspace = 'task';
 
@@ -173,6 +174,7 @@ export function createHandover(project: PinnedProject = stock) {
         agent_names: lead,
         source_digest: digest(base),
         context_digest: digest(pinned.context),
+        base_image: image,
         ...(project.carry_corrections === true && { carry_corrections: true }),
         ...changes,
       };

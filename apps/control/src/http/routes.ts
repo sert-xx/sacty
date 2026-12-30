@@ -15,6 +15,7 @@ import {
   isSharingRequest,
 } from './bodies.js';
 import { createCatalog } from './catalog.js';
+import { trackChecks } from './checks.js';
 import { json, plain } from './reply.js';
 import { queryValue, readJson, requestKey } from './request.js';
 import type { Call, Routes } from './router.js';
@@ -29,14 +30,21 @@ const maxDocument = 320 * 1024;
  * and for /api/admin/ also by the additional token.
  */
 export function createRoutes(service: Service, manage: boolean): Routes {
+  const checks = trackChecks(service);
   return {
     'GET /api/me': async ({ creator }) => json(200, creator),
     'GET /api/catalog': async ({ signal }) => {
-      const { config } = await service.current(signal);
-      return json(200, createCatalog(config, manage));
+      const { config, git } = await service.current(signal);
+      return json(200, createCatalog(config, manage, { git, checks: checks.latest }));
     },
-    'GET /api/projects/{}/survey': async ({ name, signal }) =>
-      json(200, await service.survey(name, within(signal, 90_000))),
+    // Reads Git with the access of the operator, but only for a registered name.
+    'GET /api/projects/{}/preview': async ({ name, signal }) =>
+      json(200, await checks.preview(name, within(signal, 90_000))),
+    'GET /api/projects/{}/survey': async ({ name, query, signal }) => {
+      const target = queryValue(query, 'target') || undefined;
+      const backend = queryValue(query, 'backend') || undefined;
+      return json(200, await service.survey(name, within(signal, 90_000), target, backend));
+    },
     'GET /api/contexts/{}': async ({ name, query, signal }) =>
       json(200, await service.projectContext(queryValue(query, 'project'), name, signal)),
 

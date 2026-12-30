@@ -2,9 +2,11 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Credential } from '@sacty/contracts/job';
+import { commandProblem } from '@sacty/domain/job/prohibitions';
 
 import { requestSchema } from '../prompt.js';
-import { type Launch, type Lookup, runtimeBinary, type Start, wireName } from './provider.js';
+import { ProhibitionError } from './prohibitions.js';
+import { helperCommand, helperServer, type Launch, runtimeBinary, type Start, wireName } from './provider.js';
 
 /** Matches one of the patterns that hide a variable from the commands of the model. */
 const compatibleKey = 'SACTY_PROVIDER_API_KEY';
@@ -16,6 +18,9 @@ const isolation = [
   'approval_policy="never"',
   'web_search="disabled"',
   'project_doc_max_bytes=0',
+  // Otherwise the CLI announces skills of its own and of the workspace to the model.
+  'skills.include_instructions=false',
+  'skills.bundled.enabled=false',
   'features.multi_agent=false',
   'features.goals=false',
   'shell_environment_policy.exclude=["*API_KEY*","*TOKEN*","*SECRET*","*CREDENTIAL*"]',
@@ -29,13 +34,19 @@ interface Connection {
   settings: string[];
 }
 
-export async function codex({ access, agent, consulting, credential, home, request }: Start): Promise<Launch> {
+export async function codex(start: Start): Promise<Launch> {
+  const { access, agent, consulting, credential, helpers, home, prohibitions, request } = start;
   const { complete, lookup } = access;
   const { model = '', reasoning_effort: effort } = agent;
+  // Without a shell there is nothing to refuse.
+  const forbidden = complete ? [] : prohibitions.commands;
+  const problem = forbidden.map(commandProblem).find((text) => text !== undefined);
+  if (problem !== undefined) throw new ProhibitionError(problem);
   // The CLI also installs command aliases here, so it is not the directory for
   // temporary files.
   const directory = join(home, 'codex');
   await mkdir(directory, { mode: 0o700 });
+  if (forbidden.length > 0) await writeRules(directory, forbidden);
   const schema = join(home, 'output-schema.json');
   await writeFile(schema, requestSchema(request), privateFile);
   const last = join(home, 'answer.json');
@@ -48,12 +59,29 @@ export async function codex({ access, agent, consulting, credential, home, reque
   args.push('--output-schema', schema, '--output-last-message', last);
   if (complete) args.push(...shellFeatures.flatMap((feature) => ['--disable', feature]));
   settings.unshift(...isolation);
-  if (lookup !== undefined) settings.push(lookupServer(lookup));
+  if (lookup !== undefined) settings.push(server(wireName, [lookup.mode, lookup.index], lookup.required));
+  // A helper that is missing without notice could be replaced by a guess.
+  if (helpers !== undefined) settings.push(server(helperServer, [helperCommand, helpers], true));
   if (effort !== undefined) settings.push(`model_reasoning_effort=${quoted(effort)}`);
   args.push(...settings.flatMap((setting) => ['-c', setting]));
   if (model !== '') args.push('--model', model);
   args.push('--', '-');
   return { args, env: { CODEX_HOME: directory, ...env }, last };
+}
+
+/**
+ * The CLI refuses the direct call of these commands. A nested shell, a variable,
+ * a redirection or a script gets around it. The file is written anew, because
+ * the one of a project can also hold permissions. The CLI does not start with a
+ * file that it cannot read. A command is plain here, so JSON is valid Starlark.
+ */
+async function writeRules(directory: string, commands: readonly string[][]): Promise<void> {
+  const rules = commands.map(
+    (command) => `prefix_rule(pattern = ${JSON.stringify(command)}, decision = "forbidden")\n`,
+  );
+  const folder = join(directory, 'rules');
+  await mkdir(folder, { mode: 0o700 });
+  await writeFile(join(folder, 'prohibitions.rules'), rules.join(''), privateFile);
 }
 
 async function connect(credential: Credential, directory: string): Promise<Connection> {
@@ -87,9 +115,8 @@ function route(url: string, key: string): string[] {
   ];
 }
 
-function lookupServer({ index, mode, required }: Lookup): string {
-  const args = JSON.stringify([mode, index]);
-  return `mcp_servers.${wireName}={command=${quoted(runtimeBinary)},args=${args},required=${required},default_tools_approval_mode="approve"}`;
+function server(name: string, args: readonly string[], required: boolean): string {
+  return `mcp_servers.${name}={command=${quoted(runtimeBinary)},args=${JSON.stringify(args)},required=${required},default_tools_approval_mode="approve"}`;
 }
 
 /** The settings are TOML, where a JSON string is a valid basic string. */

@@ -10,10 +10,34 @@ export {
   provesBaseline,
 } from './project/baseline.js';
 export { candidateChecks, changeChecks, type CheckPlan, coversPlan, extendChecks } from './project/checks.js';
+export {
+  conflictingNeeds,
+  decideEnvironment,
+  type EnvironmentDecision,
+  matchTools,
+  type Need,
+  type Requirements,
+  type ToolMatch,
+} from './project/decision.js';
 export { dependencyEdits, unprepared, unpreparedProblem } from './project/dependencies.js';
-export { applyEnvironment, formatter, matchesPreparation } from './project/environment.js';
-export { agentStands, allowed, currentGrant, type Grant, validComparison } from './project/grant.js';
-export { demoImage, incompatibility, isImmutable } from './project/image.js';
+export {
+  applyEnvironment,
+  formatter,
+  matchesPreparation,
+  type ResolvedEnvironment,
+  resolveEnvironment,
+  sameEnvironment,
+} from './project/environment.js';
+export {
+  agentStands,
+  allowed,
+  currentGrant,
+  type Grant,
+  selectedChecks,
+  validComparison,
+  withdrawal,
+} from './project/grant.js';
+export { demoImage, incompatibility, isImmutable, runningSettings, usesBaseImage } from './project/image.js';
 export {
   coversInspections,
   inspectionCommands,
@@ -23,5 +47,17 @@ export {
   unregisteredInspection,
   validateInspections,
 } from './project/inspection.js';
+export { networkNote } from './project/network.js';
 export { pick, readable, sameTarget, type Target, within } from './project/scope.js';
 export { chooseEnvironment, type EnvironmentMatch, matchEnvironment } from './project/selection.js';
+export {
+  currentProject,
+  type CurrentSettings,
+  fixedTarget,
+  type GitRules,
+  registeredUrl,
+  type RepositoryPermission,
+  settingsProject,
+  sourceWithdrawal,
+  type Withdrawal,
+} from './project/source.js';

@@ -1,5 +1,6 @@
 import type { Agent } from '@sacty/contracts/config';
 import type { Credential, Request } from '@sacty/contracts/job';
+import type { Prohibitions } from '@sacty/domain/job/prohibitions';
 
 import type { LookupMode } from '../sources.js';
 
@@ -11,6 +12,15 @@ export const runtimeBinary = '/usr/local/bin/sacty-runtime';
  * The tool name that a model calls contains it, so the images depend on it.
  */
 export const wireName = 'sacty';
+
+/**
+ * Starts the approved helpers of the skills. It is a server of its own, so that
+ * a prohibition can keep it out completely while the lookup stays.
+ */
+export const helperServer = 'sacty_helper';
+export const helperTool = 'run';
+/** The command of the runtime that serves it. */
+export const helperCommand = 'helpers';
 
 export interface Lookup {
   mode: LookupMode;
@@ -26,7 +36,7 @@ export interface Access {
   inventory: string;
   /** The prompt and the lookup hold the whole input, so no other tool is needed. */
   complete: boolean;
-  /** The prompt names every file, so there is nothing to search for. */
+  /** The prompt names every file of the project, so there is nothing to search for in it. */
   listed: boolean;
   lookup?: Lookup | undefined;
 }
@@ -42,6 +52,10 @@ export interface Start {
   /** The stage answers a question and never touches the workspace. */
   consulting: boolean;
   access: Access;
+  /** A provider that cannot keep them with the tools of this stage has to throw a ProhibitionError. */
+  prohibitions: Prohibitions;
+  /** The path of the frozen helpers. Only set if they may be started. */
+  helpers?: string | undefined;
 }
 
 export interface Launch {

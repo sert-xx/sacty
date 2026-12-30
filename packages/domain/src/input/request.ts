@@ -8,7 +8,8 @@ import { validateCriteria } from '../policy/brief.js';
 import { validateLenses } from '../policy/review.js';
 import { integer, list, shape, text } from '../policy/shape.js';
 import { short } from '../policy/text.js';
-import { checkIssue, chosen, compact, listed, plain } from './fields.js';
+import { checkIssue, chosen, compact, confirmed, listed, plain } from './fields.js';
+import { parseIssueUrl } from './issue-url.js';
 
 const isTexts = list(text);
 const isNewInput = shape<NewInput>(
@@ -25,6 +26,9 @@ const isNewInput = shape<NewInput>(
     from: isTexts,
     issue: integer,
     allowed_paths: isTexts,
+    target: text,
+    issue_url: text,
+    preview: text,
   },
 );
 const modes = Object.values(TaskMode);
@@ -50,10 +54,14 @@ export function validateNewInput(value: unknown): NewInput {
   const { project, title = '', request = '', issue = 0 } = value;
   if (!namePattern.test(project)) throw new Error('対象のプロジェクトを登録済みの名前で指定してください');
   checkIssue(issue);
-  if (issue > 0 && (title !== '' || request !== '')) {
+  const issue_url = (value.issue_url ?? '').trim();
+  if (issue_url !== '') parseIssueUrl(issue_url);
+  if (issue > 0 && issue_url !== '') throw new Error('Issue は番号か URL の一方だけを指定してください');
+  const imported = issue > 0 || issue_url !== '';
+  if (imported && (title !== '' || request !== '')) {
     throw new Error('Issue と手入力の本文を同時に指定できません');
   }
-  const written = issue > 0 ? undefined : requestText(title, request);
+  const written = imported ? undefined : requestText(title, request);
 
   const criteria = listed(value.criteria)?.map((item) => item.trim());
   if (criteria !== undefined) validateCriteria(criteria);
@@ -65,6 +73,9 @@ export function validateNewInput(value: unknown): NewInput {
     title: written?.title,
     request: written?.request || undefined,
     issue: issue || undefined,
+    issue_url: issue_url || undefined,
+    target: registered(value.target, '作業対象'),
+    preview: confirmed(value.preview),
     criteria,
     lenses,
     mode: chosen(value.mode, isMode, `進め方は ${modes.join('、')} から選んでください`),

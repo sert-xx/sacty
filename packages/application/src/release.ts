@@ -1,7 +1,6 @@
 import { digest } from '@sacty/contracts/digest';
 import type { Pinned, Task, Version } from '@sacty/contracts/task';
-import { lookup } from '@sacty/domain/policy/shape';
-import { coversPlan } from '@sacty/domain/project';
+import { coversPlan, currentProject, runningSettings } from '@sacty/domain/project';
 import { checked, latest, orchestrated } from '@sacty/domain/task';
 import { describesChecks } from '@sacty/domain/verification/runs';
 
@@ -17,7 +16,8 @@ type ReleaseDependencies = Pick<Dependencies, 'tasks' | 'settings'>;
 /**
  * Reads the current change for an acceptance, a delivery or a publication. The
  * task is only a summary, so its checks, measurements and decision have to
- * match their originals. Rejects with `not_ready` if one of them is still open,
+ * match their originals. Rejects with `not_ready` if one of them or required
+ * work is still open,
  * with `sharing` if a person has stopped the version or a source of it, and
  * with `snapshot` if an original is missing or altered.
  *
@@ -28,13 +28,13 @@ export async function confirmedVersion(
   task: Task,
   signal?: AbortSignal,
 ): Promise<Version> {
-  if (!checked(task)) throw new ApplicationError('not_ready');
+  if (task.unmet !== undefined || !checked(task)) throw new ApplicationError('not_ready');
   const output = latest(task);
   if (output?.kind === 'trial' && output.withdrawn === true) throw new ApplicationError('sharing');
 
   // The paths of the original select the checks that the version needs.
   const version = await currentVersion(deps, task);
-  const pinned = await deps.tasks.pinned(task);
+  const pinned = runningSettings(task, await deps.tasks.pinned(task));
   if (!coversPlan(task, pinned)) throw new ApplicationError('not_ready');
   await confirmSources(deps, task, pinned, signal);
   await confirmChecks(deps, task);
@@ -59,11 +59,11 @@ export async function confirmSources(
   pinned: Pinned,
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  const { from = [], project: name } = task.input;
+  const { from = [] } = task.input;
   if (from.length === 0) return;
   const current = await callPort(() => settings(signal), signal);
   const sources = await checkSources({ tasks, settings: async () => current }, task, signal);
-  const project = lookup(current.config.projects, name);
+  const project = currentProject(task, pinned, current);
   if (project === undefined) throw new ApplicationError('sharing');
   requireInspections(sources, project);
   requireInspections(sources, pinned.project);

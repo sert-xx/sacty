@@ -36,6 +36,16 @@ export function knowledgeSource(key: string): string {
   return `@knowledge:${key}`;
 }
 
+const guidePrefix = '@guide:';
+
+/**
+ * Names a file of the packed skills by its path in the pack. The project can
+ * have a file at the same path, which is a different source.
+ */
+export function guideSource(path: string): string {
+  return `${guidePrefix}${path}`;
+}
+
 /** The materials that are supplied with the request, by the name used in a citation. */
 function inlineSources(
   input: Instructions,
@@ -61,6 +71,10 @@ function fileText(files: Files | undefined, name: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function guideText(pack: Files | undefined, source: string): string | undefined {
+  return source.startsWith(guidePrefix) ? fileText(pack, source.slice(guidePrefix.length)) : undefined;
 }
 
 /** Returns the line of the quote, or explains why no single line can be named. */
@@ -94,6 +108,10 @@ function quotedLine(body: string, { quote, line = 0 }: Citation, number: number)
  *
  * With a manifest, the content of the files is unknown. The runtime sends the
  * line, and only its range can be checked here.
+ *
+ * The pack always comes from the controller, so its quotes are compared with the
+ * text on both sides. Pass exactly the pack that the material of this stage
+ * names. Without it, no file of a skill can be cited.
  */
 export function locate(
   input: Instructions,
@@ -102,6 +120,7 @@ export function locate(
   manifest: Manifest | undefined,
   knowledge: Readonly<Record<string, Skill>> | undefined,
   resolving: boolean,
+  pack?: Files,
 ): Deliverable {
   validateDeliverable(value, input.mode ?? '', input.criteria, input.notes_only === true);
   if (value.use_inspection !== undefined && !hasWithheld(input)) {
@@ -110,8 +129,9 @@ export function locate(
   const inline = inlineSources(input, knowledge);
   const evidence = value.evidence.map((citation, i): Citation => {
     const { source, quote, line = 0 } = citation;
-    let body = inline.get(source);
+    let body = inline.get(source) ?? guideText(pack, source);
     if (body === undefined) {
+      // The name of an unknown file of a skill is no path of the project either.
       if (!inSources(source, input.source_paths)) throw new Error('引用は選択済みの資料に限ります');
       if (manifest !== undefined) {
         const entry = lookup(manifest.entries, source);

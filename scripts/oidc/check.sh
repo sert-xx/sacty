@@ -28,7 +28,7 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 # The example must start the same image that is checked here.
-if ! SACTY_IMAGE=sacty.invalid/check SACTY_CONFIG=/dev/null SACTY_OIDC_SECRETS="$lab" \
+if ! SACTY_IMAGE=sacty.invalid/check SACTY_SETTINGS_FILE=/dev/null SACTY_OIDC_SECRETS="$lab" \
   SACTY_V2_PUBLIC_ORIGIN=$origin SACTY_OIDC_ISSUER=$issuer SACTY_OIDC_CLIENT_ID=$client \
   docker compose --env-file /dev/null -f examples/oidc/compose.yaml config --images | grep -Fxq "$proxy"; then
   echo "compose.yaml が $proxy を使いません。" >&2

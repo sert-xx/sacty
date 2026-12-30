@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 
 import type { Agent, AgentRole, Provider } from '@sacty/contracts/config';
+import { agentStands, shippedAgents } from '@sacty/domain/project/grant';
 
-import { builtinAgent, builtinAgents, useBuiltinAgents } from '../src/builtin.js';
+import { builtinAgent, builtinAgents, builtinDefaults } from '../src/builtin.js';
 
 const codex: Provider = { auth: { mode: 'subscription' } };
 const claude: Provider = { auth: { mode: 'api-key', secret: 'synthetic-item' } };
@@ -50,11 +52,25 @@ test('one role resolves for an explicit provider', () => {
   }
 });
 
+// Otherwise, the next update of a model stops every accepted task with this role.
+test('every built-in agent is listed as shipped, and no other model gains its permission', () => {
+  const providers = { claude, codex: claude };
+  for (const agents of [codexAgents, claudeAgents]) {
+    for (const [role, agent] of Object.entries(agents)) {
+      const name = `${agent.provider} ${role}`;
+      const listed = shippedAgents[role] ?? [];
+      assert.ok(
+        listed.some((item) => isDeepStrictEqual(item, agent)),
+        name,
+      );
+      const fixed = { agent: { ...agent, model: 'custom' }, auth: claude.auth };
+      assert.equal(agentStands({ agents: { [role]: agent }, providers }, role, fixed), false, name);
+    }
+  }
+});
+
 test('the assignment only depends on the use of an orchestrator', () => {
   const defaults = { agent: 'author', plan_agent: 'lead', review_agent: 'reviewer' };
-  assert.deepEqual(useBuiltinAgents({ claude }, true), {
-    agents: claudeAgents,
-    defaults: { ...defaults, orchestrator: 'lead' },
-  });
-  assert.deepEqual(useBuiltinAgents({ claude }, false), { agents: claudeAgents, defaults });
+  assert.deepEqual(builtinDefaults(true), { ...defaults, orchestrator: 'lead' });
+  assert.deepEqual(builtinDefaults(false), defaults);
 });

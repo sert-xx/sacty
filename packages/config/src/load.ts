@@ -1,3 +1,4 @@
+import { lstat } from 'node:fs/promises';
 import { basename, dirname, extname, resolve } from 'node:path';
 
 import type { Config } from '@sacty/contracts/config';
@@ -27,6 +28,22 @@ export async function loadConfig(path: string): Promise<Config> {
     throw new Error('設定には専用の YAML ファイルを指定してください');
   }
   return parseConfig(await readSettings(file), dirname(file));
+}
+
+/** Like `loadConfig`, but for a place that nobody has selected. Undefined if nothing is there. */
+export async function findConfig(path: string): Promise<Config | undefined> {
+  try {
+    await lstat(path);
+  } catch (error) {
+    // Any other failure is explained by the attempt to read the file.
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+  }
+  return loadConfig(path);
+}
+
+/** The settings in place of a file. They hold no project and no connection to an AI. */
+export function standardConfig(): Config {
+  return resolveSettings({ version: 1 }, '');
 }
 
 /** Relative paths in the text start at the base directory. */

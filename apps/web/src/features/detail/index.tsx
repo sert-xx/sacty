@@ -19,6 +19,8 @@ import {
   issueAuthorLabel,
   list,
   pipeline,
+  preparationNote,
+  preparing,
   short,
   stamp,
   type Tab,
@@ -105,12 +107,22 @@ function Header({
         )}
         <span className="inline-flex items-center gap-1.5 [overflow-wrap:anywhere]">
           <GitBranch aria-hidden="true" className="size-4 shrink-0" />
-          {t.notes_only ? '資料のみ' : t.branch} <Code>{short(t.base)}</Code>
+          {t.definition && !t.input.target ? (
+            '作業先なし'
+          ) : (
+            <>
+              {t.input.target ? `${t.input.target} · ` : ''}
+              {t.notes_only ? '資料のみ' : t.branch} <Code>{short(t.base)}</Code>
+            </>
+          )}
         </span>
         <button type="button" onClick={openContext} className={button}>
           <Layers aria-hidden="true" className="size-4 shrink-0" />
           <span className="sr-only">固定した規約を見る　</span>
-          <span className="min-w-0 text-left [overflow-wrap:anywhere]">{t.input.context}</span>
+          {/* 登録したプロジェクトの規約は 1 つで、名前はプロジェクトと同じになる。 */}
+          <span className="min-w-0 text-left [overflow-wrap:anywhere]">
+            {t.definition ? '規約' : t.input.context}
+          </span>
         </button>
         <span className="inline-flex items-center gap-1.5 [overflow-wrap:anywhere]">
           <Box aria-hidden="true" className="size-4 shrink-0" />
@@ -128,7 +140,18 @@ function Header({
   );
 }
 
+/** 実装の工程を持たない依頼の、進行状況に代わる説明。 */
+function Purpose({ label, note }: { label: string; note: string }) {
+  return (
+    <div className="border-y border-border py-3 text-sm leading-6">
+      <p className="font-semibold">{label}</p>
+      <p className="text-muted-foreground [overflow-wrap:anywhere]">{note}</p>
+    </div>
+  );
+}
+
 function Progress({ task: t }: { task: TaskView }) {
+  if (preparing(t)) return <Purpose label="作業環境の確認" note={preparationNote(t)} />;
   if (consulting(t)) {
     const result = t.state === 'delivered' ? list(t.outputs).at(-1) : undefined;
     const label = result
@@ -139,12 +162,7 @@ function Progress({ task: t }: { task: TaskView }) {
           ? '依存関係・設定の点検'
           : '相談';
     return (
-      <div className="border-y border-border py-3 text-sm leading-6">
-        <p className="font-semibold">{label}</p>
-        <p className="text-muted-foreground [overflow-wrap:anywhere]">
-          {t.route_reason || '資料を確認し、読み取り専用で回答や提案を作成します。'}
-        </p>
-      </div>
+      <Purpose label={label} note={t.route_reason || '資料を確認し、読み取り専用で回答や提案を作成します。'} />
     );
   }
   return (

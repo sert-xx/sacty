@@ -41,10 +41,13 @@ export interface Input {
   /** Results of earlier tasks as "task@revision". */
   from?: string[];
   project: string;
+  /** The repository to work on, by its name in the definition. Absent if the work needs no code. */
+  target?: string;
   title: string;
   request: string;
   criteria?: string[];
   mode: TaskMode;
+  /** The name of the project if it is a registered one, whose definition selects the guidance. */
   context: string;
   backend: string;
   lenses: Lens[];
@@ -52,8 +55,16 @@ export interface Input {
   allowed_paths?: string[];
 }
 
+/** What only helps to accept a registered project. The accepted input does not keep it. */
+export interface Selector {
+  /** Finds the target and the number of the issue. Excludes a number. */
+  issue_url?: string;
+  /** Repeats the digest of a project preview. The request is refused if anything has changed since. */
+  preview?: string;
+}
+
 /** The body of a new request. An issue excludes a title and a request text. */
-export type NewInput = Pick<Input, 'project'> & Partial<Omit<Input, 'project'>>;
+export type NewInput = Pick<Input, 'project'> & Partial<Omit<Input, 'project'>> & Selector;
 
 export const ActionKind = {
   pause: 'pause',

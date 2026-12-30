@@ -1,0 +1,292 @@
+import { maxChecks, namePattern } from '@sacty/contracts/config';
+import { digest, sha256 } from '@sacty/contracts/digest';
+import { ContextFormat, defaultBaseEnvironment, definitionFiles } from '@sacty/contracts/project';
+import type {
+  ContextLocation,
+  ProjectDefinition,
+  ProjectFault,
+  TargetDefinition,
+} from '@sacty/contracts/project';
+import { validateChecks } from '@sacty/domain/job';
+import { short } from '@sacty/domain/policy';
+import { inScope, safePath } from '@sacty/system/worktree';
+
+import { parseGitUrl } from './git-url.js';
+import { entries, explicit, fields, integer, list, oneOf, text } from './load/decode.js';
+import type { Decoder } from './load/decode.js';
+import { checkRevision } from './load/location.js';
+import { parseYaml } from './load/yaml.js';
+import type { Node } from './load/yaml.js';
+
+/**
+ * Both files at the same commit. Undefined states that the commit has no such
+ * file. A file that could not be read must never be passed as undefined.
+ */
+export type DefinitionContents = {
+  readonly [File in keyof typeof definitionFiles]: Uint8Array | undefined;
+};
+
+export interface UsableDefinition {
+  definition: ProjectDefinition;
+  /** False if the repository only has guidance, which is enough for a preview and for work without code. */
+  declared: boolean;
+  /** Covers both files, including whether one of them is absent. */
+  digest: string;
+  warnings: string[];
+  fault?: never;
+}
+
+export type DefinitionReading = UsableDefinition | { fault: ProjectFault; definition?: never };
+
+interface ProjectFile {
+  version: number;
+  name: string;
+  context: Partial<ContextLocation>;
+  base_environment: string;
+}
+
+const maxFile = 512 * 1024;
+const maxName = 80;
+const maxItems = 64;
+
+// In every map below, a blank field is an error instead of an omission, because
+// an omission selects a default or everything that is permitted.
+const contextFields = explicit(
+  fields<ContextLocation>({
+    format: oneOf(...Object.values(ContextFormat)),
+    repo: text,
+    ref: text,
+    path: text,
+  }),
+  'format',
+  'repo',
+  'ref',
+  'path',
+);
+
+const projectFields = explicit(
+  fields<ProjectFile>({ version: integer, name: text, context: contextFields, base_environment: text }),
+  'version',
+  'name',
+  'context',
+  'base_environment',
+);
+
+const repositoriesFields = explicit(
+  fields<{ repositories: [string, Node][] }>({ repositories: entries }),
+  'repositories',
+);
+
+const targetFields = explicit(
+  fields<TargetDefinition>({
+    repository: text,
+    branch: text,
+    environments: unique(bounded(text, maxItems)),
+    allowed_paths: unique(bounded(text, maxItems)),
+    checks: unique(bounded(bounded(text, maxItems), maxChecks)),
+  }),
+  'repository',
+  'branch',
+  'environments',
+  'allowed_paths',
+  'checks',
+);
+
+/**
+ * Reads what a repository defines about its project. An error in one target
+ * only affects that target. Nothing here tells whether the operator permits it.
+ */
+export function readDefinition(registeredName: string, files: DefinitionContents): DefinitionReading {
+  const { project, repositories } = files;
+  const identity = digest({ project: contentHash(project), repositories: contentHash(repositories) });
+  if (project === undefined) {
+    return {
+      definition: {
+        name: registeredName,
+        context: { format: ContextFormat.sactyV1, path: '.' },
+        base_environment: defaultBaseEnvironment,
+        targets: {},
+      },
+      declared: false,
+      digest: identity,
+      warnings: repositories === undefined ? [] : [unusedRepositories],
+    };
+  }
+
+  let common: Omit<ProjectDefinition, 'targets' | 'faults'>;
+  try {
+    common = readProject(project);
+  } catch (error) {
+    return { fault: invalid(definitionFiles.project, error) };
+  }
+  let targets: Pick<ProjectDefinition, 'targets' | 'faults'> = { targets: {} };
+  try {
+    if (repositories !== undefined) targets = readTargets(repositories);
+  } catch (error) {
+    return { fault: invalid(definitionFiles.repositories, error) };
+  }
+  return { definition: { ...common, ...targets }, declared: true, digest: identity, warnings: [] };
+}
+
+const unusedRepositories =
+  `${definitionFiles.project} がないため、${definitionFiles.repositories} の対象は使いません。` +
+  `使う場合は、プロジェクトの編集者が ${definitionFiles.project} を追加してください`;
+
+function contentHash(data: Uint8Array | undefined): string | null {
+  return data === undefined ? null : sha256(data);
+}
+
+function parse(data: Uint8Array): Node {
+  if (data.byteLength > maxFile) throw new Error('512 KiB以内にしてください');
+  let content: string;
+  try {
+    content = new TextDecoder('utf-8', { fatal: true }).decode(data);
+  } catch {
+    throw new Error('UTF-8 で保存してください');
+  }
+  return parseYaml(content);
+}
+
+function readProject(data: Uint8Array): Omit<ProjectDefinition, 'targets' | 'faults'> {
+  const written = projectFields(parse(data), '');
+  const { version, name, context, base_environment = defaultBaseEnvironment } = written;
+  if (version !== 1) throw new Error('version には 1 を指定してください');
+  if (name === undefined || !short(name, maxName)) {
+    throw new Error(`name には${maxName}文字以内の1行の表示名を指定してください`);
+  }
+  if (!namePattern.test(base_environment)) {
+    throw new Error('base_environment には運用者が登録した作業環境の名前を指定してください');
+  }
+  return { name, context: resolveContext(context ?? {}), base_environment };
+}
+
+function resolveContext({ format, repo, ref, path = '.' }: Partial<ContextLocation>): ContextLocation {
+  if (format === undefined) {
+    throw new Error(`context.format に ${Object.values(ContextFormat).join(' または ')} を指定してください`);
+  }
+  if (path !== '.' && !safePath(path)) {
+    throw new Error('context.path にはリポジトリの中の相対パスを指定してください。全体は . で表します');
+  }
+  if (ref !== undefined && repo === undefined) {
+    throw new Error(
+      'context.ref は context.repo と一緒に指定してください。登録した Git では既定ブランチを使います',
+    );
+  }
+  if (ref !== undefined) checkRevision(ref, 'context.ref', 'ブランチ名またはタグ名');
+  return {
+    format,
+    ...(repo !== undefined && { repo: repositoryUrl(repo, 'context.repo') }),
+    ...(ref !== undefined && { ref }),
+    path,
+  };
+}
+
+function readTargets(data: Uint8Array): Pick<ProjectDefinition, 'targets' | 'faults'> {
+  const { repositories } = repositoriesFields(parse(data), '');
+  if (repositories === undefined) {
+    throw new Error('repositories に対象を指定してください。対象がない場合は repositories: {} と書きます');
+  }
+  const targets = new Map<string, TargetDefinition>();
+  const faults = new Map<string, ProjectFault>();
+  for (const [index, [name, node]] of repositories.entries()) {
+    try {
+      if (!namePattern.test(name)) {
+        throw new Error(
+          `${index + 1}件目の対象の名前が不正です。英数字で始め、英数字と . _ - だけを63文字以内で使ってください`,
+        );
+      }
+      targets.set(name, readTarget(node, `repositories.${name}`));
+    } catch (error) {
+      // A request cannot select the replacement, which is not a valid name either.
+      const shown = namePattern.test(name) ? name : `（${index + 1}件目）`;
+      faults.set(shown, invalid(definitionFiles.repositories, error));
+    }
+  }
+  for (const names of duplicates(targets)) {
+    const error = new Error(
+      `${names.join('、')} は同じリポジトリ、ブランチ、変更範囲を指しています。1件にまとめるか、branch または allowed_paths を分けてください`,
+    );
+    for (const name of names) {
+      targets.delete(name);
+      faults.set(name, { ...invalid(definitionFiles.repositories, error), code: 'ambiguous' });
+    }
+  }
+  return {
+    targets: Object.fromEntries(targets),
+    ...(faults.size > 0 && { faults: Object.fromEntries(faults) }),
+  };
+}
+
+function readTarget(node: Node, path: string): TargetDefinition {
+  const written = targetFields(node, path);
+  const { repository, branch, environments = [], allowed_paths: paths = [], checks } = written;
+  if (repository === undefined) throw new Error(`${path}.repository に Git の URL を指定してください`);
+  if (branch !== undefined) checkRevision(branch, `${path}.branch`, 'ブランチ名');
+  if (!environments.every((name) => namePattern.test(name))) {
+    throw new Error(`${path}.environments には運用者が登録した作業環境の名前を指定してください`);
+  }
+  // Paths are compared literally, so a wildcard would never match anything.
+  if (!paths.every((name) => inScope(name) && !/[*?]/.test(name))) {
+    throw new Error(
+      `${path}.allowed_paths にはリポジトリの中の相対パスを指定してください。* と ?、認証情報、CI の定義は指定できません`,
+    );
+  }
+  if (checks !== undefined) within(`${path}.checks`, () => validateChecks(checks));
+  return { ...written, repository: repositoryUrl(repository, `${path}.repository`) };
+}
+
+/** Targets that differ in nothing a person could choose by. */
+function duplicates(targets: ReadonlyMap<string, TargetDefinition>): string[][] {
+  const groups = Map.groupBy(targets.keys(), (name) => {
+    const { repository = '', branch, allowed_paths: paths = [] } = targets.get(name) ?? {};
+    return JSON.stringify([parseGitUrl(repository).key, branch, paths.toSorted()]);
+  });
+  return [...groups.values()].filter(({ length }) => length > 1);
+}
+
+function repositoryUrl(url: string, path: string): string {
+  return within(path, () => parseGitUrl(url).url);
+}
+
+/**
+ * An empty list could mean everything or nothing. The length is checked before
+ * the items, because aliases can repeat a long list at no cost to the author.
+ */
+function bounded<T>(item: Decoder<T>, max: number): Decoder<T[]> {
+  const decode = list(item);
+  return (node, path) => {
+    if (node.kind === 'list' && (node.items.length === 0 || node.items.length > max)) {
+      throw new Error(`${path} には1〜${max}件を指定してください。指定しない場合は項目ごと削除してください`);
+    }
+    return decode(node, path);
+  };
+}
+
+function unique<T>(decode: Decoder<T[]>): Decoder<T[]> {
+  return (node, path) => {
+    const values = decode(node, path);
+    if (new Set(values.map((value) => JSON.stringify(value))).size !== values.length) {
+      throw new Error(`${path} に同じ指定が複数あります。1件にまとめてください`);
+    }
+    return values;
+  };
+}
+
+function within<T>(path: string, step: () => T): T {
+  try {
+    return step();
+  } catch (error) {
+    throw new Error(`${path}: ${reasonOf(error)}`, { cause: error });
+  }
+}
+
+function invalid(file: string, error: unknown): ProjectFault {
+  return {
+    code: 'invalid',
+    message: `${file}: ${reasonOf(error)}。プロジェクトの編集者が、登録した Git の既定ブランチで直してください`,
+  };
+}
+
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : '定義が不正です';
+}

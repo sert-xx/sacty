@@ -5,7 +5,20 @@ import { Reconsideration, TestEdits, Withdrawals } from './cautions';
 import { DiffStats } from './diff-view';
 import { CheckLog, EvidenceSummary } from './evidence';
 import { nameOf, WORKING } from './labels';
-import { answerRows, attention, type FollowUp, followUpFacts, latestRequest, list, running } from './model';
+import {
+  type AnswerRow,
+  answerRows,
+  attention,
+  fixedFacts,
+  type FollowUp,
+  followUpFacts,
+  latestRequest,
+  list,
+  running,
+  selectionFacts,
+  selectionMethod,
+  unmetAnswers,
+} from './model';
 import {
   Bullets,
   Callout,
@@ -54,10 +67,82 @@ function Notices({ view }: { view: DetailView }) {
   );
 }
 
+/** 人が確かめる作業。理由と残りを先に示し、担当が書いた途中の結果は未検証と分かる形で畳む。 */
+function Unmet({ task: t }: { task: TaskView }) {
+  const items = list(t.unmet?.items);
+  if (!items.length || running(t)) return null;
+  return (
+    <Section title="未実施の作業" count={items.length}>
+      <ol>
+        {items.map(({ done, feature, reason, remaining }, index) => (
+          <li key={index}>
+            <Subheading>
+              {index + 1}. {feature}
+            </Subheading>
+            <Facts
+              rows={[
+                ['残る作業', remaining],
+                ['必要な理由', reason],
+              ]}
+            />
+            {done && (
+              <Fold summary="ここまでに分かったこと（未検証）">
+                <Prose>{done}</Prose>
+              </Fold>
+            )}
+          </li>
+        ))}
+      </ol>
+    </Section>
+  );
+}
+
+function Answers({ title, rows }: { title: string; rows: readonly AnswerRow[] }) {
+  if (!rows.length) return null;
+  return (
+    <Fold summary={`${title} · ${rows.length} 件`}>
+      {rows.map(({ label, answer }, index) => (
+        <div key={`${index}:${label}`}>
+          <Subheading>{label}</Subheading>
+          {answer.question && <Hint>{answer.question}</Hint>}
+          <Prose>{answer.answer}</Prose>
+        </div>
+      ))}
+    </Fold>
+  );
+}
+
+/** 相談では成果だけを表示し「経緯と資料」がないため、どの依頼でも読める場所に置く。 */
+function UnmetAnswers({ task: t }: { task: TaskView }) {
+  const rows = unmetAnswers(t);
+  if (!rows.length) return null;
+  return (
+    <div className="border-t border-border">
+      <Answers title="未実施の作業への回答" rows={rows} />
+    </div>
+  );
+}
+
+function FixedContent({ task: t }: { task: TaskView }) {
+  const rows = fixedFacts(t);
+  if (!rows.length) return null;
+  return (
+    <div className="border-t border-border">
+      <Fold summary="受付時に固定した内容">
+        <Facts rows={rows} />
+        <Hint>受付の後に Git が更新されても、この依頼は上に示した版を使い続けます。</Hint>
+      </Fold>
+    </div>
+  );
+}
+
 function Preparation({ task: t }: { task: TaskView }) {
   const environment = t.environment;
   if (!environment) return null;
   const { baseline, survey } = environment;
+  const method = selectionMethod(environment);
+  const compared = selectionFacts(environment);
+  const image = environment.resolved?.reference || environment.image;
   const state = baseline
     ? baseline.passed
       ? '変更前の検証に合格'
@@ -67,10 +152,11 @@ function Preparation({ task: t }: { task: TaskView }) {
       : '作業環境（変更前の検証は未実施）';
   const formatted = list(environment.formatting).reduce((total, item) => total + item.count, 0);
   return (
-    <Fold open={needsPreparation(t)} summary={`${state} · ${environment.name}`}>
+    <Fold open={needsPreparation(t)} summary={`${state} · ${environment.name || '未選択'}`}>
       <Facts
         rows={[
-          ['選んだ理由', environment.reason],
+          ...(method ? [['選び方', method] as const] : []),
+          [environment.name ? '選んだ理由' : '選択の状況', environment.reason],
           [
             'リポジトリ',
             [
@@ -80,9 +166,14 @@ function Preparation({ task: t }: { task: TaskView }) {
               `${list(survey?.ci).length} 本の CI 定義`,
             ].join('、'),
           ],
-          ['イメージ', environment.resolved?.reference || environment.image],
+          ...(image ? [['イメージ', image] as const] : []),
         ]}
       />
+      {compared.length > 0 && (
+        <Fold open={!environment.name} summary="候補を比べた根拠">
+          <Facts rows={compared} />
+        </Fold>
+      )}
       {environment.resolved && (
         <p>
           <Code>{environment.image}</Code>
@@ -103,7 +194,8 @@ function Preparation({ task: t }: { task: TaskView }) {
 }
 
 function needsPreparation(t: TaskView): boolean {
-  return t.input.mode === 'prepare' || t.environment?.baseline?.passed === false;
+  const undecided = t.stage === 'choose' && t.state === 'blocked';
+  return t.input.mode === 'prepare' || t.environment?.baseline?.passed === false || undecided;
 }
 
 function ChangeSummary({ view, request }: { view: DetailView; request: FollowUp }) {
@@ -309,23 +401,12 @@ function Guidance({ task: t, request }: { task: TaskView; request: FollowUp }) {
 
 function Background({ view }: { view: DetailView }) {
   const { task: t } = view;
-  const answers = answerRows(t);
   return (
     <Section title="経緯と資料">
       <TestEdits view={view} />
       <Schedule task={t} />
       <ProposalBasis view={view} />
-      {answers.length > 0 && (
-        <Fold summary={`確認事項と回答 · ${answers.length} 件`}>
-          {answers.map(({ label, answer }, index) => (
-            <div key={`${index}:${label}`}>
-              <Subheading>{label}</Subheading>
-              {answer.question && <Hint>{answer.question}</Hint>}
-              <Prose>{answer.answer}</Prose>
-            </div>
-          ))}
-        </Fold>
-      )}
+      <Answers title="確認事項と回答" rows={answerRows(t)} />
       {(t.brief || t.candidate) && (
         <Fold summary="元の依頼">
           <Subheading>{t.input.title}</Subheading>
@@ -384,6 +465,7 @@ export function Overview({ view }: { view: DetailView }) {
   return (
     <>
       <Notices view={view} />
+      <Unmet task={view.task} />
       <SourceNotice view={view} />
       <Origins from={view.task.input.from} />
       {view.decision_notice && <Hint>{view.decision_notice}</Hint>}
@@ -399,7 +481,9 @@ export function Overview({ view }: { view: DetailView }) {
       ) : (
         <Progress view={view} />
       )}
+      <UnmetAnswers task={view.task} />
       <Outputs view={view} />
+      <FixedContent task={view.task} />
     </>
   );
 }

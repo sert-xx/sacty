@@ -209,19 +209,21 @@ export async function openBrowser({ origin, out, secrets }) {
       await until(`${name} の表示に問題があります。`, async () => (await run('audit')).join('\n'), 3000);
       await capture(name);
     },
-    async screens(name) {
+    /** With a kind and a name in top, the images begin at that control. */
+    async screens(name, top) {
       for (const size of ['narrow', 'wide']) {
         await ui.resize(size);
+        if (top) await until(`「${top[1]}」を表示できません。`, () => run('reveal', ...top));
         await ui.screen(`${name}-${size}`);
       }
     },
-    /** Fails on an exception or an unexpected response in the page. */
-    async quiet() {
+    /** Fails on an exception or an unexpected response in the page. A scenario can expect more of them. */
+    async quiet(expected = []) {
       const logs = await call('console_messages', { level: 'error' });
       const known = [...logs.matchAll(/status of (\d{3})|net::(ERR_\w+)/g)].map(
         (found) => found[1] ?? found[2],
       );
-      const unexpected = known.filter((name) => !provoked.includes(name));
+      const unexpected = known.filter((name) => !provoked.includes(name) && !expected.includes(name));
       assert.deepEqual(unexpected, [], '想定しない応答があります。');
       assert.equal(Number(logs.match(/Errors: (\d+)/)?.[1]), known.length, logs.slice(0, 900));
     },

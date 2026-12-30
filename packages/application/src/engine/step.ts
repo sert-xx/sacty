@@ -1,9 +1,10 @@
 import { isStoreError, type StoreError } from '@sacty/contracts/store';
 import type { Pinned, Task } from '@sacty/contracts/task';
+import { runningSettings } from '@sacty/domain/project';
 import { earlyObserver, target } from '@sacty/domain/task';
 
 import { isApplicationError } from '../errors.js';
-import { confirmPermission } from '../permission.js';
+import { confirmPermission, WithdrawnError } from '../permission.js';
 import type { Settings } from '../ports.js';
 import { hold, problem, retainOwner, revoke, settle, type Transition } from '../transitions.js';
 import { advance } from './attempt.js';
@@ -97,12 +98,14 @@ async function transition(
   try {
     settings = await confirmPermission(deps, task, pinned, signal);
   } catch (error) {
-    if (isApplicationError(error, 'scope')) return revoke(task);
+    if (error instanceof WithdrawnError) return revoke(task, error.problem);
     throw error;
   }
   // Every later check of this step has to judge by the same settings.
   const confirmed = { ...deps, settings: async () => settings };
-  const turn: Turn = { task, pinned, settings, slots: slots ?? concurrency(settings) };
+  // The permission is about the registered image, and everything from here on about the one that runs.
+  const running = runningSettings(task, pinned);
+  const turn: Turn = { task, pinned: running, settings, slots: slots ?? concurrency(settings) };
   return state === 'queued' ? start(confirmed, turn, signal) : proceed(confirmed, turn, signal);
 }
 

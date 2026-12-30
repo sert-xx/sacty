@@ -6,6 +6,7 @@ import { crc32 } from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { basename, resolve } from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
+import { followSkill } from './test-skill.mjs';
 
 const cli = basename(process.argv[1]);
 const port = 45819;
@@ -24,7 +25,15 @@ const needsPatch = existsSync('patch-required.txt');
 const offline = existsSync('missing-lookup.txt') && existsSync('sample.txt');
 const discovery = !offline && existsSync('lookup.ts') && existsSync('sample.txt');
 const lookupArgs = { operation: 'related', pattern: 'lookupTarget' };
+// One program with and without the option that a test forbids. Only Codex has a
+// shell. The files that appear tell which call has run.
+const copies = existsSync('copy-commands.txt')
+  ? ['cp -p sample.txt with-option.txt', 'cp sample.txt without-option.txt']
+  : [];
 let guidePath = '';
+// The runtime only names this server if a packed skill has a program.
+const skilled = process.argv.some((value) => value.includes('sacty_helper'));
+let work;
 // Only the synthetic sample file enables request inspection. Never log a
 // header, prompt, tool result or credential, including on a test failure.
 function inspectFixture(headers, body) {
@@ -63,7 +72,19 @@ function inspectFixture(headers, body) {
   }
 }
 
+// The CLI checks an answer against the schema, which only sometimes has this field.
 function answer() {
+  return schema.properties.unmet ? { ...outcome(), unmet: [] } : outcome();
+}
+
+function outcome() {
+  if (work) {
+    const { text = '', evidence = [] } = work;
+    if (schema.properties.dependency) return { summary: text, dependency: '', question: '' };
+    // Without evidence the text names a deviation. An open point lets it pass the checks of the runtime.
+    const unknowns = evidence.length > 0 ? [] : [text];
+    return { reason: 'スキルの手順で調べました。', answer: text, evidence, assumptions: [], unknowns };
+  }
   if (discovery && turn < 3) return { summary: 'Missing lookup turn' };
   if (needsPatch)
     return {
@@ -121,6 +142,10 @@ function answer() {
 function claudeBlock(message) {
   const names = message.tools?.map((tool) => tool.name) || [];
   const call = (name, input) => ({ type: 'tool_use', id: 'toolu_fixture_' + turn, name, input });
+  if (work?.step) {
+    const { server: from, tool, input } = work.step;
+    return call(from ? `mcp__${from}__${tool}` : tool, input);
+  }
   if (guidePath && turn === 1)
     return call('Read', { file_path: guidePath, ...(needsPatch ? { offset: 129, limit: 1 } : {}) });
   if (discovery && turn === 2) return call('mcp__sacty__lookup', lookupArgs);
@@ -223,31 +248,36 @@ function responses(message, send, end) {
     output: [],
   };
   send('response.created', { response });
-  const lookup = discovery && turn === 2;
-  if (((writing || guidePath) && turn === 1) || lookup) {
+  const lookup = discovery && turn === 2 && { server: 'sacty', tool: 'lookup', input: lookupArgs };
+  // The guide and the lookup take the first two turns.
+  const copy = copies[turn - 3] && { command: copies[turn - 3] };
+  const step = work?.step || lookup || copy;
+  if (((writing || guidePath) && turn === 1) || step) {
     const names = message.tools?.map((v) => v.name) || [];
     const name = names.includes('exec_command')
       ? 'exec_command'
       : names.includes('shell_command')
         ? 'shell_command'
         : 'shell';
-    const command = guidePath
-      ? (needsPatch ? 'tail -n 1 ' : 'cat ') + guidePath
-      : "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: src/stock.mjs\n@@\n-  " +
-        original +
-        '\n+  ' +
-        fixed +
-        '\n*** End Patch\nPATCH';
+    const command = step
+      ? step.command
+      : guidePath
+        ? (needsPatch ? 'tail -n 1 ' : 'cat ') + guidePath
+        : "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: src/stock.mjs\n@@\n-  " +
+          original +
+          '\n+  ' +
+          fixed +
+          '\n*** End Patch\nPATCH';
     const opts =
       name === 'exec_command'
         ? { cmd: command }
         : { command: name === 'shell' ? ['sh', '-c', command] : command };
-    const args = JSON.stringify(lookup ? lookupArgs : opts);
+    const args = JSON.stringify(step?.server ? step.input : opts);
     const call = {
-      id: lookup ? 'fc_lookup' : 'fc_fixture',
+      id: 'fc_fixture_' + turn,
       type: 'function_call',
-      ...(lookup ? { namespace: 'mcp__sacty', name: 'lookup' } : { name }),
-      call_id: lookup ? 'call_lookup' : 'call_edit_stock',
+      ...(step?.server ? { namespace: 'mcp__' + step.server, name: step.tool } : { name }),
+      call_id: 'call_fixture_' + turn,
       arguments: '',
       status: 'in_progress',
     };
@@ -333,6 +363,7 @@ const server = createServer(async (req, res) => {
       res.end(data ? JSON.stringify(data) : '');
     };
     inspectFixture(req.headers, body);
+    if (skilled) work = followSkill(body);
     turn++;
     fn(body, send, end);
   } catch {
@@ -363,6 +394,8 @@ server.listen(port, '127.0.0.1', () => {
     env: {
       ...process.env,
       [bedrock ? 'ANTHROPIC_BEDROCK_BASE_URL' : 'ANTHROPIC_BASE_URL']: loopback,
+      // Stands for every setting of the CLI. A helper of a skill reports it if it arrives there.
+      HARMLESS_TEST_VALUE: 'synthetic',
     },
   });
   child.on('exit', (code) => {

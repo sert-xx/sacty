@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { PinnedProject } from '@sacty/contracts/task';
+import type { PinnedProject, UnmetRecord } from '@sacty/contracts/task';
 import { startRun, withoutOperation } from '@sacty/domain/behavior';
 import { criteria } from '@sacty/domain/task';
 
@@ -38,6 +38,19 @@ test('a version is only released with the measurement that its decision relied o
 test('a measurement that the project never registered is no evidence', async () => {
   const { release } = await measured(stock);
   await assert.rejects(release(), { code: 'snapshot' });
+});
+
+test('a passed version is not released while required work is unmet', async () => {
+  const world = createWorld();
+  const deps = { tasks: world.tasks, settings: world.outside.settings };
+  const task = await world.judged();
+  assert.deepEqual(await confirmedVersion(deps, task), version);
+  const unmet: UnmetRecord = {
+    id: 'decide',
+    stage: 'decide',
+    items: [{ feature: '在庫API', reason: '最新の値が必要', done: '', remaining: '現在の在庫数を照会する' }],
+  };
+  await assert.rejects(confirmedVersion(deps, { ...task, unmet }), { code: 'not_ready' });
 });
 
 test('a version that nobody has passed is not released', async () => {

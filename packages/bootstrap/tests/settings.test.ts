@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+
+import { describeFailure } from '@sacty/application/errors';
+
+import { isShared, type LoadedSettings, loadSettings } from '../src/settings.js';
+import { openService, type StartOptions } from '../src/start.js';
+import { settings, tempDir } from './support.js';
+
+const url = 'https://github.com/example/project-context.git';
+const connected = 'version: 1\nproviders: {codex: {auth: {mode: subscription}}}\n';
+
+interface Place {
+  dir: string;
+  /** Nobody has selected a settings file. */
+  options: StartOptions;
+  env: NodeJS.ProcessEnv;
+  /** Writes ~/.sacty/config.yaml. */
+  register(text: string): Promise<string>;
+  /** Writes a settings file and selects it. */
+  select(text: string): Promise<StartOptions>;
+}
+
+/** A home directory of its own, so that no test reads the one of the person who runs it. */
+async function place(t: TestContext): Promise<Place> {
+  const dir = await tempDir(t);
+  const state = join(dir, '.sacty-v2');
+  return {
+    dir,
+    options: { config: join(dir, 'sacty-v2.yaml'), optionalConfig: true, state },
+    env: { HOME: dir },
+    async register(text) {
+      const file = join(dir, '.sacty', 'config.yaml');
+      await mkdir(join(dir, '.sacty'), { recursive: true });
+      await writeFile(file, text);
+      return file;
+    },
+    async select(text) {
+      const config = join(dir, 'operation.yaml');
+      await writeFile(config, text);
+      return { config, state };
+    },
+  };
+}
+
+const json = (value: unknown): NodeJS.ProcessEnv => ({ SACTY_PROJECTS_JSON: JSON.stringify(value) });
+const names = ({ config }: LoadedSettings): string[][] =>
+  [config.projects, config.registrations ?? {}, config.registration_faults ?? {}].map((table) =>
+    Object.keys(table),
+  );
+
+test('a name and a URL are enough to start and to look around', async (t) => {
+  const { dir, env, options, register } = await place(t);
+  const text = `projects:\n  sacty: ${url}\n`;
+  const file = await register(text);
+  const { close, notices = [], service } = await openService(options, undefined, env);
+  try {
+    const { config } = await service.current();
+    assert.deepEqual([config.projects, config.registrations], [{}, { sacty: url }]);
+    assert.equal(config.backends?.[config.defaults.backend].kind, 'docker');
+    assert.deepEqual(await service.list(10), []);
+    const { stages } = await service.projectContext('', config.defaults.context);
+    assert.equal(typeof stages, 'object');
+  } finally {
+    await close();
+  }
+  assert.equal(notices.length, 2);
+  assert.match(notices[0], /AI の接続先がない.*providers.*-config/);
+  assert.match(notices[1], /手元の Docker/);
+  // The folder of the registration can belong to another program.
+  assert.equal(await readFile(file, 'utf8'), text);
+  assert.deepEqual(await readdir(join(dir, '.sacty')), ['config.yaml']);
+});
+
+test('settings without projects are shared by everything that is registered', async (t) => {
+  const { env, register, select } = await place(t);
+  await register(`projects: {sacty: "${url}", other: "https://github.com/example/other.git"}\n`);
+  const loaded = await loadSettings(await select(connected), env);
+  assert.deepEqual(names(loaded), [[], ['sacty', 'other'], []]);
+  assert.equal(loaded.config.agents['lead'].provider, 'codex');
+  assert.deepEqual([loaded.problems, loaded.notices], [[], []]);
+});
+
+test('guidance for a name that nobody registered is reported and stops nothing', async (t) => {
+  const { env, select } = await place(t);
+  const rules = (...listed: string[]): string =>
+    `git_access: {guidance: {${listed.map((name) => `${name}: {repo: /srv/rules}`).join(', ')}}}\n`;
+  const registered = { ...env, ...json({ sacty: url, broken: '/srv/git/app' }) };
+  const loaded = await loadSettings(await select(connected + rules('sacty', 'broken', 'sacti')), registered);
+  assert.deepEqual(names(loaded), [[], ['sacty'], ['broken']]);
+  // A registration with an error already has its own problem.
+  assert.equal(loaded.problems.length, 1);
+  assert.equal(loaded.notices.length, 1);
+  assert.match(loaded.notices[0], /^sacti: .*git_access\.guidance.*登録した Git の規約を使います/);
+  assert.doesNotMatch(loaded.notices[0], /\/srv/);
+
+  // A project of the settings file selects its guidance in another way.
+  const own = await loadSettings(await select(settings + rules('shop')), env);
+  assert.deepEqual([names(own), own.problems], [[['shop'], [], []], []]);
+  assert.match(own.notices[0], /^shop: /);
+});
+
+test('added checks that no task can use are reported and stop nothing', async (t) => {
+  const { env, select } = await place(t);
+  const entry = (origin: string): string =>
+    `{url: "${origin}", repository: "${url}", checks: [[secret-check]]}`;
+  const other = 'https://github.com/example/other.git';
+  const added = `sacty: {web: ${entry(url)}, api: ${entry(other)}}, sacti: {web: ${entry(url)}}`;
+  const options = await select(`${connected}git_access: {added_checks: {${added}}}\n`);
+  const loaded = await loadSettings(options, { ...env, ...json({ sacty: url }) });
+  assert.deepEqual([names(loaded), loaded.problems], [[[], ['sacty'], []], []]);
+  assert.equal(loaded.notices.length, 2);
+  assert.match(loaded.notices[0], /^sacty: .*added_checks.*対象 api の url が、登録した Git と違う/);
+  assert.match(loaded.notices[1], /^sacti: .*added_checks.*登録したプロジェクトにない/);
+  assert.doesNotMatch(loaded.notices.join('\n'), /secret-check/);
+});
+
+test('settings with projects stay as they were and never open the default file', async (t) => {
+  const { env, register, select } = await place(t);
+  await register('projects: [');
+  const loaded = await loadSettings(await select(settings), env);
+  assert.deepEqual(names(loaded), [['shop'], [], []]);
+  assert.deepEqual([loaded.problems, loaded.notices], [[], []]);
+  assert.equal('registrations' in loaded.config, false);
+});
+
+test('a name in both places is unusable, and the others still work', async (t) => {
+  const { env, select } = await place(t);
+  const registered = { shop: url, team: url, broken: '/srv/git/app' };
+  const options = await select(settings);
+  const loaded = await loadSettings(options, { ...env, ...json(registered) });
+  assert.deepEqual(names(loaded), [[], ['team'], ['shop', 'broken']]);
+  assert.match(loaded.problems[0], /^shop: .*どちらも使えません/);
+  assert.match(loaded.problems[1], /^broken: .*手元のパス/);
+});
+
+test('the history stays available even if no registration can be used', async (t) => {
+  const { env, options, register } = await place(t);
+  await register('projects: {first: /srv/git/app, second: "http://git.example.org/team/app"}\n');
+  const { close, notices = [], service } = await openService(options, undefined, env);
+  t.after(close);
+  assert.deepEqual(await service.list(10), []);
+  assert.deepEqual(
+    notices.slice(0, 2).map((notice) => notice.split(':')[0]),
+    ['first', 'second'],
+  );
+});
+
+test('a list that was cleared on purpose leaves the history', async (t) => {
+  const { env, options, register, select } = await place(t);
+  await register('projects: {}\n');
+  const { close, notices = [], service } = await openService(options, undefined, env);
+  t.after(close);
+  assert.deepEqual(await service.list(10), []);
+  assert.match(notices[0], /登録がすべて消されています.*履歴/);
+
+  // Whoever clears the registrations does not lose the projects of the settings file.
+  const kept = await loadSettings(await select(settings), { ...env, ...json({}) });
+  assert.deepEqual([names(kept), kept.notices], [[['shop'], [], []], []]);
+});
+
+test('nothing starts without any project or with a selected file that is missing', async (t) => {
+  const { dir, env, options, register, select } = await place(t);
+  const shows =
+    (expected: RegExp) =>
+    (error: unknown): boolean =>
+      expected.test(describeFailure(error).message);
+  await assert.rejects(
+    openService(options, undefined, env),
+    shows(/登録がありません.*~\/\.sacty\/config\.yaml/),
+  );
+  await assert.rejects(openService(await select(connected), undefined, env), shows(/登録がありません/));
+
+  await register(`projects: {sacty: "${url}"}\n`);
+  const missing = { config: join(dir, 'missing.yaml'), state: options.state };
+  await assert.rejects(openService(missing, undefined, env), shows(/設定ファイル .* を読み取れません/));
+  const both = { ...env, ...json({ sacty: url }), SACTY_CONFIG: join(dir, 'projects.yaml') };
+  await assert.rejects(openService(options, undefined, both), shows(/同時に指定できません/));
+  await assert.rejects(stat(options.state), { code: 'ENOENT' });
+});
+
+test('an installation for several people needs a list of repositories', async (t) => {
+  const { env, options, register, select } = await place(t);
+  await register(`projects: {sacty: "${url}", other: "https://git.example.org/team/app"}\n`);
+  const database = { driver: 'postgres', dsn: 'env:SACTY_TEST_UNSET_DSN' } as const;
+  const denied = async (start: StartOptions): Promise<string[]> => {
+    const { config, problems } = await loadSettings(start, env);
+    // A denied project stays visible with its reason.
+    assert.deepEqual(Object.keys(config.registrations ?? {}), ['sacty', 'other']);
+    for (const problem of problems) assert.match(problem, /運用者が.*git_access\.repositories/);
+    return problems.map((problem) => problem.split(':')[0]);
+  };
+  assert.deepEqual(await denied(options), []);
+  assert.deepEqual(await denied({ ...options, database }), ['sacty', 'other']);
+
+  const list = 'git_access: {repositories: ["https://github.com/example/"]}\n';
+  const listed = await select(connected + list);
+  assert.deepEqual(await denied({ ...listed, database }), ['other']);
+  // The list also decides for a single person.
+  assert.deepEqual(await denied(listed), ['other']);
+});
+
+test('only a journal on this host belongs to a single person', () => {
+  assert.equal(isShared({}), false);
+  assert.equal(isShared({ database: { driver: 'sqlite', dsn: '' } }), false);
+  assert.equal(isShared({ database: { driver: 'mysql', dsn: 'env:DSN' } }), true);
+});

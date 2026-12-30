@@ -41,6 +41,7 @@ export function matchEnvironment(
       context,
       ...(purpose !== undefined && { purpose }),
       ...(files.length > 0 && { confirmed_files: files }),
+      ...(environment.tools !== undefined && { tools: environment.tools }),
     },
   };
 }

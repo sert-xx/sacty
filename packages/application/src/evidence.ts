@@ -1,4 +1,4 @@
-import type { Choice, Manifest } from '@sacty/contracts/job';
+import type { Manifest, Result } from '@sacty/contracts/job';
 import { digest } from '@sacty/contracts/digest';
 import { canonicalJson } from '@sacty/contracts/json';
 import type { Amendment, Assessment, Brief, DecisionRecord, Report } from '@sacty/contracts/policy';
@@ -28,9 +28,12 @@ export interface Evidence {
   /** The files of the base. Empty if the runtime fetches them. */
   base: Files;
   manifest: Manifest;
-  selection: Choice;
+  /** The files of packed skills, by the digest that the guidance names. */
+  [pack: `pack/${string}`]: Files;
 
   // By the ID of the attempt that produced them.
+  /** The answer about the environment, also one that names none, with what it has cost. */
+  [selection: `selection/${string}`]: Pick<Result, 'choice' | 'usage'>;
   [original: `original/${string}`]: Files;
   [version: `version/${string}`]: Version;
   [part: `part/${string}`]: Delta;
@@ -42,6 +45,8 @@ export interface Evidence {
   [behavior: `behavior/${string}`]: BehaviorRun;
   [decision: `decision/${string}`]: DecisionRecord;
   [schedule: `schedule/${string}`]: ScheduleRecord;
+  /** What came with a report of unmet work. Nobody has verified any of it. */
+  [unmet: `unmet/${string}`]: Omit<Result, 'changes' | 'originals'>;
 
   // By the task revision that stored them.
   [amendment: `amendment/${number}`]: Amendment;
@@ -51,6 +56,9 @@ export interface Evidence {
   [artifact: `artifact/${string}`]: Artifact;
   /** By the digest of the confirmed preview. */
   [knowledge: `knowledge/${string}`]: KnowledgePR;
+
+  /** By the person, their key and the request that led to this task. The digest of the request. */
+  [request: `request/${string}`]: string;
 
   // By a key that other tasks look for.
   [baseline: `baseline/${string}`]: Baseline;

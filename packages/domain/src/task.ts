@@ -27,6 +27,7 @@ export {
 } from './task/judgment.js';
 export { awaited, halted, lacksCheck, latest, sentBack } from './task/revision.js';
 export { shorten } from './task/text.js';
+export { unmetProblem, unmetQuestion } from './task/unmet.js';
 export {
   criteria,
   criteriaAt,

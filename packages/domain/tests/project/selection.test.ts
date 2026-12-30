@@ -28,6 +28,10 @@ test('a context can explain an environment and ask for more files', () => {
   assert.deepEqual(matchEnvironment('tool', { image: 'tool:dev' }, 'team', undefined, present), {
     option: { name: 'tool', context: 'team' },
   });
+  const listed = { image: 'tool:dev', tools: { go: '1.26' } };
+  assert.deepEqual(matchEnvironment('tool', listed, 'team', undefined, present), {
+    option: { name: 'tool', context: 'team', tools: { go: '1.26' } },
+  });
 });
 
 test('an environment that does not fit gives its reasons', () => {

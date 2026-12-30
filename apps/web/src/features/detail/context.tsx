@@ -3,6 +3,8 @@
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { GuidanceRecord } from '@/features/guidance';
+import { layerPlace, skillText } from '@/features/guidance/model';
 import type { Api } from '@/lib/api';
 import type { Stage as StageName } from '@/lib/types';
 import { nameOf, STAGES } from './labels';
@@ -104,7 +106,7 @@ function Stage({ name, material, open }: { name: string; material: MaterialView;
       {skills.map(([key, skill]) => (
         <Fold key={key} summary={key + (skill.locked ? ' · 保護' : '')}>
           <Hint>{skill.source}</Hint>
-          <Prose>{skill.text}</Prose>
+          <Prose>{skillText(skill)}</Prose>
         </Fold>
       ))}
     </Fold>
@@ -157,12 +159,15 @@ export function ContextDialog({
               {list(data.versions).some((version) => version.decisions) && (
                 <DecisionChanges api={api} path={path} />
               )}
-              {list(data.versions).map((version) => (
-                <Hint key={`${version.name}:${version.commit}:${version.directory ?? ''}`}>
-                  {version.name} · {version.github || 'ローカル Git'} · {version.ref} ·{' '}
-                  {version.directory || '/'} · <Code>{version.commit}</Code>
-                </Hint>
-              ))}
+              {data.record ? (
+                <GuidanceRecord material={data} />
+              ) : (
+                list(data.versions).map((version) => (
+                  <Hint key={`${version.name}:${version.commit}:${version.directory ?? ''}`}>
+                    {version.name} · {layerPlace(version)} · <Code>{version.commit}</Code>
+                  </Hint>
+                ))
+              )}
               {decided && (
                 <Hint>プロジェクトの決定は担当が参照できる資料です。個々の判断に使用したかは示しません。</Hint>
               )}

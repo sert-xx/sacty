@@ -5,8 +5,9 @@ import { digest, sha256 } from '@sacty/contracts/digest';
 import type { Problem } from '@sacty/contracts/job';
 import { counterexample, type Brief } from '@sacty/contracts/policy';
 import { StoreError } from '@sacty/contracts/store';
-import type { BehaviorRun, Pinned, Space, Task } from '@sacty/contracts/task';
+import type { BehaviorRun, Pinned, Space, Task, UnmetRecord } from '@sacty/contracts/task';
 import type { Delta } from '@sacty/contracts/worktree';
+import { unmetProblem } from '@sacty/domain/task';
 
 import { ApplicationError } from '../src/errors.js';
 import {
@@ -74,6 +75,29 @@ test('a state is only entered once the attempt has been removed', () => {
 
   const idle = finish(running({ active: undefined }), 'ready', event).next;
   assert.deepEqual([idle.state, idle.after], ['ready', undefined]);
+});
+
+test('a task with unmet work stops for a person instead of entering any other state', () => {
+  const unmet: UnmetRecord = {
+    id: 'b'.repeat(32),
+    stage: 'observe',
+    items: [{ feature: '在庫API', reason: '最新の値が必要', done: '', remaining: '現在の在庫数を照会する' }],
+  };
+  const event = { kind: 'verified', detail: '' };
+  for (const state of ['queued', 'proposal', 'ready', 'delivered', 'blocked'] as const) {
+    const { next } = finish(running({ unmet, problem: earlier }), state, event);
+    assert.deepEqual([next.state, next.after, next.unmet], ['cleaning', 'blocked', unmet], state);
+    assert.deepEqual(next.problem, unmetProblem(unmet), state);
+    const idle = finish(running({ unmet, active: undefined }), state, event).next;
+    assert.deepEqual([idle.state, idle.problem?.code], ['blocked', 'unmet'], state);
+  }
+
+  // Work that still runs is finished first. Nothing may conclude the task meanwhile.
+  const peers = [attempt('b')];
+  assert.equal(finish(running({ unmet, peers }), 'queued', event).next.after, 'queued');
+  assert.equal(finish(running({ unmet, peers }), 'ready', event).next.after, 'blocked');
+  // Not even a reply that is usually requested again starts another attempt.
+  assert.equal(failed(running({ unmet }), invalid).next.after, 'blocked');
 });
 
 test('an unusable reply is requested once more, every other failure stops the task', () => {

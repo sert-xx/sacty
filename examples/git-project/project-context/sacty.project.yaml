@@ -1,0 +1,6 @@
+# プロジェクトの定義。登録した Git の直下に置く。
+version: 1
+name: 在庫管理
+context:
+  format: sacty-v1
+  path: .

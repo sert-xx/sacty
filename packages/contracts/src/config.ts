@@ -1,4 +1,5 @@
 import type { Stage } from './policy.js';
+import type { ProjectFault } from './project.js';
 
 /** The format of every name that settings can register. */
 export const namePattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/;
@@ -23,6 +24,11 @@ export interface Config {
   database?: Database;
   defaults: Defaults;
   projects: Record<string, Project>;
+  /** Git URLs by name. Each repository defines its own project, unlike those above. */
+  registrations?: Record<string, string>;
+  /** Names that cannot be used, such as one that is registered twice. They are in neither list. */
+  registration_faults?: Record<string, ProjectFault>;
+  git_access?: GitAccess;
   contexts?: Record<string, Context>;
   environments?: Record<string, Environment>;
   providers: Record<string, Provider>;
@@ -36,6 +42,62 @@ export interface Database {
   driver: '' | 'sqlite' | 'postgres' | 'mysql';
   /** A reference to the connection string. Empty for sqlite. */
   dsn: string;
+}
+
+/**
+ * What registered projects may use from Git and from this host. The same rule
+ * holds for definitions, guidance, its submodules and targets, and it is checked
+ * before any connection. Never return it from an API.
+ */
+export interface GitAccess {
+  /**
+   * URLs of repositories. One that ends with a slash permits everything below it.
+   * If omitted, a registration only permits its own repository, and guidance on
+   * the same host that can be read without a login. A service that several people
+   * share has to state the list.
+   */
+  repositories?: string[];
+  /** Directories on this host whose current content may serve as guidance. None if omitted. */
+  directories?: string[];
+  /** References to secrets by host, never the values. Each one is only sent to its own host. */
+  credentials?: Record<string, string>;
+  /** The local copy to work on, by the URL of its repository. */
+  checkouts?: Record<string, string>;
+  /**
+   * Guidance on this host, by the name of a registration. It takes the place of
+   * the guidance that the definition selects, and of nothing else. This is no
+   * permission: the directories above have to cover it as well.
+   */
+  guidance?: Record<string, LocalGuidance>;
+  /**
+   * Checks for accepted tasks that lack one, by the name of a registration and
+   * then of its target. Only an explicit recheck takes them over. A check that
+   * every task needs belongs in the definition instead.
+   */
+  added_checks?: Record<string, Record<string, AddedChecks>>;
+}
+
+/**
+ * A name can come to stand for another project or another repository. The checks
+ * only hold while both URLs are those of the task. Neither one permits any access.
+ */
+export interface AddedChecks {
+  /** The URL that is registered for the project. */
+  url: string;
+  /** The repository of the target. */
+  repository: string;
+  /** The latest ones last, because the checks of a task keep their positions. */
+  checks: string[][];
+}
+
+/** Always in the format sacty-v1. The fields have the names that a definition uses for a repository. */
+export interface LocalGuidance {
+  /** An absolute path, or one that starts with "~/". Never return it from an API. */
+  repo: string;
+  /** A branch or a tag of the repository at this path. If omitted, the content as it is, committed or not. */
+  ref?: string;
+  /** Relative to the path above, which is used itself if omitted. */
+  path?: string;
 }
 
 export interface Defaults {
@@ -185,14 +247,28 @@ export interface PageTarget {
   mock_url: string;
 }
 
-/** Tools and checks that are independent of the backend. */
+/** Tools and checks under a name that means the same on every backend. */
 export interface Environment {
   description?: string;
+  /** For every backend that is not listed below. Empty if there is no such image. */
   image: string;
+  /**
+   * The image by the name of the backend. The settings of a task never have it,
+   * because they already hold the image of their own backend.
+   */
+  images?: Record<string, string>;
+  /**
+   * The installed tools with their version, which is empty if it is not known.
+   * Without this statement, it is unknown whether a tool is available.
+   */
+  tools?: Record<string, string>;
   context?: string;
   /** Files that identify a matching project. Never commands. */
   requires?: string[];
+  /** They always run. */
   checks?: string[][];
+  /** They only run if the definition of a project selects them. */
+  selectable_checks?: string[][];
   checks_on_change?: ChangeCheck[];
   format?: 'biome';
 }
@@ -247,11 +323,26 @@ export interface ContextVersion {
   name: string;
   decisions?: boolean;
   github?: string;
+  /** Where the layer comes from. Absent if the settings define it. */
+  origin?: 'git' | 'local' | 'builtin';
+  /** The repository of such a layer, without credentials. Never a path on this host. */
+  url?: string;
   ref: string;
   directory?: string;
+  /** Empty for a directory as it was at that time and for a built-in layer. The digest identifies them. */
   commit: string;
   digest: string;
   stage?: Stage;
+  /** Only those that the layer needed, including nested ones. */
+  submodules?: SubmoduleVersion[];
+}
+
+export interface SubmoduleVersion {
+  /** Relative to the root of the repository of the layer, also if it is nested. */
+  path: string;
+  /** Without credentials. */
+  url: string;
+  commit: string;
 }
 
 /** The files of one layer at a fixed commit. */
@@ -278,8 +369,49 @@ export interface Rule {
 
 export interface Skill {
   source: string;
+  /** Empty if the skill is packed. */
   text: string;
   locked: boolean;
+  /** What the skill says about its own use. Absent if that cannot be read. */
+  description?: string;
+  /** The pack has the directory of the skill, unchanged. A warning names every file that had to be left out. */
+  packed?: true;
+}
+
+/** A permission rule that Claude Code has to deny, such as "Read(./private/**)". */
+export interface ClaudeDenial {
+  provider: 'claude';
+  source: string;
+  rule: string;
+}
+
+/** The first arguments of a command that Codex must not run. */
+export interface CodexDenial {
+  provider: 'codex';
+  source: string;
+  command: string[];
+}
+
+/** A prohibition that cannot be reproduced. No stage may start with this provider. */
+export interface UnenforceableDenial {
+  provider: ProviderName;
+  source: string;
+  /** Explains it to a person without quoting the setting. */
+  unenforceable: string;
+}
+
+/** It only binds the provider that it names. */
+export type Denial = ClaudeDenial | CodexDenial | UnenforceableDenial;
+
+/**
+ * A feature that a layer describes and that does not exist here. It is only
+ * named: nothing connects to it, builds it or keeps its settings.
+ */
+export interface UnavailableFeature {
+  kind: 'mcp' | 'platform' | 'image';
+  /** Absent if the file cannot be read. */
+  name?: string;
+  source: string;
 }
 
 /** The composed rules and documents for one stage. */
@@ -289,6 +421,14 @@ export interface Material {
   references?: References;
   rules: Rule[];
   skills: Record<string, Skill>;
+  /**
+   * Identifies the files of the packed skills, which are loaded once and never
+   * part of a request. Present if and only if the skills are packed. Either all
+   * of them are or none, because they can refer to each other.
+   */
+  pack?: string;
+  denials?: Denial[];
+  unavailable?: UnavailableFeature[];
 }
 
 export type Bundle = Partial<Record<Stage, Material>>;

@@ -3,6 +3,9 @@
 import { useEffect, useId, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { GuidanceRecord } from '@/features/guidance';
+import { layerPlace, skillText } from '@/features/guidance/model';
+import { initialProject, projectLabel, projectNames, registration } from '@/lib/projects';
 import {
   type ContextCatalog,
   type ContextItem,
@@ -11,9 +14,7 @@ import {
   contextNames,
   decisionProject,
   initialContext,
-  layerPlace,
   type ProjectEntry,
-  projectNames,
   type Rule,
   type StageView,
   shortId,
@@ -36,7 +37,8 @@ export function ContextViewer({ api, catalog }: { api: ContextApi; catalog: Cont
   const [pickedContext, setPickedContext] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const project = projects.includes(pickedProject) ? pickedProject : (projects[0] ?? '');
+  const project = projects.includes(pickedProject) ? pickedProject : initialProject(catalog);
+  const registered = registration(catalog, project);
   const context = initialContext(catalog, project, pickedContext);
   const key = JSON.stringify([project, context, attempt]);
 
@@ -69,29 +71,40 @@ export function ContextViewer({ api, catalog }: { api: ContextApi; catalog: Cont
             value={project}
             onChange={(event) => setPickedProject(event.target.value)}
           >
+            {project ? null : <option value="">選んでください</option>}
             {projects.map((name) => (
-              <option key={name}>{name}</option>
+              <option key={name} value={name}>
+                {projectLabel(catalog, name)}
+              </option>
             ))}
           </select>
           <p className="text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-            {projectPlace(catalog.projects[project])}
+            {registered ? registered.url : projectPlace(catalog.projects[project])}
           </p>
         </Field>
-        <Field id={`${id}-context`} label="規約">
-          <select
-            id={`${id}-context`}
-            className={selectClass}
-            value={context}
-            disabled={!context}
-            onChange={(event) => setPickedContext(event.target.value)}
-          >
-            {contextNames(catalog, project).map((name) => (
-              <option key={name}>{name}</option>
-            ))}
-          </select>
-        </Field>
+        {registered || !project ? null : (
+          <Field id={`${id}-context`} label="規約">
+            <select
+              id={`${id}-context`}
+              className={selectClass}
+              value={context}
+              disabled={!context}
+              onChange={(event) => setPickedContext(event.target.value)}
+            >
+              {contextNames(catalog, project).map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          </Field>
+        )}
       </div>
-      {!context ? (
+      {!project ? (
+        <p className="text-sm text-muted-foreground">
+          プロジェクトを選ぶと、登録した Git から今の規約を読み込みます。
+        </p>
+      ) : registered?.fault ? (
+        <ErrorText>{registered.fault.message}</ErrorText>
+      ) : !context ? (
         <p className="text-sm text-muted-foreground">このプロジェクトで選べる規約がありません。</p>
       ) : !current ? (
         <p role="status" className="text-sm text-muted-foreground">
@@ -123,7 +136,11 @@ function ContextContent({ view, orchestrated }: { view: ContextMaterial; orchest
       <p className="text-xs text-muted-foreground">
         現在の規約 · <code className="font-mono">{shortId(view.digest)}</code>
       </p>
-      <Layers versions={view.versions ?? []} orchestrated={orchestrated} />
+      {view.record ? (
+        <GuidanceRecord material={view} />
+      ) : (
+        <Layers versions={view.versions ?? []} orchestrated={orchestrated} />
+      )}
       <section className="grid min-w-0 gap-2">
         <h3 className="text-sm font-medium">工程ごとの内容</h3>
         <div className="divide-y divide-border border-y border-border">
@@ -231,7 +248,7 @@ function SkillContent({ label, item }: { label: string; item: ContextItem }) {
       </summary>
       <div className="grid min-w-0 gap-2 pt-3 pl-4">
         <p className="text-xs wrap-anywhere text-muted-foreground">{item.source}</p>
-        <Prose>{item.text}</Prose>
+        <Prose>{skillText(item)}</Prose>
       </div>
     </details>
   );

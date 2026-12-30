@@ -1,7 +1,13 @@
 import type { Environment } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { Baseline, EnvironmentImage, Pinned, Preparation, Task } from '@sacty/contracts/task';
-import { baselineKey, matchesPreparation, provesBaseline } from '@sacty/domain/project';
+import {
+  baselineKey,
+  incompatibility,
+  matchesPreparation,
+  provesBaseline,
+  usesBaseImage,
+} from '@sacty/domain/project';
 import { shorten } from '@sacty/domain/task';
 
 import { ApplicationError, callPort, isApplicationError } from '../errors.js';
@@ -13,10 +19,13 @@ import type { Turn } from './turn.js';
 
 type PrepareDependencies = Pick<Dependencies, 'tasks' | 'store' | 'images'>;
 
+const unfixable =
+  '基本イメージの内容を固定できません。運用者が、レジストリの @sha256 ダイジェストで登録してから、新しく依頼してください';
+
 /**
- * Fixes the image of a queued task, then has the unchanged base checked before
- * the first change. Each call does one of them. Undefined if nothing is left to
- * prepare, so that the next attempt can be reserved.
+ * Fixes the image that a queued task needs next, then has the unchanged base
+ * checked before the first change. Each call does one of them. Undefined if
+ * nothing is left to prepare, so that the next attempt can be reserved.
  *
  * Rejects with `snapshot` if the environment does not belong to the base and
  * the fixed settings of the task.
@@ -27,7 +36,7 @@ export async function prepare(
   signal?: AbortSignal,
 ): Promise<Transition | undefined> {
   const { environment: preparation, stage, candidate } = task;
-  if (preparation === undefined || stage === 'choose') return undefined;
+  if (preparation === undefined || usesBaseImage(task)) return fixBaseImage(deps, task, pinned, signal);
   const { environment } = pinned;
   if (environment === undefined || !matchesPreparation(task, pinned)) throw new ApplicationError('snapshot');
   if (preparation.resolved === undefined) {
@@ -41,9 +50,50 @@ export async function prepare(
   return checkBase(deps, task, preparation, pinned, key);
 }
 
+/**
+ * Fixes the image of the backend for the stages without an environment. The
+ * reference stays in the fixed settings, because a permission is about that one.
+ * An earlier record that has already run without this evidence simply goes on.
+ */
+async function fixBaseImage(
+  deps: PrepareDependencies,
+  task: Task,
+  { backend, definition }: Pinned,
+  signal: AbortSignal | undefined,
+): Promise<Transition | undefined> {
+  if (task.base_image !== undefined || task.runs > 0) return undefined;
+  if (incompatibility(backend, backend) !== undefined) {
+    // Nobody here can tell which content a tag names elsewhere, so nothing is claimed about it.
+    // Intake refuses this for a registered project, whose tasks never run without that proof.
+    return definition === undefined ? undefined : problem(task, { code: 'environment', message: unfixable });
+  }
+  const image = await resolveImage(deps, task, backend, backend, signal);
+  if ('next' in image) return image;
+  const next = structuredClone(task);
+  next.base_image = image;
+  const detail = '環境の選択や相談に使う基本イメージを、現在の内容に固定しました';
+  return { next, change: { event: { kind: 'base_image', detail } } };
+}
+
+/** The operator has to provide a missing image. Nothing else is tried in its place. */
+async function resolveImage(
+  { images }: PrepareDependencies,
+  task: Task,
+  backend: Pinned['backend'],
+  { image }: Pick<Environment, 'image'>,
+  signal: AbortSignal | undefined,
+): Promise<EnvironmentImage | Transition> {
+  try {
+    return await callPort(() => images.resolve(backend, { image }, signal), signal);
+  } catch (error) {
+    if (!isApplicationError(error, 'external')) throw error;
+    return problem(task, { code: 'environment', message: shorten(error.message, 380) });
+  }
+}
+
 /** Every later attempt uses exactly this content, even if the name moves on or the process restarts. */
 async function fixImage(
-  { images }: PrepareDependencies,
+  deps: PrepareDependencies,
   task: Task,
   preparation: Preparation,
   pinned: Pinned,
@@ -51,14 +101,8 @@ async function fixImage(
   signal: AbortSignal | undefined,
 ): Promise<Transition> {
   const { backend } = pinned;
-  let image: EnvironmentImage;
-  try {
-    image = await callPort(() => images.resolve(backend, environment, signal), signal);
-  } catch (error) {
-    // The operator has to provide the image. Nothing else is tried in its place.
-    if (!isApplicationError(error, 'external')) throw error;
-    return problem(task, { code: 'environment', message: shorten(error.message, 380) });
-  }
+  const image = await resolveImage(deps, task, backend, environment, signal);
+  if ('next' in image) return image;
 
   const next = structuredClone(task);
   next.environment = { ...preparation, image: image.id, resolved: image, initial: image };

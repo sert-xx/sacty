@@ -20,6 +20,7 @@ export type {
   JudgmentResponse as ResponseView,
   Output as OutputView,
   PageDocument as PageView,
+  Preparation as PreparationView,
   Recollection as RecordEntryView,
   Sample as SampleView,
   StageMaterial as MaterialView,

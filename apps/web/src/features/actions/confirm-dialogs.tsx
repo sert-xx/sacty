@@ -85,6 +85,8 @@ function retryScope({ task, decision }: Detail): string {
     return '未着の観測を取り直します。補足を書くと、受領済みの観測も取り直す場合があります。';
   if (task.stage === 'decide')
     return 'この版の総合判断をやり直します。補足を書くと、観測から取り直す場合があります。';
+  if (task.stage === 'choose')
+    return '受付時に登録されていた候補から、作業環境をもう一度選びます。補足には、使う道具や版など、選ぶ手がかりになることを書いてください。';
   return `${lookup(STAGES, task.stage) ?? 'この工程'}から再試行します。`;
 }
 

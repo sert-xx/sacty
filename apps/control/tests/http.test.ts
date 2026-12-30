@@ -36,6 +36,12 @@ const input = {
   request: '残数の下限を 0 にしてください。',
   criteria: ['在庫より多く出庫した場合は 0 を返す'],
 };
+const imported = {
+  project: 'stock',
+  target: 'web',
+  issue_url: 'https://github.com/example/warehouse/issues/42',
+  preview: 'c'.repeat(64),
+};
 const brief = { goal: '目的', criteria: ['条件'], approach: ['方針'], excludes: [], question: '' };
 const approve = { kind: 'approve', note: '', revision: 2, brief };
 const amend = { kind: 'amend', note: '', revision: 4, criterion: '条件', replace: 1, implement_now: true };
@@ -50,11 +56,20 @@ test('every operation of the console reaches the service with its input', async 
   const { calls, service: recorded } = recorder({ id });
   const send = await start(t, { service: recorded });
   const cases: [string, unknown, number, unknown[]][] = [
-    ['GET /api/projects/stock/survey', undefined, 200, ['survey', 'stock']],
+    ['GET /api/projects/stock/survey', undefined, 200, ['survey', 'stock', undefined, undefined]],
+    [
+      'GET /api/projects/stock/survey?target=&backend=',
+      undefined,
+      200,
+      ['survey', 'stock', undefined, undefined],
+    ],
+    ['GET /api/projects/stock/survey?target=web', undefined, 200, ['survey', 'stock', 'web', undefined]],
+    ['GET /api/projects/stock/survey?backend=edge', undefined, 200, ['survey', 'stock', undefined, 'edge']],
     ['GET /api/contexts/team?project=stock', undefined, 200, ['projectContext', 'stock', 'team']],
     ['GET /api/contexts/team', undefined, 200, ['projectContext', '', 'team']],
     ['GET /api/tasks', undefined, 200, ['rows', 500]],
     ['POST /api/tasks', input, 201, ['create', input, 'request-1', creator]],
+    ['POST /api/tasks', imported, 201, ['create', imported, 'request-1', creator]],
     [`GET /api/tasks/${id}`, undefined, 200, ['detail', id]],
     [`POST /api/tasks/${id}/actions`, approve, 200, ['act', id, approve]],
     [`POST /api/tasks/${id}/actions`, amend, 200, ['act', id, amend]],
@@ -118,6 +133,21 @@ test('a patch is text, and the displayed version can be requested', async (t) =>
     ['patch', id, true],
   ]);
   assert.equal((await read('patch?digest=abc&digest=def')).status, 400);
+});
+
+test('a survey without a clear target tells which ones there are', async (t) => {
+  const message = '対象を1件に決められません。target を指定してください。選べる対象: api、web';
+  const survey = async (): Promise<never> => {
+    throw new ApplicationError('scope', message);
+  };
+  const send = await start(t, { service: service({ survey }) });
+  const line = 'GET /api/projects/stock/survey';
+  const refused = await send({ line, headers: localHeaders });
+  assert.deepEqual([refused.status, JSON.parse(refused.body)], [400, { error: message }]);
+
+  const repeated = await send({ line: `${line}?target=api&target=web`, headers: localHeaders });
+  assert.equal(repeated.status, 400);
+  assert.match(repeated.body, /同じ条件が複数/);
 });
 
 test('requests without a key are never mistaken for a repetition', async (t) => {
@@ -283,6 +313,10 @@ test('ambiguous or unknown input starts nothing', async (t) => {
     ['POST /api/tasks', { ...input, criteria: '条件' }],
     ['POST /api/tasks', { ...input, issue: 1.5 }],
     ['POST /api/tasks', { ...input, title: null }],
+    ['POST /api/tasks', { ...input, target: ['web'] }],
+    ['POST /api/tasks', { ...imported, issue_url: 42 }],
+    ['POST /api/tasks', { ...imported, preview: null }],
+    ['POST /api/tasks', { ...imported, issue_author: creator }],
     [actions, { state: 'approved', kind: 'publish', revision: 1 }],
     [actions, { kind: 'accept' }],
     [actions, { kind: 'merge', revision: 1 }],

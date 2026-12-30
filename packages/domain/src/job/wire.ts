@@ -1,7 +1,20 @@
-import type { Agent, EnvironmentRule, Material, References, Rule, Skill } from '@sacty/contracts/config';
+import type {
+  Agent,
+  ClaudeDenial,
+  CodexDenial,
+  Denial,
+  EnvironmentRule,
+  Material,
+  References,
+  Rule,
+  Skill,
+  UnavailableFeature,
+  UnenforceableDenial,
+} from '@sacty/contracts/config';
 import type {
   Answer,
   Check,
+  CheckEnvironment,
   Choice,
   Credential,
   Entry,
@@ -10,6 +23,7 @@ import type {
   Manifest,
   NoAgent,
   Option,
+  PlaceNote,
   Problem,
   Reference,
   Request,
@@ -19,7 +33,10 @@ import type {
   Spec,
   Status,
   TestSelection,
+  ToolNeed,
+  Unmet,
   Usage,
+  WorkPlace,
   Workspace,
 } from '@sacty/contracts/job';
 import {
@@ -164,15 +181,32 @@ const isNoAgent = exact<NoAgent>({ provider: oneOf('') }, {});
 const isAgentOrNone = (value: unknown): value is Agent | NoAgent => isNoAgent(value) || isAgent(value);
 
 const rule = exact<Rule>({ source: text, text }, { name: text, locked: flag });
-const skill = exact<Skill>({ source: text, text, locked: flag }, {});
+const skill = exact<Skill>({ source: text, text, locked: flag }, { description: text, packed: oneOf(true) });
 const environmentRule = exact<EnvironmentRule>(
   {},
   { description: text, requires: texts, recipe: oneOf('prebuilt') },
 );
 const references = exact<References>({}, { mcp: texts, services: texts, environments: texts });
+const denials = [
+  exact<ClaudeDenial>({ provider: oneOf('claude'), source: text, rule: text }, {}),
+  exact<CodexDenial>({ provider: oneOf('codex'), source: text, command: texts }, {}),
+  exact<UnenforceableDenial>({ provider: oneOf('claude', 'codex'), source: text, unenforceable: text }, {}),
+];
+const denial = (value: unknown): value is Denial => denials.some((accepts) => accepts(value));
+const unavailable = exact<UnavailableFeature>(
+  { kind: oneOf('mcp', 'platform', 'image'), source: text },
+  { name: text },
+);
 const material = exact<Material>(
   { rules: list(rule), skills: dictionary(skill) },
-  { profiles: dictionary(environmentRule), knowledge: dictionary(skill), references },
+  {
+    profiles: dictionary(environmentRule),
+    knowledge: dictionary(skill),
+    references,
+    pack: text,
+    denials: list(denial),
+    unavailable: list(unavailable),
+  },
 );
 
 export const isCredential = exact<Credential>(
@@ -186,7 +220,17 @@ const check = exact<Check>(
   { test_selection: testSelection },
 );
 const answer = exact<Answer>({ question: text, answer: text }, { revision: integer });
-const option = exact<Option>({ name: text, context: text }, { purpose: text, confirmed_files: texts });
+const option = exact<Option>(
+  { name: text, context: text },
+  { purpose: text, confirmed_files: texts, tools: dictionary(text) },
+);
+const checkEnvironment = exact<CheckEnvironment>({ name: text }, { tools: dictionary(text) });
+const toolNeed = exact<ToolNeed>({ tool: text, source: text }, { version: text });
+const placeNote = exact<PlaceNote>({ text, source: text }, {});
+const workPlace = exact<WorkPlace>(
+  { path: text },
+  { needs: list(toolNeed), definitions: texts, notes: list(placeNote) },
+);
 const reference = exact<Reference>({ ref: text, text }, { withheld: flag, ancestor: flag });
 
 const instructions = exact<Instructions>(
@@ -198,6 +242,9 @@ const instructions = exact<Instructions>(
     comparison: text,
     options: list(option),
     languages: texts,
+    needs: list(toolNeed),
+    places: list(workPlace),
+    environment: checkEnvironment,
     mode: oneOf(...Object.values(InstructionMode)),
     notes_only: flag,
     references: list(reference),
@@ -257,12 +304,14 @@ export const isRequest = exact<Request>(
 const usage = exact<Usage>({ input_tokens: integer, output_tokens: integer }, { reported_usd: amount });
 const sample = exact<Sample>({ key: text, status: oneOf(...Object.values(SampleStatus)) }, { value: text });
 const formatting = exact<Formatting>({ before: text, after: text, count: integer }, {});
-const choice = exact<Choice>({ name: text, reason: text }, {});
+const choice = exact<Choice>({ name: text, reason: text }, { missing: texts, places: texts });
 const problem = exact<Problem>({ code: text, message: text }, {});
+const unmet = exact<Unmet>({ feature: text, reason: text, done: text, remaining: text }, {});
 
 export const isResult = exact<Result>(
   { usage },
   {
+    unmet: list(unmet),
     sample,
     schedule,
     dependency: text,
@@ -297,11 +346,14 @@ export const isStatus = exact<Status>(
   },
 );
 
-export const isSource = exact<Source>({ commit: text, files: nullable(files) }, { github: text, paths: texts });
+export const isSource = exact<Source>(
+  { commit: text, files: nullable(files) },
+  { github: text, paths: texts, pack: files },
+);
 
 const entry = exact<Entry>({ digest: text, lines: integer, bytes: integer }, {});
 
 export const isManifest = exact<Manifest>(
   { commit: text, entries: dictionary(entry) },
-  { reserved_dirs: dictionary(oneOf(true)), excluded: integer },
+  { reserved_dirs: dictionary(oneOf(true)), excluded: integer, pack: dictionary(entry) },
 );

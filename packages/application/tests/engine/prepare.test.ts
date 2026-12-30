@@ -69,6 +69,66 @@ test('a missing image waits for the operator, but an interruption changes nothin
   assert.equal(held?.next.environment?.resolved, undefined);
   assert.equal(held?.change.objects?.length ?? 0, 0);
   await assert.rejects(prepare(deps, world.turn(task), AbortSignal.abort()), { name: 'AbortError' });
+
+  const question = world.draft({ stage: 'respond', environment: undefined });
+  const unanswered = await prepare(deps, world.turn(question));
+  assert.deepEqual([unanswered?.next.state, unanswered?.next.problem?.code], ['blocked', 'environment']);
+  assert.equal(unanswered?.next.base_image, undefined);
+});
+
+test('the image of the backend is fixed before a choice or a task without an environment', async () => {
+  const world = createWorld(byName);
+  const base_image = { reference: web.image, id: imageId };
+  const stages: Partial<Task>[] = [
+    { stage: 'respond', environment: undefined },
+    { stage: 'choose', environment: named },
+  ];
+  for (const changes of stages) {
+    const task = world.draft(changes);
+    const fixed = await prepare(world.deps, world.turn(task));
+    assert.equal(fixed?.change.event.kind, 'base_image');
+    // The fixed settings keep the reference, because a permission is about that one.
+    assert.deepEqual([fixed?.next, fixed?.change.objects], [{ ...task, base_image }, undefined]);
+
+    const settled: Partial<Task>[] = [{ base_image }, { runs: 1 }];
+    for (const earlier of settled) {
+      assert.equal(await prepare(world.deps, world.turn({ ...task, ...earlier })), undefined);
+    }
+  }
+});
+
+test('nothing is claimed about a tag that only another host can look up', async () => {
+  const digest = `registry.example/worker@${imageId}`;
+  const prepareOn = (image: string) => {
+    const world = createWorld((pinned) => {
+      pinned.backend = { kind: 'manager', workspace: 'task', image };
+    });
+    return prepare(world.deps, world.turn(world.draft({ stage: 'respond', environment: undefined })));
+  };
+  assert.equal(await prepareOn('worker:dev'), undefined);
+  assert.equal((await prepareOn(digest))?.next.base_image?.reference, digest);
+});
+
+test('a registered project waits for the operator instead of running on such a tag', async () => {
+  const world = createWorld((pinned) => {
+    pinned.backend = { kind: 'manager', workspace: 'task', image: 'worker:dev' };
+    pinned.definition = {
+      url: 'https://github.com/example/shop-context',
+      commit: 'c0ffee',
+      digest: 'd1',
+      definition: {
+        name: '在庫管理',
+        context: { format: 'sacty-v1', path: '.' },
+        base_environment: 'sacty-base',
+        targets: {},
+      },
+    };
+  });
+  const question = world.draft({ stage: 'respond', environment: undefined });
+  const held = await prepare(world.deps, world.turn(question));
+  assert.deepEqual([held?.next.state, held?.next.problem?.code], ['blocked', 'environment']);
+  assert.match(held?.next.problem?.message ?? '', /@sha256/);
+  assert.equal(held?.next.base_image, undefined);
 });
 
 test('an environment of another base or other settings is never used', async () => {
@@ -131,11 +191,12 @@ test('a baseline that ran under other settings is repeated', async () => {
   assert.equal(await prepare(world.deps, world.turn(current)), undefined);
 });
 
-test('nothing is prepared without an environment, during a choice or after a change', async () => {
+test('nothing is left to prepare once the image is fixed, unless the base has to be checked', async () => {
   const world = createWorld();
+  const base_image = { reference: 'worker', id: imageId };
   const settled: Partial<Task>[] = [
-    { environment: undefined, stage: 'implement' },
-    { environment: named, stage: 'choose', active: attempt('choose', 'choose') },
+    { environment: undefined, stage: 'implement', base_image },
+    { environment: named, stage: 'choose', base_image, active: attempt('choose', 'choose') },
     { stage: 'respond' },
     { stage: 'implement', candidate },
   ];

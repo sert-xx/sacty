@@ -5,9 +5,18 @@ import type { Config, Project } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { Check, Reference } from '@sacty/contracts/job';
 import type { DecisionRecord, Deliverable } from '@sacty/contracts/policy';
+import type { FixedDefinition } from '@sacty/contracts/project';
 import { StoreError, type Object as StoredObject } from '@sacty/contracts/store';
-import type { CheckRecord, Feedback, PinnedProject, Task, Verification, Version } from '@sacty/contracts/task';
-import { inspectionReport, unfinishedInspection } from '@sacty/domain/project';
+import type {
+  CheckRecord,
+  Feedback,
+  Pinned,
+  PinnedProject,
+  Task,
+  Verification,
+  Version,
+} from '@sacty/contracts/task';
+import { type GitRules, inspectionReport, unfinishedInspection } from '@sacty/domain/project';
 import { failureFingerprint } from '@sacty/domain/verification';
 
 import { evidence } from '../src/evidence.js';
@@ -60,6 +69,7 @@ function response(answer: string, changes: Partial<Deliverable> = {}): Deliverab
 interface Delivery {
   from?: string[];
   project?: Partial<PinnedProject>;
+  fixed?: Partial<Pinned>;
   changes?: Partial<NewTask>;
 }
 
@@ -88,9 +98,9 @@ function createWorld() {
   async function deliver(
     id: string,
     build: (draft: NewTask) => StoredObject[],
-    { from = [], project, changes }: Delivery = {},
+    { from = [], project, fixed, changes }: Delivery = {},
   ): Promise<Task> {
-    const pinned = pinnedSettings(60);
+    const pinned = { ...pinnedSettings(60), ...fixed };
     pinned.project = { ...pinned.project, ...project };
     const input = { ...newTask().input, from };
     const draft = newTask({ id, state: 'delivered', input, pin_digest: digest(pinned), ...changes });
@@ -265,6 +275,64 @@ test('a narrow task fits into a wider project, but not the reverse', async () =>
     if (permitted) assert.equal((await use).entries.length, 1);
     else await assert.rejects(use, { code: 'sharing' });
   }
+});
+
+test('a registered project hands a result over until its URL or a permission changes', async () => {
+  const url = 'https://git.example/team/context';
+  const [web, api] = ['https://git.example/team/web', 'https://git.example/team/api'];
+  const version = { url, commit: 'c'.repeat(40), digest: 'd'.repeat(64) };
+  const definition: FixedDefinition = {
+    ...version,
+    definition: {
+      name: '在庫管理',
+      context: { format: 'sacty-v1', path: '.' },
+      base_environment: 'sacty-base',
+      targets: { web: { repository: web }, api: { repository: api } },
+    },
+  };
+  const { deps, config, deliver } = createWorld();
+  const research = (id: string, target?: string): Promise<Task> => {
+    const build = (draft: NewTask): StoredObject[] => [addResponse(draft, response('調査'), {}, false)];
+    const input = { ...newTask().input, context: 'stock', target };
+    return deliver(id, build, { fixed: { definition }, changes: { definition: version, input } });
+  };
+  const denied = new Set<string>();
+  const git: GitRules = {
+    sameRepository: (a, b) => a === b,
+    permission: (repository) => (denied.has(repository) ? 'denied' : 'granted'),
+    permitsDirectory: () => false,
+    // A result stays usable wherever the local copy of its repository is by now.
+    assignsCheckout: () => false,
+  };
+  const current = { tasks: deps.tasks, settings: async () => ({ config, revision: 0, git }) };
+  await deliver('settings', (draft) => [addResponse(draft, response('以前の案件'), {}, false)]);
+  await research('plan');
+  const change = await research('change', 'web');
+
+  // A result without code, or about another target, is still one of this project.
+  config.projects = {};
+  config.registrations = { stock: url };
+  assert.equal((await resolveReferences(current, 'stock', ['plan@1', 'change@1'])).entries.length, 2);
+  await checkSources(current, change);
+  await confirmTransfer(current, change);
+  // The same name in the settings file was another project.
+  await assert.rejects(resolveReferences(current, 'stock', ['settings@1']), { code: 'sharing' });
+
+  denied.add(web);
+  await resolveReferences(current, 'stock', ['plan@1']);
+  await assert.rejects(resolveReferences(current, 'stock', ['change@1']), { code: 'sharing' });
+  await assert.rejects(checkSources(current, change), { code: 'sharing' });
+  denied.clear();
+
+  const replaced: Record<string, string>[] = [{ stock: api }, {}];
+  for (const registrations of replaced) {
+    config.registrations = registrations;
+    await assert.rejects(resolveReferences(current, 'stock', ['plan@1']), { code: 'sharing' });
+    await assert.rejects(confirmTransfer(current, change), { code: 'sharing' });
+  }
+  config.projects = { stock };
+  await assert.rejects(resolveReferences(current, 'stock', ['plan@1']), { code: 'sharing' });
+  await resolveReferences(current, 'stock', ['settings@1']);
 });
 
 test('a lost or altered original is never passed on', async () => {

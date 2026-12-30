@@ -21,28 +21,31 @@ const instructions = [
 
 /**
  * Turns one failure or decision into a request for a lesson. It proceeds with
- * the choices of the earlier task, which the current settings have to permit.
+ * the choices of the earlier task, which the current settings have to permit. A
+ * project that Git defines decides about its rules and environments anew. The
+ * lesson only needs the record, so it does not repeat the target either.
  */
 export async function deriveLesson(
   deps: Pick<Dependencies, 'tasks'>,
   task: Task,
   { ref, note }: LearnRequest,
   signal?: AbortSignal,
-): Promise<Omit<Submission, 'creator'>> {
+): Promise<Pick<Submission, 'input' | 'study'>> {
   const entry = await original(deps, task, ref, signal);
   const source = await findStudy(deps, task, entry, signal);
   if (source === undefined) {
     throw new ApplicationError('invalid', '共有できる試作に関連する失敗または総合判断の原文を選んでください');
   }
   const { project, title, context, backend, environment } = task.input;
+  const defined = task.definition !== undefined;
   const input = compact<NewInput>({
     project,
     title: shorten(`再発防止の知識案\u3000${title}`, 180),
     request: describe(entry, source.quote, criteria(task), note),
     mode: 'research',
-    context,
+    context: defined ? undefined : context,
     backend,
-    environment,
+    environment: defined ? undefined : environment,
     from: [source.trial],
   });
   return { input, study: createStudy(entry) };

@@ -1,7 +1,6 @@
 import { ApplicationError, callPort } from '@sacty/application/errors';
 import { createService } from '@sacty/application/factory';
 import type { Service } from '@sacty/application/service';
-import { loadConfig } from '@sacty/config/load';
 import { systemSecret } from '@sacty/config/secrets';
 import type { Database } from '@sacty/contracts/config';
 import type { Store } from '@sacty/contracts/store';
@@ -10,11 +9,14 @@ import { openStore } from '@sacty/storage/index';
 import type { StartOptions } from './paths.js';
 import { createPorts } from './ports.js';
 import { confirmRecipient, publishTo } from './recipient.js';
+import { loadSettings } from './settings.js';
 
 export { resolvePaths, type PathOptions, type StartOptions } from './paths.js';
 
 export interface OpenedService {
   service: Service;
+  /** What the operator should know about the settings, although it stops nothing. Safe to show. */
+  notices?: readonly string[];
   /** Closes the journal. Abort running work and wait for it first. */
   close: () => Promise<void>;
 }
@@ -29,13 +31,16 @@ export interface OperatorService extends OpenedService {
 }
 
 /**
- * Reads the settings and opens the journal. The command line and the control
- * process both start here. The message of a failure can be shown to people.
+ * Reads the settings with the registered projects and opens the journal. The
+ * command line and the control process both start here. The message of a failure
+ * can be shown to people.
  */
-export async function openService(options: StartOptions, signal?: AbortSignal): Promise<OperatorService> {
-  const file = await callPort(() => loadConfig(options.config), signal);
-  // Never only one field: a connection from the file must not reach another driver.
-  const config = options.database === undefined ? file : { ...file, database: options.database };
+export async function openService(
+  options: StartOptions,
+  signal?: AbortSignal,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<OperatorService> {
+  const { config, notices, problems } = await callPort(() => loadSettings(options, env), signal);
   signal?.throwIfAborted();
   const store = await callPort(() => openJournal(config.database, options.state), signal);
   try {
@@ -43,6 +48,7 @@ export async function openService(options: StartOptions, signal?: AbortSignal): 
     const ports = createPorts(config, store);
     return {
       service: createService(ports),
+      notices: [...problems, ...notices],
       publishFrom: async (image, signal) =>
         createService(publishTo(await callPort(() => confirmRecipient(image, signal), signal), ports)),
       close: () => store.close(),

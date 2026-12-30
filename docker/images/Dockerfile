@@ -37,11 +37,23 @@ FROM ${SACTY_BASE_IMAGE} AS java
 USER root
 COPY --from=java-toolchain /opt/java/openjdk /opt/java/openjdk
 COPY --from=java-toolchain /usr/share/maven /usr/share/maven
-# Java reads the home directory from the account instead of HOME. That one is
-# read-only in a worker, so point Maven at the private home of each run.
-RUN ln -s /usr/share/maven/bin/mvn /usr/local/bin/mvn \
-  && echo 'MAVEN_OPTS="-Duser.home=$HOME ${MAVEN_OPTS:-}"' > /etc/mavenrc
+COPY java/ /usr/local/share/sacty/java/
 ENV PATH=/opt/java/openjdk/bin:${PATH}
+# Maven downloads even its standard plugins, and Surefire selects the runner for
+# JUnit only when there is a test to run. So run one, and keep what it needed.
+RUN ln -s /usr/share/maven/bin/mvn /usr/local/bin/mvn \
+  && cp -R /usr/local/share/sacty/java /tmp/seed \
+  && cd /tmp/seed \
+  && MAVEN_SKIP_RC=1 mvn --batch-mode --strict-checksums -Dmaven.repo.local=/opt/maven-repository test \
+  && cd / \
+  && rm -rf /tmp/seed \
+  && chmod -R a+rX /opt/maven-repository /usr/local/share/sacty
+# Java reads the home directory from the account instead of HOME. That one is
+# read-only in a worker, so point Maven at the private home of each run. It also
+# reads the repository above, but never writes to it. Maven needs 3.9 for that.
+RUN printf '%s\n' \
+    'MAVEN_OPTS="-Duser.home=$HOME ${MAVEN_OPTS:-}"' \
+    'MAVEN_ARGS="-Dmaven.repo.local.tail=/opt/maven-repository ${MAVEN_ARGS:-}"' > /etc/mavenrc
 USER 1000:1000
 
 FROM ${SACTY_BASE_IMAGE} AS go

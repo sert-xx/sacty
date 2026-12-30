@@ -56,9 +56,13 @@ export function checkLogs(request: Request, guide: string): RecordedChecks {
   return { checks: shown, files: Object.fromEntries(files) };
 }
 
-/** A skill named knowledge would otherwise overwrite a note named SKILL. */
-export function skillGuidePath(name: string): string {
-  return name.toLowerCase() === 'knowledge' ? `skills/${name}/SKILL.md` : `${name}/SKILL.md`;
+/**
+ * A packed skill keeps the layout of its pack, so that its references to other
+ * files and to other skills still lead to them. Any other skill named knowledge
+ * would overwrite a note named SKILL.
+ */
+export function skillGuidePath(name: string, packed = false): string {
+  return packed || name.toLowerCase() === 'knowledge' ? `skills/${name}/SKILL.md` : `${name}/SKILL.md`;
 }
 
 export function knowledgeGuidePath(name: string): string {
@@ -66,18 +70,29 @@ export function knowledgeGuidePath(name: string): string {
 }
 
 /**
- * Everything that the prompt refers to by its path in the guide directory.
- * Empty if the worker does not need that directory.
+ * Whether the prompt refers to the guide directory at all. Unlike the files, it
+ * can be told from the request alone.
  */
-export function guideFiles(request: Request): Files {
+export function usesGuide(request: Request): boolean {
+  return request.context.pack !== undefined || Object.keys(guideFiles(request)).length > 0;
+}
+
+/**
+ * Everything that the prompt refers to by its path in the guide directory.
+ * `pack` holds the files of the packed skills. They are passed on unchanged, and
+ * the caller has to compare them with the request. Without them, a packed skill
+ * is left out instead of being replaced by an empty text.
+ */
+export function guideFiles(request: Request, pack: Files = {}): Files {
   const { context, input } = request;
   const files = new Map(Object.entries(checkLogs(request, '').files));
   for (const [name, note] of Object.entries(context.knowledge ?? {})) {
     files.set(knowledgeGuidePath(name), textFile(note.text));
   }
   for (const [name, skill] of Object.entries(context.skills)) {
-    files.set(skillGuidePath(name), textFile(skill.text));
+    if (skill.packed !== true) files.set(skillGuidePath(name), textFile(skill.text));
   }
+  for (const [path, file] of Object.entries(pack)) files.set(path, file);
   const { patch = '', test_changes: changes = '' } = input;
   if (Buffer.byteLength(patch) > inlinePatchLimit) files.set(patchFilename, textFile(patch));
   if (Buffer.byteLength(changes) > inlineChangesLimit) files.set(changesFilename, textFile(changes));

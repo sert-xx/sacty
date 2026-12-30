@@ -63,6 +63,27 @@ make demo-setup
 | `observe` | `input.candidate_digest` と 1 観点を指定する。`observation` は要約と最大 3 件の指摘。著者見解・他の観測・過去の判定は付けない |
 | `decide` | 同じ版の `input.reports` 全件を渡す。`judgment` は `pass`、`change`、`unsure`、`needs_check` のいずれかと次の行動、報告の各番号に対する採否と理由を含む。採否漏れ・重複・旧版は受け付けない |
 
+### 検証する作業環境
+
+作業環境のある依頼では、`plan`、`decide` と、`input.mode` が `ask` か `plan` の `respond` に `input.environment` を渡します。内容は環境の名前 `name` と、登録があれば道具と版の `tools` だけです。ほかの工程に渡すと拒否します。
+
+- 値は運用者の登録で、実際に測った版ではありません。
+- 依頼が求める動作先と違うと担当が判断したとき、提案は `question`、総合判断は `unsure` で人に尋ねます。`tools` がないことや、版が不明なことだけでは尋ねません。違いに気付くかは担当の判断によるので、必ず止まるとは限りません。
+- 受信側は未知の項目を拒否します。作業イメージ、実行先（`bridge`、Agent Manager）、制御側の順に更新してください。
+
+### 必要な作業ができないとき
+
+| 場面 | 返し方 |
+|---|---|
+| 依頼に必要な外部照会などができない | `result.unmet` に、使えない機能 `feature`、必要な理由 `reason`、確認できたこと `done`、残りの作業 `remaining` を 1〜32 件で示す。`choose` と `verify` では使えない |
+| 適合する作業環境がない | `choose` の `choice.name` を空文字にし、登録または確認が必要なものを `choice.missing` に 1〜32 件で示す。環境を選んだときは `missing` を付けない |
+| 変更してよい場所が複数あり、どこを変えるか依頼から決まらない | `input.places` がある `choose` では、対象と判断した `path` を `choice.places` に書く。決まらなければ空配列とし、`choice.name` も空文字にする。`input.places` がなければ付けない |
+
+- `unmet` があるとき、その工程の通常の成果は省略できます。付けた場合も未検証の途中経過で、完了の根拠にはなりません。
+- `unmet` は `problem`、`question`、`dependency` と同時に返せません。
+- `remaining` は、人が回答するときに読む文です。`done` を見なくても分かるように、対象の名前や番号も書きます。人がすでに答えた対象は含めません。
+- 依頼の答えに影響しない不明点は、これまでどおり `respond` の `unknowns` に書きます。
+
 ### 任意の操作比較
 
 [比較を有効にした開発](comparison.md)で使います。制御側・ワーカー・中継先を合わせて更新してください。

@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate as turn } from 'node:timers/promises';
 
+import type { Skill } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { Reply, Request, Result, Source, Status } from '@sacty/contracts/job';
-import type { Delta, Snapshot } from '@sacty/contracts/worktree';
-import { fail, validateResult, validateStatus } from '@sacty/domain/job';
+import type { Delta, Files, Snapshot } from '@sacty/contracts/worktree';
+import { describeFiles, fail, packDigest, validateResult, validateStatus } from '@sacty/domain/job';
 
 import { isOrigin, Runtime, type RuntimeOptions, serveRuntime } from '../src/runtime.js';
 import { verification } from './checks/support.js';
@@ -20,6 +21,11 @@ const files = { 'README.md': file('説明\n'), 'src/save.mjs': file('保存\n') 
 const local: Source = { commit: 'c'.repeat(40), files };
 const remote: Source = { commit: 'c'.repeat(40), github: 'test/example', files: null };
 const snapshot: Snapshot = { commit: remote.commit, files, excluded: 2 };
+const script = 'skills/audit/scripts/count.mjs';
+const pack: Files = {
+  'skills/audit/SKILL.md': file('手順\n'),
+  [script]: { ...file('console.log(1);\n'), executable: true },
+};
 const token = 'synthetic_token.value-1';
 const bootstrap = Buffer.from(`${token}\n`).toString('base64');
 
@@ -67,6 +73,13 @@ async function load({ send }: Setup, source = local, rest: object = {}): Promise
 function implementation(attempt: string, base: string, delta?: Delta): Request {
   const workspace = { digest: base, ...(delta && { delta }) };
   return { ...sample('implement'), id: attempt, files: {}, workspace };
+}
+
+/** Follows the skill of the pack, which the request only names. */
+function skilled(attempt: string, base: string): Request {
+  const audit: Skill = { source: 'team/skills/audit', text: '', locked: false, packed: true };
+  const context = { rules: [], skills: { audit }, pack: packDigest(describeFiles(pack)) };
+  return { ...implementation(attempt, base), context };
 }
 
 function checks(attempt: string, base: string): Request {
@@ -245,6 +258,32 @@ test('the base is loaded once and never replaced', async () => {
   const other = { ...local, commit: 'd'.repeat(40) };
   assert.deepEqual(await send(first, { source: other }), { error: 'conflict' });
   assert.equal(await load(setting), base);
+});
+
+test('packed skills reach the attempts that name them, but never the files of the project', async () => {
+  const setting = setup();
+  const { runs, send } = setting;
+  const base = await load(setting, { ...local, pack });
+  assert.equal((await send(first, { request: skilled(first, base) })).status?.phase, 'running');
+  assert.equal((await send(second, { request: checks(second, base) })).status?.phase, 'running');
+  assert.deepEqual(
+    runs.calls.map((call) => call.pack),
+    [pack, undefined],
+  );
+  for (const { request } of runs.calls) assert.deepEqual(request.files, files);
+});
+
+test('nothing starts without exactly the skills that a request names', async () => {
+  const altered = { ...pack, [script]: file('console.log(1);\n') };
+  for (const source of [local, { ...local, pack: altered }]) {
+    const setting = setup();
+    const { runs, send } = setting;
+    const base = await load(setting, source);
+    assert.deepEqual(await send(first, { request: skilled(first, base) }), { error: 'conflict' });
+    // They cannot be supplied or replaced later either.
+    assert.deepEqual(await send(first, { source: { ...local, pack } }), { error: 'conflict' });
+    assert.equal(runs.calls.length, 0);
+  }
 });
 
 test('a login is only requested for the first load, which concurrent callers share', async () => {

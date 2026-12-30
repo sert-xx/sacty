@@ -60,7 +60,8 @@ export function provesBaseline(task: Task, pinned: Pinned, earlier: Task, proof:
 
 /**
  * Records the checks on the base. A failure is a valid result, because the
- * change may repair it. Rule out `unprepared` checks first, which never ran.
+ * change may repair it. Rule out `unprepared` checks first, which never ran, and
+ * see `doubtOnBase` for a failure that the environment may have caused.
  */
 export function createBaseline(task: Task, pinned: Pinned, checks: readonly Check[]): Baseline {
   const { project } = pinned;

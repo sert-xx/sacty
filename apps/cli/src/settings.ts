@@ -1,42 +1,69 @@
 import { callPort } from '@sacty/application/errors';
-import { loadConfig } from '@sacty/config/load';
+import { isRegistered } from '@sacty/application/projects';
+import { loadSettings } from '@sacty/bootstrap/settings';
+import type { StartOptions } from '@sacty/bootstrap/start';
 import { createContexts } from '@sacty/integrations/contextgit';
 
 import { formatJson, type OutputContext } from './command.js';
 import { invalid } from './extra/arguments.js';
+import { row, terminalText } from './extra/output.js';
 
-/** Composes all guidance, but neither opens the journal nor resolves a secret. */
+/** Where the settings and the registered projects come from. */
+export interface SettingsPlace {
+  paths: StartOptions;
+  env: NodeJS.ProcessEnv;
+}
+
+/**
+ * Composes all guidance, but neither opens the journal nor resolves a secret.
+ * Every registration that cannot be used is listed before the command fails.
+ */
 export async function checkSettings(
   args: readonly string[],
-  file: string,
+  { env, paths }: SettingsPlace,
   { json, signal, write }: OutputContext,
 ): Promise<void> {
   if (args.length > 0) throw invalid('check に引数は指定できません');
-  const config = await callPort(() => loadConfig(file), signal);
+  const { config, notices, problems } = await callPort(() => loadSettings(paths, env), signal);
   const names = Object.keys(config.contexts ?? {});
   const loaded = await callPort(() => createContexts().load(config, names, {}, signal), signal);
-  const [projects, backends, agents] = [config.projects, config.backends ?? {}, config.agents].map(
-    (entries) => Object.keys(entries).length,
-  );
+  const [projects, registrations, backends, agents] = [
+    config.projects,
+    config.registrations ?? {},
+    config.backends ?? {},
+    config.agents,
+  ].map((entries) => Object.keys(entries).length);
   if (json) {
     const contexts = Object.fromEntries(Object.entries(loaded).map(([name, { digest }]) => [name, digest]));
-    write(formatJson({ projects, contexts, backends, agents }));
-    return;
+    write(formatJson({ projects, registrations, contexts, backends, agents, problems, notices }));
+  } else {
+    const counts = `対象 ${projects} / 規約 ${names.length} / 実行先 ${backends} / 担当 ${agents}`;
+    const lines = [`設定を確認しました。${counts}`];
+    // Nothing here has read the repositories, so it must not look as if they were fine.
+    if (registrations > 0) {
+      lines.push(`登録 ${registrations}（Git の内容は未確認）`, '内容の確認　projects 名前');
+    }
+    lines.push(...problems.map((text) => row('不備', text)), ...notices.map((text) => row('案内', text)));
+    write(terminalText(`${lines.join('\n')}\n`));
   }
-  const counts = `対象 ${projects} / 規約 ${names.length} / 実行先 ${backends} / 担当 ${agents}`;
-  write(`設定を確認しました。${counts}\n`);
+  if (problems.length > 0) {
+    throw invalid(`使えない登録が ${problems.length} 件あります。表示した理由を確認して直してください`);
+  }
 }
 
 /** Without a project, only the guidance that every project shares is included. */
 export async function showGuidance(
   args: readonly string[],
-  file: string,
+  { env, paths }: SettingsPlace,
   { signal, write }: OutputContext,
 ): Promise<void> {
   if (args.length > 1) throw invalid('context の引数が多すぎます');
-  const config = await callPort(() => loadConfig(file), signal);
+  const { config } = await callPort(() => loadSettings(paths, env), signal);
   const name = args[0] ?? config.defaults.context;
   if (!Object.hasOwn(config.contexts ?? {}, name)) {
+    if (isRegistered(config, name)) {
+      throw invalid(`登録したプロジェクトの規約は projects ${name} -context で確認できます`);
+    }
     throw invalid('規約が見つかりません。設定の contexts にある名前を指定してください');
   }
   const loaded = await callPort(() => createContexts().load(config, [name], {}, signal), signal);

@@ -1,44 +1,18 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { TestContext } from 'node:test';
 
-import type { Environment, Project } from '@sacty/contracts/config';
+import type { Environment } from '@sacty/contracts/config';
 import type { Survey } from '@sacty/contracts/task';
 
 import { inspectProject } from '../../src/environment.js';
 import type { RemoteSource } from '../../src/environment.js';
+import { git, project, remoteFiles, repository } from './support.js';
 
 const commit = 'a'.repeat(40);
 
-function project(fields: Partial<Project>): Project {
-  return { path: '', branch: 'main', checks: [], max_files: 0, max_lines: 0, ...fields };
-}
-
 const shop = project({ source: 'github', github: 'example/shop' });
-
-function remoteFiles(files: Record<string, string>): { remote: RemoteSource; calls: string[] } {
-  const calls: string[] = [];
-  const remote: RemoteSource = {
-    inventory: (repository, version) => {
-      calls.push(`list ${repository} ${version}`);
-      const entries = Object.entries(files).map(([path, text]) => ({
-        path,
-        oid: 'b'.repeat(40),
-        size: Buffer.byteLength(text),
-      }));
-      return Promise.resolve(entries);
-    },
-    manifestFile: (repository, { path }) => {
-      calls.push(`read ${repository} ${path}`);
-      return Promise.resolve(Buffer.from(files[path] ?? ''));
-    },
-  };
-  return { remote, calls };
-}
 
 async function surveyPackage(content: unknown, others: readonly string[] = []): Promise<Survey> {
   const text = typeof content === 'string' ? content : JSON.stringify(content);
@@ -47,7 +21,7 @@ async function surveyPackage(content: unknown, others: readonly string[] = []): 
   return (await inspectProject(shop, commit, undefined, remote)).report;
 }
 
-test('a survey opens only the root manifest and reports facts and choices', async () => {
+test('a survey opens only small definitions and reports facts and choices', async () => {
   const { remote, calls } = remoteFiles({
     '.github/workflows/ci.yml': 'test',
     'AGENTS.md': 'guide',
@@ -85,10 +59,17 @@ test('a survey opens only the root manifest and reports facts and choices', asyn
     guides: ['AGENTS.md'],
     scripts: ['test'],
     workspaces: ['apps/shop'],
+    needs: [{ tool: 'node', source: 'package.json' }],
     candidates: ['web', 'any'],
     missing: { api: ['go.mod'] },
+    unknown: { web: ['node（package.json）'], any: ['node（package.json）'] },
   });
-  assert.deepEqual(calls, [`list example/shop ${commit}`, 'read example/shop package.json']);
+  assert.deepEqual(calls, [
+    `list example/shop ${commit}`,
+    'read example/shop package.json',
+    'read example/shop apps/shop/package.json',
+    'read example/shop .github/workflows/ci.yml',
+  ]);
   assert.deepEqual(missing(['AGENTS.md', 'tsconfig.json', 'private/.env', 'tsconfig.json']), [
     'tsconfig.json',
     'private/.env',
@@ -100,7 +81,7 @@ test('a survey opens only the root manifest and reports facts and choices', asyn
   const scoped = await inspectProject(narrow, commit, environments, remote);
   assert.equal(scoped.report.files, 3);
   assert.deepEqual(scoped.report.candidates, ['any']);
-  assert.deepEqual(calls, [`list example/shop ${commit}`]);
+  assert.deepEqual(calls, [`list example/shop ${commit}`, 'read example/shop apps/shop/package.json']);
 });
 
 test('workspace patterns match whole directory names on one level', async () => {
@@ -137,25 +118,16 @@ test('incomplete information is an error', async () => {
   const { remote } = remoteFiles({ 'package.json': '{}' });
   const short: RemoteSource = { ...remote, manifestFile: () => Promise.resolve(Buffer.from('{')) };
   await assert.rejects(inspectProject(shop, commit, {}, short), /サイズが一致しません/);
-  for (const name of ['web', 'constructor']) {
-    const target = { ...shop, environments: [name] };
-    await assert.rejects(inspectProject(target, commit, {}, remote), /未登録/);
-  }
 });
 
-function git(dir: string, ...args: string[]): string {
-  const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid'];
-  const env = { PATH: process.env['PATH'], GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
-  const output = execFileSync('git', [...identity, ...args], { cwd: dir, env });
-  return output.toString().trim();
-}
-
-async function repository(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'sacty-test-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  git(dir, 'init', '-q', '--initial-branch=main', '--template=');
-  return dir;
-}
+test('an unregistered environment only counts against itself', async () => {
+  const { remote } = remoteFiles({ 'package.json': '{}' });
+  const target = { ...shop, environments: ['web', 'constructor', 'any'] };
+  const { report } = await inspectProject(target, commit, { any: { image: 'any:dev' } }, remote);
+  assert.deepEqual(report.candidates, ['any']);
+  assert.deepEqual(Object.keys(report.missing ?? {}), ['web', 'constructor']);
+  assert.match(report.missing?.web[0] ?? '', /登録されていません/);
+});
 
 test('a local project is surveyed at the commit and not in the checkout', async (t) => {
   const dir = await repository(t);

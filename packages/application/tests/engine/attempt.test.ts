@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { Spec, Status } from '@sacty/contracts/job';
+import type { Source, Spec, Status } from '@sacty/contracts/job';
 import type { Assignment, Attempt, Pinned, Task } from '@sacty/contracts/task';
 import { createFile } from '@sacty/domain/worktree';
 
@@ -9,6 +9,7 @@ import { advance } from '../../src/engine/attempt.js';
 import { reserve } from '../../src/engine/reserve.js';
 import type { EngineDependencies } from '../../src/engine/turn.js';
 import type { NewTask } from '../../src/tasks.js';
+import { pack, packed, plainPack } from '../pack-support.js';
 import {
   createExecution,
   failed,
@@ -69,6 +70,17 @@ test('an interruption before any save neither repeats the work nor loses it', as
   assert.deepEqual(collected, { result: failed });
   // Adopting the result and its usage is left to the caller.
   assert.equal(stored.task.usage.input_tokens, 0);
+});
+
+test('a prepared environment is not called isolated, because its network can be open', async () => {
+  const world = createExecution();
+  world.outside.exists = false;
+  let stored = await world.keep({ state: 'queued' });
+  stored = await world.save(stored, transitionOf(reserve(world.deps, world.turn(stored.task))));
+  const { change } = transitionOf(await advance(world.deps, world.turn(stored.task)));
+  assert.equal(change.event.kind, 'prepared');
+  // Only the record of a passed verification says what the settings tell about the network.
+  assert.doesNotMatch(change.event.detail, /隔離|通信|ネットワーク/);
 });
 
 test('a request is recorded before it is sent, and sent again unchanged', async () => {
@@ -247,6 +259,69 @@ test('a fetched base is described once and has to stay the same', async () => {
 
   world.outside.files = { ...files, 'src/other.mjs': createFile(Buffer.from('changed\n')) };
   await assert.rejects(advance(world.deps, world.turn(renewed)), { code: 'snapshot' });
+});
+
+test('packed skills are loaded with the base, and every environment has to give the same', async () => {
+  const { name, material } = packed(pack);
+  const world = createExecution({ ...pinned, context: { review: material } }, { [name]: pack });
+  const stored = await world.keep(unloaded());
+  const first = transitionOf(await advance(world.deps, world.turn(stored.task)));
+  assert.deepEqual([first.change.event.kind, first.next.problem], ['workspace', undefined]);
+  assert.deepEqual(world.sources[0].pack, pack);
+  // The skills are no files of the project.
+  assert.equal(first.next.traffic.files, 1);
+  assert.notEqual(first.next.manifest_digest, manifestDigest);
+
+  const loadedOnce = await world.save(stored, first);
+  const renewed: Task = { ...loadedOnce.task, ...unloaded() };
+  const second = transitionOf(await advance(world.deps, world.turn(renewed)));
+  assert.equal(second.next.manifest_digest, first.next.manifest_digest);
+});
+
+test('a relay that refuses, loses or alters packed skills stops the task before any work', async () => {
+  const { name, material } = packed(pack);
+  const relays: Record<string, (source: Source) => Source> = {
+    refused: () => {
+      throw Object.assign(new Error('実行先の応答が契約に一致しません'), { code: 'invalid' });
+    },
+    lost: (source) => ({ ...source, pack: undefined }),
+    altered: (source) => ({ ...source, pack: plainPack }),
+  };
+  for (const [change, relay] of Object.entries(relays)) {
+    const world = createExecution({ ...pinned, context: { review: material } }, { [name]: pack });
+    world.outside.relay = relay;
+    const { task } = await world.keep(unloaded());
+    const { next } = transitionOf(await advance(world.deps, world.turn(task)));
+    assert.deepEqual([next.state, next.after, next.problem?.code], ['cleaning', 'blocked', 'backend'], change);
+    assert.match(next.problem?.message ?? '', /Runtime と Manager を制御側と同じ版に/, change);
+    assert.deepEqual(world.calls, ['load'], change);
+  }
+});
+
+test('code and skills that are too large together are not called a difference of versions', async () => {
+  const { name, material } = packed(pack);
+  const world = createExecution({ ...pinned, context: { review: material } }, { [name]: pack });
+  world.outside.relay = () => {
+    const fields = { code: 'invalid', oversized: true };
+    throw Object.assign(new Error('依頼データが転送上限を超えています'), fields);
+  };
+  const { task } = await world.keep(unloaded());
+  const { next } = transitionOf(await advance(world.deps, world.turn(task)));
+  assert.deepEqual([next.state, next.after, next.problem?.code], ['cleaning', 'blocked', 'backend']);
+  const message = next.problem?.message ?? '';
+  assert.match(message, /^依頼データが転送上限を超えています。.*約 48 MiB/);
+  assert.match(message, /source_paths.*補助ファイル.*新しく依頼/);
+  assert.doesNotMatch(message, /同じ版|Manager/);
+  assert.deepEqual(world.calls, ['load']);
+});
+
+test('the choice of an environment receives no packed skills', async () => {
+  const { name, material } = packed(pack);
+  const world = createExecution({ ...pinned, context: { review: material } }, { [name]: pack });
+  const { task } = await world.keep(unloaded({ stage: 'choose', candidate: undefined }));
+  const { change } = transitionOf(await advance(world.deps, world.turn(task)));
+  assert.equal(change.event.kind, 'selection_workspace');
+  assert.deepEqual(world.sources, [{ commit: task.base, files: {} }]);
 });
 
 test('a source other than the accepted one is never loaded', async () => {

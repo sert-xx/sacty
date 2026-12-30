@@ -2,7 +2,8 @@ import type { ManagerErrorCode } from '@sacty/contracts/backend';
 
 const messages: Record<ManagerErrorCode, string> = {
   invalid: '実行先の応答が契約に一致しません',
-  access: '実行先にアクセスできません。接続用の認証と実行ユーザーの権限を確認してください',
+  access:
+    '実行先にアクセスできません。接続用の認証、実行ユーザーの権限、実行先で許可しているイメージと取得元を確認してください',
   missing: '試行の実行環境が見つかりません',
   conflict: '同名の別リソースがあります。変更せず停止しました',
   configuration:
@@ -20,6 +21,18 @@ export class ExecutionError extends Error {
     super(message);
     this.name = 'ExecutionError';
     this.code = code;
+  }
+}
+
+/**
+ * The data is larger than one transfer can be, so this side has not sent it. Its
+ * code is also used for replies. Only `oversized` tells the two apart.
+ */
+export class TransferLimitError extends ExecutionError {
+  readonly oversized = true;
+
+  constructor() {
+    super('invalid', '依頼データが転送上限を超えています');
   }
 }
 

@@ -9,7 +9,7 @@ import { sampleKey } from '@sacty/domain/job';
 
 import { Client } from './client.js';
 import { checkIsolation, checkRemoved } from './container.js';
-import { checkProtocol } from './protocol.js';
+import { checkProtocol, unregisteredImage } from './protocol.js';
 
 export interface WorkspaceOptions {
   socket: string;
@@ -124,6 +124,19 @@ export async function checkWorkspace(options: WorkspaceOptions): Promise<void> {
       await client.refused('inspect', { spec: other }, 409, 'conflict');
       await client.refused('load', { spec: other, source }, 409, 'conflict');
       await client.refused('remove', { spec: other }, 409, 'conflict');
+      assert.equal((await client.inspect(spec)).phase, 'ready');
+    });
+
+    await step('未登録のイメージの後片付け', async () => {
+      // 起動を断られた依頼も、環境がないことを確かめられなければ終われない。
+      const { stage, ttl_seconds } = spec;
+      const refused: Spec = { runtime: newId(), id: newId(), image: unregisteredImage, stage, ttl_seconds };
+      await client.refused('ensure', { spec: refused }, 403, 'access');
+      await client.remove(refused);
+      assert.equal((await client.inspect(refused)).phase, 'missing');
+      // 片付けを受け付けても、別のイメージで動く環境は消せない。
+      const renamed: Spec = { ...spec, image: unregisteredImage };
+      await client.refused('remove', { spec: renamed }, 409, 'conflict');
       assert.equal((await client.inspect(spec)).phase, 'ready');
     });
 

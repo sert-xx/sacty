@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { digest } from '@sacty/contracts/digest';
-import type { Check, Result, Usage } from '@sacty/contracts/job';
+import type { Check, Choice, Result, Unmet, Usage } from '@sacty/contracts/job';
+import { maxPlaces } from '@sacty/contracts/job';
 import type { Deliverable, Judgment, Observation } from '@sacty/contracts/policy';
 import { Stage } from '@sacty/contracts/policy';
 import type { Delta } from '@sacty/contracts/worktree';
@@ -15,6 +16,7 @@ import {
   sampleKey,
   touchesBiomeConfig,
   validateResult,
+  validateStatus,
   validCheck,
   validSample,
   validUsage,
@@ -101,6 +103,127 @@ test('unknown, missing and mistyped fields are rejected', () => {
   }
   validateResult(result({ summary: '一行変更', changes: { name: { data: '' } } }), 'implement');
   rejects(result({ summary: '一行変更', changes: { '../name': file('x') } }), 'implement');
+});
+
+test('a choice names one environment or what is missing for all of them', () => {
+  const reason = 'ブラウザの検証に使う環境がありません';
+  const missing = ['nodejs-playwright の登録'];
+  validateResult(result({ choice: { name: 'nodejs', reason: '依存定義と一致' } }), 'choose');
+  validateResult(result({ choice: { name: '', reason, missing } }), 'choose');
+  const unclear: Choice[] = [
+    { name: '', reason },
+    { name: '', reason, missing: [] },
+    { name: '', reason, missing: [' '] },
+    { name: '', reason, missing: Array.from({ length: 33 }, () => 'a') },
+    { name: '', reason: '', missing },
+    { name: 'nodejs', reason, missing },
+    { name: 'nodejs', reason, missing: [] },
+    { name: '../nodejs', reason },
+  ];
+  for (const choice of unclear) rejects(result({ choice }), 'choose');
+  rejects(result({ choice: { name: '', reason, missing } }), 'plan');
+});
+
+test('an environment is only chosen for a settled place', () => {
+  const chosen: Choice = { name: 'nodejs', reason: '依存定義と一致' };
+  const held: Choice = { name: '', reason: '対象が決まりません', missing: ['対象の場所'] };
+  validateResult(result({ choice: { ...chosen, places: ['apps/shop', '.'] } }), 'choose');
+  for (const places of [[], ['apps/shop']]) validateResult(result({ choice: { ...held, places } }), 'choose');
+  rejects(result({ choice: { ...chosen, places: [] } }), 'choose');
+  const many = Array.from({ length: maxPlaces + 1 }, (_, index) => `apps/${index}`);
+  for (const places of [['a', 'a'], [''], ['a\nb'], many]) {
+    rejects(result({ choice: { ...chosen, places } }), 'choose');
+    rejects(result({ choice: { ...held, places } }), 'choose');
+  }
+});
+
+const item: Unmet = {
+  feature: '在庫照会',
+  reason: '今の実在庫が必要です',
+  done: '',
+  remaining: '実在庫の照合',
+};
+const unmet = [item];
+/** Everything that a stage can return although a part of its work is not done. */
+const partial: Partial<Record<Stage, Partial<Result>>> = {
+  respond: { response },
+  plan: { brief: { goal: '件数', criteria: [], approach: [], excludes: [], question: '' } },
+  replan: { schedule: { reason: '順に進めます', groups: [['共通部分'], ['画面']] } },
+  implement: { summary: '途中まで', changes: { a: file('x') }, originals: { a: file('before') } },
+  review: { opinion: { verdict: 'pass', summary: '確認済み', findings: [] } },
+  observe: { observation },
+  decide: { judgment },
+};
+
+test('unmet work is never adopted by a caller that does not stop for it', () => {
+  for (const stage of Object.values(Stage)) {
+    for (const outcome of [{}, partial[stage] ?? {}]) {
+      rejects(result({ ...outcome, unmet }), stage);
+      assert.throws(() => validateResult(result({ ...outcome, unmet }), stage, {}), Error, stage);
+    }
+  }
+});
+
+test('a stage can report unmet work with or without what it has finished', () => {
+  const held = { holdsUnmet: true };
+  const refuses = (value: unknown, stage: Stage): void => {
+    assert.throws(() => validateResult(value, stage, held), Error, `${stage} ${JSON.stringify(value)}`);
+  };
+  for (const stage of Object.values(Stage)) {
+    const own = partial[stage];
+    if (own === undefined) {
+      // A choice has its own answer, and a verification only runs commands.
+      refuses(result({ unmet }), stage);
+      continue;
+    }
+    validateResult(result({ unmet }), stage, held);
+    validateResult(result({ ...own, unmet }), stage, held);
+    // The promise changes nothing for any other result.
+    validateResult(result(own), stage, held);
+    refuses(result({}), stage);
+    refuses(result({ unmet, problem: { code: 'timeout', message: '期限切れ' } }), stage);
+    for (const [other, outcome] of Object.entries(partial)) {
+      if (other !== stage) refuses(result({ ...outcome, unmet }), stage);
+    }
+  }
+  refuses(result({ unmet, checks: [check] }), 'verify');
+  refuses(result({ unmet, choice: { name: 'nodejs', reason: '一致' } }), 'choose');
+  refuses(result({ unmet, question: '対象を選んでください' }), 'implement');
+  refuses(result({ unmet, dependency: '共通の変更が必要' }), 'implement');
+  refuses(result({ unmet, summary: 'a\nb' }), 'implement');
+});
+
+test('a report of unmet work tells a person what is left', () => {
+  const report = (items: unknown): unknown => ({ usage, unmet: items });
+  validateResult(report([{ ...item, done: '表の値を確認' }, item]), 'respond', { holdsUnmet: true });
+  for (const items of [
+    null,
+    [],
+    Array.from({ length: 33 }, () => item),
+    [{ ...item, feature: '' }],
+    [{ ...item, reason: ' ' }],
+    [{ ...item, remaining: '' }],
+    [{ ...item, done: 'a\nb' }],
+    [{ ...item, done: undefined }],
+    [{ ...item, waived: true }],
+    [item, { ...item, feature: 'あ'.repeat(121) }],
+  ]) {
+    const label = JSON.stringify(items);
+    assert.throws(() => validateResult(report(items), 'respond', { holdsUnmet: true }), Error, label);
+  }
+});
+
+test('a relay passes a report of unmet work on without judging it', () => {
+  const id = 'a'.repeat(32);
+  const finished = (changes: object) => ({
+    id,
+    phase: 'finished',
+    result: { ...result({ response }), ...changes },
+  });
+  validateStatus(finished({ unmet }), id);
+  for (const changes of [{ unmet: item }, { unmet: [{ ...item, reason: undefined }] }, { pending: unmet }]) {
+    assert.throws(() => validateStatus(finished(changes), id), Error, JSON.stringify(changes));
+  }
 });
 
 test('the formatter reports the exact changes that it left', () => {

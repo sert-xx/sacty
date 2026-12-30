@@ -79,6 +79,22 @@ test('a past decision never appears as the current one', async () => {
   assert.ok(!output.includes('現在 ·'));
 });
 
+test('answers about unmet work are apart from those about a judgment', async () => {
+  const answers = {
+    'unmet-00000011': { question: '棚の場所', answer: '不要', revision: 12 },
+    'unmet-00000007': { question: '棚の在庫', answer: '12 個', revision: 8 },
+    'decision-00000009': { question: '下限は 0 か', answer: 'はい', revision: 10 },
+  };
+  const output = await show(detail({ task: task({ answers }) }));
+  includes(output, [
+    '\n人の回答と指示（古い順）\nr10　下限は 0 か\n  はい\n\n未実施の作業への回答（古い順）\nr8　棚の在庫\n  12 個\nr12　棚の場所\n  不要\n',
+  ]);
+  const { 'decision-00000009': judged, ...unmet } = answers;
+  const onlyUnmet = await show(detail({ task: task({ answers: unmet }) }));
+  assert.ok(onlyUnmet.includes(unmet['unmet-00000007'].answer) && !onlyUnmet.includes('人の回答と指示'));
+  assert.ok(!onlyUnmet.includes(judged.question));
+});
+
 test('earlier problems are located by their decision, not by a file', async () => {
   const judgment: Partial<Judgment> = {
     responses: [

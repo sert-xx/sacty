@@ -1,4 +1,5 @@
 // 規約の確認と編集で使う、画面に依存しない処理。通信と保存は行わない。
+import { registration } from '@/lib/projects';
 import type {
   Catalog,
   CatalogProject,
@@ -26,7 +27,7 @@ export interface EditorData {
 
 // カタログのうち、この画面が読む項目だけを表す。
 export type ProjectEntry = Pick<CatalogProject, 'contexts' | 'source' | 'branch' | 'github'>;
-export type ContextCatalog = Pick<Catalog, 'context' | 'orchestrator' | 'git_profiles'> & {
+export type ContextCatalog = Pick<Catalog, 'context' | 'orchestrator' | 'git_profiles' | 'registered'> & {
   projects: Record<string, ProjectEntry>;
 };
 
@@ -41,10 +42,6 @@ export interface StageView {
 
 export function shortId(value: string, length = 8): string {
   return value.slice(0, length);
-}
-
-export function layerPlace(layer: Pick<ContextLayer, 'github' | 'ref' | 'directory'>): string {
-  return [layer.github || 'ローカル Git', layer.ref, layer.directory || '/'].join(' · ');
 }
 
 const stageNames: Partial<Record<Stage, string>> = {
@@ -91,11 +88,10 @@ export function decisionProject(source: string): string {
   return parts.length === 4 && parts[1] === 'decisions' ? parts[2] : '';
 }
 
-export function projectNames(catalog: ContextCatalog): string[] {
-  return Object.keys(catalog.projects).sort();
-}
-
+// Git で登録したプロジェクトの規約は 1 つだけで、登録名で読む。登録に不備があれば読めない。
 export function contextNames(catalog: ContextCatalog, project: string): string[] {
+  const registered = registration(catalog, project);
+  if (registered) return registered.fault ? [] : [project];
   return catalog.projects[project]?.contexts ?? [];
 }
 

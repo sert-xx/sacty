@@ -7,7 +7,7 @@ import { safePath } from '../job/paths.js';
 import { oneOf } from '../job/shape.js';
 import { flag, integer, shape, text } from '../policy/shape.js';
 import { short } from '../policy/text.js';
-import { checkIssue, checkRecord, checkRevision, compact, plain } from './fields.js';
+import { checkIssue, checkRecord, checkRevision, compact, confirmed, plain } from './fields.js';
 
 const isLookup = shape<Lookup>({}, { ref: text, query: text, offset: integer, diff: flag });
 const isFeedback = shape<Feedback>({ revision: integer, ref: text, mode: text, reason: text }, {});
@@ -24,7 +24,6 @@ const feedbackModes = Object.values(FeedbackMode);
 const isFeedbackMode = oneOf(...feedbackModes);
 
 const commitPattern = /^[0-9a-f]{40}$/;
-const previewPattern = /^[0-9a-f]{64}$/;
 /** The limit of one document, in bytes. */
 const maxDocument = 48 * 1024;
 
@@ -117,11 +116,4 @@ export function validateContextEdit(value: unknown): ContextEdit {
     issue: issue || undefined,
     preview: confirmed(value.preview),
   });
-}
-
-/** Without a preview nothing is written, so a damaged one must not count as absent. */
-function confirmed(preview: string | undefined): string | undefined {
-  if (preview === undefined || preview === '') return undefined;
-  if (!previewPattern.test(preview)) throw new Error('確認値は、表示された値をそのまま指定してください');
-  return preview;
 }

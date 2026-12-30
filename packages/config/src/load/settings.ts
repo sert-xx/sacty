@@ -1,12 +1,15 @@
 import type {
+  AddedChecks,
   ChangeCheck,
   Comparison,
   Context,
   Database,
   DefaultsInput,
   Environment,
+  GitAccess,
   GitLayer,
   Inspection,
+  LocalGuidance,
   PageTarget,
   Project,
   References,
@@ -15,7 +18,7 @@ import type {
 import type { AuthFields } from '../secrets.js';
 import type { BackendFields } from './backend.js';
 import type { contextStages } from './context.js';
-import { complete, explicit, fields, flag, integer, list, named, oneOf, text } from './decode.js';
+import { complete, entries, explicit, fields, flag, integer, list, named, oneOf, text } from './decode.js';
 import type { Decoder } from './decode.js';
 
 export type DatabaseFields = { [Field in keyof Database]: string };
@@ -29,6 +32,7 @@ export interface Settings {
   database: DatabaseFields;
   defaults: DefaultsInput;
   projects: Record<string, Partial<Project>>;
+  git_access: GitAccess;
   contexts: Record<string, Context>;
   environments: Record<string, Environment>;
   providers: Record<string, ProviderFields>;
@@ -116,6 +120,41 @@ const project = explicit(
   'allowed_paths',
 );
 
+/** Texts by a host or a URL. An error gives the position, because a URL can hold a token. */
+const addressed: Decoder<Record<string, string>> = (node, path) =>
+  Object.fromEntries(
+    entries(node, path).map(([key, value], index) => [key, text(value, `${path} の ${index + 1} 件目`)]),
+  );
+
+// Without a reference, the current content is used instead of a commit, so a blank one is an error.
+const localGuidance = explicit(
+  complete(fields<LocalGuidance>({ repo: text, ref: text, path: text }), { repo: '' }),
+  'repo',
+  'ref',
+  'path',
+);
+
+const addedChecks = complete(fields<AddedChecks>({ url: text, repository: text, checks: commands }), {
+  url: '',
+  repository: '',
+  checks: [],
+});
+
+// An omitted list permits more than any written one, and omitted guidance leaves
+// it to Git, so a blank one must not count as omitted.
+const gitAccess = explicit(
+  fields<GitAccess>({
+    repositories: texts,
+    directories: texts,
+    credentials: addressed,
+    checkouts: addressed,
+    guidance: named(localGuidance),
+    added_checks: named(named(addedChecks)),
+  }),
+  'repositories',
+  'guidance',
+);
+
 const references = fields<References>({ mcp: texts, services: texts, environments: texts });
 
 const layer = complete(
@@ -155,9 +194,12 @@ const environment = complete(
   fields<Environment>({
     description: text,
     image: text,
+    images: named(text),
+    tools: named(text),
     context: text,
     requires: texts,
     checks: commands,
+    selectable_checks: commands,
     checks_on_change: list(changeCheck),
     format: oneOf('biome'),
   }),
@@ -196,13 +238,17 @@ const backend = complete(
 );
 
 /** Reads every setting by its name and type. Unknown names are errors. */
-export const settings = fields<Settings>({
-  version: integer,
-  database,
-  defaults,
-  projects: named(project),
-  contexts: named(context),
-  environments: named(environment),
-  providers: named(provider),
-  backends: named(backend),
-});
+export const settings = explicit(
+  fields<Settings>({
+    version: integer,
+    database,
+    defaults,
+    projects: named(project),
+    git_access: gitAccess,
+    contexts: named(context),
+    environments: named(environment),
+    providers: named(provider),
+    backends: named(backend),
+  }),
+  'git_access',
+);

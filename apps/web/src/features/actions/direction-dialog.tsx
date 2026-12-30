@@ -6,7 +6,7 @@ import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/co
 import { lookup } from '@/lib/lookup';
 import type { Detail } from '@/lib/types';
 import { type ActionDialogProps, ActionForm, useOpened } from './action-form';
-import { actionLabel, isManaged, openQuestion, questionFor } from './available';
+import { actionLabel, awaitsUnmet, isManaged, openQuestion, questionFor } from './available';
 import type { DirectionKind } from './contract';
 import { LENSES, short } from './labels';
 import { Hint, NOTE_LIMIT, Notice, Quote, TextField } from './parts';
@@ -152,7 +152,7 @@ function DirectionForm({ kind, session, kept }: DirectionDialogProps & { kept?: 
       )}
       <DirectionGuide kind={kind} detail={opened} />
       <TextField
-        label={question || NOTE_LABELS[kind]}
+        label={question || (awaitsUnmet(task) ? '確かめた結果、または不要という判断' : NOTE_LABELS[kind])}
         value={note}
         onChange={(value) => update(value, limited, selected)}
         rows={4}
@@ -178,7 +178,7 @@ const NOTE_LABELS: Record<DirectionKind, string> = {
   replan: '見直したい理由、先に進めたい作業',
 };
 
-function DirectionGuide({ kind, detail }: { kind: DirectionKind; detail: Detail }) {
+export function DirectionGuide({ kind, detail }: { kind: DirectionKind; detail: Detail }) {
   const { task, decision } = detail;
   if (kind === 'replan')
     return (
@@ -195,6 +195,19 @@ function DirectionGuide({ kind, detail }: { kind: DirectionKind; detail: Detail 
           </p>
         )}
         <DirectionNotes detail={detail} />
+      </>
+    );
+  if (awaitsUnmet(task))
+    return (
+      <>
+        <p>
+          回答すると、止めた工程からやり直します。まだ確かめていない作業は、その旨を書いてください。回答が足りなければ、もう一度止めて確認します。
+        </p>
+        {task.unmet?.items.map(({ feature, reason, remaining }, index) => (
+          <Quote key={index} label={`${index + 1}. ${feature}`}>
+            {`${remaining}\n必要な理由: ${reason}`}
+          </Quote>
+        ))}
       </>
     );
   if (isManaged(task))

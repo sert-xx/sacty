@@ -190,7 +190,13 @@ test('Codex reads the prompt from its input and writes a separate answer file', 
   assert.equal(option(run, '--sandbox'), 'danger-full-access');
   const schema = await readFile(option(run, '--output-schema') ?? '', 'utf8');
   assert.ok(run.input.endsWith(schema));
-  for (const setting of ['approval_policy="never"', 'web_search="disabled"', 'project_doc_max_bytes=0']) {
+  for (const setting of [
+    'approval_policy="never"',
+    'web_search="disabled"',
+    'project_doc_max_bytes=0',
+    'skills.include_instructions=false',
+    'skills.bundled.enabled=false',
+  ]) {
     assert.ok(settings(run).includes(setting), setting);
   }
 });

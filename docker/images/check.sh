@@ -67,27 +67,22 @@ JS
     sacty-playwright node browser.cjs
     ;;
   java)
-    cat > Hello.java <<'JAVA'
-class Hello {
-  public static void main(String[] args) {
-    System.out.println("java " + Runtime.version());
-  }
-}
-JAVA
-    javac Hello.java
-    java Hello
-    cat > pom.xml <<'XML'
-<project xmlns="http://maven.apache.org/POM/4.0.0">
-  <modelVersion>4.0.0</modelVersion>
-  <groupId>example</groupId>
-  <artifactId>check</artifactId>
-  <version>1</version>
-  <packaging>pom</packaging>
-</project>
-XML
+    cp -R /usr/local/share/sacty/java/. .
     mvn --version
-    mvn --batch-mode --offline validate
+    mvn --batch-mode --offline test
+    # Maven also succeeds if it finds no test.
+    grep -q 'tests="1"' target/surefire-reports/TEST-SumTest.xml
     test -d "$HOME/.m2/repository"
+
+    # A defect has to fail the same command, and because of the test.
+    rm -r target
+    sed -i 's/left + right/left - right/' src/main/java/Sum.java
+    echo 'The next run has to report one failure.'
+    if mvn --batch-mode --offline test; then
+      echo 'Maven accepted a failing test' >&2
+      exit 1
+    fi
+    grep -q 'failures="1"' target/surefire-reports/TEST-SumTest.xml
     ;;
   go)
     go version

@@ -1,12 +1,13 @@
-import type { Config } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { Pinned, Task } from '@sacty/contracts/task';
-import { changeChecks, currentGrant, extendChecks } from '@sacty/domain/project';
+import { changeChecks, currentGrant, extendChecks, runningSettings } from '@sacty/domain/project';
 import { lacksCheck, verified } from '@sacty/domain/task';
 import { observationSeal } from '@sacty/domain/verification';
 
+import { nothingAdded } from '../added-checks.js';
 import { ApplicationError, checkInput } from '../errors.js';
 import { replacePin } from '../evidence.js';
+import type { Settings } from '../ports.js';
 import type { Dependencies } from '../service.js';
 import { clearChecks } from '../transitions.js';
 import { currentVersion } from '../versions.js';
@@ -20,13 +21,17 @@ export async function recheck(
   { tasks }: Pick<Dependencies, 'tasks'>,
   { task, next }: Operation,
   pinned: Pinned,
-  config: Config,
+  settings: Settings,
 ): Promise<Outcome> {
   const busy = task.active !== undefined || (task.peers ?? []).length > 0;
   if (busy || !lacksCheck(task) || !verified(task)) throw new ApplicationError('action');
-  const grant = currentGrant(task, pinned, config);
+  const grant = currentGrant(task, pinned, settings);
   if (grant === undefined) throw new ApplicationError('scope');
-  const project = checkInput(() => extendChecks(pinned.project, grant.project));
+  // The general rule cannot tell that an addition exists, but for another repository.
+  if (task.definition !== undefined && grant.project.checks.length <= pinned.project.checks.length) {
+    throw new ApplicationError('invalid', nothingAdded(task));
+  }
+  const project = checkInput(() => extendChecks(pinned.project, grant.project, pinned.environment));
   // Its paths select the conditional checks.
   await currentVersion({ tasks }, task);
 
@@ -51,7 +56,8 @@ async function reusesReports(tasks: Dependencies['tasks'], task: Task, extended:
   const { observation_seal: seal, decisions = [], input } = task;
   const last = decisions.at(-1);
   if (seal === undefined || last === undefined || (input.from ?? []).length > 0) return false;
-  if (seal !== observationSeal(task, extended)) return false;
+  // The observers were sealed with the image that they ran in.
+  if (seal !== observationSeal(task, runningSettings(task, extended))) return false;
   await tasks.confirm(task, `decision/${last.id}`, digest(last));
   return true;
 }

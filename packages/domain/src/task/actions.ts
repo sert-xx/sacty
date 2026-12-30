@@ -1,6 +1,7 @@
-import type { ActionKind, Task } from '@sacty/contracts/task';
+import type { ActionKind, State, Task } from '@sacty/contracts/task';
 
 import { preflight } from '../project.js';
+import type { Withdrawal } from '../project.js';
 import { latest } from './revision.js';
 import { criteria, orchestrated } from './version.js';
 
@@ -11,6 +12,8 @@ import { criteria, orchestrated } from './version.js';
 export function actions(task: Task): ActionKind[] {
   // Nobody knows yet what an interrupted write to a page has changed.
   if (task.page_pending !== undefined) return [];
+  if (task.unmet !== undefined && waiting.has(task.state)) return actionsWhenUnmet(task);
+  if (isRefused(task)) return task.active === undefined ? ['retry', 'cancel'] : ['cleanup'];
   const output = latest(task);
   const stopped = output?.kind === 'trial' && output.withdrawn === true;
   const possible = actionsByState(task).filter((kind) => !stopped || (kind !== 'accept' && kind !== 'publish'));
@@ -18,6 +21,35 @@ export function actions(task: Task): ActionKind[] {
   if (canAmend(task)) possible.push('amend');
   if (canReplan(task)) possible.push('replan');
   return possible;
+}
+
+/** The states in which a task waits for a person. */
+const waiting: ReadonlySet<State> = new Set(['paused', 'blocked', 'proposal', 'ready', 'approved']);
+
+/**
+ * Only a decision about the missing work leads on, at every stage. Without one,
+ * another attempt would end with the same report.
+ */
+function actionsWhenUnmet(task: Task): ActionKind[] {
+  if (task.active !== undefined) return ['cleanup'];
+  return canAmend(task) ? ['answer', 'cancel', 'amend'] : ['answer', 'cancel'];
+}
+
+/** Every reason for which the settings in force refuse an accepted task. */
+const refusals: Readonly<Record<Withdrawal, true>> = {
+  revoked: true,
+  unregistered: true,
+  moved: true,
+  forbidden: true,
+};
+
+/**
+ * No correction of the work restores a permission, so the next step would only
+ * be refused again. Once it is restored, a retry continues with what was fixed
+ * at intake.
+ */
+function isRefused({ state, problem }: Task): boolean {
+  return state === 'blocked' && problem !== undefined && Object.hasOwn(refusals, problem.code);
 }
 
 function actionsByState(task: Task): ActionKind[] {
@@ -28,7 +60,8 @@ function actionsByState(task: Task): ActionKind[] {
     case 'paused':
       return ['resume', 'cancel'];
     case 'proposal':
-      return task.stage === 'respond' ? ['approve', 'cancel'] : ['approve', 'revise', 'cancel'];
+      if (task.stage !== 'respond') return ['approve', 'revise', 'cancel'];
+      return canImplement(task) ? ['approve', 'cancel'] : ['cancel'];
     case 'ready':
       return ['accept', 'revise', 'cancel'];
     case 'approved':
@@ -73,6 +106,15 @@ function actionsWhenBlocked(task: Task): ActionKind[] {
   }
 }
 
+/**
+ * A question about a registered project is accepted without an environment, and
+ * nothing adds one later. Its proposal can only lead to a change as the source
+ * of a new request, which selects an environment.
+ */
+function canImplement({ definition, environment }: Task): boolean {
+  return definition === undefined || environment !== undefined;
+}
+
 function idle({ active, peers = [] }: Task): boolean {
   return active === undefined && peers.length === 0;
 }
@@ -91,12 +133,11 @@ function canAmend(task: Task): boolean {
   return criteria(task).length > 0;
 }
 
-/** Another division of the work cannot supply a decision, a check or a permission. */
+/** Another division of the work cannot supply a decision, a check or a source. */
 const unplannable: ReadonlySet<string> = new Set([
   'needs_check',
   'unsure',
   'reference',
-  'revoked',
   'inspection_unavailable',
   'inspection_basis',
 ]);

@@ -6,9 +6,9 @@ import { PublicationError } from '@sacty/contracts/backend';
 import type { Status } from '@sacty/contracts/job';
 import type { ManagerCall } from '@sacty/execution/http/messages';
 
-import { managerAccess } from '../src/access.js';
+import { canPublish, canRead, managerAccess } from '../src/access.js';
 import { verification } from './bridge/support.js';
-import { commit, config, failure, project, publication, service, spec, target } from './support.js';
+import { commit, config, failure, image, project, publication, service, spec, target } from './support.js';
 
 const connected = (): boolean => true;
 const other = { ...spec, image: 'worker:other' };
@@ -194,11 +194,53 @@ test('stopping the manager ends an exchange, but not a creation', async () => {
 test('a project without backends belongs to the default manager', () => {
   const settings = config({
     projects: { a: project, b: { ...project, backends: ['second'] }, c: { ...project, backends: [] } },
-    environments: { node: { image: 'worker:node' } },
   });
   assert.equal(managerAccess(settings, 'manager').projects.length, 2);
-  assert.deepEqual(managerAccess(settings, 'second'), {
-    projects: [settings.projects['b']],
-    images: ['worker:node'],
+  assert.deepEqual(managerAccess(settings, 'second'), { projects: [settings.projects['b']], images: [] });
+});
+
+test('a manager only starts the images that are registered for its own name', () => {
+  const fixed = (name: string): string => `registry.example/${name}@sha256:${'a'.repeat(64)}`;
+  const backend = { kind: 'manager', image, workspace: 'task' } as const;
+  const settings = config({
+    backends: { manager: backend, second: backend },
+    environments: {
+      node: { image: fixed('node'), images: { second: fixed('node-second') } },
+      go: { image: '', images: { second: fixed('go') } },
+      // The content behind a tag can change, so no controller selects it either.
+      tagged: { image: 'worker:node' },
+    },
   });
+  assert.deepEqual(managerAccess(settings, 'manager').images, [fixed('node')]);
+  assert.deepEqual(managerAccess(settings, 'second').images, [fixed('node-second'), fixed('go')]);
+});
+
+test('a repository that a definition names needs the list of the operator', () => {
+  const git_access = { repositories: ['https://github.com/example/'] };
+  const settings = config({ projects: { a: project }, git_access });
+  const access = managerAccess(settings, 'manager');
+  assert.equal(canRead(access, 'example/warehouse'), true);
+  assert.equal(canRead(access, 'Example/Warehouse', []), true);
+  assert.equal(canRead(access, 'example/warehouse', ['src']), false);
+  for (const github of [undefined, '', 'other/warehouse', 'example/../other/warehouse', 'example']) {
+    assert.equal(canRead(access, github), false, github);
+  }
+
+  // The registration alone is no permission here, unlike for a single person.
+  const registrations = { sacty: 'https://github.com/example/warehouse' };
+  for (const git of [undefined, {}, { checkouts: { [registrations.sacty]: '/synthetic' } }]) {
+    const unlisted = managerAccess(config({ registrations, git_access: git }), 'manager');
+    assert.equal(canRead(unlisted, 'example/warehouse'), false);
+  }
+});
+
+test('the list neither widens a limited project nor permits a publication', () => {
+  const git_access = { repositories: ['https://github.com/example/'] };
+  const access = managerAccess(config({ projects: { a: project }, git_access }), 'manager');
+  assert.equal(canRead(access, 'example/project', ['src', 'test']), true);
+  for (const github of ['example/project', 'Example/Project', 'example/project.git']) {
+    assert.equal(canRead(access, github), false, github);
+  }
+  assert.equal(canPublish(access, 'example/project', 'main'), true);
+  assert.equal(canPublish(access, 'example/warehouse', 'main'), false);
 });

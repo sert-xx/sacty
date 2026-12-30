@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import type { Backend as BackendConfig } from '@sacty/contracts/config';
 import type { Spec } from '@sacty/contracts/job';
+import { networkNote } from '@sacty/domain/project';
 
 import { createArgs, DockerBackend } from '../src/docker.js';
 import { ExecutionError } from '../src/errors.js';
@@ -74,6 +75,20 @@ test('a container is isolated and only gets the configured resources', () => {
   const mount = remote[remote.indexOf('--mount') + 1] ?? '';
   assert.match(mount, /^type=volume,dst=\/auth,volume-nocopy,readonly,/);
   assert.match(mount, /type=tmpfs/);
+});
+
+test('the record of the checks agrees with the network of their container', () => {
+  for (const network of [undefined, '', 'none', 'workers']) {
+    const containers: [BackendConfig, Spec][] = [
+      [{ ...single, network }, attempt],
+      [{ ...shared, network }, workspace],
+    ];
+    for (const [config, spec] of containers) {
+      const offline = createArgs(config, spec).join(' ').includes('--network none');
+      const recorded = networkNote(config).includes('ネットワークなし');
+      assert.equal(recorded, offline, JSON.stringify(config));
+    }
+  }
 });
 
 test('ensure creates and starts a container once', async () => {

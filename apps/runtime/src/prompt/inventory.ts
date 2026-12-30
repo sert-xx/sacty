@@ -2,6 +2,7 @@ import { isUtf8 } from 'node:buffer';
 
 import type { Request } from '@sacty/contracts/job';
 import type { File } from '@sacty/contracts/worktree';
+import { needsFiles } from '@sacty/domain/job/start';
 import { fileData } from '@sacty/system/worktree/files';
 import { inScope } from '@sacty/system/worktree/paths';
 
@@ -53,14 +54,12 @@ export function smallInventory(request: Request): Inventory {
  * Without tools a worker can open neither a guide nor another file. Everything
  * else it may need must therefore already be part of the prompt.
  */
-function canInline({ agent, context, input, stage }: Request): boolean {
-  const provider = agent?.provider;
+function canInline(request: Request): boolean {
+  const { agent, input } = request;
   return (
-    stage !== 'plan' &&
-    (provider === 'claude' || (provider === 'codex' && (stage === 'observe' || stage === 'decide'))) &&
+    Boolean(agent?.provider) &&
+    !needsFiles(request) &&
     (input.source_paths ?? []).length > 0 &&
-    Object.keys(context.skills).length === 0 &&
-    Object.keys(context.knowledge ?? {}).length === 0 &&
     Buffer.byteLength(input.patch ?? '') <= inlinePatchLimit &&
     Buffer.byteLength(input.test_changes ?? '') <= inlineChangesLimit
   );

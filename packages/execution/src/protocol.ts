@@ -13,7 +13,7 @@ import {
 
 import { outputText } from './cli.js';
 import type { CallResult } from './cli.js';
-import { commandError, ExecutionError } from './errors.js';
+import { commandError, ExecutionError, TransferLimitError } from './errors.js';
 
 /** The entry points of the worker image. */
 export const runtimeCommand = '/usr/local/bin/sacty-runtime';
@@ -66,11 +66,9 @@ export function runtimeArgs(spec: Spec, seconds: number, remote: 'github' | 'git
   return ['runtime', spec.runtime, spec.remote === true ? remote : 'local', String(seconds)];
 }
 
-export function encodeMessage(value: unknown): Buffer {
+export function encodeMessage(value: unknown, maxBytes = maxRequest): Buffer {
   const data = Buffer.from(canonicalJson(value));
-  if (data.length > maxRequest) {
-    throw new ExecutionError('invalid', '依頼データが転送上限を超えています');
-  }
+  if (data.length > maxBytes) throw new TransferLimitError();
   return data;
 }
 

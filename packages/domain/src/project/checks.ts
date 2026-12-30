@@ -1,4 +1,4 @@
-import type { Environment } from '@sacty/contracts/config';
+import { type Environment, maxChecks } from '@sacty/contracts/config';
 import type { Pinned, PinnedProject, Task } from '@sacty/contracts/task';
 
 import { validateChecks } from '../job/commands.js';
@@ -62,17 +62,30 @@ export function coversPlan(task: Task, pinned: Pinned): boolean {
 /**
  * Takes over the checks that the operator has added since intake, so that the
  * same version can be verified again. Nothing else may differ. The current
- * project comes from `currentGrant`, which includes the environment.
+ * project comes from `currentGrant`, which includes the environment. Pass the
+ * fixed environment as well, because its conditional checks run in addition.
  */
-export function extendChecks(pinned: PinnedProject, current: PinnedProject): PinnedProject {
+export function extendChecks(
+  pinned: PinnedProject,
+  current: PinnedProject,
+  { checks_on_change: rules = [] }: Pick<Environment, 'checks_on_change'> = {},
+): PinnedProject {
   const { checks } = current;
   validateChecks(checks);
   const kept = pinned.checks.length;
   if (checks.length <= kept || !same(checks.slice(0, kept), pinned.checks)) {
-    throw new Error('既存の検証は残し、プロジェクト設定の checks の末尾に新しい検証を追加してください');
+    throw new Error('既存の検証は順番も変えずに残し、設定の末尾に新しい検証を追加してください');
   }
-  if (checks.some((command, index) => index >= kept && includes(checks.slice(0, index), command))) {
-    throw new Error('同じ検証は追加できません');
+  const conditional = rules.map(({ command }) => command);
+  const known = (index: number): string[][] => [...checks.slice(0, index), ...conditional];
+  if (checks.some((command, index) => index >= kept && includes(known(index), command))) {
+    throw new Error('同じ検証は追加できません。作業環境の checks_on_change にある検証も追加できません');
+  }
+  // As in the settings, every conditional check counts, because a later version can select it.
+  if (checks.length + conditional.length > maxChecks) {
+    throw new Error(
+      `検証は、作業環境の checks_on_change も含めて${maxChecks}件までです。追加する検証を減らしてください`,
+    );
   }
   const extended = { ...pinned, checks };
   // This choice was made at intake and grants nothing.

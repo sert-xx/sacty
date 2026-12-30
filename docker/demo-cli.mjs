@@ -28,43 +28,76 @@ const reasons = {
     ? '元の在庫が −1、出庫数が 0 なら、従来どおり −1 を表示します。'
     : '引数と戻り値の型は同じです。元の在庫が負の場合にも表示が変わります。',
 };
+
+/** The text frozen for the lookup, by the name of its source. The settings of the CLI name the file, if any. */
+function suppliedSources() {
+  const [, index] = /"([^"\n]+\/sources\.json)"/.exec(process.argv.join('\n')) ?? [];
+  return index === undefined ? {} : JSON.parse(readFileSync(index, 'utf8'));
+}
+
+/** Undefined unless the supplied source really holds the quote. */
+function cite(sources, source, quote, fact) {
+  const line = (sources[source] ?? '').split('\n').findIndex((text) => text.includes(quote)) + 1;
+  return line > 0 ? { source, line, quote, fact } : undefined;
+}
+
+/** What the fixed stock example rests on. Empty if any of it is missing in the material of this request. */
+function stockBasis() {
+  const measured = '現在の計算は −3 個を返します。';
+  const [reference] = input.references ?? [];
+  if (reference?.text.includes(measured) && !reference.withheld) {
+    const fact = '在庫より多く出庫した場合の表示に差があります。';
+    return [{ source: '@1', line: 0, quote: measured, fact }];
+  }
+  const sources = suppliedSources();
+  const expected = 'assert.equal(remaining(2, 5), 0);';
+  const citations = [
+    cite(sources, file, old, '出庫数をそのまま差し引いています。'),
+    cite(sources, 'test/stock.test.mjs', expected, '出庫超過のテストで期待する残数は 0 個です。'),
+  ];
+  return citations.every(Boolean) ? citations : [];
+}
+
 let answer;
 if (consulting && input.mode !== 'plan') {
   // Fixed stock examples exercise the delivery contract without an account.
   // The production CLI uses the orchestrator, not this example mapping.
-  const mode = input.mode === 'ask' ? (input.references?.length ? 'epic' : 'research') : input.mode;
-  const planning = mode === 'epic' || mode === 'research-epic';
+  const basis = stockBasis();
+  // Another project gets no result of the example, only the statement that there is none.
+  const known = basis.length > 0;
+  const mode = input.mode === 'ask' ? (known && input.references?.length ? 'epic' : 'research') : input.mode;
+  const planning = known && (mode === 'epic' || mode === 'research-epic');
+  const compared = planning
+    ? '出庫時の表示について、対象者と確認方法を含めた改善案をまとめました。'
+    : '残数の計算と既存テストの期待を比較しました。';
+  const finding = known
+    ? '在庫 2 個から 5 個出庫すると、現在の計算は −3 個を返します。既存のテストは 0 個を期待しています。'
+    : '合成デモのため、この依頼には答えられません。答えられるのは、同梱の在庫サンプルの残数だけです。';
   answer = {
-    reason: planning
-      ? '出庫時の表示について、対象者と確認方法を含めた改善案をまとめました。'
-      : '残数の計算と既存テストの期待を比較しました。',
-    answer:
-      mode === 'epic'
-        ? ''
-        : '在庫 2 個から 5 個出庫すると、現在の計算は −3 個を返します。既存のテストは 0 個を期待しています。',
-    evidence:
-      input.references?.[0]?.text.includes('現在の計算は −3 個を返します。') && !input.references[0].withheld
-        ? [
-            {
-              source: '@1',
-              criterion: planning ? 1 : 0,
-              quote: '現在の計算は −3 個を返します。',
-              line: 0,
-              fact: '在庫より多く出庫した場合の表示に差があります。',
-            },
-          ]
+    reason: known ? compared : '合成デモの回答に使う在庫サンプルが、渡された資料にありません。',
+    answer: mode === 'epic' ? '' : finding,
+    evidence: basis.map((citation) => ({
+      ...citation,
+      criterion: planning && citation.source !== file ? 1 : 0,
+    })),
+    assumptions: [],
+    unknowns: [
+      known
+        ? '元の在庫が負の場合の表示は未確認です。'
+        : '依頼の内容は調べていません。確認するには、AI を使う設定で依頼してください。',
+    ],
+    // An answer can say that it found nothing. A plan or a page cannot, so its absence is reported.
+    unmet:
+      known || mode === 'research'
+        ? []
         : [
-            { source: file, quote: old, line: 3, criterion: 0, fact: '出庫数をそのまま差し引いています。' },
             {
-              source: 'test/stock.test.mjs',
-              criterion: planning ? 1 : 0,
-              quote: 'assert.equal(remaining(2, 5), 0);',
-              line: 14,
-              fact: '出庫超過のテストで期待する残数は 0 個です。',
+              feature: '合成デモの在庫サンプル',
+              reason: '合成デモは、同梱の在庫サンプルからだけ企画や案内を作れます。',
+              done: '',
+              remaining: '在庫サンプルを対象にするか、AI を使う設定で依頼してください。',
             },
           ],
-    assumptions: [],
-    unknowns: ['元の在庫が負の場合の表示は未確認です。'],
     epic: planning
       ? {
           title: '出庫可能な在庫数を正しく伝える',
@@ -102,7 +135,7 @@ if (consulting && input.mode !== 'plan') {
       },
     ];
   }
-  if (mode === 'page') {
+  if (mode === 'page' && known) {
     answer.answer = '';
     answer.reason = '倉庫の担当者が残数を確認するための案内を下書きしました。';
     answer.page = {
@@ -119,7 +152,11 @@ if (consulting && input.mode !== 'plan') {
       answer.page.sections[0].paragraphs.push('在庫と出庫数が同じとき、残数は 0 個です。');
   }
 } else if (input.options) {
-  answer = { name: input.options[0].name, reason: '合成デモのため、先頭の候補を選びました。' };
+  answer = {
+    name: input.options[0].name,
+    reason: '合成デモのため、先頭の候補を選びました。',
+    ...(input.places && { places: [input.places[0].path] }),
+  };
 } else if (schema.properties.goal || consulting) {
   answer = {
     goal: '出庫数が在庫を超えても、残数を負の値で表示しない。',

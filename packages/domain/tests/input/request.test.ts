@@ -5,6 +5,7 @@ import { requestText, validateNewInput } from '../../src/input.js';
 
 const id = '0123456789abcdef0123456789abcdef';
 const typed = { project: 'stock', title: '残数の下限' };
+const preview = 'c'.repeat(64);
 
 test('a request keeps every stated choice', () => {
   const input = {
@@ -19,6 +20,8 @@ test('a request keeps every stated choice', () => {
     lenses: ['acceptance', 'scope'],
     from: [`${id}@3`],
     allowed_paths: ['src', 'test/stock.test.mjs'],
+    target: 'web',
+    preview,
   };
   assert.deepEqual(validateNewInput(input), input);
 });
@@ -36,6 +39,9 @@ test('an unstated choice disappears instead of becoming a value', () => {
     from: [],
     issue: 0,
     allowed_paths: [],
+    target: '',
+    issue_url: '',
+    preview: '',
   };
   const input = validateNewInput(form);
   assert.deepEqual(input, typed);
@@ -94,6 +100,21 @@ test('an issue excludes a typed request', () => {
   }
 });
 
+test('the address of an issue stands for its number', () => {
+  const issue_url = 'https://github.com/example/warehouse/issues/42';
+  const input = { project: 'stock', target: 'web', issue_url, preview };
+  assert.deepEqual(validateNewInput(input), input);
+  assert.deepEqual(validateNewInput({ project: 'stock', issue: 0, issue_url: ` ${issue_url}\n` }), {
+    project: 'stock',
+    issue_url,
+  });
+  for (const extra of [{ title: '題名' }, { request: '本文' }]) {
+    assert.throws(() => validateNewInput({ ...input, ...extra }), /同時に指定できません/);
+  }
+  assert.throws(() => validateNewInput({ ...input, issue: 42 }), /一方だけ/);
+  assert.throws(() => validateNewInput({ ...input, issue_url: `${issue_url}/` }), /Issue の URL/);
+});
+
 test('each wrong choice gets its own explanation', () => {
   const cases: [object, RegExp][] = [
     [{ project: '' }, /プロジェクト/],
@@ -110,6 +131,8 @@ test('each wrong choice gets its own explanation', () => {
     [{ context: 'a b' }, /規約/],
     [{ backend: '/dev/null' }, /実行先/],
     [{ environment: '-image' }, /作業環境/],
+    [{ target: '../web' }, /作業対象/],
+    [{ preview: 'c'.repeat(63) }, /確認値/],
     [{ lenses: ['scope'] }, /必須/],
     [{ lenses: ['acceptance', 'acceptance'] }, /重複なく/],
     [{ from: [id] }, /ID@版/],

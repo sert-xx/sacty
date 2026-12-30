@@ -1,18 +1,27 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import type { ContextVersion, Environment } from '../src/config.js';
+import type { Choice, Manifest, Source } from '../src/job.js';
 import { parseJson } from '../src/json.js';
 import {
   ActionKind,
   BehaviorStatus,
   BehaviorTrend,
   FeedbackMode,
+  ItemUse,
   OutputKind,
+  SelectionMethod,
   State,
   TaskMode,
   TrialStatus,
+  type ContextMaterial,
+  type NewInput,
   type PinnedProject,
+  type Preparation,
+  type ProjectPreview,
   type PublicLayer,
+  type RegisteredProject,
   type Task,
 } from '../src/task.js';
 
@@ -67,6 +76,8 @@ test('task enumerations keep their wire values', () => {
     [TrialStatus, ['verified', 'check_failed', 'changes_requested']],
     [BehaviorStatus, ['same', 'different', 'unknown', 'unstable_base', 'skipped', 'no_input']],
     [BehaviorTrend, ['unchanged', 'changed', 'returned']],
+    [SelectionMethod, ['requested', 'single', 'rule', 'agent']],
+    [ItemUse, ['adopted', 'replaced', 'removed', 'refused', 'shadowed']],
   ];
   for (const [values, expected] of cases) assert.deepEqual(Object.values(values), expected);
 });
@@ -105,10 +116,45 @@ test('a task needs only the fields that are always stored', () => {
   assert.deepEqual(parseJson(JSON.stringify(task)), task);
 });
 
+// The type check rejects these values if a later field becomes required.
+test('earlier records and requests need none of the later fields', () => {
+  const commit = 'c'.repeat(40);
+  const environment: Environment = { image: 'nodejs:24' };
+  const version: ContextVersion = { name: 'team', ref: 'refs/heads/main', commit, digest: 'd1' };
+  const source: Source = { commit, files: {} };
+  const manifest: Manifest = { commit, entries: {} };
+  const choice: Choice = { name: 'nodejs', reason: '依存定義と一致' };
+  const preparation: Preparation = {
+    chosen_by_orchestrator: true,
+    name: 'nodejs',
+    image: 'nodejs:24',
+    reason: choice.reason,
+    survey: { commit, files: 0, bytes: 0, tests: 0 },
+  };
+  const input: NewInput = { project: 'app' };
+  const records = { environment, version, source, manifest, choice, preparation, input };
+  assert.deepEqual(parseJson(JSON.stringify(records)), records);
+});
+
 type Excluded<T> = [NonNullable<T>] extends [never] ? true : false;
+type Has<T, Name extends string> = Name extends keyof T ? true : false;
 
 // The type check rejects these values if a private field can be assigned again.
 test('stored settings and responses exclude the private fields', () => {
   const excluded: [Excluded<PinnedProject['pages']>, Excluded<PublicLayer['path']>] = [true, true];
   assert.deepEqual(excluded, [true, true]);
+});
+
+// The origins can name a directory of the host. Only the stored settings have them.
+test('nothing that a client receives has a field for the origins of the guidance', () => {
+  const shown: [
+    Has<Task, 'context_origins'>,
+    Has<Task, 'context_anonymous'>,
+    Has<ContextMaterial, 'origins'>,
+    Has<ContextMaterial, 'anonymous'>,
+    Has<ContextVersion, 'path'>,
+    Has<ProjectPreview, 'origins'>,
+    Has<RegisteredProject, 'path'>,
+  ] = [false, false, false, false, false, false, false];
+  assert.ok(shown.every((field) => !field));
 });

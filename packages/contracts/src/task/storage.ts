@@ -1,7 +1,8 @@
 import type { Agent, Auth, Backend, Bundle, ContextVersion, Environment, Project } from '../config.js';
 import type { Check, Option } from '../job.js';
 import type { Stage } from '../policy.js';
-import type { ContextSnapshot } from './knowledge.js';
+import type { FixedDefinition } from '../project.js';
+import type { ContextRecord, ContextSnapshot } from './knowledge.js';
 
 /** The agent of one stage. The authentication holds references to secrets, never their values. */
 export interface Assignment {
@@ -27,8 +28,15 @@ export type PinnedProject = Omit<Project, 'pages'> & { pages?: never };
 export interface Pinned {
   /** Only until the environment has been chosen. */
   selection?: Selection;
+  /** With the image for the backend below, and without those for other backends. */
   environment?: Environment;
   versions?: ContextVersion[];
+  /** Taken from the snapshot of the guidance, like the two fields below. */
+  context_record?: ContextRecord;
+  context_origins?: string[];
+  context_anonymous?: true;
+  /** Only for a registered project. The project below was derived from it. */
+  definition?: FixedDefinition;
   project: PinnedProject;
   reserved_dirs?: Record<string, true>;
   backend: Backend;

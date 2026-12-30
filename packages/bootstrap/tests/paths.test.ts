@@ -9,10 +9,12 @@ import { resolvePaths } from '../src/paths.js';
 const home = { HOME: '/home/example' };
 
 test('without a selection, the settings are local and the journal is in the home directory', () => {
-  const expected = { config: resolve('sacty-v2.yaml'), state: '/home/example/.sacty-v2' };
+  const state = '/home/example/.sacty-v2';
+  const expected = { config: resolve('sacty-v2.yaml'), optionalConfig: true, state };
   assert.deepEqual(resolvePaths({}, home), expected);
   assert.deepEqual(resolvePaths({ config: '', state: '', driver: '', dsn: '' }, home), expected);
-  assert.equal(resolvePaths({ config: '/srv/other.yaml' }, home).state, expected.state);
+  // Only the default place may be empty.
+  assert.deepEqual(resolvePaths({ config: '/srv/other.yaml' }, home), { config: '/srv/other.yaml', state });
 });
 
 test('an option replaces the environment, which replaces the default', () => {

@@ -22,6 +22,7 @@ import {
   actionLabel,
   arrangeActions,
   availableActions,
+  continuesAnew,
   footerNote,
   isPlanningQuestion,
   opensDialog,
@@ -167,7 +168,11 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew }: TaskActions
     >
       <p role="status" className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary" />
-        {waiting ? '最新の状態を読み込んでいます' : footerNote(task)}
+        {waiting
+          ? '最新の状態を読み込んでいます'
+          : continuesAnew(detail)
+            ? '提案を引き継いで、新しい依頼で開発に進めます'
+            : footerNote(task)}
       </p>
       {/* 幅が足りないときは、変更・取り消しと、判断を進める操作の間で折り返す。 */}
       <div className="flex flex-wrap items-center justify-end gap-2">

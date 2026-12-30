@@ -1,0 +1,150 @@
+import type { ProjectFault, TargetDefinition } from '@sacty/contracts/project';
+import type { ProjectPreview, RegisteredProject } from '@sacty/contracts/task';
+
+import { row, shortDigest } from '../extra/output.js';
+import { table } from '../table.js';
+import { type GuidanceSummary, overviewLines, summarize } from './guidance.js';
+import { brief, localTime } from './labels.js';
+
+/** A project in the list. Neither Git nor a login is needed to show it. */
+export interface ProjectRow extends RegisteredProject {
+  name: string;
+  /** Whether Git defines it. The settings of the operator define the others. */
+  registered: boolean;
+}
+
+/** Everything about a project but the text of its guidance. */
+export type PreviewSummary = Omit<ProjectPreview, 'context'> & { context?: GuidanceSummary };
+
+interface Target {
+  name: string;
+  definition?: TargetDefinition;
+  fault?: ProjectFault;
+  /** Why only a question can use it. */
+  limit?: ProjectFault;
+  /** What a request can name with -environment, preferred ones first. */
+  environments?: string[];
+}
+
+export function listLines(projects: readonly ProjectRow[]): string[] {
+  if (projects.length === 0) {
+    return [
+      'プロジェクトはまだありません。管理者が ~/.sacty/config.yaml の projects に、名前と Git の URL を登録してください。',
+    ];
+  }
+  const lines = table(projects.map((project) => [project.name, describeProject(project)]));
+  const usable = projects.filter(({ fault }) => fault === undefined);
+  const broken = projects.length - usable.length;
+  if (broken > 0) lines.push(`使えない登録が ${broken} 件あります。ほかのプロジェクトには影響しません。`);
+  if (usable.some(({ registered }) => registered)) lines.push(row('内容の確認', 'projects 名前'));
+  return lines;
+}
+
+/** What a request has to know before it is made. The text of the guidance has its own option. */
+export function previewLines(name: string, preview: ProjectPreview): string[] {
+  const { commit, context, context_fault: fault, definition, url, warnings = [] } = preview;
+  const targets = listTargets(preview);
+  const { format } = definition.context;
+  const guidance =
+    context === undefined
+      ? [row('規約', format, '使えません', fault?.message ?? '')]
+      : [
+          row('規約', format, `${context.versions.length} 層（番号の順に重ねる）`),
+          ...overviewLines(context),
+          row('規約の全件', `projects ${name} -context`),
+        ];
+  return [
+    `${definition.name}（${name}）`,
+    row('定義の Git の版', `${url}@${shortDigest(commit)}`),
+    '',
+    ...targetLines(targets),
+    row('コードを変えない依頼の作業環境', definition.base_environment),
+    '',
+    ...guidance,
+    '',
+    ...warnings.map((text) => row('注意', text)),
+    ...requestLines(name, preview, targets),
+  ];
+}
+
+export function summarizePreview({ context, ...rest }: ProjectPreview): PreviewSummary {
+  return context === undefined ? rest : { ...rest, context: summarize(context) };
+}
+
+function describeProject({ checked, fault, registered, url }: ProjectRow): string {
+  if (!registered) return '運用設定で定義';
+  const place = url === undefined ? [] : [url];
+  if (fault !== undefined) return row(...place, '使えません', fault.message);
+  if (checked === undefined) return row(...place);
+  const { at, commit = '', fault: found, title = '' } = checked;
+  const result = found === undefined ? `${title}@${shortDigest(commit)}` : `使えません。${found.message}`;
+  return row(...place, `${localTime(at)} の確認では ${result}`);
+}
+
+/** A target with an error counts as well, so that the one beside it is never taken for the only one. */
+function listTargets({ definition, environments, faults, read_only }: ProjectPreview): Target[] {
+  const reasons = new Map(Object.entries({ ...definition.faults, ...faults }));
+  const limits = new Map(Object.entries(read_only ?? {}));
+  const permitted = new Map(Object.entries(environments ?? {}));
+  const defined = new Map(Object.entries(definition.targets));
+  return [...new Set([...defined.keys(), ...reasons.keys()])].map((name) => ({
+    name,
+    definition: defined.get(name),
+    fault: reasons.get(name),
+    limit: limits.get(name),
+    environments: permitted.get(name) ?? defined.get(name)?.environments,
+  }));
+}
+
+function targetLines(targets: readonly Target[]): string[] {
+  if (targets.length === 0) return [row('作業対象', 'なし', '相談、調査、企画を依頼できます')];
+  const lines = targets.flatMap(({ definition, environments, fault, limit, name }) => {
+    if (definition === undefined || fault !== undefined) {
+      return [row(`  ${name}`, '使えません', fault?.message ?? '')];
+    }
+    if (limit === undefined) return [row(`  ${name}`, ...describeTarget(definition, environments))];
+    const { branch = '既定のブランチ', repository } = definition;
+    return [
+      row(`  ${name}`, repository, branch, '相談や調査だけに使えます'),
+      row('    ほかの依頼に使えない理由', limit.message),
+    ];
+  });
+  return [row('作業対象', `${targets.length} 件`), ...lines];
+}
+
+function describeTarget(target: TargetDefinition, environments: string[] | undefined): string[] {
+  const { allowed_paths: paths, branch, checks = [], repository } = target;
+  const cells = [
+    repository,
+    branch ?? '既定のブランチ',
+    environments === undefined
+      ? '環境は許可されたものから選定'
+      : `環境 ${brief(environments.join('、'))}（先頭を優先）`,
+  ];
+  if (paths !== undefined) cells.push(`変更範囲 ${brief(paths.join('、'))}`);
+  if (checks.length > 0) cells.push(`検証 ${brief(checks.map((check) => check.join(' ')).join(' / '))}`);
+  return cells;
+}
+
+function requestLines(name: string, preview: ProjectPreview, targets: readonly Target[]): string[] {
+  if (preview.context === undefined) {
+    return ['規約を使えるようになるまで、このプロジェクトには依頼できません。ほかのプロジェクトは使えます。'];
+  }
+  const usable = targets.filter(({ fault }) => fault === undefined);
+  const changeable = usable.some(({ limit }) => limit === undefined);
+  const placeholder = targets.length === 1 ? targets[0].name : '名前';
+  // A change finds a target that is alone without its name. A question never does.
+  const named = usable.length > 0 && (targets.length > 1 || !changeable);
+  const option = named ? ` -target ${placeholder}` : '';
+  const command = `create -project ${name}${option} -preview ${preview.preview} -title '…'`;
+  const lines = [row('確認値', preview.preview), row('依頼', command)];
+  if (usable.length === 0) return lines;
+  if (!changeable) {
+    lines.push('  コードを変える依頼は、今はできません。相談や調査では、-target を付けるとコードを読みます。');
+  } else if (named) {
+    lines.push('  コードを変える依頼には -target が必要です。相談や調査では、コードを読む場合だけ指定します。');
+  } else {
+    lines.push(`  相談や調査では、コードを読む場合だけ -target ${placeholder} を付けます。`);
+  }
+  return lines;
+}

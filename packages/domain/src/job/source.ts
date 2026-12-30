@@ -1,6 +1,7 @@
+import { namePattern } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { Entry, Manifest, Source } from '@sacty/contracts/job';
-import type { File, Snapshot } from '@sacty/contracts/worktree';
+import type { File, Files, Snapshot } from '@sacty/contracts/worktree';
 
 import {
   checkFiles,
@@ -27,12 +28,16 @@ export function validDigest(value: string): boolean {
   return digestPattern.test(value);
 }
 
-/** `remote` means that the runtime fetches the files itself. It never receives them from here. */
+/**
+ * `remote` means that the runtime fetches the base itself. It never receives its
+ * files from here. The packed skills arrive with either kind of source.
+ */
 export function validateSource(value: unknown, remote: boolean): asserts value is Source {
   const invalid = new Error('基準版の取得元が不正です');
   if (!isSource(value)) throw invalid;
-  const { commit, github = '', files } = value;
+  const { commit, github = '', files, pack } = value;
   validateSourcePaths(value.paths);
+  if (pack !== undefined) checkPack(pack);
   if (remote) {
     const repository = repositoryPattern.test(github) && !github.includes('..') && !github.endsWith('/.');
     if (files !== null || !validCommit(commit) || !repository) throw invalid;
@@ -40,6 +45,21 @@ export function validateSource(value: unknown, remote: boolean): asserts value i
   }
   if (files === null || github !== '' || !(validCommit(commit) || validDigest(commit))) throw invalid;
   checkFiles(files);
+}
+
+/**
+ * Every file belongs to a skill, and every skill still has its instructions.
+ * Files of the project in place of the pack are therefore never accepted.
+ */
+function checkPack(pack: Files): void {
+  checkFiles(pack);
+  const names = Object.keys(pack);
+  const belongs = (name: string): boolean => {
+    const [root, skill = '', ...rest] = name.split('/');
+    const guide = `skills/${skill}/SKILL.md`;
+    return root === 'skills' && rest.length > 0 && namePattern.test(skill) && Object.hasOwn(pack, guide);
+  };
+  if (names.length === 0 || !names.every(belongs)) throw new Error('スキルのファイルの構成が不正です');
 }
 
 /** Describes a file so that it can be recognized later without its content. */
@@ -53,23 +73,38 @@ export function describe(file: File): Entry {
   return { digest: digest(identity), lines, bytes: data.length };
 }
 
-export function index(snapshot: Snapshot): Manifest {
-  const entries = Object.entries(snapshot.files).map(([name, file]) => [name, describe(file)] as const);
+/** Whoever composes, loads or confirms a pack has to describe it with this function. */
+export function describeFiles(files: Files): Record<string, Entry> {
+  return Object.fromEntries(Object.entries(files).map(([name, file]) => [name, describe(file)]));
+}
+
+/**
+ * The name of a pack in the material. Without a pack there is none, so a pack
+ * that was lost on the way never matches the material that needs it.
+ */
+export function packDigest(pack: Manifest['pack']): string | undefined {
+  return pack === undefined ? undefined : digest(pack);
+}
+
+/** The pack is described apart from the base, because it is no part of the project. */
+export function index(snapshot: Snapshot, pack?: Files): Manifest {
   return compact({
     commit: snapshot.commit,
-    entries: Object.fromEntries(entries),
+    entries: describeFiles(snapshot.files),
     reserved_dirs: snapshot.reserved_dirs,
     excluded: snapshot.excluded,
+    pack: pack && describeFiles(pack),
   });
 }
 
 /** Leaves out what an omitted field already says, so that equal manifests have one digest. */
-function compact({ commit, entries, reserved_dirs: reserved = {}, excluded = 0 }: Manifest): Manifest {
+function compact({ commit, entries, reserved_dirs: reserved = {}, excluded = 0, pack }: Manifest): Manifest {
   return {
     commit,
     entries,
     ...(Object.keys(reserved).length > 0 && { reserved_dirs: reserved }),
     ...(excluded > 0 && { excluded }),
+    ...(pack !== undefined && { pack }),
   };
 }
 
@@ -86,18 +121,20 @@ function validEntry({ digest: identity, lines, bytes }: Entry): boolean {
 
 /**
  * The manifest later decides which originals and citations are accepted. It has
- * to match the files that were sent, or the paths that were requested.
+ * to match the files that were sent, or the paths that were requested. The pack
+ * is always sent, so it has to match even if the base was fetched.
  */
 export function validateManifest(value: unknown, source: Source): asserts value is Manifest {
   const invalid = new Error('基準版のファイル一覧が一致しません');
   if (!isManifest(value)) throw invalid;
   const entries = Object.entries(value.entries);
   if (value.commit !== source.commit || entries.length > maxFiles || (value.excluded ?? 0) < 0) throw invalid;
-  if (source.files !== null) {
-    const expected = index({ commit: source.commit, files: source.files, excluded: 0 });
-    if (digest(compact(value)) !== digest(expected)) throw invalid;
+  const { commit, files, pack, paths = [] } = source;
+  const expected = index({ commit, files: files ?? {}, excluded: 0 }, pack);
+  if (packDigest(value.pack) !== packDigest(expected.pack)) {
+    throw new Error('スキルのファイル一覧が一致しません');
   }
-  const { paths = [] } = source;
+  if (files !== null && digest(compact(value)) !== digest(expected)) throw invalid;
   const found = new Set<string>();
   let total = 0;
   for (const [name, entry] of entries) {

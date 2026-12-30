@@ -1,6 +1,15 @@
 import { maxChecks, namePattern } from '@sacty/contracts/config';
-import type { Instructions, Request } from '@sacty/contracts/job';
-import { RepairBase } from '@sacty/contracts/job';
+import type { Material, ProviderName } from '@sacty/contracts/config';
+import type {
+  CheckEnvironment,
+  Instructions,
+  Option,
+  PlaceNote,
+  Request,
+  ToolNeed,
+  WorkPlace,
+} from '@sacty/contracts/job';
+import { maxNoteLength, maxPlaceNotes, maxPlaces, RepairBase } from '@sacty/contracts/job';
 import type { Stage } from '@sacty/contracts/policy';
 import { ControllerReport, counterexample } from '@sacty/contracts/policy';
 
@@ -27,6 +36,7 @@ import {
   maxFile,
   maxPatch,
   safePath,
+  safeSource,
   validateSourcePaths,
 } from './files.js';
 import { validDigest } from './source.js';
@@ -35,6 +45,15 @@ import { isRequest } from './wire.js';
 
 export function supportsDiscovery(stage: Stage): boolean {
   return stage === 'respond' || stage === 'plan' || stage === 'implement';
+}
+
+/**
+ * Whether a worker is told where the checks of a change run. It has to be able
+ * to propose a change or to decide on one, because only then can it ask a person.
+ */
+export function supportsEnvironment(stage: Stage, mode?: Instructions['mode']): boolean {
+  if (stage === 'respond') return mode === 'ask' || mode === 'plan';
+  return stage === 'plan' || stage === 'decide';
 }
 
 /**
@@ -149,10 +168,16 @@ function checkBase({ files, workspace }: Request): void {
 
 /** Inputs that would influence a worker that must judge on its own. */
 function checkAudience({ stage, input }: Request): void {
-  const { options = [], languages = [], prior_decisions: prior = [], author_note: note = '' } = input;
-  if (stage !== 'choose' && options.length + languages.length > 0) {
+  const { options = [], languages = [], needs = [], places = [] } = input;
+  if (stage !== 'choose' && options.length + languages.length + needs.length + places.length > 0) {
     throw new Error('選択肢が不要な工程です');
   }
+  const { environment, mode } = input;
+  if (environment !== undefined) {
+    if (!supportsEnvironment(stage, mode)) throw new Error('作業環境は提案と総合判断だけに渡せます');
+    if (!validEnvironment(environment)) throw new Error('作業環境の名前か道具が不正です');
+  }
+  const { prior_decisions: prior = [], author_note: note = '' } = input;
   if (stage !== 'decide' && (input.reports !== undefined || note !== '' || prior.length > 0)) {
     throw new Error('ほかの担当の観測・実装者の申告・過去の採否は総合判断だけに渡せます');
   }
@@ -200,10 +225,46 @@ function checkWorker({ agent, credential, checks = [], context }: Request): void
   if (!Object.keys(context.skills).every((name) => namePattern.test(name))) {
     throw new Error('スキル名が不正です');
   }
+  checkPacked(context);
+  checkDenials(context, agent.provider);
 }
 
-function checkChoice({ files, workspace, input }: Request): void {
-  const { options = [], references = [], patch = '' } = input;
+/**
+ * The instructions of a packed skill are only in the pack, those of any other
+ * skill only in the request. If a relay dropped either sign of the pack, a
+ * worker would find an empty skill and go on without its instructions.
+ */
+function checkPacked({ pack, skills, knowledge = {} }: Material): void {
+  const entries = Object.values(skills);
+  const consistent =
+    pack === undefined
+      ? entries.every(({ packed, text }) => packed === undefined && text.trim() !== '')
+      : validDigest(pack) &&
+        entries.length > 0 &&
+        entries.every(({ packed, text }) => packed === true && text === '');
+  if (!consistent || Object.values(knowledge).some(({ packed }) => packed === true)) {
+    throw new Error('スキルの本文とファイル一式の指定が一致しません');
+  }
+}
+
+/**
+ * The last guard before a start. A person should have been told much earlier.
+ * It cannot confirm that the worker applies the other denials.
+ */
+function checkDenials({ denials = [] }: Material, provider: ProviderName): void {
+  for (const denial of denials) {
+    if ('unenforceable' in denial) {
+      if (denial.provider !== provider) continue;
+      throw new Error('この CLI では規約の禁止を再現できないため、作業を開始できません');
+    }
+    const subject = 'rule' in denial ? denial.rule : (denial.command[0] ?? '');
+    if (subject.trim() === '') throw new Error('規約の禁止に対象がありません');
+  }
+}
+
+function checkChoice({ files, workspace, context, input }: Request): void {
+  if (context.pack !== undefined) throw new Error('作業環境の選択にスキルのファイルは渡せません');
+  const { options = [], needs = [], references = [], patch = '' } = input;
   const sources = Object.keys(files).length + Object.keys(workspace?.delta ?? {}).length + references.length;
   if (
     options.length < 2 ||
@@ -215,12 +276,49 @@ function checkChoice({ files, workspace, input }: Request): void {
   ) {
     throw new Error('作業環境の選択には依頼と候補だけを指定してください');
   }
-  for (const { name, context, purpose = '', confirmed_files: confirmed } of options) {
-    if (!namePattern.test(name) || !namePattern.test(context) || (purpose !== '' && !short(purpose, 300))) {
-      throw new Error('作業環境の候補が不正です');
-    }
-    validateSourcePaths(confirmed);
+  for (const option of options) checkOption(option);
+  if (!needs.every(validNeed)) throw new Error('作業に必要な道具の記録が不正です');
+  if (input.places !== undefined) checkPlaces(input.places);
+}
+
+/** A single place leaves nothing to decide, and two of the same name could not be told apart. */
+function checkPlaces(places: readonly WorkPlace[]): void {
+  const paths = new Set(places.map(({ path }) => path));
+  const valid = ({ path, needs = [], notes }: WorkPlace): boolean =>
+    (path === '.' || safeSource(path)) && needs.every(validNeed) && (notes === undefined || validNotes(notes));
+  if (places.length < 2 || places.length > maxPlaces || paths.size < places.length || !places.every(valid)) {
+    throw new Error('変更できる場所の記録が不正です');
   }
+  for (const { definitions } of places) validateSourcePaths(definitions);
+}
+
+/** A few short lines, so that no document can reach the choice in their place. */
+function validNotes(notes: readonly PlaceNote[]): boolean {
+  const valid = ({ text, source }: PlaceNote): boolean => short(text, maxNoteLength) && safeSource(source);
+  return notes.length > 0 && notes.length <= maxPlaceNotes && notes.every(valid);
+}
+
+function checkOption({ name, context, purpose = '', confirmed_files: confirmed, tools }: Option): void {
+  if (!namePattern.test(name) || !namePattern.test(context) || (purpose !== '' && !short(purpose, 300))) {
+    throw new Error('作業環境の候補が不正です');
+  }
+  if (!validTools(tools)) throw new Error('作業環境の候補の道具が不正です');
+  validateSourcePaths(confirmed);
+}
+
+function validEnvironment({ name, tools }: CheckEnvironment): boolean {
+  return namePattern.test(name) && validTools(tools);
+}
+
+/** An empty version is a statement of its own: installed, but not known. */
+function validTools(tools: Readonly<Record<string, string>> = {}): boolean {
+  return Object.entries(tools).every(
+    ([tool, version]) => namePattern.test(tool) && (version === '' || short(version, 100)),
+  );
+}
+
+function validNeed({ tool, version, source }: ToolNeed): boolean {
+  return short(tool, 100) && (version === undefined || short(version, 100)) && short(source, 1024);
 }
 
 function sameTexts(a: readonly string[], b: readonly string[]): boolean {

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import type { Denial, Material, ProviderName, Skill } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
-import type { Check, Credential, Instructions, Request } from '@sacty/contracts/job';
+import type { Check, Credential, Instructions, Request, WorkPlace } from '@sacty/contracts/job';
+import { maxNoteLength, maxPlaceNotes, maxPlaces } from '@sacty/contracts/job';
 import type { Brief, Reports } from '@sacty/contracts/policy';
 import { Stage } from '@sacty/contracts/policy';
 
@@ -259,6 +261,166 @@ test('an environment is chosen from names without seeing the source', () => {
   rejects(draft('choose', {}, { files: { a: file('x') } }));
   rejects(draft('plan', { options: [first, first] }));
   rejects(draft('plan', { languages: ['Go'] }));
+});
+
+test('a choice can weigh the tools that are needed against those that are stated', () => {
+  const [first, second] = draft('choose').input.options ?? [];
+  assert.ok(first && second);
+  const needs = [
+    { tool: 'node', version: '>=24', source: 'package.json' },
+    { tool: 'npm', source: 'npm test' },
+  ];
+  const tools = { node: '24.22.0', git: '' };
+  validateRequest(draft('choose', { options: [{ ...first, tools }, second], needs }));
+  const unclear: Partial<Instructions>[] = [
+    { options: [{ ...first, tools: { '../node': '24' } }, second] },
+    { options: [{ ...first, tools: { node: '24\n25' } }, second] },
+    { needs: [{ tool: '', source: 'package.json' }] },
+    { needs: [{ tool: 'node', version: '', source: 'package.json' }] },
+    { needs: [{ tool: 'node', source: '' }] },
+  ];
+  for (const bad of unclear) rejects(draft('choose', bad));
+  const { input, ...rest } = draft('choose');
+  rejects({ ...rest, input: { ...input, needs: [{ tool: 'node', source: 'a', install: 'curl' }] } });
+  for (const stage of stages) if (stage !== 'choose') rejects(draft(stage, { needs }), stage);
+});
+
+test('only a worker that can propose or decide is told where the checks run', () => {
+  const environment = { name: 'web', tools: { node: '24.22.0', git: '' } };
+  for (const stage of ['plan', 'decide'] as const) {
+    validateRequest(draft(stage, { environment }));
+    // An operator does not have to state any tools.
+    validateRequest(draft(stage, { environment: { name: 'web' } }));
+  }
+  for (const mode of ['ask', 'plan'] as const) validateRequest(draft('respond', { mode, environment }));
+  for (const mode of ['research', 'epic', 'research-epic', 'page'] as const) {
+    rejects(draft('respond', { mode, environment }), mode);
+  }
+  for (const stage of stages) {
+    if (!['respond', 'plan', 'decide'].includes(stage)) rejects(draft(stage, { environment }), stage);
+  }
+  const invalid: Instructions['environment'][] = [
+    { name: '' },
+    { name: '../web' },
+    { name: 'web', tools: { '../node': '24' } },
+    { name: 'web', tools: { node: '24\n25' } },
+  ];
+  for (const bad of invalid) rejects(draft('plan', { environment: bad }));
+  // Neither the image nor any other setting belongs to it.
+  const { input, ...rest } = draft('plan');
+  for (const extra of [{ image: 'web:stable' }, { context: 'team' }, { checks: [['test']] }]) {
+    rejects({ ...rest, input: { ...input, environment: { ...environment, ...extra } } });
+  }
+});
+
+test('a choice can be told what each of several places needs', () => {
+  const needs = [{ tool: 'node', version: '>=24', source: 'apps/shop/package.json' }];
+  const shop = { path: 'apps/shop', needs, definitions: ['apps/shop/package.json'] };
+  const places = [shop, { path: '.' }];
+  validateRequest(draft('choose', { places }));
+  const invalid: Instructions['places'][] = [
+    [],
+    [shop],
+    [shop, shop],
+    [shop, { path: '../report' }],
+    [shop, { path: 'report', needs: [{ tool: '', source: 'go.mod' }] }],
+    [shop, { path: 'report', definitions: ['/etc/passwd'] }],
+    [shop, { path: 'report', definitions: [] }],
+    Array.from({ length: maxPlaces + 1 }, (_, index) => ({ path: `apps/${index}` })),
+  ];
+  for (const bad of invalid) rejects(draft('choose', { places: bad }));
+  const { input, ...rest } = draft('choose');
+  rejects({ ...rest, input: { ...input, places: [shop, { path: 'report', text: '本文' }] } });
+  for (const stage of stages) if (stage !== 'choose') rejects(draft(stage, { places }), stage);
+});
+
+test('a choice receives a few short notes about a place, each with its file', () => {
+  const note = { text: '注文を受け付ける画面', source: 'apps/shop/package.json' };
+  const placesWith = (notes: object[]) => [{ path: 'apps/shop', notes }, { path: 'docs' }] as WorkPlace[];
+  const longest = { ...note, text: '長'.repeat(maxNoteLength) };
+  validateRequest(draft('choose', { places: placesWith([note, longest]) }));
+  const invalid: object[][] = [
+    [],
+    Array.from({ length: maxPlaceNotes + 1 }, () => note),
+    [{ ...note, text: '長'.repeat(maxNoteLength + 1) }],
+    [{ ...note, text: '1行目\n2行目' }],
+    [{ ...note, text: ' ' }],
+    [{ ...note, source: '../README.md' }],
+    [{ ...note, source: '.env' }],
+    [{ text: note.text }],
+    [{ ...note, use: 'nodejs' }],
+  ];
+  for (const notes of invalid) rejects(draft('choose', { places: placesWith(notes) }), JSON.stringify(notes));
+});
+
+const whole: Skill = { source: 'team/skills/audit', text: '手順', locked: false };
+const packed: Skill = {
+  source: 'team/skills/audit',
+  text: '',
+  locked: true,
+  description: '監査',
+  packed: true,
+};
+const pack = digest('pack');
+
+test('a skill is either in the request or in the pack, and never lost between them', () => {
+  const guided = (context: Partial<Material>): Request =>
+    draft('implement', {}, { context: { rules: [], skills: {}, ...context } });
+  validateRequest(guided({ skills: { audit: whole } }));
+  validateRequest(guided({ skills: { audit: packed, style: packed }, pack }));
+  const unmarked: Skill = { ...packed, packed: undefined };
+  const inconsistent: Partial<Material>[] = [
+    // What is left if a relay drops the fields that it does not know.
+    { skills: { audit: packed } },
+    { skills: { audit: unmarked } },
+    { skills: { audit: unmarked }, pack },
+    { skills: { audit: packed, style: whole }, pack },
+    { skills: { audit: { ...packed, text: '手順' } }, pack },
+    { skills: { audit: packed }, pack: 'unknown' },
+    { pack },
+    { knowledge: { fee: packed } },
+  ];
+  for (const context of inconsistent) rejects(guided(context));
+  rejects({ ...guided({}), context: { rules: [], skills: { audit: { ...packed, packed: false } }, pack } });
+  // The environment is chosen before anything is loaded.
+  rejects(draft('choose', {}, { context: { rules: [], skills: { audit: packed }, pack } }));
+});
+
+test('a prohibition that cannot be reproduced only stops its own provider', () => {
+  const source = 'team/agents';
+  const start = (provider: ProviderName, denials: Denial[]): Request =>
+    draft('implement', {}, { agent: { provider }, context: { rules: [], skills: {}, denials } });
+  const enforceable: Denial[] = [
+    { provider: 'claude', source, rule: 'Read(./private/**)' },
+    { provider: 'codex', source, command: ['git', 'push'] },
+  ];
+  const broken: Denial = { provider: 'claude', source, unenforceable: '操作前の hooks は使えません' };
+  validateRequest(start('claude', enforceable));
+  validateRequest(start('codex', [...enforceable, broken]));
+  assert.throws(() => validateRequest(start('claude', [...enforceable, broken])), /再現できない/);
+  rejects(start('claude', [{ provider: 'claude', source, rule: ' ' }]));
+  rejects(start('codex', [{ provider: 'codex', source, command: [] }]));
+
+  const base = start('claude', []);
+  for (const denial of [
+    { provider: 'claude', source },
+    { provider: 'claude', source, command: ['git'] },
+    { provider: 'codex', source, rule: 'Bash(git:*)' },
+    { provider: 'claude', source, rule: 'Read(a)', unenforceable: '不明' },
+    { provider: 'other', source, unenforceable: '不明' },
+  ]) {
+    rejects({ ...base, context: { ...base.context, denials: [denial] } });
+  }
+});
+
+test('an unavailable feature is only named', () => {
+  const base = draft('decide');
+  const named = { kind: 'mcp', source: 'team/mcp.yaml', name: 'stock' };
+  const request = (feature: object) => ({ ...base, context: { ...base.context, unavailable: [feature] } });
+  validateRequest(request(named));
+  validateRequest(request({ kind: 'image', source: 'team/images.yaml' }));
+  rejects(request({ ...named, kind: 'gateway' }));
+  rejects(request({ ...named, url: 'https://stock.example' }));
 });
 
 test('a workspace replaces the files of the request', () => {

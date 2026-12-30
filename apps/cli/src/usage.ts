@@ -5,16 +5,22 @@ export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を
   sacty-v2 [-config sacty-v2.yaml] [-state DIR] [-driver sqlite|postgres|mysql] [-dsn-ref env:NAME] [-json] <command>
   sacty-v2 -server URL -access-ref env:NAME [-admin-ref env:NAME] <command>
 
+  プロジェクトは ~/.sacty/config.yaml の projects に、名前と Git の URL で登録します。
+  SACTY_CONFIG（ファイル）か SACTY_PROJECTS_JSON（{"名前": "URL"}）があれば、そちらだけを読みます。
+  -config は認証と実行先などの運用設定です。省略時は sacty-v2.yaml を読み、なければ手元の Docker を使います。
+  -config のファイルに projects があり、2 つの変数がなければ、~/.sacty/config.yaml は読みません。
   -state の既定は SACTY_V2_STATE、なければホームディレクトリの .sacty-v2 です。
   -driver と -dsn-ref は設定ファイルの database の代わりに使います。
   -admin-ref は遠隔から Git の規約と知識を提案するときに指定します。
   -json は機械向けの JSON で表示します。共通の引数はコマンド名の前に置きます。
 
 準備と運用
-  check                     設定と規約を検査（秘密は取得しない）
-  survey PROJECT            言語、依存、CI、利用できる作業環境を調査
-  prepare -project NAME [-environment NAME] [-backend NAME]  未変更の版で環境を検証
-  context [NAME]            規約とスキルの合成結果と Git の版を確認
+  check                     設定、登録、規約を検査（秘密は取得しない）
+  projects                  選べるプロジェクトと、使えない登録の理由
+  projects NAME [-context]  今の定義、作業対象、規約と確認値を Git から読む（-context は規約の内訳）
+  survey PROJECT [-target NAME] [-backend NAME]  言語、依存、CI、その実行先で利用できる作業環境を調査（作業対象が 1 件なら -target は省略可）
+  prepare -project NAME [-target NAME] [-preview 確認値] [-environment NAME] [-backend NAME]  未変更の版で環境を検証
+  context [NAME]            運用設定の contexts にある規約とスキルの合成結果と Git の版（登録したプロジェクトは projects NAME -context）
   context-edit -name NAME -layer ID -commit SHA -file PATH [-preview HASH]   標準入力で変更を確認・保存
   serve [-listen HOST:PORT] ブラウザーと API、タスクの進行を起動
     [-public-origin https://HOST -token-ref env:NAME]  共有 DB と HTTPS 入口を使う場合だけ指定
@@ -26,10 +32,14 @@ export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を
 
 依頼
   create -project NAME -title TITLE [-criterion TEXT ...] [-body TEXT]
-  create -project NAME -issue N
+  create -project NAME -issue N|URL
+    [-target NAME] [-preview 確認値]
     [-mode ask|research|epic|research-epic|page|inspect|plan|quick|auto] [-from ID@版 ...] [-context NAME] [-backend NAME] [-environment NAME]
     [-lenses acceptance,scope,maintenance] [-path PATH ...] [-key KEY]
     -body - で本文を標準入力から読みます。-key は重複送信を防ぐ識別子です。
+    -target は、プロジェクトの repositories.yaml に書かれた作業対象の名前です。
+    -preview を付けると、確認した後にプロジェクトの内容が変わっていた場合は受け付けません。
+    作業対象の名前と確認値は projects NAME で表示します。
     総合判断では常に3観点を確認します。-lenses は統括を使わない設定（defaults.orchestration: false）でだけ有効です。
 
 確認
@@ -45,7 +55,7 @@ export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を
   page-reconcile ID -rev N [-page-id ID]    再送せず反映結果を照合
   page-release ID -rev N -edition 資料版 -stopped -absent    処理の停止と未反映を確認した保留を解除（再送しない）
   decisions ID              観測の根拠、指摘の採否、過去の判断と人の回答
-  logs ID                   現在の差分の検証コマンドと記録した出力
+  logs ID                   現在の差分の検証コマンドと記録した出力（変更前の検証は -json show ID）
   recall ID [-q 検索語] [-offset N]    依頼の原文・訂正・判断・検証を検索
   recall ID -ref 原典番号 [-diff]     当時の記録や修正前の差分を確認
   feedback ID -rev N -ref 原典番号 -mode watch|withdraw|reject|clear -reason 理由
@@ -61,7 +71,7 @@ export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を
   revise ID -note 指示 [-path FILE ...]  修正を依頼（現在の差分から修正先を限定可能）
   replan ID -rev N -note 理由      目的を保ち、残作業の順序と分担を見直す
   amend ID -rev N -criterion 条件 [-replace 番号] [-implement-if-needed|-implement-now]  条件を変更し再判定
-  recheck ID -rev N               設定末尾に追加した検証を同じ差分で実行
+  recheck ID -rev N               管理者が設定に追加した検証も含め、同じ差分を再検証
   answer ID -note 回答       判断を保留した質問に回答
   pause | resume | retry | cleanup | cancel ID
   accept ID                 検証済みの差分を承認

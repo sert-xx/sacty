@@ -7,12 +7,14 @@ import { TaskDetail } from '@/features/detail';
 import { Withdrawals } from '@/features/detail/cautions';
 import { initiallyOpen, MAX_LINES, parsePatch } from '@/features/detail/diff';
 import {
+  answerRows,
   attention,
   behaviorStatus,
   checkStatus,
   citedRef,
   creatorLabel,
   currentOperation,
+  fixedFacts,
   followUpFacts,
   githubLink,
   issueAuthorLabel,
@@ -21,10 +23,14 @@ import {
   outputRows,
   pastDecisions,
   pipeline,
+  preparationNote,
   reportGroups,
   sampleText,
+  selectionFacts,
+  selectionMethod,
   tabsFor,
   taskStatus,
+  unmetAnswers,
 } from '@/features/detail/model';
 import { NavigationProvider } from '@/features/detail/parts';
 import type { Api } from '@/lib/api';
@@ -286,6 +292,113 @@ test('止まった理由に応じて、確認する内容と根拠への入口�
   assert.equal(attention(detail()), null);
 });
 
+const definition = { url: 'https://github.com/example/shop', commit: 'd'.repeat(40), digest: 'e' };
+
+test('許可や登録が変わった保留は、理由と、戻した後の進め方を示す', () => {
+  const held = (code: string, stage: Task['stage'] = 'implement') => {
+    const stopped = task({ state: 'blocked', stage, problem: { code, message: '登録を戻す' } });
+    return attention(detail({ task: stopped, actions: ['retry', 'cancel'] }));
+  };
+  const titles = ['revoked', 'unregistered', 'moved', 'forbidden'].map((code) => held(code)?.title);
+  assert.equal(new Set(titles).size, 4);
+  assert.match(held('moved')?.body ?? '', /^登録を戻す。.*「この工程を再試行」.*受付時に固定した内容/);
+  assert.equal(held('environment', 'choose')?.title, '作業環境を決められません');
+  assert.equal(held('environment')?.title, '作業環境の確認が必要です');
+});
+
+test('未実施の作業は、理由と残りを全件示し、途中の結果を未検証として畳む', () => {
+  const items = ['在庫システム', '決済の試験環境'].map((feature) => ({
+    feature,
+    reason: `${feature}の結果が条件に必要`,
+    done: `${feature}の仕様を読んだ`,
+    remaining: `${feature}で確かめる`,
+  }));
+  const problem = { code: 'unmet', message: '短くした文' };
+  const unmet = { id: 'attempt-a', stage: 'respond' as const, items };
+  const stopped = task({ state: 'blocked', stage: 'respond', problem, unmet });
+  const html = render(detail({ task: stopped, actions: ['answer', 'cancel'] }));
+  for (const { feature, reason, remaining } of items)
+    for (const part of [feature, reason, remaining]) assert.ok(html.includes(part), part);
+  assert.match(html, /残る作業.*在庫システムで確かめる.*必要な理由.*在庫システムの結果が条件に必要/);
+  assert.match(html, /「回答する」から/);
+  assert.match(html, /<details class="[^"]*"><summary.*?ここまでに分かったこと（未検証）/);
+  assert.doesNotMatch(html, /短くした文|attempt-a/);
+  // 再開した後は、答え終えた作業を残っているように見せない。
+  assert.doesNotMatch(render(detail({ task: { ...stopped, state: 'running' } })), /未実施の作業/);
+});
+
+test('未実施の作業への回答を、判断への回答と分け、相談の成果の画面でも読める', () => {
+  const answers = {
+    'unmet-00000006': { question: '棚の場所は？', answer: '確認は不要', revision: 7 },
+    'unmet-00000003': { question: '在庫は？', answer: '12 個', revision: 4 },
+    'decision-00000004': { question: '下限は？', answer: '0 にする', revision: 5 },
+  };
+  const labels = (rows: { label: string }[]) => rows.map(({ label }) => label);
+  assert.deepEqual(labels(answerRows(task({ answers }))), ['判断への回答 · r5']);
+  assert.deepEqual(labels(unmetAnswers(task({ answers }))), ['1 回目 · r4', '2 回目 · r7']);
+
+  const developed = render(detail({ task: task({ answers }) }));
+  assert.match(developed, /確認事項と回答 · 1 件.*0 にする.*未実施の作業への回答 · 2 件.*12 個.*確認は不要/);
+
+  const artifact = {
+    ref: '0123456789abcdef@8',
+    base: 'a'.repeat(40),
+    title: '在庫の調査',
+    request: '',
+    content: { reason: '', answer: '足りています', evidence: [], assumptions: [], unknowns: [] },
+  };
+  const consulted = render(detail({ task: task({ answers, stage: 'respond', state: 'delivered' }), artifact }));
+  assert.match(consulted, /足りています.*未実施の作業への回答 · 2 件.*在庫は？.*12 個/);
+});
+
+test('受付時に固定した内容は、登録したプロジェクトの版と作業先を示し、記録のない固定を補わない', () => {
+  assert.deepEqual(fixedFacts(task()), []);
+  const base = task({ definition });
+  const facts = new Map(fixedFacts(base));
+  assert.match(facts.get('プロジェクトの定義') ?? '', /example\/shop · dddddddd$/);
+  assert.match(facts.get('作業対象') ?? '', /作業先なし/);
+  assert.match(facts.get('基本の作業環境') ?? '', /記録はありません/);
+
+  const image = { reference: 'sacty-base:1', id: `sha256:${'f'.repeat(64)}` };
+  const coded = { ...base, base_image: image, input: { ...base.input, target: 'api' } };
+  assert.match(new Map(fixedFacts(coded)).get('作業対象') ?? '', /^api · main · aaaaaaaa$/);
+  const html = render(detail({ task: coded }));
+  assert.ok(html.includes('sacty-base:1') && !html.includes(image.id));
+});
+
+test('作業環境は、決めた方法と、ほかの候補を外した理由と不明点を分けて示す', () => {
+  const survey = {
+    commit: 'c',
+    files: 3,
+    bytes: 9,
+    tests: 1,
+    candidates: ['node'],
+    needs: [{ tool: 'node', version: '>=24', source: 'package.json' }],
+    missing: { python: ['node がない'] },
+    unknown: { node: ['make の版が不明'] },
+  };
+  const environment = { name: 'node', image: 'node:24', reason: '版が合う', method: 'rule' as const, survey };
+  assert.equal(selectionMethod(environment), '登録した情報と優先順から決定');
+  assert.equal(
+    selectionMethod({ ...environment, method: undefined, chosen_by_orchestrator: true }),
+    'AI が候補から選択',
+  );
+  assert.equal(selectionMethod({ ...environment, method: undefined }), '');
+  assert.deepEqual(selectionFacts(environment), [
+    ['必要な道具', 'node >=24（package.json）'],
+    ['python を外した理由', 'node がない'],
+    ['node の不明点', 'make の版が不明'],
+  ]);
+  assert.deepEqual(selectionFacts({ ...environment, name: '' })[0], ['候補', 'node']);
+});
+
+test('承認できない相談の提案では、新しい依頼で開発に進む手順を示す', () => {
+  const proposed = task({ state: 'proposal', stage: 'respond', definition });
+  assert.match(attention(detail({ task: proposed }))?.body ?? '', /「この成果から依頼」/);
+  assert.equal(attention(detail({ task: proposed, actions: ['approve', 'cancel'] })), null);
+  assert.equal(attention(detail({ task: { ...proposed, definition: undefined } })), null);
+});
+
 test('公開の結果が不明なときだけ、作り直さず照合する理由と対象の差分を示す', () => {
   const problem = { code: 'publish_unconfirmed', message: '公開できたかを確認できません' };
   const running = task({ state: 'publishing', candidate });
@@ -310,6 +423,68 @@ test('工程と状態は、納品の停止や見直し中の段階も反映す�
   const trial = { ref: 'a@3', kind: 'trial' as const, digest: 'd', title: '試作', withdrawn: true };
   assert.equal(taskStatus(task({ outputs: [trial] })).label, '納品停止中');
   assert.equal(taskStatus(task({ state: 'published', outputs: [trial] })).label, 'PR 作成済み');
+});
+
+const node = {
+  name: 'node',
+  image: 'node:24',
+  reason: '版が合う',
+  survey: { commit: 'c', files: 3, bytes: 9, tests: 1 },
+};
+const baseline = (exit: number) => ({
+  owner: '0123456789abcdef',
+  key: 'k',
+  checks: [check(exit)],
+  passed: exit === 0,
+});
+
+test('準備だけの依頼では、行わない工程を並べず、得たものと行わないことを示す', () => {
+  const base = task({ state: 'delivered', stage: 'verify' });
+  const prepare = (environment: Task['environment']): Task => ({
+    ...base,
+    input: { ...base.input, mode: 'prepare', title: '実装前の作業環境を確認' },
+    environment,
+  });
+  const failed = render(detail({ task: prepare({ ...node, baseline: baseline(1) }) }));
+  assert.match(
+    failed,
+    /作業環境の確認.*変更前の検証には失敗があります。コードの実装と.*この依頼では行いません/,
+  );
+  assert.match(failed, /変更前の検証に失敗あり · node/);
+  // 工程の一覧と、この依頼では結果が入らないタブを出さない。
+  assert.doesNotMatch(failed, /aria-label="進行状況"|総合判断|変更差分|検証・判断/);
+
+  assert.match(preparationNote(prepare({ ...node, baseline: baseline(0) })), /変更前の検証に合格しました/);
+  assert.match(preparationNote(prepare({ ...node, checking: true })), /結果は、まだありません/);
+});
+
+test('開発でも、変更前の検証の間は実装を終えたように見せない', () => {
+  const checking = task({ state: 'running', stage: 'verify', environment: { ...node, checking: true } });
+  const steps = (value: Task) => pipeline(value).map(({ label, status }) => [label, status]);
+  assert.deepEqual(steps(checking).slice(0, 3), [
+    ['変更前の検証', 'current'],
+    ['実装', 'todo'],
+    ['検証', 'todo'],
+  ]);
+  const brief = { goal: '', criteria: [], approach: [], excludes: [], question: '' };
+  assert.deepEqual(steps({ ...checking, brief }).slice(0, 3), [
+    ['要件・設計', 'done'],
+    ['変更前の検証', 'current'],
+    ['実装', 'todo'],
+  ]);
+  // 差分ができた後の検証では、今までどおり実装を完了にする。
+  assert.deepEqual(steps({ ...checking, candidate, environment: node }).slice(0, 2), [
+    ['実装', 'done'],
+    ['検証', 'current'],
+  ]);
+});
+
+test('相談のために作業環境を選ぶ間は、実装の工程を予定として並べない', () => {
+  const choosing = task({ state: 'running', stage: 'choose' });
+  const ids = (value: Task) => pipeline(value).map(({ id }) => id);
+  const agents = { ...choosing.agent_names, respond: 'judge' };
+  assert.deepEqual(ids({ ...choosing, agent_names: agents }), ['choose', 'respond']);
+  assert.deepEqual(ids(choosing).slice(0, 2), ['choose', 'implement']);
 });
 
 test('過去の判断と成果は新しい順に並べ、保存時の番号を保つ', () => {
@@ -504,6 +679,15 @@ test('撤回は概要と承認の画面で、3 件まで開いて示し、残り
     assert.match(show(detail({ ...passed, withdrawn })), /誤りなら/);
     assert.doesNotMatch(show(detail({ ...passed, withdrawn: withdrawn.slice(0, 1) })), /誤りなら/);
   }
+});
+
+test('検証に成功した承認待ちでも、確かめていない版を概要に示す', () => {
+  const note = '環境 web に登録した版が合いません。src/stock.mjs: node 20 に対して登録は 22.14.0。';
+  const ready = task({ candidate, checks: [check(0)], checked: candidate.digest });
+  const html = render(detail({ task: { ...ready, check_notes: [note] }, actions: ['accept'] }));
+  assert.match(html, /検証時の注意/);
+  assert.ok(html.includes(note));
+  assert.doesNotMatch(render(detail({ task: ready, actions: ['accept'] })), /検証時の注意/);
 });
 
 test('詳細は依頼の文字列をそのまま表示し、作成者と未実施の検証を示す', () => {

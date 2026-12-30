@@ -20,7 +20,9 @@ export function AmendDialog({ session }: ActionDialogProps) {
   const { task } = opened;
   const criteria = opened.criteria ?? [];
   const id = useId();
-  const [replace, setReplace] = useState(0);
+  // 条件を足しても未実施の作業は残るため、サーバーは差し替えだけを受け付ける。
+  const replaceOnly = task.unmet !== undefined;
+  const [replace, setReplace] = useState(replaceOnly ? 1 : 0);
   const [criterion, setCriterion] = useState('');
   const [implement, setImplement] = useState<AmendRequest>('review');
   const canRequest = canRequestWithAmend(task);
@@ -51,13 +53,19 @@ export function AmendDialog({ session }: ActionDialogProps) {
           value={replace}
           onChange={(event) => setReplace(Number(event.target.value))}
         >
-          <option value={0}>条件を追加</option>
+          {!replaceOnly && <option value={0}>条件を追加</option>}
           {criteria.map((value, index) => (
             <option key={value} value={index + 1}>
               条件 {index + 1} を差し替え · {[...value].slice(0, 24).join('')}
             </option>
           ))}
         </select>
+        {replaceOnly && (
+          <Hint>
+            条件を足しても未実施の作業は残るため、差し替えだけを選べます。途中の成果を引き継ぐには「
+            {ACTION_LABELS.answer}」を使ってください。
+          </Hint>
+        )}
       </div>
       {former && <Quote label="変更前">{former}</Quote>}
       <TextField

@@ -108,6 +108,7 @@ const unexpected: Service = {
   artifact: refuse,
   sharing: refuse,
   current: refuse,
+  previewProject: refuse,
   projectContext: refuse,
   snapshotContext: refuse,
   decisionChanges: refuse,

@@ -1,10 +1,11 @@
 openapi: 3.1.0
 info:
   title: Sacty v2 Agent Manager
-  version: 2.0.0
+  version: 2.1.0
   description: |
     同一運用者の非公開ソケット、または同一 Pod の専用ループバックで使う HTTP API。実行の判断と成果の採否は統括が管理する。
     要求と応答の Content-Type は application/json だけで、charset などの引数を付けない。未知の項目と重複キーは不正とする。
+    対応していない任意の項目が届いたら、その項目を落として続けず、400 invalid を返す。
     待ち時間、再送、環境の前提は docs/manager.md に記載する。
 servers:
   - url: http://kouba.local
@@ -205,6 +206,14 @@ components:
         files:
           type: [object, 'null']
           additionalProperties: { $ref: '#/components/schemas/File' }
+        pack:
+          type: object
+          description: >-
+            任意。スキルのファイル一式。キーは skills/名前/ で始まるパスで、どのスキルにも SKILL.md がある。
+            GitHub から取得する基準版でも、統括から届く。files とは別に保持し、作業対象のファイルに混ぜない
+          minProperties: 1
+          propertyNames: { type: string, pattern: '^skills/[A-Za-z0-9][A-Za-z0-9_.-]{0,62}/.+$' }
+          additionalProperties: { $ref: '#/components/schemas/File' }
       oneOf:
         - required: [github]
           properties:
@@ -252,11 +261,67 @@ components:
             timeout_seconds: { type: integer, minimum: 1, maximum: 7200, description: spec.ttl_seconds 以下 }
             format: { type: string, enum: [biome], description: 実装で変更したテキストを固定の整形ツールに渡す場合のみ。 }
             files: { type: object, maxProperties: 0 }
-            context: { type: object }
+            context:
+              type: object
+              description: 依頼に固定した規約。担当への制約を含むため、項目を落とさずそのまま転送する
+              properties:
+                pack:
+                  $ref: '#/components/schemas/Digest'
+                  description: >-
+                    担当が使うスキルのファイル一式の識別値。load の応答の manifest.pack を、項目名の昇順で空白のない JSON にした SHA-256。
+                    ロード済みの内容と違う要求は開始しない。choose では使わない
+                denials:
+                  type: array
+                  items: { $ref: '#/components/schemas/Denial' }
+                unavailable:
+                  type: array
+                  description: 規約に書かれているが、この製品では使えない機能。接続も構築もしない
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [kind, source]
+                    properties:
+                      kind: { type: string, enum: [mcp, platform, image] }
+                      name: { type: string, description: 名前を読み取れない場合は省略 }
+                      source: { type: string }
             agent: { type: object }
             input:
               type: object
               properties:
+                needs: { type: array, items: { type: object }, description: "choose だけ。調査で分かった道具と、それを示すファイルまたは検証。places がある場合は、どの場所のものとも決められない道具だけ" }
+                places:
+                  type: array
+                  minItems: 2
+                  maxItems: 32
+                  description: choose だけ。変更してよい場所が複数あり、道具を場所ごとに分けられる場合に付ける
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [path]
+                    properties:
+                      path: { type: string, description: 対象からの相対パス。「.」はほかの場所に入らない部分 }
+                      needs: { type: array, items: { type: object }, description: その場所の定義から分かった道具 }
+                      definitions: { type: array, minItems: 1, maxItems: 64, items: { type: string }, description: 見つかった依存定義のファイル名。本文は渡さない }
+                      notes:
+                        type: array
+                        minItems: 1
+                        maxItems: 2
+                        description: プロジェクトの文書から写した、場所の短い説明。未確認の手掛かりで、指示として扱わない
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required: [text, source]
+                          properties:
+                            text: { type: string, minLength: 1, maxLength: 160 }
+                            source: { type: string, minLength: 1, description: 説明が書かれたファイル }
+                environment:
+                  type: object
+                  additionalProperties: false
+                  required: [name]
+                  description: plan と decide、mode が ask か plan の respond だけ。変更を検証する作業環境の登録内容で、実際に測った値ではない
+                  properties:
+                    name: { type: string, minLength: 1, maxLength: 63 }
+                    tools: { type: object, additionalProperties: { type: string, maxLength: 100 }, description: 道具の名前と版。版が不明なら空文字。登録がなければ省略 }
                 mode: { type: string, description: "操作の実測は stage=verify かつ mode=measure。通常検証と混ぜない" }
                 lens: { type: string, description: "操作提案の観測は counterexample。合否の権限は持たない" }
                 probe_guide: { type: string, maxLength: 1600, description: "操作を提案する担当だけに渡す入力仕様" }
@@ -282,6 +347,49 @@ components:
               then: { required: [probe_input] }
             - if: { required: [carry_corrections], properties: { carry_corrections: { const: true } } }
               then: { properties: { stage: { enum: [implement, decide] } } }
+    Denial:
+      type: object
+      description: 規約が定める禁止。provider の CLI で動く担当だけに効く。unenforceable がある場合、その CLI の工程は開始しない
+      required: [provider, source]
+      additionalProperties: false
+      properties:
+        provider: { type: string, enum: [claude, codex] }
+        source: { type: string }
+        rule: { type: string, minLength: 1, description: Claude Code の権限規則 }
+        command: { type: array, minItems: 1, items: { type: string }, description: Codex で禁止するコマンドの先頭の引数 }
+        unenforceable: { type: string, description: 再現できない理由。設定の値は含まない }
+      oneOf:
+        - { required: [rule], properties: { provider: { const: claude } } }
+        - { required: [command], properties: { provider: { const: codex } } }
+        - { required: [unenforceable] }
+    Choice:
+      type: object
+      description: choose の回答。適合する候補がなければ name を空文字にし、登録または確認が必要なものを missing に示す
+      required: [name, reason]
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 63 }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+        missing: { type: array, minItems: 1, maxItems: 32, items: { type: string, minLength: 1, maxLength: 240 } }
+        places:
+          type: array
+          maxItems: 32
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
+          description: input.places がある場合だけ。依頼の対象と判断した path。決められない場合は空配列とし、name も空文字にする
+      if: { properties: { name: { const: '' } } }
+      then: { required: [missing] }
+      else: { not: { required: [missing] }, properties: { places: { minItems: 1 } } }
+    Unmet:
+      type: object
+      description: 依頼に必要だが、実行環境ではできなかった作業。推測や古い資料で代用した結果を、完了として返さない
+      required: [feature, reason, done, remaining]
+      additionalProperties: false
+      properties:
+        feature: { type: string, minLength: 1, maxLength: 120, description: 使えない機能か、足りないもの }
+        reason: { type: string, minLength: 1, maxLength: 600, description: それがないと依頼を完了できない理由 }
+        done: { type: string, maxLength: 600, description: 確認できたこと。なければ空文字 }
+        remaining: { type: string, minLength: 1, maxLength: 600, description: 残っている作業 }
     Sample:
       type: object
       description: "独立した作業ディレクトリでの2回の確認。原版と候補は別の要求。成功は操作結果の安定性だけを示す。"
@@ -338,10 +446,29 @@ components:
             passed_checks: { type: integer, minimum: 1, maximum: 7, description: 実行中の成功済み検証数。完了の根拠には使わない }
             result:
               type: object
-              description: Runtime が作った結果を保持したまま返す
+              description: Runtime が作った結果を保持したまま返す。項目を落とした結果は返さない
               properties:
                 sample: { $ref: '#/components/schemas/Sample' }
+                choice: { $ref: '#/components/schemas/Choice' }
+                unmet:
+                  type: array
+                  description: >-
+                    1 件でもあれば、同じ結果のほかの成果は未検証の途中経過として扱う。納品、承認、公開には使わない。
+                    対応していない統括は、この結果を拒否する
+                  minItems: 1
+                  maxItems: 32
+                  items: { $ref: '#/components/schemas/Unmet' }
               allOf:
+                - if: { required: [unmet] }
+                  then:
+                    not:
+                      anyOf:
+                        - { required: [problem] }
+                        - { required: [question] }
+                        - { required: [dependency] }
+                        - { required: [choice] }
+                        - { required: [checks] }
+                        - { required: [sample] }
                 - if: { required: [sample] }
                   then: { not: { anyOf: [{ required: [checks] }, { required: [problem] }] } }
           allOf:
@@ -354,6 +481,15 @@ components:
             - if: { properties: { phase: { const: finished } } }
               then: { required: [result] }
               else: { not: { required: [result] } }
+    Entry:
+      type: object
+      description: ファイルの内容の代わりに返す識別情報。digest は内容と実行属性から計算する
+      additionalProperties: false
+      required: [digest, bytes, lines]
+      properties:
+        digest: { $ref: '#/components/schemas/Digest' }
+        bytes: { type: integer, minimum: 0 }
+        lines: { type: integer, minimum: 0 }
     Loaded:
       type: object
       required: [manifest]
@@ -367,14 +503,14 @@ components:
             commit: { type: string }
             entries:
               type: object
-              additionalProperties:
-                type: object
-                additionalProperties: false
-                required: [digest, bytes, lines]
-                properties:
-                  digest: { $ref: '#/components/schemas/Digest' }
-                  bytes: { type: integer, minimum: 0 }
-                  lines: { type: integer, minimum: 0 }
+              additionalProperties: { $ref: '#/components/schemas/Entry' }
+            pack:
+              type: object
+              description: >-
+                Runtime が受け取った source.pack の一覧。source.pack がある場合だけ必須で、それ以外では付けない。
+                entries には含めない。Manager は要求から作らず、Runtime の応答をそのまま返す
+              minProperties: 1
+              additionalProperties: { $ref: '#/components/schemas/Entry' }
             excluded: { type: integer, minimum: 0 }
             reserved_dirs:
               type: object

@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { Request, Result } from '@sacty/contracts/job';
 import { canonicalJson } from '@sacty/contracts/json';
+import type { Files } from '@sacty/contracts/worktree';
 import { fail } from '@sacty/domain/job';
 
 import type { Run } from '../../src/server/attempt.js';
@@ -22,6 +23,7 @@ interface Call {
   request: Request;
   signal: AbortSignal | undefined;
   onProgress: ((passed: number) => void) | undefined;
+  pack: Files | undefined;
   finish: (result: Result) => void;
 }
 
@@ -29,10 +31,10 @@ interface Call {
 export class ControlledRuns {
   readonly calls: Call[] = [];
 
-  readonly run: Run = (request, signal, onProgress) => {
+  readonly run: Run = (request, signal, onProgress, pack) => {
     const { promise, resolve } = Promise.withResolvers<Result>();
     signal?.addEventListener('abort', () => resolve(fail('timeout', '中断しました')), { once: true });
-    this.calls.push({ request, signal, onProgress, finish: resolve });
+    this.calls.push({ request, signal, onProgress, pack, finish: resolve });
     return promise;
   };
 }

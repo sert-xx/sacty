@@ -64,6 +64,7 @@ export function service(operations: Partial<Service>): Service {
     artifact: unexpected,
     sharing: unexpected,
     current: unexpected,
+    previewProject: unexpected,
     projectContext: unexpected,
     snapshotContext: unexpected,
     decisionChanges: unexpected,

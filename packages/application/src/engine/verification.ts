@@ -11,18 +11,29 @@ import {
   inspectionEvidence,
   inspectionReport,
   matchesPreparation,
+  networkNote,
   preflight,
   unfinishedInspection,
   unprepared,
   unpreparedProblem,
 } from '@sacty/domain/project';
-import { orchestrated, target } from '@sacty/domain/task';
+import { currentDigest, orchestrated, shorten, target } from '@sacty/domain/task';
 import {
+  type BaseDoubt,
   checkNotes,
+  conflictingPlaces,
+  conflictsOnBase,
+  doubtOnBase,
   failedChecks,
   failureDiagnostic,
+  listConflicts,
+  missingPrograms,
   observationSeal,
+  placeNotes,
   recordVerification,
+  unaffectedFailures,
+  versionDoubts,
+  versionNotes,
 } from '@sacty/domain/verification';
 
 import { confirmRuns } from '../content.js';
@@ -44,7 +55,7 @@ import { watchedFailure } from '../watches.js';
 import { repair } from './conclude.js';
 import { activeAttempt, type Turn } from './turn.js';
 
-type VerificationDependencies = Pick<Dependencies, 'tasks' | 'store' | 'settings'>;
+type VerificationDependencies = Pick<Dependencies, 'tasks' | 'store' | 'settings' | 'statedVersions'>;
 
 /** The base cannot be judged without its commands. Another attempt in the same image can still work. */
 const unstartedBaseline: Readonly<Problem> = {
@@ -52,6 +63,10 @@ const unstartedBaseline: Readonly<Problem> = {
   message:
     '基準版の検証コマンドを起動できません。同じイメージで再試行できます。イメージを変更した場合は新しく依頼してください。',
 };
+
+/** What the operator can do if the image is the cause. Nothing here builds or replaces it. */
+const otherImage =
+  '作業イメージの道具や依存が足りない場合は、それを入れたイメージを登録してから新しく依頼してください。';
 
 /** The failures that end an inspection with a report. It then says that nothing was judged. */
 const unfinished: Readonly<Record<string, string>> = {
@@ -82,8 +97,26 @@ export async function acceptVerification(
     return problem(task, base && failure.code === 'check_start' ? unstartedBaseline : failure);
   }
   // No edit can repair the image, so this must not use up a repair.
-  if (unprepared(checks)) return problem(task, unpreparedProblem(task));
-  return base ? acceptBaseline(turn, checks) : acceptChecks(deps, turn, attempt, checks, signal);
+  if (unprepared(checks)) {
+    return stop(task, unpreparedProblem(task), checkRecord(turn, attempt, redacted(turn, checks)));
+  }
+  return base ? acceptBaseline(turn, attempt, checks) : acceptChecks(deps, turn, attempt, checks, signal);
+}
+
+/** Hands the task to a person without a repair, and keeps what the commands have answered. */
+function stop(task: Task, failure: Problem, record: StoredObject): Transition {
+  const { next, change } = problem(task, failure);
+  return { next, change: { ...change, objects: [record] } };
+}
+
+/** The original of the checks on the base or on the current version. */
+function checkRecord({ task }: Turn, { spec }: Attempt, checks: Check[]): StoredObject {
+  return evidence(`checks/${spec.id}`, { digest: currentDigest(task), checks });
+}
+
+/** No record may show the command or the output of an inspection. */
+function redacted({ pinned: { project } }: Turn, checks: readonly Check[]): Check[] {
+  return checks.map((check, index) => inspectionEvidence(project, index, check) ?? check);
 }
 
 /** What ran in another image, or for another base, is no evidence under the settings of the task. */
@@ -133,8 +166,40 @@ function acceptInspection({ task, pinned }: Turn, { problem: failure, checks = [
   return finish(next, 'delivered', { kind: 'inspected', detail: report.summary }, [artifact]);
 }
 
-/** Keeps the outcome on the base, whatever it is. It never counts as a verification of a change. */
-function acceptBaseline({ task, pinned }: Turn, checks: readonly Check[]): Transition {
+/** Says what is known about the failure and what is not. The cause is left to the person. */
+function explainDoubt(
+  environment: string,
+  { number, exit, missing, unconfirmed, conflicts }: BaseDoubt,
+): string {
+  const outcome = missing
+    ? `検証 ${number} がプログラムを見つけられずに終了しました（終了コード ${exit}）。`
+    : `検証 ${number} が終了コード ${exit} で失敗しました。`;
+  const open =
+    unconfirmed.length === 0
+      ? ''
+      : `作業環境 ${environment} には道具が登録されていないため、調査で分かった次の項目がそろっているかは未確認です: ${shorten(unconfirmed.join('、'), 240)}。ほかの不足もあり得ます。環境の不足か、変更前からの不具合かは判定していません。`;
+  const other =
+    conflicts.length === 0
+      ? ''
+      : '登録済みの別の作業環境で条件がそろうなら、その環境を指定して新しく依頼してください。';
+  return `変更前の基準版で、${outcome}実装は始めていません。${open}${explainConflicts(environment, conflicts)}変更前の検証の記録を確認してください。${other}作業イメージの道具や依存、または登録した検証が原因なら、登録を直してから新しく依頼してください。直した登録は、この依頼には反映されません。対象のコードが原因で、このまま続ける場合は再試行してください。同じ検証をもう一度実行し、再び失敗しても、変更前からの失敗として記録して先へ進みます。`;
+}
+
+/** Shows a contradiction in the registered facts, which need not be the cause of the failure. */
+function explainConflicts(environment: string, conflicts: readonly string[]): string {
+  if (conflicts.length === 0) return '';
+  return `作業環境 ${environment} に登録した道具は、調査で分かった次の条件を満たしません: ${shorten(conflicts.join('、'), 240)}。この失敗の原因かは判定していません。`;
+}
+
+/**
+ * Keeps the outcome on the base, whatever it is. It never counts as a
+ * verification of a change. A program that was not found and tools that nobody
+ * has listed first wait for a person, because an implementation could be wasted.
+ * A conflict with the listed tools alone is only told, because a defect of the
+ * project can fail next to it just as well.
+ */
+function acceptBaseline(turn: Turn, attempt: Attempt, checks: readonly Check[]): Transition {
+  const { task, pinned } = turn;
   const { environment: preparation, input } = task;
   if (preparation === undefined) throw new ApplicationError('snapshot');
   const baseline = checkInput(() => createBaseline(task, pinned, checks));
@@ -142,15 +207,26 @@ function acceptBaseline({ task, pinned }: Turn, checks: readonly Check[]): Trans
 
   const next = structuredClone(task);
   next.environment = { ...preparation, baseline };
+  const only = input.mode === 'prepare';
+  const doubt = doubtOnBase(task, pinned, checks);
+  // The checks start without a baseline, so it is only there if a person has seen it and continued.
+  const seen = preparation.baseline?.key === key;
+  // No implementation follows a preparation, so only a missing program holds it.
+  if (doubt !== undefined && !seen && (doubt.missing || !only)) {
+    const message = explainDoubt(preparation.name, doubt);
+    return stop(next, { code: 'environment', message }, checkRecord(turn, attempt, baseline.checks));
+  }
   delete next.environment.checking;
   next.retries = 0;
-  const only = input.mode === 'prepare';
   if (!only) next.stage = 'implement';
   const event = passed
-    ? { kind: 'baseline', detail: '変更前の基準版で必須の検証に合格しました' }
+    ? {
+        kind: 'baseline',
+        detail: `変更前の基準版で必須の検証に合格しました。${networkNote(pinned.backend)}`,
+      }
     : {
         kind: 'baseline-failure',
-        detail: '変更前から失敗する検証があります。実装は可能です。納品には変更後の全検証の合格が必要です。',
+        detail: `変更前から失敗する検証があります。実装は可能です。納品には変更後の全検証の合格が必要です。${explainConflicts(preparation.name, conflictsOnBase(task, pinned, checks))}`,
       };
   // Later tasks look for the first name only, so they never reuse a failure.
   const record = passed ? evidence(`baseline/${key}`, baseline) : evidence(`baseline-failure/${key}`, baseline);
@@ -160,7 +236,7 @@ function acceptBaseline({ task, pinned }: Turn, checks: readonly Check[]): Trans
 async function acceptChecks(
   deps: VerificationDependencies,
   turn: Turn,
-  { spec }: Attempt,
+  attempt: Attempt,
   returned: readonly Check[],
   signal: AbortSignal | undefined,
 ): Promise<Transition> {
@@ -169,7 +245,7 @@ async function acceptChecks(
   const { candidate } = task;
   if (candidate === undefined) throw new ApplicationError('snapshot');
   // The paths of the original select the checks that had to run.
-  await currentVersion(deps, task);
+  const { delta } = await currentVersion(deps, task);
   const { checks: required, order } = changeChecks(task, pinned);
   const failed = checkInput(() => failedChecks(required, returned, project.collect_failures === true));
 
@@ -183,15 +259,25 @@ async function acceptChecks(
   if (matched.length > 0) verification.matches = matches;
   const extra = checks.length - project.checks.length;
   if (extra > 0) notes.push(`変更箇所に対応する登録済みの検証 ${extra} 件を実行しました。`);
+  // The change can reach other places than those that the environment was chosen for.
+  const conflicts = conflictingPlaces(task, pinned);
+  const environment = task.environment?.name ?? '';
+  const versions = versionNotes(task, pinned, deps.statedVersions?.(delta) ?? []);
 
   const next = structuredClone(task);
   clearChecks(next);
   next.checks = checks;
-  next.check_notes = [...notes, ...trends, ...matched.map(matchNote)];
+  next.check_notes = [
+    ...placeNotes(environment, conflicts),
+    ...versions,
+    ...notes,
+    ...trends,
+    ...matched.map(matchNote),
+  ];
   next.skip_counts = skip_counts;
   next.verifications = [...(next.verifications ?? []), verification];
   next.retries = 0;
-  const record = evidence(`checks/${spec.id}`, { digest: candidate.digest, checks });
+  const record = checkRecord(turn, attempt, checks);
   if (failed.length === 0) return pass(next, candidate.digest, checks, pinned, record);
 
   discardEarly(next);
@@ -205,6 +291,26 @@ async function acceptChecks(
     const message = `検証 ${broken} の点検を実行できませんでした。${all}検査環境と差分を確認し、必要な修正後に再試行してください。`;
     next.problem = { code: 'inspection_unavailable', message };
     return finish(next, 'blocked', { kind: 'inspection_unavailable', detail: message }, [record]);
+  }
+  // Nothing shows that the image has these programs, so an author might only work around the image.
+  const missing = missingPrograms(task, verification, checks);
+  if (missing.length > 0) {
+    const message = `${failures.join('')}検証 ${missing.join('、')} はプログラムを見つけられませんでした。同じ検証がこのイメージで合格した記録がないため、イメージの不足か変更の誤りかを判定できません。自動修正はしていません。${otherImage}変更が原因の場合は、修正を依頼してください。`;
+    return stop(next, { code: 'environment', message }, record);
+  }
+  // An author can still repair a new failure next to an old one, so only old ones stop the task.
+  const unaffected = unaffectedFailures(task, verification, checks).filter(
+    (number) => inspected[number - 1] === undefined,
+  );
+  if (unaffected.length === failed.length) {
+    const message = `${failures.join('')}変更前の基準版でも同じ失敗でした（終了コードと、時間を除いた出力が一致）。このイメージで合格した記録もないため、イメージの不足か、まだ直っていない不具合かを判定できません。自動修正はしていません。検証記録を確認してください。${otherImage}コードが原因の場合は、修正を依頼してください。`;
+    return stop(next, { code: 'environment', message }, record);
+  }
+  // An author could only bend the code or its stated version to the environment.
+  const doubts = versionDoubts(task, pinned, verification, checks, conflicts);
+  if (doubts.length > 0) {
+    const message = `${failures.join('')}失敗した検証の対象に必要な版と、環境 ${environment} に登録した版が合いません。${listConflicts(doubts)}。同じ検証がこのイメージで合格した記録もないため、版の違いか変更の誤りかを判定できません。自動修正はしていません。版の違いが原因の場合は、合う環境を指定して新しく依頼してください。変更が原因の場合は、修正を依頼してください。`;
+    return stop(next, { code: 'environment', message }, record);
   }
   // The matches stay out of the instruction, because they belong to another task.
   const detail = [...trends, ...failures, '検証記録の失敗箇所をすべて確認し、まとめて修正してください。'].join(
@@ -227,7 +333,7 @@ function pass(next: Task, version: string, checks: Check[], pinned: Pinned, reco
     }
     if (completeReports(next.reports, target(next))) afterObservations(next, pinned);
   }
-  const detail = `検証 ${checks.length} 件がすべて成功しました。`;
+  const detail = `検証 ${checks.length} 件がすべて成功しました。${networkNote(pinned.backend)}`;
   return finish(next, 'queued', { kind: 'verified', detail }, [record]);
 }
 

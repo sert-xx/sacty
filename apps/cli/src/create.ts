@@ -1,27 +1,37 @@
 import { checkInput } from '@sacty/application/errors';
+import type { Config } from '@sacty/contracts/config';
 import { newId } from '@sacty/contracts/digest';
 import type { Lens } from '@sacty/contracts/policy';
 import { type NewInput, TaskMode } from '@sacty/contracts/task';
+import { parseIssueUrl } from '@sacty/domain/input';
 import { validateLenses } from '@sacty/domain/policy';
 
 import type { Command, CommandContext } from './command.js';
 import { invalid } from './extra/arguments.js';
 import { creatorLabel, printTask, row } from './extra/output.js';
-import { CommandOptions } from './options.js';
+import { CommandOptions, stated } from './options.js';
+import { definitionLines } from './show/labels.js';
 
 export const create: Command = {
   usage: [
     'create -project NAME -title TITLE [-criterion TEXT ...] [-body TEXT|-]',
-    'create -project NAME -issue N',
+    'create -project NAME -issue N|URL',
+    '  [-target NAME] [-preview 確認値]',
     '  [-mode ask|research|epic|research-epic|page|inspect|plan|quick|auto] [-from ID@版 ...]',
     '  [-context NAME] [-backend NAME] [-environment NAME] [-path PATH ...]',
     '  [-lenses acceptance,scope,maintenance] [-key KEY]',
+    '-target は、プロジェクトの repositories.yaml に書かれた作業対象の名前です。',
+    '-preview を付けると、確認した後にプロジェクトの内容が変わっていた場合は受け付けません。',
+    'どちらの値も projects NAME で確認できます。断られた依頼は保存されないので、直して送り直せます。',
   ].join('\n'),
   run: (args, context) => submit(args, context),
 };
 
 export const prepare: Command = {
-  usage: 'prepare -project NAME [-environment NAME] [-backend NAME] [-context NAME] [-key KEY]',
+  usage: [
+    'prepare -project NAME [-target NAME] [-preview 確認値]',
+    '  [-environment NAME] [-backend NAME] [-context NAME] [-key KEY]',
+  ].join('\n'),
   run: (args, context) => submit(args, context, { mode: TaskMode.prepare, title: '実装前の作業環境を確認' }),
 };
 
@@ -46,7 +56,9 @@ async function submit(
   const body = options.text('body');
   const mode = options.text('mode');
   const from = options.list('from');
-  const issue = options.integer('issue');
+  const issue = options.list('issue');
+  const target = options.list('target');
+  const preview = options.list('preview');
   const guidance = options.text('context');
   const environment = options.text('environment');
   const backend = options.text('backend');
@@ -55,14 +67,18 @@ async function submit(
   const lenses = options.text('lenses');
   const key = options.text('key');
   options.parse(args);
-  if (issue.value < 0) throw invalid('-issue には GitHub Issue の番号を指定してください');
+  const selected = {
+    ...selectIssue(issue.value),
+    target: stated('target', target.value),
+    preview: stated('preview', preview.value),
+  };
 
   const input: NewInput = {
     project: project.value || (await onlyProject(context)),
     title: title.value || undefined,
     mode: mode.value === '' ? undefined : selectMode(mode.value),
     from: given(from.value),
-    issue: issue.value || undefined,
+    ...selected,
     context: guidance.value || undefined,
     environment: environment.value || undefined,
     backend: backend.value || undefined,
@@ -76,17 +92,42 @@ async function submit(
   const { service, creator, signal } = context;
   // Without a key of their own, two requests of a person are two tasks.
   const task = await service.create(input, key.value || newId(), creator, signal);
-  await printTask(context, task, task.created_by ? [row('作成者', creatorLabel(task.created_by))] : []);
+  await printTask(context, task, [
+    // What was selected without a question is named at once.
+    ...definitionLines(task),
+    ...(task.created_by ? [row('作成者', creatorLabel(task.created_by))] : []),
+  ]);
 }
 
 /** With a single project there is nothing to choose. */
 async function onlyProject({ remote, service, signal }: CommandContext): Promise<string> {
-  const projects = remote ? {} : (await service.current(signal)).config.projects;
-  const [name, ...others] = Object.keys(projects);
+  const names = remote ? [] : projectNames((await service.current(signal)).config);
+  const [name, ...others] = names;
   if (name === undefined || others.length > 0) {
-    throw invalid('-project で対象のプロジェクトを指定してください');
+    throw invalid('-project で対象のプロジェクトを指定してください。名前は projects で確認できます');
   }
   return name;
+}
+
+/** Counts a name with an error as well, so that the one beside it is never a guess. */
+function projectNames({ projects, registrations, registration_faults }: Config): string[] {
+  return Object.keys({ ...projects, ...registrations, ...registration_faults });
+}
+
+/** The last number wins, like for other options. An address never replaces or loses to another value. */
+function selectIssue(values: readonly string[]): Pick<NewInput, 'issue' | 'issue_url'> {
+  if (values.some((value) => value.includes('/'))) {
+    const issue_url = stated('issue', values);
+    checkInput(() => parseIssueUrl(issue_url ?? ''));
+    return { issue_url };
+  }
+  const text = values.at(-1);
+  if (text === undefined) return {};
+  const issue = /^\+?[0-9]+$/.test(text) ? Number(text) : NaN;
+  if (!Number.isSafeInteger(issue)) {
+    throw invalid('-issue には GitHub Issue の番号（整数）か URL を指定してください');
+  }
+  return { issue: issue || undefined };
 }
 
 function selectLenses(text: string): Lens[] | undefined {

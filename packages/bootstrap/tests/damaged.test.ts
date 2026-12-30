@@ -15,7 +15,7 @@ import { openStore } from '@sacty/storage/index';
 
 import { createPorts } from '../src/ports.js';
 import type { OpenedService, StartOptions } from '../src/start.js';
-import { git, tempDir } from './support.js';
+import { git, images, tempDir } from './support.js';
 
 // A single slot, so that a damaged task would block the others if it kept it.
 const settings = `version: 1
@@ -103,6 +103,7 @@ async function openWith({ config, state }: StartOptions, backend: Backend): Prom
   const ports = createPorts(await loadConfig(config), store);
   const service = createService({
     ...ports,
+    images,
     secrets: { ...ports.secrets, resolve: async () => 'synthetic' },
     execution: { ...ports.execution, open: async () => backend },
   });
@@ -146,7 +147,8 @@ test('a damaged task stops alone, stays as it is and continues once it is restor
   const first = await openWith(paths, backend);
   t.after(first.close);
   const { id } = await first.service.create(input, 'broken', person);
-  // Its reserved attempt takes the only slot.
+  // The first step fixes the image. Then its reserved attempt takes the only slot.
+  await first.service.step(id);
   await first.service.step(id);
   const { active, revision } = await first.service.get(id);
   assert.ok(active);

@@ -1,5 +1,6 @@
 import type { Pinned, Task, Version } from '@sacty/contracts/task';
 import { caption } from '@sacty/domain/behavior';
+import { runningSettings } from '@sacty/domain/project';
 import { currentBehavior, orchestrated, withdrawals } from '@sacty/domain/task';
 
 import { ApplicationError, callPort } from '../errors.js';
@@ -100,7 +101,8 @@ async function prepare(
   pinned: Pinned,
   version: Version,
 ): Promise<Omit<Release, 'task'>> {
-  const { project, backend, roles } = pinned;
+  // The login must not reach other content that the name of the image refers to by now.
+  const { project, backend, roles } = runningSettings(task, pinned);
   const target = task.github ?? '';
   if (target === '' || project.github !== target || project.branch !== task.branch || version.patch === '') {
     throw new ApplicationError('not_ready');

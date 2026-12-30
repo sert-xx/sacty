@@ -1,14 +1,15 @@
 import { describeFailure } from '@sacty/application/errors';
 import { namePattern } from '@sacty/contracts/config';
 import type { Check } from '@sacty/contracts/job';
+import type { Task } from '@sacty/contracts/task';
 import { completeSelection, knownSelection } from '@sacty/domain/job';
 
 import type { Command } from './command.js';
 import { invalid, splitTask } from './extra/arguments.js';
 import { printJson, printLines, row, terminalText } from './extra/output.js';
-import { CommandOptions } from './options.js';
+import { CommandOptions, stated } from './options.js';
 import { comparisonLines } from './show/comparison.js';
-import { creatorName, taskStatus } from './show/labels.js';
+import { baselineRecord, creatorName, localTime, taskStatus } from './show/labels.js';
 import { table } from './table.js';
 
 const maxTasks = 200;
@@ -68,7 +69,7 @@ export const logs: Command = {
     }
     const comparisons = await service.comparisons(task, signal);
     printLines(context, [
-      ...(checks.length === 0 ? ['この版の検証記録はありません。'] : []),
+      ...(checks.length === 0 ? unverifiedLines(task) : []),
       ...comparisons.flatMap((comparison) => comparisonLines(comparison, true)),
       ...checks.flatMap((check, i) => checkLines(check, i + 1)),
     ]);
@@ -80,13 +81,25 @@ export const diff = patchCommand('diff', false);
 export const patch = patchCommand('patch', true);
 
 export const survey: Command = {
-  usage: 'survey PROJECT',
+  usage: [
+    'survey PROJECT [-target NAME] [-backend NAME]',
+    '-target は、プロジェクトの repositories.yaml に書かれた作業対象の名前です。projects PROJECT で確認できます。',
+    '作業対象が 1 件なら省略できます。運用設定で定義したプロジェクトには指定できません。',
+    '-backend には、依頼で指定するものと同じ実行先を指定します。使える作業環境は実行先ごとに違います。',
+    '省略すると、依頼で省略したときと同じ実行先で調べます。調べた実行先は、結果の backend に出ます。',
+  ].join('\n'),
   async run(args, context) {
     const [project = '', ...rest] = args;
-    if (!namePattern.test(project) || rest.length > 0) {
-      throw invalid('調査対象のプロジェクト名を指定してください');
-    }
-    printJson(context, await context.service.survey(project, context.signal));
+    if (!namePattern.test(project)) throw invalid('調査対象のプロジェクト名を指定してください');
+    const options = new CommandOptions();
+    const targets = options.list('target');
+    const backends = options.list('backend');
+    options.parse(rest);
+    const target = stated('target', targets.value);
+    const backend = stated('backend', backends.value);
+    const report = await context.service.survey(project, context.signal, target, backend);
+    // The report does not name the target. Without one, the output stays as it is.
+    printJson(context, { target, ...report });
   },
 };
 
@@ -117,6 +130,13 @@ function patchCommand(name: string, deliver: boolean): Command {
   };
 }
 
+/** The checks on the base are no evidence for a change, so they are only pointed to. */
+function unverifiedLines(task: Task): string[] {
+  const lines = ['この版の検証記録はありません。'];
+  if (task.environment?.baseline !== undefined) lines.push(row('変更前の検証', baselineRecord(task)));
+  return lines;
+}
+
 function checkLines(check: Check, number: number): string[] {
   const { command, exit, output, truncated, test_selection: selection } = check;
   const lines = [row(`検証 ${number}`, `${command.join(' ')}  exit ${exit}`), output];
@@ -129,11 +149,4 @@ function checkLines(check: Check, number: number): string[] {
     lines.push('この出力からテストファイルの一覧は比較できません。');
   }
   return lines;
-}
-
-function localTime(at: number): string {
-  const date = new Date(at);
-  const two = (value: number): string => String(value).padStart(2, '0');
-  const day = [date.getMonth() + 1, date.getDate()].map(two).join('/');
-  return `${day} ${[date.getHours(), date.getMinutes(), date.getSeconds()].map(two).join(':')}`;
 }

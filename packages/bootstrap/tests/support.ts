@@ -4,6 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 
+import type { Images } from '@sacty/application/ports';
+
+/** Answers for the local Docker, which these tests do not need. */
+export const images: Images = {
+  resolve: async (_backend, { image }) => ({ reference: image, id: `sha256:${'a'.repeat(64)}` }),
+};
+
 export const settings = `version: 1
 defaults:
   backend: local

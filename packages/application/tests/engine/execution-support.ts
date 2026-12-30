@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import type { WorkspaceBackend } from '@sacty/contracts/backend';
 import { digest } from '@sacty/contracts/digest';
-import type { Request, Result, Spec, Status } from '@sacty/contracts/job';
+import type { Request, Result, Source, Spec, Status } from '@sacty/contracts/job';
 import type { Attempt, Candidate, Pinned, Space, Task, Version } from '@sacty/contracts/task';
 import type { Files } from '@sacty/contracts/worktree';
 import { index, validateRequest } from '@sacty/domain/job';
@@ -10,6 +10,7 @@ import { createFile } from '@sacty/domain/worktree';
 
 import type { EngineDependencies, Outcome, Turn } from '../../src/engine/turn.js';
 import { evidence } from '../../src/evidence.js';
+import { packObjects } from '../../src/pack.js';
 import type { Settings } from '../../src/ports.js';
 import type { NewTask, StoredTask } from '../../src/tasks.js';
 import type { Transition } from '../../src/transitions.js';
@@ -79,19 +80,22 @@ function requireObserved({ instance }: Spec): void {
 
 /**
  * One task and an environment that starts every attempt only once, however
- * often its request arrives.
+ * often its request arrives. `packs` has the files that the settings name.
  */
-export function createExecution(fixed: Pinned = pinned) {
+export function createExecution(fixed: Pinned = pinned, packs: Record<string, Files> = {}) {
   const world = createWorld();
   const calls: string[] = [];
   const started = new Set<string>();
   const requests: Request[] = [];
+  const sources: Source[] = [];
   /** What a test can replace or read. */
   const outside = {
     now: 2_000,
     exists: true,
     files,
     concurrency: 4,
+    /** What becomes of a source on its way to the runtime. */
+    relay: (source: Source): Source => source,
     answer: async (): Promise<void> => {},
     remove: async (): Promise<void> => {},
     inspect: async ({ id }: Spec): Promise<Status> => {
@@ -105,11 +109,13 @@ export function createExecution(fixed: Pinned = pinned) {
       outside.exists = true;
     },
     inspect: (spec) => outside.inspect(spec),
-    async load(spec, source) {
+    async load(spec, sent) {
       requireObserved(spec);
       calls.push('load');
+      sources.push(sent);
+      const source = outside.relay(sent);
       const excluded = source.files === null ? 3 : 0;
-      return index({ commit: source.commit, files: source.files ?? outside.files, excluded });
+      return index({ commit: source.commit, files: source.files ?? outside.files, excluded }, source.pack);
     },
     async submit(spec, request) {
       requireObserved(spec);
@@ -156,6 +162,7 @@ export function createExecution(fixed: Pinned = pinned) {
     deps,
     outside,
     requests,
+    sources,
 
     turn: (task: Task, slots = 2): Turn => ({ task, pinned: fixed, settings: settings(), slots }),
 
@@ -176,6 +183,7 @@ export function createExecution(fixed: Pinned = pinned) {
         evidence('pin', fixed),
         evidence('base', base),
         evidence(`version/${candidate.id}`, version),
+        ...packObjects(fixed, packs),
       ];
       const event = { kind: 'created', detail: '' };
       return deps.tasks.create({ key: 'key', input_hash: 'hash' }, task, { event, objects });

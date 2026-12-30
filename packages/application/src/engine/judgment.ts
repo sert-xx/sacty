@@ -13,6 +13,7 @@ import {
 } from '@sacty/domain/task';
 import { repeatedFix } from '@sacty/domain/verification';
 
+import { missingCheck } from '../added-checks.js';
 import { confirmDecisions, confirmRuns } from '../content.js';
 import { ApplicationError, checkInput } from '../errors.js';
 import { evidence } from '../evidence.js';
@@ -82,11 +83,7 @@ export async function acceptJudgment(
       if (!checked(next)) throw new ApplicationError('invalid', '総合判断の根拠を検証できません');
       return concludeTrial(deps, next, pinned, 'ready', { kind: 'ready', detail: action }, record, signal);
     case 'needs_check':
-      next.problem = {
-        code: verdict,
-        message:
-          '必須の検証記録が足りません。管理者が確認済みの検証を設定の checks 末尾に追加し、同じ差分を再検証してください。',
-      };
+      next.problem = { code: verdict, message: missingCheck(task) };
       return finish(next, 'blocked', { kind: verdict, detail: action }, [record]);
     case 'unsure':
       next.problem = {

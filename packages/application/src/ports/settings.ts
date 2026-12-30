@@ -1,8 +1,11 @@
 import type { Config } from '@sacty/contracts/config';
+import type { GitRules } from '@sacty/domain/project';
 
 /** Only for the control process. An API must never return the configuration itself. */
 export interface Settings {
   readonly config: Config;
+  /** Belongs to this configuration. Without it, no project that a URL registers may proceed. */
+  readonly git?: GitRules;
   /** Grows with every change. Zero if the settings are fixed until the next start. */
   readonly revision: number;
 }

@@ -4,6 +4,8 @@ import { PublicationError } from '@sacty/contracts/backend';
 import { canonicalJson } from '@sacty/contracts/json';
 
 import { checkLogin } from './github/input.js';
+import { serveHelpers } from './helpers.js';
+import { helperCommand } from './invocation/provider.js';
 import { type FetchSnapshot, isOrigin, serveRuntime } from './runtime.js';
 import { serveAttempt } from './server.js';
 import type { Run } from './server/attempt.js';
@@ -22,6 +24,8 @@ export interface CommandContext {
   readMounts: () => Promise<string>;
   /** Only asked for by a server. Every other command ends at once on a signal. */
   stopSignal: () => AbortSignal;
+  /** Lets a signal also stop what this process has started. Without it, a helper would go on alone. */
+  exitOnSignal: () => void;
   stdin: Readable;
   stdout: Writable;
   stderr: Writable;
@@ -35,7 +39,8 @@ interface Task {
 
 const usage =
   'usage: sacty-runtime serve ID STAGE SECONDS | runtime ID local|github|github-stdin SECONDS' +
-  ' | start | status | runtime-exchange | sources|discovery|candidates INDEX | github [--github-stdin]';
+  ' | start | status | runtime-exchange | sources|discovery|candidates|helpers INDEX' +
+  ' | github [--github-stdin]';
 
 function parseSeconds(text: string): number {
   return /^[0-9]{1,5}$/.test(text) ? Number(text) : 0;
@@ -72,10 +77,17 @@ async function publishWith(fromInput: boolean, context: CommandContext): Promise
 }
 
 function select(args: readonly string[], context: CommandContext): Task | undefined {
-  const { path, run, fetchSnapshot, stopSignal, stdin, stdout } = context;
+  const { path, run, fetchSnapshot, stopSignal, exitOnSignal, stdin, stdout } = context;
   const [command = '', first = '', second = '', third = ''] = args;
   if (args.length === 2 && isLookup(command)) {
     return { failure: 'worker lookup unavailable', work: () => serveSources(command, first) };
+  }
+  if (args.length === 2 && command === helperCommand) {
+    const work = (): Promise<void> => {
+      exitOnSignal();
+      return serveHelpers(first);
+    };
+    return { failure: 'worker helpers unavailable', work };
   }
   if (args.length === 4 && command === 'serve') {
     const spec = { id: first, stage: second, ttl_seconds: parseSeconds(third), image: 'worker' };

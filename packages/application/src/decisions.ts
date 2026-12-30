@@ -87,7 +87,7 @@ async function proceed(
     case 'replan':
       return replan(deps, operation);
     case 'recheck':
-      return recheck(deps, operation, pinned, settings.config);
+      return recheck(deps, operation, pinned, settings);
     case 'redirect':
       return redirect(operation, pinned);
     default:

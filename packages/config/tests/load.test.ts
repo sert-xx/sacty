@@ -126,7 +126,7 @@ test('limits and references of the defaults are checked', () => {
   rejects(edit(sample, '  backend: local', '  backend: constructor'), /既定の実行先/);
   rejects(withDefaults('context: missing'), /既定のコンテキスト/);
   rejects(`${sample}contexts: {team: {}}\n`, /既定のコンテキスト/);
-  rejects(edit(sample, 'backends:\n  local: {kind: docker, image: worker:test}\n', ''), /projects と backends/);
+  rejects(edit(sample, 'backends:\n  local: {kind: docker, image: worker:test}\n', ''), /backends も1つ以上/);
 });
 
 test('only one plain YAML document is accepted', () => {

@@ -293,6 +293,7 @@ test('a failed read after a visible write leaves the outcome open', async () => 
 test('the application learns from the code what a failure proves', () => {
   const expected: Record<GitHubFailure, PublicationFailure> = {
     unavailable: 'unknown',
+    truncated: 'unknown',
     issue: 'unknown',
     not_ready: 'blocked',
     target: 'blocked',

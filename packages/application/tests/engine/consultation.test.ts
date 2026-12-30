@@ -54,6 +54,21 @@ test('the last choice of a person decides the mode, and a change is no consultat
   }
 });
 
+test('only a consultation that can end with a proposal is told where the checks run', async () => {
+  const survey = { commit: 'c0ffee', files: 1, bytes: 1, tests: 0 };
+  const { deps, edit, turn } = await createWorld({
+    changes: { stage: 'respond', environment: { name: 'web', image: 'worker', reason: '', survey } },
+    fixed: { environment: { image: 'worker', tools: { node: '24' } } },
+  });
+  const environment = { name: 'web', tools: { node: '24' } };
+  for (const mode of ['ask', 'plan', 'research', 'page'] as const) {
+    await edit((next) => void (next.preference = mode));
+    const { input } = await consultationInput(deps, turn());
+    const expected = mode === 'ask' || mode === 'plan' ? environment : undefined;
+    assert.deepEqual(input.environment, expected, mode);
+  }
+});
+
 test('the quotes of an answer count the lines of the texts that were sent', async () => {
   const { deps, turn, request } = await createWorld({
     changes: { stage: 'respond', guidance: '短くまとめる', source_paths: ['src'] },

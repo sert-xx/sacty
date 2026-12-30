@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { ApplicationError } from '@sacty/application/errors';
+import type { Service } from '@sacty/application/service';
 import { DamagedTaskError } from '@sacty/contracts/store';
 
 import { usage } from '../src/usage.js';
@@ -23,8 +24,9 @@ test('the help and the version need no settings', async () => {
 
 test('the help covers every command and nothing that was retired', async () => {
   const names =
-    'check survey prepare context context-edit serve work bridge manager catalog version create list show artifact sharing redirect page-preview page-publish page-reconcile page-release decisions logs recall feedback learn knowledge history diff patch approve revise replan amend recheck answer pause resume retry cleanup cancel accept publish reconcile';
-  for (const name of names.split(' ')) assert.match(usage, new RegExp(`(^|[ |])${name}\\b`, 'm'), name);
+    'check projects survey prepare context context-edit serve work bridge manager catalog version create list show artifact sharing redirect page-preview page-publish page-reconcile page-release decisions logs recall feedback learn knowledge history diff patch approve revise replan amend recheck answer pause resume retry cleanup cancel accept publish reconcile';
+  // A longer name, as in context-edit, does not stand for the shorter one.
+  for (const name of names.split(' ')) assert.match(usage, new RegExp(`(^|[ |])${name}(?![\\w-])`, 'm'), name);
   for (const name of ['publish', 'reconcile']) {
     assert.match(usage, new RegExp(`^ +${name} ID \\[-docker-gh IMAGE\\]`, 'm'));
   }
@@ -32,7 +34,7 @@ test('the help covers every command and nothing that was retired', async () => {
 });
 
 test('a command explains its use without opening anything', async () => {
-  for (const name of ['create', 'show', 'approve', 'work', 'recall']) {
+  for (const name of ['create', 'show', 'approve', 'survey', 'work', 'recall']) {
     const started = start([name, '-help']);
     await started.done;
     assert.ok(started.output.includes(`${name} `), name);
@@ -279,10 +281,45 @@ test('a scheduler that is stopped ends without an error', async () => {
   await refused(start(['work', 'now'], { work }).done, /余分な引数/);
 });
 
-test('a survey needs exactly one project', async () => {
+test('a survey is about one project, and names the target that was asked for', async () => {
   const report = { commit: 'c', files: 1, bytes: 2, tests: 0 };
-  assert.deepEqual(JSON.parse(await output(['survey', 'app'], { survey: async () => report })), report);
-  for (const args of [['survey'], ['survey', '../app'], ['survey', 'app', 'other']]) {
-    await refused(start(args).done, /プロジェクト名/);
+  const asked: (string | undefined)[][] = [];
+  const methods: Partial<Service> = {
+    survey: async (project, _signal, target, backend) => {
+      asked.push([project, target, backend]);
+      return report;
+    },
+  };
+  // The service finds the only target itself, and the output is the plain report.
+  assert.deepEqual(JSON.parse(await output(['survey', 'app'], methods)), report);
+  const chosen = await output(['survey', 'app', '-target', 'web'], methods);
+  assert.deepEqual(JSON.parse(chosen), { target: 'web', ...report });
+  await output(['survey', 'app', '-target', 'web', '-backend', 'cluster'], methods);
+  assert.deepEqual(asked, [
+    ['app', undefined, undefined],
+    ['app', 'web', undefined],
+    ['app', 'web', 'cluster'],
+  ]);
+
+  for (const [args, expected] of [
+    [[], /プロジェクト名/],
+    [['../app'], /プロジェクト名/],
+    [['-target', 'web', 'app'], /プロジェクト名/],
+    [['app', 'other'], /余分な引数/],
+    [['app', '-target', ''], /-target には/],
+    [['app', '-target='], /-target には/],
+    [['app', '-target', 'web', '-target', 'api'], /-target には/],
+    // The result would be about the default backend, although another one was meant.
+    [['app', '-backend', ''], /-backend には/],
+  ] as const) {
+    await refused(start(['survey', ...args], methods).done, expected, args.join(' '));
   }
+  assert.equal(asked.length, 3);
+});
+
+test('a survey without a clear target passes on what the service explains', async () => {
+  const unclear = new ApplicationError('scope', '対象が 2 件あります。web、api から選んでください');
+  const started = start(['survey', 'app'], { survey: () => Promise.reject(unclear) });
+  await refused(started.done, /web、api/);
+  assert.deepEqual([started.output, started.closed], ['', 1]);
 });

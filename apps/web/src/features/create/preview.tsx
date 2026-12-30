@@ -2,9 +2,19 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { GuidanceRecord } from '@/features/guidance';
+import { guidanceOrigin, layerPlace, skillText } from '@/features/guidance/model';
 import type { Api } from '@/lib/api';
-import type { ContextItem, ContextMaterial, Stage, StageMaterial, Survey } from '@/lib/types';
-import { messageOf } from './draft';
+import type {
+  ContextItem,
+  ContextMaterial,
+  ProjectPreview,
+  Stage,
+  StageMaterial,
+  Survey,
+  ToolNeed,
+} from '@/lib/types';
+import { messageOf, surveyPath } from './draft';
 import { Section } from './fields';
 
 interface ContextPreviewProps {
@@ -66,6 +76,29 @@ export function ContextPreview({ api, project, context, orchestrated }: ContextP
   );
 }
 
+/** 登録したプロジェクトの規約。確認で読んだ内容をそのまま使い、もう一度は読み込まない。 */
+export function RegisteredContext({
+  preview,
+  orchestrated,
+}: {
+  preview: ProjectPreview;
+  orchestrated: boolean;
+}) {
+  const { commit, context, definition, url } = preview;
+  return (
+    <Section title="使う規約を確認" note={definition.name}>
+      <p className="text-xs wrap-anywhere text-muted-foreground">
+        {guidanceOrigin(context)} · {url} · <code className="font-mono">{commit.slice(0, 12)}</code>
+      </p>
+      {context ? (
+        <Material material={context} orchestrated={orchestrated} />
+      ) : (
+        <p className="text-sm text-muted-foreground">今は規約を読めません。</p>
+      )}
+    </Section>
+  );
+}
+
 function stagesFor(orchestrated: boolean): [Stage, string][] {
   const common: [Stage, string][] = [
     ['plan', '要件・設計'],
@@ -81,13 +114,17 @@ function Material({ material, orchestrated }: { material: ContextMaterial; orche
       <p className="text-muted-foreground">
         現在の規約 · <code className="font-mono">{material.digest.slice(0, 8)}</code>
       </p>
-      {material.versions?.map((version) => (
-        <p key={version.name} className="text-xs wrap-anywhere text-muted-foreground">
-          {[version.name, version.github || 'ローカル Git', version.ref, version.directory || '/'].join(' · ')}
-          <br />
-          <code className="font-mono">{version.commit}</code>
-        </p>
-      ))}
+      {material.record ? (
+        <GuidanceRecord material={material} />
+      ) : (
+        material.versions?.map((version) => (
+          <p key={version.name} className="text-xs wrap-anywhere text-muted-foreground">
+            {version.name} · {layerPlace(version)}
+            <br />
+            <code className="font-mono">{version.commit}</code>
+          </p>
+        ))
+      )}
       {stagesFor(orchestrated).map(([stage, label]) => {
         const content = material.stages?.[stage];
         return content ? <StageContent key={stage} label={label} content={content} /> : null;
@@ -140,7 +177,7 @@ function Item({ label, item }: { label: string; item: ContextItem }) {
         {item.locked ? ' · 保護' : ''}
       </summary>
       <p className="py-1 text-xs wrap-anywhere text-muted-foreground">{item.source}</p>
-      <Prose>{item.text}</Prose>
+      <Prose>{skillText(item)}</Prose>
     </details>
   );
 }
@@ -152,12 +189,16 @@ function Prose({ children }: { children: string }) {
 interface ProjectSurveyProps {
   api: Api;
   project: string;
+  /** 調べる作業対象。空文字列なら、運用設定で決まる。 */
+  target: string;
+  /** 作業環境の適合を調べる実行先。空文字列なら、サーバーの既定に従う。 */
+  backend: string;
   /** 作業環境を登録したプロジェクトでは、適合の結果も示す。 */
   environments: boolean;
 }
 
-/** 基準ブランチの構成を読み取る。プロジェクトを替えるときは key で作り直す。 */
-export function ProjectSurvey({ api, project, environments }: ProjectSurveyProps) {
+/** 基準ブランチの構成を読み取る。プロジェクト、作業対象、実行先を替えるときは key で作り直す。 */
+export function ProjectSurvey({ api, project, target, backend, environments }: ProjectSurveyProps) {
   const request = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [survey, setSurvey] = useState<Survey | null>(null);
@@ -172,7 +213,7 @@ export function ProjectSurvey({ api, project, environments }: ProjectSurveyProps
     setBusy(true);
     setError('');
     try {
-      const path = `/api/projects/${encodeURIComponent(project)}/survey`;
+      const path = surveyPath(project, target, backend);
       const next = await api.get<Survey>(path, { signal: controller.signal });
       if (!controller.signal.aborted) setSurvey(next);
     } catch (failure) {
@@ -188,7 +229,10 @@ export function ProjectSurvey({ api, project, environments }: ProjectSurveyProps
         <Button variant="outline" size="sm" aria-disabled={busy} onClick={() => void load()}>
           {busy ? '調べています…' : 'プロジェクトの構成を調べる'}
         </Button>
-        <span className="text-xs text-muted-foreground">基準ブランチを読み取るだけで、変更はしません。</span>
+        <span className="min-w-0 text-xs wrap-anywhere text-muted-foreground">
+          {target ? `作業対象 ${target} の` : ''}基準ブランチを読み取るだけで、変更はしません。
+          {environments && backend ? `実行先 ${backend} で使える作業環境も分かります。` : ''}
+        </span>
       </div>
       {error ? (
         <p role="alert" className="text-sm wrap-anywhere text-destructive">
@@ -200,7 +244,12 @@ export function ProjectSurvey({ api, project, environments }: ProjectSurveyProps
   );
 }
 
-function SurveyResult({ survey, environments }: { survey: Survey; environments: boolean }) {
+const needLabel = ({ source, tool, version }: ToolNeed) =>
+  `${[tool, version].filter(Boolean).join(' ')}（${source}）`;
+
+/** 作業環境の適合には、サーバーが実際に調べた実行先を添える。 */
+export function SurveyResult({ survey, environments }: { survey: Survey; environments: boolean }) {
+  const place = survey.backend ? `実行先 ${survey.backend} に` : '';
   const facts = [
     ...(survey.languages ?? []),
     `${survey.files} ファイル`,
@@ -212,11 +261,19 @@ function SurveyResult({ survey, environments }: { survey: Survey; environments: 
       <p>{facts.join('、')}</p>
       {survey.manifests?.length ? <p>依存定義 · {survey.manifests.join('、')}</p> : null}
       {environments ? (
-        <p>適合する作業環境 · {survey.candidates?.length ? survey.candidates.join('、') : 'なし'}</p>
+        <p>
+          {place}適合する作業環境 · {survey.candidates?.length ? survey.candidates.join('、') : 'なし'}
+        </p>
       ) : null}
+      {survey.needs?.length ? <p>必要な道具 · {survey.needs.map(needLabel).join('、')}</p> : null}
       {Object.entries(survey.missing ?? {}).map(([name, reasons]) => (
         <p key={name} className="text-muted-foreground">
           {name} は対象外 · {reasons.join('、')}
+        </p>
+      ))}
+      {Object.entries(survey.unknown ?? {}).map(([name, reasons]) => (
+        <p key={name} className="text-muted-foreground">
+          {name} は確認できない点あり · {reasons.join('、')}
         </p>
       ))}
       <p className="text-xs text-muted-foreground">

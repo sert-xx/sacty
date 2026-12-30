@@ -1,26 +1,52 @@
+import { createGitRules } from '@sacty/config/git-rules';
+import { registeredImages } from '@sacty/config/images';
 import type { Config, Project } from '@sacty/contracts/config';
 
 /** What the operator has registered for one manager. A request can only select from it. */
 export interface ManagerAccess {
   projects: readonly Project[];
   images: readonly string[];
+  /**
+   * Whether the operator permits a repository that only the definition of a
+   * registered project names. Absent without a list, which a manager requires.
+   */
+  listed?: (github: string) => boolean;
 }
 
 /** The name is the one that the controller uses for this manager. */
 export function managerAccess(config: Config, name: string): ManagerAccess {
+  const { defaults, git_access: git } = config;
   const projects = Object.values(config.projects).filter(({ backends = [] }) =>
-    backends.length === 0 ? config.defaults.backend === name : backends.includes(name),
+    backends.length === 0 ? defaults.backend === name : backends.includes(name),
   );
-  return { projects, images: Object.values(config.environments ?? {}).map(({ image }) => image) };
+  const images = registeredImages(config, name);
+  if (git?.repositories === undefined) return { projects, images };
+  // A manager serves whoever holds its token, so nothing follows from a registration.
+  const rules = createGitRules(git, true);
+  const listed = (github: string): boolean => rules.permission(`https://github.com/${github}`) === 'granted';
+  return { projects, images, listed };
 }
 
-/** Reading requires exactly the registered paths, neither more nor fewer. */
+/**
+ * Reading a project of the settings requires exactly its registered paths,
+ * neither more nor fewer. A listed repository is read as a whole, unless one of
+ * these projects limits what may be read of it.
+ */
 export function canRead(access: ManagerAccess, github = '', paths: readonly string[] = []): boolean {
-  return repositories(access, github).some(({ source_paths: allowed = [] }) => {
+  const registered = repositories(access, github).some(({ source_paths: allowed = [] }) => {
     return allowed.length === paths.length && allowed.every((path, at) => path === paths[at]);
   });
+  if (registered) return true;
+  if (github === '' || paths.length > 0 || access.listed?.(github) !== true) return false;
+  return !access.projects.some(
+    (project) => (project.source_paths ?? []).length > 0 && sameName(project.github, github),
+  );
 }
 
+/**
+ * Publishing requires a project of the settings with this branch. The list also
+ * covers guidance that is only read, so it does not permit writing.
+ */
 export function canPublish(access: ManagerAccess, github: string, branch: string): boolean {
   return branch !== '' && repositories(access, github).some((project) => project.branch === branch);
 }
@@ -29,4 +55,10 @@ function repositories({ projects }: ManagerAccess, github: string): Project[] {
   return projects.filter((project) => {
     return github !== '' && project.source === 'github' && project.github === github;
   });
+}
+
+/** GitHub ignores the case. Another spelling must not get around a limit. */
+function sameName(a = '', b: string): boolean {
+  const key = (name: string): string => name.toLowerCase().replace(/\.git$/, '');
+  return key(a) === key(b);
 }

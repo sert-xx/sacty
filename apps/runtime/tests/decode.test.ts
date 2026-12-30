@@ -6,10 +6,11 @@ import { test, type TestContext } from 'node:test';
 
 import type { Request, Result } from '@sacty/contracts/job';
 import type { Signal } from '@sacty/contracts/policy';
+import { validateResult } from '@sacty/domain/job';
 import type { RunResult } from '@sacty/system/process';
 
 import { classify, decodeAgent } from '../src/decode.js';
-import { decision, digest, sample } from './prompt/requests.js';
+import { decision, digest, document, file, sample } from './prompt/requests.js';
 
 const done = { summary: '保存しました。', dependency: '', question: '' };
 const unused = { input_tokens: 0, output_tokens: 0 };
@@ -229,6 +230,7 @@ test('an environment must be one of the options', async () => {
   const request = sample('choose', { options: [{ name: 'node', context: 'node' }] });
   const choice = { name: 'node', reason: 'Node.js のプロジェクトです。' };
   assert.deepEqual((await decode(request, choice)).choice, choice);
+  assert.deepEqual((await decode(request, { ...choice, missing: [] })).choice, choice);
   for (const invalid of [
     { ...choice, name: 'other' },
     { ...choice, reason: '' },
@@ -236,6 +238,221 @@ test('an environment must be one of the options', async () => {
   ]) {
     rejected(await decode(request, invalid), 'invalid_output', /作業環境を一つ/);
   }
+});
+
+test('a selection without a suitable option names what is missing', async () => {
+  const request = sample('choose', { options: [{ name: 'node', context: 'node' }] });
+  const missing = ['Java 21 を含む作業環境の登録'];
+  const none = { name: '', reason: 'Java を使える候補がありません。', missing };
+  assert.deepEqual((await decode(request, none)).choice, none);
+  for (const invalid of [
+    { ...none, missing: [] },
+    { ...none, missing: undefined },
+    { ...none, missing: [''] },
+    { ...none, missing: 'Java' },
+    { ...none, reason: '' },
+    // A name beside the list leaves open whether the environment can be used.
+    { ...none, name: 'node' },
+    { ...none, name: 'java' },
+    { missing, reason: none.reason },
+  ]) {
+    rejected(await decode(request, invalid), 'invalid_output', /不足を missing に/);
+  }
+});
+
+test('a selection between places settles one that was offered', async () => {
+  const options = [{ name: 'node', context: 'node' }];
+  const request = sample('choose', { options, places: [{ path: 'apps/shop' }, { path: 'tools/report' }] });
+  const choice = { name: 'node', reason: '会計画面の変更です。', places: ['apps/shop'] };
+  assert.deepEqual((await decode(request, { ...choice, missing: [] })).choice, choice);
+  const none = { name: '', reason: '集計が2か所にあります。', missing: ['どちらの集計か'], places: [] };
+  assert.deepEqual((await decode(request, none)).choice, none);
+  for (const invalid of [
+    { ...choice, places: [] },
+    { ...choice, places: undefined },
+    { ...choice, places: ['docs'] },
+    { ...choice, places: 'apps/shop' },
+    { ...choice, places: ['apps/shop', 'apps/shop'] },
+    { ...none, places: ['docs'] },
+  ]) {
+    rejected(await decode(request, invalid), 'invalid_output', /places には、提示された path/);
+  }
+  const single = sample('choose', { options });
+  rejected(await decode(single, choice), 'invalid_output', /^(?!.*places).*作業環境を一つ/);
+});
+
+const unmet = {
+  feature: '在庫の照会',
+  reason: '現在の在庫数を答える依頼です。',
+  done: '手元の表では 5 個です。',
+  remaining: '現在の在庫数を照会して回答してください。',
+};
+
+/** Adds a skill, which can ask for something that does not exist here. */
+function guided(request: Request): Request {
+  return { ...request, context: { ...request.context, skills: { audit: document('在庫の調べ方') } } };
+}
+
+/** An answer that stands, although a point is still open. */
+const stockReply = {
+  reason: '在庫の質問です。',
+  evidence: [],
+  assumptions: [],
+  unknowns: ['棚ごとの内訳は未確認です。'],
+  answer: '手元の表では 5 個です。',
+};
+
+/** One complete answer for each stage that can report unmet work. */
+const complete: [Request, keyof Result, Record<string, unknown>][] = [
+  [sample('respond', { mode: 'research' }), 'response', stockReply],
+  [
+    sample('plan'),
+    'brief',
+    {
+      goal: '順に登録する',
+      criteria: ['登録した順に入る'],
+      approach: ['明細を順に処理する'],
+      excludes: [],
+      question: '',
+      parallel: false,
+    },
+  ],
+  [sample('replan'), 'schedule', { reason: '保存処理を先に直します。', groups: [['保存処理を直す']] }],
+  [sample('implement'), 'summary', done],
+  [sample('observe', { lens: 'scope' }), 'observation', { summary: '差分を確認しました。', signals: [] }],
+  [
+    sample('review', { lens: 'scope' }),
+    'opinion',
+    { verdict: 'unsure', summary: '在庫数を確かめられません。', findings: [] },
+  ],
+  [
+    decision(),
+    'judgment',
+    { verdict: 'unsure', action: '在庫数を確かめられません。', responses: [], corrections: [] },
+  ],
+];
+
+test('every working stage can report required work that could not be done', async () => {
+  for (const [request, field, answer] of complete) {
+    const label = request.stage;
+    const usual = await decode(request, answer);
+    assert.ok(usual[field] !== undefined, label);
+    // The field changes nothing while there is nothing to report.
+    assert.deepEqual(await decode(guided(request), answer), usual, label);
+    assert.deepEqual(await decode(guided(request), { ...answer, unmet: [] }), usual, label);
+
+    const reported = await decode(guided(request), { ...answer, unmet: [unmet] });
+    assert.deepEqual(reported, { ...usual, unmet: [unmet] }, label);
+    // Whoever does not hold the task for it cannot take it for a success.
+    assert.throws(() => validateResult(reported, request.stage), label);
+    // A consultation has the field in any case.
+    if (request.stage === 'respond') continue;
+    // Without the field in the reply format it is unknown, like any other.
+    rejected(await decode(request, { ...answer, unmet: [unmet] }), 'invalid_output');
+    rejected(await decode(request, { ...answer, unmet: [] }), 'invalid_output');
+  }
+});
+
+test('a consultation without any skill can report required work, but open points do not stop it', async () => {
+  const request = sample('respond', { mode: 'research' });
+  const usual = { response: stockReply, usage: unused };
+  assert.deepEqual(await decode(request, { ...stockReply, unmet: [] }), usual);
+  // The bundled example leaves the field out.
+  assert.deepEqual(await decode(request, stockReply), usual);
+
+  const reported = await decode(request, { ...stockReply, unmet: [unmet] });
+  assert.deepEqual(reported, { ...usual, unmet: [unmet] });
+  assert.throws(() => validateResult(reported, 'respond'));
+  rejected(await decode(request, { ...stockReply, unmet: null }), 'invalid_output', /remaining が必要です/);
+});
+
+test('an answer of a person can complete the reported work or leave it open', async () => {
+  const answer = '照会した結果は 7 個です。';
+  const answers = { 'unmet-00000003': { question: unmet.remaining, answer, revision: 4 } };
+  const request = sample('respond', { mode: 'research', answers });
+  const citation = { criterion: 0, source: '@request', line: 0, quote: answer, fact: '人が照会した在庫数' };
+  const reply = { ...stockReply, evidence: [citation], unknowns: [], answer: '現在の在庫は 7 個です。' };
+  assert.deepEqual(await decode(request, { ...reply, unmet: [] }), {
+    // The answer follows the title, the request and its one criterion.
+    response: { ...reply, evidence: [{ ...citation, line: 4 }] },
+    usage: unused,
+  });
+  assert.deepEqual((await decode(request, { ...stockReply, unmet: [unmet] })).unmet, [unmet]);
+});
+
+test('a feature that is known to be missing is enough for a report', async () => {
+  const request = sample('review', { lens: 'scope' });
+  request.context.unavailable = [{ kind: 'mcp', name: 'stock', source: 'team/mcp.yaml' }];
+  const opinion = { verdict: 'unsure', summary: '在庫数を確かめられません。', findings: [] };
+  assert.deepEqual((await decode(request, { ...opinion, unmet: [unmet] })).unmet, [unmet]);
+});
+
+test('a report survives a defect of the unfinished outcome beside it', async () => {
+  const alone = { unmet: [unmet], usage: unused };
+  const invented = { source: 'src/save.mjs', criterion: 0, line: 1, quote: '在庫は 5 個', fact: '在庫数' };
+  const cases: [Request, object][] = [
+    [
+      sample('respond', { mode: 'research' }),
+      { reason: '在庫の質問です。', evidence: [invented], assumptions: [], unknowns: [], answer: '5 個です。' },
+    ],
+    [sample('plan'), { goal: '', criteria: [], approach: [], excludes: [], question: '', parallel: false }],
+    [sample('implement'), { summary: '', dependency: '', question: '' }],
+    // A pass would stand for the missing part as well.
+    [sample('review', { lens: 'scope' }), { verdict: 'pass', summary: '確認しました。', findings: [] }],
+    [decision(), { verdict: 'pass', action: '確認しました。', responses: [], corrections: [] }],
+  ];
+  for (const [request, answer] of cases) {
+    const result = await decode(guided(request), { ...answer, unmet: [unmet] });
+    assert.deepEqual(result, alone, request.stage);
+  }
+});
+
+test('an unclear report is returned to its author', async () => {
+  const request = guided(sample('implement', { can_report_dependency: true }));
+  for (const invalid of [
+    null,
+    'なし',
+    [{ ...unmet, feature: '' }],
+    [{ ...unmet, remaining: '一行目\n二行目' }],
+    [{ ...unmet, url: 'https://example.invalid' }],
+    [{ feature: unmet.feature, reason: unmet.reason, remaining: unmet.remaining }],
+  ]) {
+    rejected(await decode(request, { ...done, unmet: invalid }), 'invalid_output', /remaining が必要です/);
+  }
+  // A person would only see one of the two.
+  for (const other of [{ question: '何回にしますか？' }, { dependency: '型の変更が先に必要です。' }]) {
+    const mixed = { ...done, ...other, unmet: [unmet] };
+    rejected(await decode(request, mixed), 'invalid_output', /同時に使えません/);
+  }
+});
+
+test('a proposed operation and a selection cannot report unmet work', async () => {
+  const probe = guided(sample('observe', { lens: 'counterexample' }));
+  const proposal = { summary: '2件目の例外', probe_input: '{"a":1}', unmet: [unmet] };
+  rejected(await decode(probe, proposal), 'invalid_output', /実測したい操作/);
+  const choose = guided(sample('choose', { options: [{ name: 'node', context: 'node' }] }));
+  const choice = { name: 'node', reason: 'Node.js のプロジェクトです。', unmet: [unmet] };
+  rejected(await decode(choose, choice), 'invalid_output', /作業環境を一つ/);
+});
+
+test('an answer can cite a file of the packed skills only if the pack is at hand', async () => {
+  const request = sample('respond', { mode: 'research' });
+  const source = '@guide:skills/audit/references/table.md';
+  const citation = { criterion: 0, source, line: 0, quote: '部品A | 5', fact: '表の在庫数' };
+  const reply = {
+    reason: '在庫の質問です。',
+    evidence: [citation],
+    assumptions: [],
+    unknowns: [],
+    answer: '表では 5 個です。',
+  };
+  const out = output([envelope(reply)]);
+  const pack = { 'skills/audit/references/table.md': file('品名 | 数\n部品A | 5\n') };
+  const { response } = await decodeAgent(request, out, '', pack);
+  assert.deepEqual(response?.evidence, [{ ...citation, line: 2 }]);
+  const other = { 'skills/audit/references/table.md': file('品名 | 数\n部品A | 7\n') };
+  rejected(await decodeAgent(request, out, '', other), 'invalid_output', /引用が原文にありません/);
+  rejected(await decodeAgent(request, out, ''), 'invalid_output', /選択済みの資料/);
 });
 
 test('a review and an observation cannot omit their evidence', async () => {

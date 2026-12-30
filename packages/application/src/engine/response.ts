@@ -1,16 +1,23 @@
+import type { Material } from '@sacty/contracts/config';
 import type { Instructions, Result } from '@sacty/contracts/job';
 import type { Deliverable } from '@sacty/contracts/policy';
 import { hasWithheld, locate } from '@sacty/domain/job';
+import { consultable, readProhibitions } from '@sacty/domain/job/prohibitions';
 import { orchestrated } from '@sacty/domain/task';
 
 import { readBase, readManifest } from '../content.js';
 import { ApplicationError, checkInput } from '../errors.js';
 import { evidence } from '../evidence.js';
 import { addResponse, bindEvidence, citedReferences } from '../outputs.js';
+import { readPack } from '../pack.js';
 import type { Dependencies } from '../service.js';
 import { beginInspection, finish, type Transition } from '../transitions.js';
 import { consultationInput } from './consultation.js';
 import { activeAttempt, type Turn } from './turn.js';
+
+type ResponseDependencies = Pick<Dependencies, 'tasks' | 'settings'> & {
+  store: Pick<Dependencies['store'], 'object'>;
+};
 
 /**
  * Adopts the answer of a consultation. It never changes a file. A proposal
@@ -18,7 +25,7 @@ import { activeAttempt, type Turn } from './turn.js';
  * operator has registered.
  */
 export async function acceptResponse(
-  deps: Pick<Dependencies, 'tasks' | 'settings'>,
+  deps: ResponseDependencies,
   turn: Turn,
   { response }: Result,
   signal?: AbortSignal,
@@ -60,16 +67,37 @@ export async function acceptResponse(
   return finish(next, 'proposal', { kind: 'proposal', detail: reason }, [record, artifact]);
 }
 
-/** The quotes have to be in the same texts that the worker received. */
+/**
+ * The quotes have to be in the same texts that the worker received. The files of
+ * the skills are those that were fixed at intake, whatever their source says now.
+ * Rejects with `snapshot` if they are missing or altered, because no other answer
+ * could correct that.
+ *
+ * A file that the rules forbid to this CLI counts as unknown, exactly as in the
+ * runtime. This only judges the quotes. It cannot tell what else the worker knew.
+ */
 async function confirmCitations(
-  deps: Pick<Dependencies, 'tasks'>,
+  deps: ResponseDependencies,
   { task, pinned }: Turn,
   input: Instructions,
   response: Deliverable | undefined,
 ): Promise<Deliverable> {
+  const { respond: role } = pinned.roles;
+  // Nobody can have been asked without it.
+  if (role === undefined) throw new ApplicationError('snapshot');
+  const context: Partial<Material> = pinned.context.respond ?? {};
+  const prohibitions = readProhibitions({ agent: role.agent, context });
+
   const remote = task.remote_source === true;
-  const files = remote ? undefined : await readBase(deps, task);
-  const manifest = remote ? await readManifest(deps, task) : undefined;
-  const { knowledge } = pinned.context.respond ?? {};
-  return checkInput(() => locate(input, response, files, manifest, knowledge, false));
+  const base = remote ? undefined : await readBase(deps, task);
+  const fetched = remote ? await readManifest(deps, task) : undefined;
+  const fixed = context.pack === undefined ? undefined : await readPack(deps, task, context.pack);
+
+  const files = base && consultable(prohibitions, base, 'project');
+  const manifest = fetched && {
+    ...fetched,
+    entries: consultable(prohibitions, fetched.entries, 'project'),
+  };
+  const pack = fixed && consultable(prohibitions, fixed, 'pack');
+  return checkInput(() => locate(input, response, files, manifest, context.knowledge, false, pack));
 }

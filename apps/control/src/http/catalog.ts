@@ -1,15 +1,33 @@
 import { profile } from '@sacty/config/load';
 import type { Backend, Config, Project } from '@sacty/contracts/config';
-import type { Catalog, CatalogBackend, CatalogProject } from '@sacty/contracts/task';
+import type {
+  Catalog,
+  CatalogBackend,
+  CatalogProject,
+  ProjectCheck,
+  RegisteredProject,
+} from '@sacty/contracts/task';
+import type { GitRules } from '@sacty/domain/project';
+
+/** What is known about registered projects besides their URL. */
+export interface Known {
+  git?: Pick<GitRules, 'permission'>;
+  checks?: ReadonlyMap<string, ProjectCheck>;
+}
+
+const forbidden =
+  '登録した Git の利用が許可されていません。運用者が運用設定の git_access.repositories に URL を追加し、再起動してください';
 
 /**
  * The choices for a new request. Every field is copied by name, because the
  * settings also hold paths, commands, addresses and references to secrets.
  */
-export function createCatalog(config: Config, manage: boolean): Catalog {
+export function createCatalog(config: Config, manage: boolean, known: Known = {}): Catalog {
   const { backends = {}, contexts = {}, defaults, projects } = config;
+  const registered = describeRegistrations(config, known);
   return {
     projects: mapValues(projects, (project) => describeProject(project, config)),
+    ...(names(registered).length > 0 && { registered }),
     backends: mapValues(backends, describeBackend),
     context: defaults.context,
     backend: defaults.backend,
@@ -19,6 +37,21 @@ export function createCatalog(config: Config, manage: boolean): Catalog {
     manage,
     git_profiles: manage ? names(contexts).filter((name) => profile(config, name).git.length > 0) : [],
   };
+}
+
+/** What is known without Git, so that a slow repository never delays the list. */
+function describeRegistrations(
+  { registration_faults: faults = {}, registrations = {} }: Config,
+  { checks, git }: Known,
+): Record<string, RegisteredProject> {
+  const usable = Object.entries(registrations).map(([name, url]): [string, RegisteredProject] => {
+    const project: RegisteredProject = { url };
+    const checked = checks?.get(name);
+    if (git?.permission(url, url) === 'denied') project.fault = { code: 'forbidden', message: forbidden };
+    if (checked !== undefined) project.checked = checked;
+    return [name, project];
+  });
+  return { ...Object.fromEntries(usable), ...mapValues(faults, (fault) => ({ fault })) };
 }
 
 function describeProject(project: Project, { backends = {}, contexts = {} }: Config): CatalogProject {

@@ -2,7 +2,15 @@ import { digest } from '@sacty/contracts/digest';
 import type { Reply, Request, Result, Source, Status, Usage } from '@sacty/contracts/job';
 import { canonicalJson } from '@sacty/contracts/json';
 import type { Files, Snapshot } from '@sacty/contracts/worktree';
-import { fail, index, validateManifest, validateRequest, validateSource, validId } from '@sacty/domain/job';
+import {
+  fail,
+  index,
+  packDigest,
+  validateManifest,
+  validateRequest,
+  validateSource,
+  validId,
+} from '@sacty/domain/job';
 import { watchChildren } from '@sacty/system/process';
 import { apply } from '@sacty/system/worktree/files';
 
@@ -45,6 +53,9 @@ export interface RuntimeOptions {
 interface Base {
   files: Files;
   digest: string;
+  /** The packed skills. They are no part of the project, so no attempt finds them among its files. */
+  pack: Files | undefined;
+  pack_digest: string | undefined;
 }
 
 interface Attempt {
@@ -83,10 +94,11 @@ function describe(id: string, attempt: Attempt | undefined): Status {
 }
 
 /**
- * Keeps one immutable base in memory and runs any number of attempts on it, also
- * at the same time. Each attempt gets its own overlay and its own directories,
- * but they share the processes of the environment. So nothing new starts while a
- * finished group is checked for leftovers, or after one was found.
+ * Keeps one immutable base and the packed skills in memory, and runs any number
+ * of attempts on them, also at the same time. Each attempt gets its own overlay
+ * and its own directories, but they share the processes of the environment. So
+ * nothing new starts while a finished group is checked for leftovers, or after
+ * one was found.
  */
 export class Runtime implements Service {
   readonly #options: RuntimeOptions;
@@ -160,9 +172,11 @@ export class Runtime implements Service {
       return { error: 'source' };
     }
     try {
-      const manifest = index(snapshot);
+      const { pack } = source;
+      const manifest = index(snapshot, pack);
       validateManifest(manifest, source);
-      this.#base = { files: snapshot.files, digest: digest(manifest) };
+      const { files } = snapshot;
+      this.#base = { files, digest: digest(manifest), pack, pack_digest: packDigest(manifest.pack) };
       return { manifest };
     } catch {
       return invalid;
@@ -191,6 +205,9 @@ export class Runtime implements Service {
     while (this.#check !== undefined) await this.#check;
     const base = this.#base;
     if (base === undefined || base.digest !== workspace.digest) return conflict;
+    // A stage without skills, such as a verification, names no pack.
+    const { pack } = request.context;
+    if (pack !== undefined && pack !== base.pack_digest) return conflict;
     const known = this.#attempts.get(id);
     if (known !== undefined) return known.identity === identity ? { status: describe(id, known) } : conflict;
     const { origin, authDirectory = '/auth' } = this.#options;
@@ -221,7 +238,8 @@ export class Runtime implements Service {
     const onProgress = (passed: number): void => {
       if (attempt.outcome === undefined) attempt.passed = passed;
     };
-    const result = await obtain(() => run(request, this.#signal, reporting ? onProgress : undefined));
+    const pack = request.context.pack === undefined ? undefined : base.pack;
+    const result = await obtain(() => run(request, this.#signal, reporting ? onProgress : undefined, pack));
     const outcome = deliverable(origin === 'local' ? result : withOriginals(result, base.files));
 
     attempt.outcome = outcome;

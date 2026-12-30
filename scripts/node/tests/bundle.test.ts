@@ -36,6 +36,21 @@ test('CommonJS の依存を含めて、拡張子のない 1 ファイルとし�
   assert.equal(execFileSync(process.execPath, [target], { encoding: 'utf8' }), 'a/b function\n');
 });
 
+test('依存の著作権表示を配布物に残す', async (t) => {
+  const source = await temporary(t);
+  const licensed = path.join(source, 'node_modules/licensed');
+  await mkdir(licensed, { recursive: true });
+  await writeFile(path.join(licensed, 'package.json'), '{"name":"licensed","type":"module","main":"index.js"}');
+  await writeFile(
+    path.join(licensed, 'index.js'),
+    '/*!\n * Copyright (c) Example Authors\n */\nexport const value = 1;',
+  );
+  const entry = path.join(source, 'main.ts');
+  await writeFile(entry, "import { value } from 'licensed';\nconsole.log(value);");
+
+  assert.match(await bundle(entry), /Copyright \(c\) Example Authors/);
+});
+
 test('見つからない依存を残したまま配布物を作らない', async (t) => {
   const entry = path.join(await temporary(t), 'main.ts');
   await writeFile(entry, "try { require('absent-driver'); } catch { console.log('absent'); }");

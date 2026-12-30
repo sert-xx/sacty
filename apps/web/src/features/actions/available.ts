@@ -17,6 +17,14 @@ export const isManaged = (task: Task): boolean => Boolean(task.agent_names?.deci
 
 export const isPlanningQuestion = (task: Task): boolean => task.problem?.code === 'planning_question';
 
+/** 未実施の作業について、人の回答を待っている。 */
+export const awaitsUnmet = (task: Task): boolean =>
+  Boolean(task.unmet?.items.length) && !task.active && ['paused', 'blocked'].includes(task.state);
+
+/** 作業環境を決めずに受けた相談の提案。サーバーは承認を示さず、成果を引き継ぐ新しい依頼で開発に進む。 */
+export const continuesAnew = ({ actions, task }: Pick<Detail, 'actions' | 'task'>): boolean =>
+  task.state === 'proposal' && Boolean(task.definition) && !actions.includes('approve');
+
 // 状態を変える操作はサーバーが示したものだけを使う。ここでは減らすことはあっても足さない。
 // この画面が知らない操作は、確認の内容を示せないので出さない。
 export function availableActions(detail: Detail, orchestrator: boolean): ActionName[] {
@@ -25,7 +33,8 @@ export function availableActions(detail: Detail, orchestrator: boolean): ActionN
   if (task.candidate && ['ready', 'approved', 'publishing', 'published'].includes(task.state))
     names.push('download');
   const latest = latestOutput(task);
-  if (task.state === 'delivered' && latest && !latest.withdrawn && orchestrator && !detail.source_warning)
+  const finished = task.state === 'delivered' || continuesAnew(detail);
+  if (finished && latest && !latest.withdrawn && orchestrator && !detail.source_warning)
     names.unshift('follow');
   if (!detail.source_warning && !trialWithdrawn(task)) return names;
   return names.filter((name) => !['accept', 'approve', 'publish', 'download'].includes(name));
@@ -53,6 +62,7 @@ export function footerNote(task: Task): string {
   if (task.page_pending) return '反映後の照合が必要です';
   if (['ready', 'approved'].includes(task.state) && trialWithdrawn(task))
     return '納品停止中です。引き継ぎの設定を確認してください';
+  if (awaitsUnmet(task)) return '未実施の作業への回答が必要です';
   switch (task.state) {
     case 'delivered':
       return '成果を保存しました';
@@ -103,10 +113,10 @@ export function publishNote(kind: 'publish' | 'reconcile', task: Task): string {
 
 // 補足を添えられる再試行だけ、送る前にダイアログを開く。
 export function canGuideRetry(task: Task): boolean {
-  return (
-    task.stage !== 'verify' &&
-    ['turn_limit', 'invalid_output', 'timeout', 'output_limit'].includes(task.problem?.code ?? '')
-  );
+  const code = task.problem?.code ?? '';
+  // 作業環境の選択は、依頼についての補足があれば決まることがある。
+  if (task.stage === 'choose' && code === 'environment') return true;
+  return task.stage !== 'verify' && ['turn_limit', 'invalid_output', 'timeout', 'output_limit'].includes(code);
 }
 
 export function opensDialog(name: ActionKind, task: Task): boolean {
@@ -136,13 +146,20 @@ export function redirectModes(task: Task): { modes: Intent[]; initial: Intent } 
 export function questionFor(kind: DirectionKind | 'approve', detail: Detail): string {
   const { task, judgment } = detail;
   if (kind === 'approve') return task.brief?.question ?? '';
-  if (kind === 'answer') return judgment?.action ?? '';
+  // 未実施の作業への回答に、以前の総合判断の質問を見出しとして付けない。
+  if (kind === 'answer') return awaitsUnmet(task) ? '' : (judgment?.action ?? '');
   if (kind === 'revise' && isPlanningQuestion(task)) return task.problem?.message ?? '';
   return '';
 }
 
 // 入力がどの質問に向けたものだったか。未送信の入力と一緒に残す。
 export function openQuestion(kind: DirectionKind, detail: Detail): string {
+  const { task } = detail;
+  if (awaitsUnmet(task)) {
+    // 一部に答えた後も同じ機能で止まることがあるため、残る作業まで残して見分ける。
+    const works = task.unmet?.items.map(({ feature, remaining }) => `「${feature}」${remaining}`) ?? [];
+    return `未実施の作業: ${works.join(' / ')}`;
+  }
   const question = questionFor(kind, detail);
   if (question) return question;
   return detail.judgment?.verdict === 'unsure' ? detail.judgment.action : '';

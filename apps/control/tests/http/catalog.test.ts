@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { standardConfig } from '@sacty/config/load';
 import type { Config } from '@sacty/contracts/config';
 
 import { createCatalog } from '../../src/http/catalog.js';
@@ -133,6 +134,35 @@ test('minimal settings give empty choices instead of missing fields', () => {
   const catalog = createCatalog(minimal, true);
   assert.deepEqual([catalog.backends, catalog.git_profiles, catalog.orchestrator], [{}, [], '']);
   assert.deepEqual([catalog.projects.app.contexts, catalog.projects.app.backends], [[], []]);
+});
+
+test('registered projects are listed with their URL or the reason why they cannot be used', () => {
+  const url = 'https://github.com/example/project-context.git';
+  const fault = { code: 'ambiguous', message: '同じ名前が2か所にあります' } as const;
+  // The settings that apply without a file.
+  const registrations = { sacty: url };
+  const catalog = createCatalog(
+    { ...standardConfig(), registrations, registration_faults: { shop: fault } },
+    true,
+  );
+  assert.deepEqual(catalog.registered, { sacty: { url }, shop: { fault } });
+  assert.deepEqual([catalog.projects, catalog.git_profiles], [{}, []]);
+  assert.deepEqual([catalog.backend, catalog.context], ['local', 'default']);
+  assert.deepEqual(catalog.backends, { local: { kind: 'docker', demo: false } });
+
+  const access = { directories: ['/private/rules'], credentials: { 'github.com': 'env:PRIVATE_GIT' } };
+  const text = JSON.stringify(createCatalog({ ...config, registrations, git_access: access }, true));
+  assert.doesNotMatch(text, /private/i);
+});
+
+test('a registration that the operator does not permit is explained without a preview', () => {
+  const registrations = { listed: 'https://git.example.org/a', other: 'https://git.example.org/b' };
+  const git = { permission: (url: string) => (url.endsWith('/a') ? 'granted' : 'denied') } as const;
+  const { registered = {} } = createCatalog({ ...config, registrations }, true, { git });
+  assert.deepEqual(registered.listed, { url: registrations.listed });
+  assert.equal(registered.other.url, registrations.other);
+  assert.equal(registered.other.fault?.code, 'forbidden');
+  assert.match(registered.other.fault.message, /git_access\.repositories/);
 });
 
 test('the console receives the catalog of the current settings', async (t) => {

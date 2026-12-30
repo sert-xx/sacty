@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import type { Backend } from '@sacty/contracts/config';
+import type { Backend, Config, Environment } from '@sacty/contracts/config';
 import type { Delta } from '@sacty/contracts/worktree';
 
 import {
@@ -16,6 +16,9 @@ import {
   incompatibility,
   isImmutable,
   matchesPreparation,
+  resolveEnvironment,
+  runningSettings,
+  sameEnvironment,
   unprepared,
   unpreparedProblem,
 } from '../../src/project.js';
@@ -49,6 +52,88 @@ test('a remote backend needs an image that names its content', () => {
   assert.equal(isImmutable({ id: 'web:stable' }), false);
   assert.equal(demoImage('registry.example/sacty-v2-demo:dev'), true);
   assert.equal(demoImage('web:stable'), false);
+});
+
+test('one name gives the settings for one backend, or the reason against it', () => {
+  const digest = `registry.example/web@${imageId}`;
+  const tools = { node: '24' };
+  const environments: Record<string, Environment> = {
+    web: { image: 'web:stable', images: { cluster: digest }, tools, checks: [['lint']] },
+    remote: { image: '', images: { cluster: digest } },
+  };
+  const config: Pick<Config, 'backends' | 'environments'> = {
+    environments,
+    backends: {
+      local: { kind: 'docker', image: 'worker:dev' },
+      cluster: { kind: 'kubernetes', image: digest },
+      manager: { kind: 'manager', image: 'worker:dev' },
+    },
+  };
+  const usable: [name: string, backend: string, expected: Environment][] = [
+    ['web', 'local', { image: 'web:stable', tools, checks: [['lint']] }],
+    ['web', 'cluster', { image: digest, tools, checks: [['lint']] }],
+    ['remote', 'cluster', { image: digest }],
+    // Every backend has a base environment without a registration.
+    ['sacty-base', 'local', { image: 'worker:dev' }],
+    ['sacty-base', 'cluster', { image: digest }],
+  ];
+  for (const [name, backend, environment] of usable) {
+    assert.deepEqual(resolveEnvironment(config, name, backend), { environment }, `${name} on ${backend}`);
+  }
+
+  const refused: [name: string, backend: string, reason: RegExp][] = [
+    ['web', 'manager', /@sha256/],
+    ['sacty-base', 'manager', /@sha256/],
+    ['remote', 'local', /local 用のイメージ/],
+    ['missing', 'local', /environments に登録されていません/],
+    ['constructor', 'local', /environments に登録されていません/],
+    ['web', 'missing', /backends に登録されていません/],
+    ['web', 'constructor', /backends に登録されていません/],
+  ];
+  for (const [name, backend, reason] of refused) {
+    const { environment, problem } = resolveEnvironment(config, name, backend);
+    assert.equal(environment, undefined, `${name} on ${backend}`);
+    assert.match(problem ?? '', reason, `${name} on ${backend}`);
+  }
+
+  environments['sacty-base'] = { image: 'base:stable' };
+  assert.equal(resolveEnvironment(config, 'sacty-base', 'local').environment?.image, 'base:stable');
+  assert.equal(resolveEnvironment({}, 'web', 'local').environment, undefined);
+});
+
+test('only what a task relies on has to stay registered', () => {
+  const fixed: Environment = { image: 'web:stable', description: '画面', checks: [['lint']] };
+  const cases: Record<string, [Partial<Environment>, boolean]> = {
+    unchanged: [{}, true],
+    description: [{ description: '別の説明' }, true],
+    tools: [{ tools: { node: '24' } }, true],
+    'another check to select': [{ selectable_checks: [['e2e']] }, true],
+    image: [{ image: 'web:next' }, false],
+    check: [{ checks: [['lint', '--fix']] }, false],
+    'required file': [{ requires: ['package.json'] }, false],
+    context: [{ context: 'team' }, false],
+    formatter: [{ format: 'biome' }, false],
+  };
+  for (const [name, [changes, expected]] of Object.entries(cases)) {
+    assert.equal(sameEnvironment({ ...fixed, ...changes }, fixed), expected, name);
+  }
+});
+
+test('the fixed base image runs wherever no environment has been chosen', () => {
+  const { task, pinned } = accepted();
+  const base_image = { reference: 'worker:dev', id: imageId };
+  const settings = { ...pinned, backend: { ...pinned.backend, image: 'worker:dev' } };
+  const before = structuredClone(settings);
+  const image = (changes: Partial<typeof task>): string =>
+    runningSettings({ ...task, base_image, ...changes }, settings).backend.image;
+
+  assert.equal(image({ environment: undefined, stage: 'respond' }), imageId);
+  assert.equal(image({ stage: 'choose' }), imageId);
+  // The image of an environment is already part of the fixed settings.
+  assert.equal(image({}), 'worker:dev');
+  // An earlier record only has the reference.
+  assert.equal(image({ environment: undefined, base_image: undefined }), 'worker:dev');
+  assert.deepEqual(settings, before);
 });
 
 test('a preparation is bound to the base, the choice and the image', () => {

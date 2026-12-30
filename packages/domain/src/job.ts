@@ -11,9 +11,25 @@ export {
 } from './job/commands.js';
 export { validateAgent, validateCredential, validSubscription } from './job/credential.js';
 export { validateHandoff } from './job/handoff.js';
-export { hasWithheld, humanText, knowledgeSource, locate, orderedAnswers } from './job/reference.js';
-export { supportsDiscovery, validateRequest } from './job/request.js';
+export {
+  guideSource,
+  hasWithheld,
+  humanText,
+  knowledgeSource,
+  locate,
+  orderedAnswers,
+} from './job/reference.js';
+export { supportsDiscovery, supportsEnvironment, validateRequest } from './job/request.js';
 export { addUsage, biomeConfig, fail, touchesBiomeConfig, validateResult, validUsage } from './job/result.js';
 export { sampleKey, validSample } from './job/sample.js';
-export { describe, index, validateManifest, validateSource, validCommit, validDigest } from './job/source.js';
+export {
+  describe,
+  describeFiles,
+  index,
+  packDigest,
+  validateManifest,
+  validateSource,
+  validCommit,
+  validDigest,
+} from './job/source.js';
 export { lifetime, name, owner, validateSpec, validateStatus, validId } from './job/spec.js';

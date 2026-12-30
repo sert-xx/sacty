@@ -1,30 +1,37 @@
 import type { Project } from '@sacty/contracts/config';
 import { digest, newId } from '@sacty/contracts/digest';
-import type { Creator, Input, NewInput, Preparation, Study } from '@sacty/contracts/task';
+import type { DefinitionVersion } from '@sacty/contracts/project';
+import type { Creator, Input, NewInput, Pinned, Preparation, Study } from '@sacty/contracts/task';
+import type { Files } from '@sacty/contracts/worktree';
 import { issueCriteria, requestText } from '@sacty/domain/input';
 import { compact } from '@sacty/domain/input/fields';
 import { chooseLenses, chooseMode, startRequest } from '@sacty/domain/intake';
 import { questionMode } from '@sacty/domain/policy';
-import { demoImage } from '@sacty/domain/project';
+import { lookup } from '@sacty/domain/policy/shape';
+import { demoImage, withdrawal } from '@sacty/domain/project';
 import { inScope } from '@sacty/domain/worktree';
 
+import { confirmStart, implementationNotice } from '../cli-fit.js';
 import { ApplicationError, callPort, checkInput } from '../errors.js';
 import { evidence } from '../evidence.js';
 import { requireInspections, resolveReferences } from '../outputs.js';
-import type { Settings } from '../ports.js';
+import { packObjects, packOf } from '../pack.js';
+import { WithdrawnError } from '../permission.js';
+import type { ResolvedProject, Settings } from '../ports.js';
+import { layerNotices } from '../projects.js';
 import type { Dependencies } from '../service.js';
 import type { Change, NewTask } from '../tasks.js';
-import { selectPlace } from './environments.js';
+import { type Environments, fetchProblem, type Place } from './environments.js';
 import { acceptInspection } from './inspection.js';
+import { issueRepository, withBaseImage, type Opened } from './open.js';
 import { assignAgents, fixSettings, type Route } from './pin.js';
-import { findStart, type Start } from './start.js';
+import { findStart, replacementAdvice, type Start } from './start.js';
 
 /** The number of environments that one choice can offer. */
 const maxOptions = 32;
 
-/** A validated request and the person who made it. */
-export interface Submission {
-  input: NewInput;
+/** A validated request, opened with the settings of the same call, and the person who made it. */
+export interface Submission extends Opened {
   creator: Creator;
   /** Only if the task derives a lesson from a record. */
   study?: Study;
@@ -44,18 +51,17 @@ interface Wording extends Pick<Input, 'title' | 'request'> {
 export async function prepareTask(
   deps: Pick<Dependencies, 'tasks' | 'sources' | 'contexts' | 'github'>,
   settings: Settings,
-  { input, creator, study }: Submission,
+  { input, place, creator, study }: Submission,
   signal?: AbortSignal,
 ): Promise<{ task: NewTask; change: Change }> {
   const { config, revision } = settings;
-  const place = selectPlace(config, input);
-  const { project, backend } = place;
+  const { project, registered } = place;
   const { environments = [], source } = project;
   const orchestrated = Boolean(config.defaults.orchestrator);
-  // Only a shared environment can fetch the source by itself.
-  if (source === 'github' && backend.workspace !== 'task') throw new ApplicationError('scope');
+  const unfetched = fetchProblem(place);
+  if (unfetched !== undefined) throw new ApplicationError('scope', unfetched);
   if (input.environment !== undefined && !environments.includes(input.environment)) {
-    throw new ApplicationError('scope');
+    throw excludedEnvironment(input.environment, input.project, place);
   }
   const allowed_paths = permittedPaths(project, input.allowed_paths);
 
@@ -80,13 +86,16 @@ export async function prepareTask(
   }
 
   const material = { title, request, criteria, from: input.from };
-  const start = await findStart(deps, config, place, input, material, signal);
+  const delegated = orchestrated && mode !== 'prepare' && mode !== 'inspect';
+  const start = await findStart(deps, config, place, { ...input, delegated }, material, signal);
   const { base, rules } = start;
-  const fixed = !orchestrated || mode === 'prepare' || mode === 'inspect';
-  const route: Route = { stage, choosing: !fixed && mustChoose(input, start) };
+  const route: Route = { stage, choosing: delegated && mustChoose(input, start) };
   const agent_names = assignAgents(config, route);
-  const pinned = fixSettings(config, place, start, route, agent_names);
+  const based = route.choosing || start.environments === undefined;
+  const pinned = fixSettings(config, based ? withBaseImage(config, place) : place, start, route, agent_names);
   const { image } = pinned.backend;
+  // An inspection only runs commands. No CLI has to keep a prohibition there.
+  if (mode !== 'inspect') confirmStart(pinned, stage);
 
   const accepted = compact<NewTask>({
     id: newId(),
@@ -95,8 +104,10 @@ export async function prepareTask(
     issue_author,
     issue_url,
     study,
+    definition: registered && versionOf(registered.definition),
     input: compact<Input>({
       project: input.project,
+      target: input.target,
       title,
       request,
       criteria: criteria.length === 0 ? undefined : criteria,
@@ -127,7 +138,7 @@ export async function prepareTask(
     agent_names,
     max_reworks: config.defaults.max_reworks,
     carry_corrections: (orchestrated && project.carry_corrections) || undefined,
-    environment: describeEnvironment(input, start, image, mode === 'prepare'),
+    environment: describeEnvironment(start, route, image, mode === 'prepare'),
     reworks: 0,
     retries: 0,
     runs: 0,
@@ -137,14 +148,92 @@ export async function prepareTask(
   const { task, detail, objects } =
     mode === 'inspect'
       ? acceptInspection(accepted, project)
-      : { task: accepted, detail: firstStep(accepted), objects: [] };
+      : { task: accepted, detail: describeStart(accepted, pinned), objects: [] };
+  if (registered !== undefined) confirmAccepted(task, pinned, settings);
+  const packs = registered === undefined ? {} : packsOf(registered);
   return {
     task,
     change: {
       event: { kind: 'created', detail },
-      objects: [evidence('pin', pinned), evidence('base', base.files), ...objects],
+      objects: [
+        evidence('pin', pinned),
+        evidence('base', base.files),
+        ...packObjects(pinned, packs),
+        ...objects,
+      ],
     },
   };
+}
+
+/**
+ * Applies the check of every later step to the task as it would be stored. One
+ * that would stop right away is refused with the same reason instead.
+ */
+function confirmAccepted(task: NewTask, pinned: Pinned, settings: Settings): void {
+  const reason = withdrawal({ ...task, revision: 0, created: 0, updated: 0 }, pinned, settings);
+  if (reason !== undefined) throw new WithdrawnError(reason);
+}
+
+/** What a task shows about its definition. The content stays with the fixed settings. */
+function versionOf({ url, commit, digest: identity }: DefinitionVersion): DefinitionVersion {
+  return { url, commit, digest: identity };
+}
+
+function packsOf({ guidance: { pack, snapshot } }: ResolvedProject): Record<string, Files> {
+  const name = packOf(snapshot.stages);
+  return name === undefined || pack === undefined ? {} : { [name]: pack };
+}
+
+/** Whoever needs this environment has to learn who can permit it, and not only what there is instead. */
+function excludedEnvironment(name: string, owner: string, { project, registered }: Place): ApplicationError {
+  const { environments = [], source } = project;
+  // A change of a registered project always has candidates, so this is a question.
+  if (registered !== undefined && environments.length === 0) {
+    return new ApplicationError(
+      'scope',
+      `作業環境 ${name} はこの依頼では選べません。相談と調査では指定を外し、開発を頼むときに指定してください`,
+    );
+  }
+  if (source === 'notes') {
+    return new ApplicationError(
+      'scope',
+      `作業環境 ${name} は選べません。このプロジェクトは資料だけを扱うので、指定を外してください`,
+    );
+  }
+  const sentences = [
+    ...permissionAdvice(name, owner, registered),
+    '反映した後に、この環境を指定して新しく依頼できます',
+    environments.length > 0
+      ? replacementAdvice(environments)
+      : '指定した環境でなくてよければ、指定を外してください',
+  ];
+  return new ApplicationError('scope', sentences.join('。'));
+}
+
+/** Why the environment cannot be used, and what has to change before it can. */
+function permissionAdvice(
+  name: string,
+  owner: string,
+  registered: ResolvedProject | undefined,
+): [reason: string, advice: string] {
+  if (registered === undefined) {
+    return [
+      `作業環境 ${name} は、このプロジェクトでは許可されていません`,
+      `この環境が必要なら、運用設定の environments への登録と、projects.${owner}.environments への追加を運用者に依頼してください`,
+    ];
+  }
+  const reason = lookup(registered.excluded ?? {}, name);
+  if (reason !== undefined) {
+    return [
+      `作業環境 ${name} は使えません（${reason}）`,
+      'この環境が必要なら、運用設定の environments にある登録と検証の確認を運用者に依頼してください',
+    ];
+  }
+  // Without a list in the definition, every registered environment is a candidate.
+  return [
+    `作業環境 ${name} は、この対象では許可されていません`,
+    'この環境が必要なら、運用設定の environments への登録を運用者に依頼し、repositories.yaml の対象に environments があれば、そこにも加えてください',
+  ];
 }
 
 /** The files that may change. Undefined if neither the request nor the project limits them. */
@@ -152,11 +241,6 @@ function permittedPaths(project: Project, requested: string[] | undefined): stri
   if (requested === undefined) return project.allowed_paths;
   if (!requested.every((path) => inScope(path, project.allowed_paths))) throw new ApplicationError('scope');
   return requested;
-}
-
-export function issueRepository({ github }: Project): string {
-  if (!github) throw new ApplicationError('scope', 'このプロジェクトの GitHub 連携を設定してください');
-  return github;
 }
 
 async function readWording(
@@ -185,23 +269,46 @@ function mustChoose({ environment }: NewInput, { environments }: Start): boolean
 }
 
 function describeEnvironment(
-  { environment }: NewInput,
   { environments }: Start,
+  { choosing }: Route,
   image: string,
   checking: boolean,
 ): Preparation | undefined {
   if (environments === undefined) return undefined;
   return compact<Preparation>({
+    ...explainChoice(environments, choosing),
     name: environments.options[0].name,
     image,
-    reason: environment === undefined ? '依存定義と必要ファイルが一致' : '依頼時の指定',
     survey: environments.survey,
     checking: checking || undefined,
   });
 }
 
+/** The method stays open until an agent has chosen. Work without such a choice takes the first option. */
+function explainChoice(
+  { decision }: Pick<Environments, 'decision'>,
+  choosing: boolean,
+): Pick<Preparation, 'method' | 'reason'> {
+  if (decision?.name !== undefined) return { method: decision.method, reason: decision.reason };
+  const open = `登録された情報だけでは決まりません（${(decision?.undecided ?? []).join('、')}）`;
+  if (choosing) return { reason: `${open}。候補から選びます` };
+  return { method: 'rule', reason: `${open}。先に登録された候補を使います` };
+}
+
+/**
+ * A proposal is useful on its own, so what would stop its implementation is only
+ * a notice. So is a layer without guidance, because a project may do without it.
+ */
+function describeStart(task: NewTask, pinned: Pinned): string {
+  const notices = layerNotices(pinned.context_record, pinned.versions);
+  const proposing = task.input.mode === 'plan' || (pinned.selection?.then ?? task.stage) === 'plan';
+  const notice = proposing ? implementationNotice(pinned) : undefined;
+  if (notice !== undefined) notices.push(notice);
+  return [firstStep(task), ...notices].join('。');
+}
+
 function firstStep({ input, stage }: NewTask): string {
-  if (stage === 'choose') return '依頼に適した環境と規約を統括が選択';
+  if (stage === 'choose') return '依頼に適した環境と規約を候補から選択';
   if (input.mode === 'prepare') return '作業環境と変更前の基準版を確認';
   if (stage === 'respond') return '依頼に応じて読み取り専用で回答または提案を作成';
   if (stage === 'plan') return '要件と設計を1つの提案にまとめて確認';

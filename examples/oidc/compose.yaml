@@ -45,7 +45,7 @@ services:
       - { source: cookie-secret, target: /run/oidc/cookie/secret }
 
 configs:
-  sacty: { file: "${SACTY_CONFIG:?set the absolute path of the Sacty settings}" }
+  sacty: { file: "${SACTY_SETTINGS_FILE:?set the absolute path of the Sacty settings}" }
   proxy-core: { file: ./oauth2-proxy.cfg }
   proxy-alpha: { file: ./alpha.yaml }
 

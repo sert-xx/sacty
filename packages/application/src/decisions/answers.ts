@@ -1,8 +1,9 @@
 import type { Answer } from '@sacty/contracts/job';
 import type { Task } from '@sacty/contracts/task';
-import { orchestrated } from '@sacty/domain/task';
+import { orchestrated, unmetQuestion } from '@sacty/domain/task';
 
 const direction = 'direction';
+const unfinished = 'unmet';
 
 /** Names an entry by the revision that the person answered, so that a later one never replaces it. */
 export function answerKey(kind: string, { revision }: Task): string {
@@ -11,13 +12,32 @@ export function answerKey(kind: string, { revision }: Task): string {
 
 /** Keeps the question with the answer, because an answer can be as short as "yes". */
 export function remember(next: Task, key: string, question: string, answer: string): void {
+  const { answers = {} } = next;
   const entry: Answer = { question, answer };
-  if (orchestrated(next) || key.startsWith(`${direction}-`)) entry.revision = next.revision + 1;
-  next.answers = { ...next.answers, [key]: entry };
+  // A reviewer has one answer for each lens, which needs no order by itself. Next
+  // to an entry with a revision, it would be read as the older one of the two.
+  const ordered =
+    [direction, unfinished].some((kind) => key.startsWith(`${kind}-`)) ||
+    Object.values(answers).some(({ revision }) => revision !== undefined);
+  if (orchestrated(next) || ordered) entry.revision = next.revision + 1;
+  next.answers = { ...answers, [key]: entry };
 }
 
 export function rememberDirection(next: Task, question: string, answer: string): void {
   remember(next, answerKey(direction, next), question, answer);
+}
+
+/**
+ * Ends the stop for unmet work with the words of the person. Every later role
+ * reads them next to the list of that work, so that none reports it again.
+ */
+export function settleUnmet(next: Task, answer: string): void {
+  const { merge, unmet } = next;
+  if (unmet === undefined) return;
+  const done = merge?.summary ? `「${merge.summary}」` : '';
+  const draft = merge === undefined ? '' : ` 途中の変更は未検証のまま引き継ぎます。${done}`;
+  remember(next, answerKey(unfinished, next), `${unmetQuestion(unmet)}${draft}`, answer);
+  delete next.unmet;
 }
 
 /**

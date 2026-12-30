@@ -5,6 +5,7 @@ import { type Dispatch, type FormEvent, useEffect, useId, useReducer, useRef, us
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { layerPlace } from '@/features/guidance/model';
 import {
   documentOf,
   type EditorAction,
@@ -15,7 +16,7 @@ import {
   layerOf,
   reduceEditor,
 } from './editor-state';
-import { type ContextChange, draftProblem, fileNames, layerPlace, savedUrl, shortId, writeMode } from './model';
+import { type ContextChange, draftProblem, fileNames, savedUrl, shortId, writeMode } from './model';
 import { Diff, ErrorText, Field, Prose, selectClass } from './parts';
 import { type ContextApi, describeFailure, openLayers, previewEdit, saveEdit, tokenProblem } from './requests';
 

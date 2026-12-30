@@ -2,6 +2,7 @@ import type { Guard } from '../policy/shape.js';
 import { codePoints, short } from '../policy/text.js';
 
 const maxIssue = 0x7fff_ffff;
+const previewPattern = /^[0-9a-f]{64}$/;
 
 /** Text that can have several lines, unlike `short`. */
 export function plain(text: string, limit: number): boolean {
@@ -38,6 +39,13 @@ export function checkIssue(issue: number): void {
 
 export function checkRevision(revision: number): void {
   if (revision < 1) throw new Error('内容を確認したときのタスクの版を、1以上の整数で指定してください');
+}
+
+/** An empty preview confirms nothing. A damaged one must not count as absent. */
+export function confirmed(preview: string | undefined): string | undefined {
+  if (preview === undefined || preview === '') return undefined;
+  if (!previewPattern.test(preview)) throw new Error('確認値は、表示された値をそのまま指定してください');
+  return preview;
 }
 
 /** The number of a record, as assigned by the controller. */

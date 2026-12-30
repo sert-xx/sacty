@@ -11,7 +11,7 @@ import type { BehaviorRun, Pinned, State, Task } from '@sacty/contracts/task';
 import type { Delta } from '@sacty/contracts/worktree';
 import { behaviorStage, nextStep, startRun, withoutOperation } from '@sacty/domain/behavior';
 import { unregisteredInspection } from '@sacty/domain/project';
-import { criteria, earlyObserver, exploring, shorten, validAssignment } from '@sacty/domain/task';
+import { criteria, earlyObserver, exploring, shorten, unmetProblem, validAssignment } from '@sacty/domain/task';
 
 import { ApplicationError, isApplicationError, type ApplicationErrorCode } from './errors.js';
 import { evidence } from './evidence.js';
@@ -28,14 +28,20 @@ export interface Transition {
 /**
  * Enters a state. An attempt is removed first, so the state is only noted until
  * then. An interruption in between repeats the removal, never the work.
+ *
+ * A task with unmet work stops here instead, whichever stage has just ended.
+ * Attempts that run at the same time still finish, so that their work is kept.
  */
 export function finish(
   next: Task,
-  after: State,
+  state: State,
   event: EventDraft,
   objects: readonly StoredObject[] = [],
 ): Transition {
-  const { active } = next;
+  const { active, unmet } = next;
+  const stops = unmet !== undefined && (state !== 'queued' || !hasPeers(next));
+  const after = stops ? 'blocked' : state;
+  if (stops) next.problem = unmetProblem(unmet);
   if (active === undefined) {
     next.state = after;
   } else {
@@ -132,10 +138,10 @@ export function hold(task: Task, pinned?: Pinned): Transition {
 }
 
 /** Stops a task that the current settings no longer permit, and removes its environment. */
-export function revoke(task: Task): Transition {
+export function revoke(task: Task, reason: Readonly<Problem> = revoked): Transition {
   const next = structuredClone(task);
   retainOwner(next);
-  return problem(next, revoked);
+  return problem(next, reason);
 }
 
 /**

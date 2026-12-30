@@ -13,6 +13,7 @@ import type {
   Issue,
   LearnRequest,
   NewInput,
+  Survey,
   Task,
   Verification,
   Version,
@@ -89,6 +90,7 @@ const registered: Config = {
     lead: { provider: 'claude', model: 'lead-model' },
     author: { provider: 'claude', model: 'author-model' },
     reviewer: { provider: 'claude', model: 'reviewer-model' },
+    gather: { provider: 'claude', model: 'gather-model' },
   },
   backends: {
     local: { kind: 'docker', image: 'worker:1' },
@@ -102,6 +104,8 @@ function createWorld() {
   const config = structuredClone(registered);
   const repository = { commit: 'a'.repeat(40), files: ['package.json', 'src/stock.ts'] };
   const rules: Record<string, Partial<Material>> = {};
+  /** What the survey reports besides the environments. */
+  const facts: Partial<Survey> = {};
   const issue: Issue = {
     title: '在庫の表示',
     body: '## 受け入れ条件\n- [ ] 在庫がなければ 0 を表示する',
@@ -115,6 +119,7 @@ function createWorld() {
 
   const deps: Dependencies = {
     tasks,
+    store: { objectOwner: async () => unused() },
     settings: async () => ({ config: structuredClone(config), revision: 5 }),
     sources: {
       async resolve() {
@@ -138,8 +143,24 @@ function createWorld() {
           .map((name): [string, string[]] => [name, missing(environments[name].requires ?? [])])
           .filter(([, files]) => files.length > 0);
         const candidates = names.filter((name) => !unmet.some(([other]) => other === name));
-        const report = { commit, files: 2, bytes: 1, tests: 0, candidates, missing: Object.fromEntries(unmet) };
-        return { report, missing };
+        const report = {
+          commit,
+          files: 2,
+          bytes: 1,
+          tests: 0,
+          ...facts,
+          candidates,
+          missing: Object.fromEntries(unmet),
+        };
+        return {
+          report,
+          requirements: { required: [], likely: [], open: [] },
+          missing,
+          async describePlaces(paths) {
+            reads.push(`describe ${paths.join(' ')}`);
+            return { notes: { [paths[0]]: [{ text: '在庫を数える画面', source: 'README.md' }] } };
+          },
+        };
       },
     },
     contexts: {
@@ -165,7 +186,8 @@ function createWorld() {
       publish: unused,
     },
   };
-  return { store, tasks, config, repository, rules, issue, reads, loads, deps, intake: createIntake(deps) };
+  const intake = createIntake(deps);
+  return { store, tasks, config, repository, rules, facts, issue, reads, loads, deps, intake };
 }
 
 type World = ReturnType<typeof createWorld>;
@@ -315,6 +337,28 @@ test('an issue is never handed to another project or silently given other source
   }
 });
 
+test('a project of the settings accepts the URL of its own issues, but no target', async () => {
+  const world = createWorld();
+  const { intake, store } = world;
+  const refused: Partial<NewInput>[] = [
+    { issue_url: 'https://github.com/example/other/issues/3' },
+    { issue: 3, target: 'web' },
+    { issue: 3, preview: 'f'.repeat(64) },
+  ];
+  for (const choice of refused) {
+    await assert.rejects(intake.create({ project: 'stock', ...choice }, 'key', requester), { code: 'scope' });
+  }
+  assertNothingStored(world);
+
+  const issue_url = 'https://github.com/Example/Stock/issues/3';
+  const task = await intake.create({ project: 'stock', issue_url }, 'key', requester);
+  assert.deepEqual([task.input.issue, 'issue_url' in task.input], [3, false]);
+  // An accepted issue is found again, even if no new request could be accepted now.
+  world.config.agents = {};
+  assert.deepEqual(await intake.create({ project: 'stock', issue: 3 }, 'other', colleague), task);
+  assert.equal(store.records.size, 1);
+});
+
 test('an unusable issue is refused with a reason', async () => {
   const world = createWorld();
   world.issue.title = '長'.repeat(181);
@@ -399,12 +443,12 @@ test('an unreachable store does not look like a new request', async () => {
   assertNothingStored(world);
 });
 
-test('the orchestrator chooses among fixed environments and rules', async () => {
+test('an agent chooses among fixed environments and rules', async () => {
   const world = createWorld();
   const { intake, tasks, config, repository, loads } = world;
   const task = await intake.create(change, 'key', requester);
   assert.equal(task.stage, 'choose');
-  assert.equal(task.agent_names.choose, 'lead');
+  assert.equal(task.agent_names.choose, 'gather');
   assert.deepEqual(loads, [{ project: 'tools', commit: repository.commit, names: ['base', 'team'] }]);
   assert.deepEqual(task.environment?.survey.candidates, ['web', 'light']);
   assert.deepEqual(task.environment?.survey.missing, { go: ['go.mod'] });
@@ -427,11 +471,42 @@ test('the orchestrator chooses among fixed environments and rules', async () => 
   assert.equal(chooseEnvironment(pinned, 'go'), undefined);
 });
 
+test('only an agent that chooses between places is told what the project says about them', async () => {
+  const start = async (choice: Partial<NewInput>, prepare?: (world: World) => void) => {
+    const world = createWorld();
+    world.facts.manifests = ['apps/stock/package.json', 'tools/count/pyproject.toml'];
+    world.facts.needs = [
+      { tool: 'node', source: 'apps/stock/package.json' },
+      { tool: 'python', source: 'tools/count/pyproject.toml' },
+    ];
+    prepare?.(world);
+    const task = await world.intake.create({ ...change, ...choice }, 'key', requester);
+    return { world, task, described: world.reads.filter((read) => read.startsWith('describe')) };
+  };
+
+  const { world, task, described } = await start({});
+  assert.deepEqual([task.stage, described], ['choose', ['describe apps/stock tools/count']]);
+  // It is fixed with the task, so the choice itself reads nothing.
+  assert.deepEqual(task.environment?.survey.place_notes, {
+    'apps/stock': [{ text: '在庫を数える画面', source: 'README.md' }],
+  });
+  await confirmFixed(world, task);
+
+  const stated = await start({ environment: 'web' });
+  const checking = await start({ mode: 'prepare', criteria: [] });
+  const plain = await start({}, ({ config }) => delete config.defaults.orchestrator);
+  for (const { task, described } of [stated, checking, plain]) {
+    assert.notEqual(task.stage, 'choose');
+    assert.deepEqual([described, task.environment?.survey.place_notes], [[], undefined]);
+  }
+});
+
 test('a stated or only environment needs no choice', async () => {
   const stated = createWorld();
   const web = await stated.intake.create({ ...change, environment: 'web' }, 'key', requester);
   assert.deepEqual([web.stage, web.input.environment, web.input.context], ['implement', 'web', 'base']);
-  assert.deepEqual([web.environment?.image, web.environment?.reason], ['web:1', '依頼時の指定']);
+  assert.deepEqual([web.environment?.image, web.environment?.method], ['web:1', 'requested']);
+  assert.match(web.environment?.reason ?? '', /依頼時の指定/);
   assert.equal(web.environment?.checking, undefined);
   const { project, selection } = await stated.tasks.pinned(web);
   assert.equal(selection, undefined);
@@ -467,6 +542,47 @@ test('an unsuitable environment is explained instead of replaced', async () => {
   world.rules.base = { references: { environments: ['web'] } };
   await assert.rejects(world.intake.create(question, 'key', requester), { code: 'scope', message: /作業環境/ });
   assertNothingStored(world);
+});
+
+test('an environment that is not permitted is refused with who can permit it', async () => {
+  const world = createWorld();
+  world.config.projects.tools.environments = ['web', 'light'];
+  const refused = async (project: string, message: RegExp): Promise<void> => {
+    const input = { ...question, project, environment: 'go' };
+    await assert.rejects(world.intake.create(input, 'key', requester), { code: 'scope', message });
+  };
+  await refused(
+    'tools',
+    /許可されていません。この環境が必要なら、.*projects\.tools\.environments.*運用者.*この環境を指定.*でなくてよければ、.*（web、light）/,
+  );
+  // Without any environment, there is nothing else to name.
+  await refused('stock', /projects\.stock\.environments.*でなくてよければ、指定を外してください$/);
+  // No registration helps a project that never uses one.
+  await refused('papers', /資料だけを扱うので、指定を外してください$/);
+  assert.deepEqual(world.reads, []);
+  assertNothingStored(world);
+});
+
+test('one name selects the image of each backend, and an unknown one excludes only itself', async () => {
+  const world = createWorld();
+  const { config, intake, tasks } = world;
+  const image = `registry.example/web@sha256:${'c'.repeat(64)}`;
+  config.environments = {
+    web: { image: 'web:1', images: { shared: image } },
+    light: { image: '', images: { local: 'light:1' } },
+  };
+  config.projects.tools.environments = ['unregistered', 'web', 'light'];
+
+  const local = await intake.create({ ...change, environment: 'web' }, 'local', requester);
+  assert.equal(local.environment?.image, 'web:1');
+  assert.match(local.environment?.survey.missing?.unregistered[0] ?? '', /登録されていません/);
+
+  // Only one of them has an image for this backend, so there is nothing to choose.
+  const shared = await intake.create({ ...change, backend: 'shared' }, 'shared', requester);
+  assert.deepEqual([shared.stage, shared.input.environment], ['implement', 'web']);
+  assert.match(shared.environment?.survey.missing?.light[0] ?? '', /shared 用のイメージ/);
+  const pinned = await tasks.pinned(shared);
+  assert.deepEqual([pinned.environment, pinned.backend.image], [{ image }, image]);
 });
 
 test('a preparation checks the unchanged base without another request', async () => {
@@ -562,7 +678,37 @@ test('a survey explains the environments and stores nothing', async () => {
   for (const project of ['papers', 'unknown']) {
     await assert.rejects(world.intake.survey(project), { code: 'scope' });
   }
+  // The result would be about the whole project, not about what was asked for.
+  const selected = world.intake.survey('tools', undefined, 'web');
+  await assert.rejects(selected, { code: 'scope', message: /対象は運用設定の projects で決まります/ });
   assertNothingStored(world);
+});
+
+test('a survey and a request agree about the environments of the selected backend', async () => {
+  const { config, intake } = createWorld();
+  config.environments = {
+    web: { image: 'web:1' },
+    light: { image: '', images: { shared: `registry.example/light@sha256:${'c'.repeat(64)}` } },
+  };
+  config.projects.tools.environments = ['web', 'light'];
+  const survey = async (backend?: string) => {
+    const report = await intake.survey('tools', undefined, undefined, backend);
+    return [report.backend, report.candidates, Object.keys(report.missing ?? {})];
+  };
+  const usual = ['local', ['web'], ['light']];
+  assert.deepEqual([await survey(), await survey('local')], [usual, usual]);
+  assert.deepEqual(await survey('shared'), ['shared', ['light'], ['web']]);
+
+  const shared: NewInput = { ...change, backend: 'shared' };
+  await assert.rejects(intake.create({ ...shared, environment: 'web' }, 'web', requester), { code: 'scope' });
+  assert.equal((await intake.create(shared, 'shared', requester)).input.environment, 'light');
+
+  // The project decides about the backends, whether one is named or not.
+  config.projects.tools.backends = ['shared'];
+  assert.deepEqual(await survey(), ['shared', ['light'], ['web']]);
+  for (const backend of ['local', 'unknown', 'constructor']) {
+    await assert.rejects(survey(backend), { code: 'scope' }, backend);
+  }
 });
 
 const failedCheck: Check = {

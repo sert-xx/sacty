@@ -1,4 +1,4 @@
-import type { RepairBase, SampleStatus } from '@sacty/contracts/job';
+import type { Answer, RepairBase, SampleStatus } from '@sacty/contracts/job';
 import type {
   CorrectionBasis,
   DecisionRecord,
@@ -21,6 +21,7 @@ import type {
 import { orderedAnswers } from '@sacty/domain/job';
 import { decisionRef, repairText } from '@sacty/domain/policy';
 
+import { splitAnswers } from '../show/labels.js';
 import { Options, splitTask } from './arguments.js';
 import type { Command } from './command.js';
 import { printJson, printLines, row, shortDigest } from './output.js';
@@ -303,11 +304,18 @@ function earlierPlace({ file, line }: Signal): string {
 }
 
 function answerLines({ answers }: Task): string[] {
-  const ordered = orderedAnswers(answers);
-  if (ordered.length === 0) return [];
+  const { others, unmet } = splitAnswers(answers);
+  return [
+    ...answerSection('人の回答と指示（古い順）', others),
+    ...answerSection('未実施の作業への回答（古い順）', unmet),
+  ];
+}
+
+function answerSection(title: string, answers: readonly Answer[]): string[] {
+  if (answers.length === 0) return [];
   return [
     '',
-    '人の回答と指示（古い順）',
-    ...ordered.flatMap(({ revision = 0, question, answer }) => [row(`r${revision}`, question), `  ${answer}`]),
+    title,
+    ...answers.flatMap(({ revision = 0, question, answer }) => [row(`r${revision}`, question), `  ${answer}`]),
   ];
 }

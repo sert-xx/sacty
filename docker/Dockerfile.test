@@ -2,4 +2,5 @@ ARG WORKER_IMAGE=sacty-v2-worker:dev
 FROM ${WORKER_IMAGE}
 COPY --chmod=0755 docker/test-provider.mjs /opt/sacty-test/claude
 COPY --chmod=0755 docker/test-provider.mjs /opt/sacty-test/codex
+COPY --chmod=0644 docker/test-skill.mjs /opt/sacty-test/
 ENV PATH="/opt/sacty-test:${PATH}"

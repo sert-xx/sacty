@@ -1,3 +1,4 @@
+import { continuesAnew } from '@/features/actions/available';
 import { ACTION_LABELS } from '@/features/actions/labels';
 import { lookup } from '@/lib/lookup';
 import { publishUnconfirmed } from '@/lib/publication';
@@ -9,6 +10,8 @@ import {
   nameOf,
   OBSERVERS,
   OUTPUT_KINDS,
+  REFUSALS,
+  SELECTIONS,
   STAGES,
   STATES,
   type Tone,
@@ -29,6 +32,7 @@ import type {
   JudgmentView,
   List,
   OutputView,
+  PreparationView,
   ReportsView,
   ResponseView,
   SampleView,
@@ -46,6 +50,8 @@ export const list = <T>(value: List<T>): readonly T[] => value ?? [];
 export const short = (value: string | undefined): string => (value ?? '').slice(0, 8);
 export const managed = (t: TaskView): boolean => Boolean(t.agent_names?.decide);
 export const consulting = (t: TaskView): boolean => t.stage === 'respond' || Boolean(t.inspecting);
+/** 作業環境と変更前の検証だけを確かめる依頼。実装から先の工程を持たない。 */
+export const preparing = (t: TaskView): boolean => t.input.mode === 'prepare';
 export const running = (t: TaskView): boolean =>
   ['queued', 'running', 'cleaning', 'stopping', 'publishing'].includes(t.state);
 
@@ -106,7 +112,8 @@ export function tabsFor(view: DetailView): Tab[] {
     { id: 'history', label: '履歴' },
     { id: 'resources', label: '関連情報' },
   ];
-  if (consulting(t)) return [{ id: 'overview', label: view.artifact ? '成果' : '概要' }, ...tail];
+  if (consulting(t) || preparing(t))
+    return [{ id: 'overview', label: view.artifact ? '成果' : '概要' }, ...tail];
   return [
     { id: 'overview', label: '概要' },
     {
@@ -127,14 +134,35 @@ export interface Step {
   state: string;
 }
 
+/** 準備だけの依頼で得たものと、行わないこと。 */
+export function preparationNote({ environment }: TaskView): string {
+  const baseline = environment?.baseline;
+  const result = !baseline
+    ? '変更前の検証の結果は、まだありません。'
+    : baseline.passed
+      ? '作業環境を用意し、変更前の検証に合格しました。'
+      : '作業環境を用意しました。変更前の検証には失敗があります。';
+  return `${result}コードの実装と、変更後の検証や判断は、この依頼では行いません。`;
+}
+
+/** 変更前の検証も、工程の値は変更後と同じ verify になる。実装を終えたように見せないために分ける。 */
+const checkingBase = (t: TaskView): boolean =>
+  t.stage === 'verify' && !t.candidate && Boolean(t.environment?.checking);
+
+/** 開発の進み具合。準備だけの依頼と相談には、ここに並べる工程がない。 */
 export function pipeline(t: TaskView): Step[] {
-  const order = ['implement', 'verify', ...(managed(t) ? ['observe', 'decide'] : ['review']), 'receive'];
-  if (t.stage === 'replan') order.unshift('replan');
-  if (t.brief || t.stage === 'plan') order.unshift('plan');
-  if (t.stage === 'choose') order.unshift('choose');
+  const stage = checkingBase(t) ? 'baseline' : t.stage;
+  // 相談の担当がいれば、作業環境を選んだ後は実装ではなく相談に進む。
+  const order =
+    stage === 'choose' && t.agent_names?.respond
+      ? ['respond']
+      : ['implement', 'verify', ...(managed(t) ? ['observe', 'decide'] : ['review']), 'receive'];
+  if (stage === 'replan' || stage === 'baseline') order.unshift(stage);
+  if (t.brief || stage === 'plan') order.unshift('plan');
+  if (stage === 'choose') order.unshift('choose');
   const receiving = ['ready', 'approved', 'publishing', 'published'].includes(t.state);
   const finished = ['approved', 'published'].includes(t.state);
-  const current = receiving ? order.length - 1 : order.indexOf(t.stage);
+  const current = receiving ? order.length - 1 : order.indexOf(stage);
   return order.map((id, index) => {
     const status = index < current || finished ? 'done' : index === current ? 'current' : 'todo';
     return {
@@ -173,9 +201,38 @@ export function attention(view: DetailView): Notice | null {
           : '',
       ].join(''),
     };
+  if (continuesAnew(view))
+    return {
+      title: 'この提案は、新しい依頼で開発に進めます',
+      body: `作業環境を決めずに受け付けた相談のため、ここでは承認できません。「${ACTION_LABELS.follow}」を選び、種類が開発になっていることと、作業対象を確認してください。`,
+    };
   if (!t.problem || running(t)) return null;
   const { code, message } = t.problem;
   const halted = ['unchanged', 'rework_limit'].includes(code);
+  // 作業ごとの理由と残りは、すぐ下の「未実施の作業」に全件を示す。
+  if (code === 'unmet' && list(t.unmet?.items).length)
+    return {
+      title: '必要な作業を実施できないため止めました',
+      body: view.actions.includes('answer')
+        ? `下の作業を確かめ、「${ACTION_LABELS.answer}」から結果を伝えてください。不要な作業は、不要と答えれば省けます。回答すると、止めた工程から再開します。`
+        : '未実施の作業が残っているため、納品や承認には進んでいません。',
+    };
+  const refusal = lookup(REFUSALS, code);
+  if (refusal)
+    return {
+      title: refusal,
+      body: [
+        `${message.replace(/。$/, '')}。`,
+        view.actions.includes('retry')
+          ? `戻った後は「${ACTION_LABELS.retry}」で、受付時に固定した内容から続けられます。`
+          : '',
+      ].join(''),
+    };
+  if (code === 'environment')
+    return {
+      title: t.stage === 'choose' ? '作業環境を決められません' : '作業環境の確認が必要です',
+      body: message,
+    };
   if (code === 'planning_question') return { title: '確認したいこと', body: message };
   if (code === 'needs_check')
     return {
@@ -248,18 +305,71 @@ export function followUpFacts(view: DetailView, { asked, reply }: FollowUp): Fac
   return rows.filter(([, value]) => value !== '');
 }
 
-export function answerRows(t: TaskView): { label: string; answer: AnswerView }[] {
-  return Object.entries(t.answers ?? {})
-    .sort(([, a], [, b]) => (a.revision ?? 0) - (b.revision ?? 0))
+export interface AnswerRow {
+  label: string;
+  answer: AnswerView;
+}
+
+const settlesUnmet = (name: string): boolean => name.startsWith('unmet-');
+const atRevision = ({ revision }: AnswerView): string => (revision ? ` · r${revision}` : '');
+
+function sortedAnswers(t: TaskView): [name: string, answer: AnswerView][] {
+  return Object.entries(t.answers ?? {}).sort(([, a], [, b]) => (a.revision ?? 0) - (b.revision ?? 0));
+}
+
+/** 判断への回答と補足。未実施の作業への回答は問いが違うので、unmetAnswers に分ける。 */
+export function answerRows(t: TaskView): AnswerRow[] {
+  return sortedAnswers(t)
+    .filter(([name]) => !settlesUnmet(name))
     .map(([name, answer]) => ({
       label:
         (name === 'plan'
           ? '提案の承認時'
           : name.startsWith('direction-')
             ? '補足・修正指示'
-            : nameOf(LENSES, name, '判断への回答')) + (answer.revision ? ` · r${answer.revision}` : ''),
+            : nameOf(LENSES, name, '判断への回答')) + atRevision(answer),
       answer,
     }));
+}
+
+/** 担当が実施できなかった作業に、人が答えた記録。古い順。 */
+export function unmetAnswers(t: TaskView): AnswerRow[] {
+  return sortedAnswers(t)
+    .filter(([name]) => settlesUnmet(name))
+    .map(([, answer], index) => ({ label: `${index + 1} 回目${atRevision(answer)}`, answer }));
+}
+
+const written = (rows: Fact[]): Fact[] => rows.filter(([, value]) => value !== '');
+
+/** 後から Git や設定が変わっても、この依頼が使い続ける版。記録がないものは、固定したと書かない。 */
+export function fixedFacts(t: TaskView): Fact[] {
+  const { base_image: image, definition } = t;
+  if (!definition && !image) return [];
+  const target = t.input.target
+    ? `${t.input.target} · ${t.branch} · ${short(t.base)}`
+    : '作業先なし（コードを取得しません）';
+  return written([
+    ['プロジェクトの定義', definition ? `${definition.url} · ${short(definition.commit)}` : ''],
+    ['作業対象', definition ? target : ''],
+    ['基本の作業環境', image?.reference ?? '固定した記録はありません'],
+  ]);
+}
+
+export function selectionMethod({ chosen_by_orchestrator: chosen, method }: PreparationView): string {
+  return nameOf(SELECTIONS, method ?? (chosen ? 'agent' : undefined));
+}
+
+/** 候補を比べたときに分かっていたこと。選ばなかった理由と、不明なまま残した点を分ける。 */
+export function selectionFacts({ name, survey }: PreparationView): Fact[] {
+  const needs = list(survey?.needs).map(
+    ({ source, tool, version }) => `${[tool, version].filter(Boolean).join(' ')}（${source}）`,
+  );
+  return written([
+    ['候補', name ? '' : list(survey?.candidates).join('、')],
+    ['必要な道具', needs.join('\n')],
+    ...Object.entries(survey?.missing ?? {}).map(([key, why]): Fact => [`${key} を外した理由`, why.join('\n')]),
+    ...Object.entries(survey?.unknown ?? {}).map(([key, why]): Fact => [`${key} の不明点`, why.join('\n')]),
+  ]);
 }
 
 export function checkStatus(t: TaskView): Status & { text: string } {

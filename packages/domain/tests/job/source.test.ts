@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { sha256 } from '@sacty/contracts/digest';
+import { digest, sha256 } from '@sacty/contracts/digest';
 import type { Manifest, Source } from '@sacty/contracts/job';
 import type { Files } from '@sacty/contracts/worktree';
 
-import { describe, index, validateManifest, validateSource } from '../../src/job.js';
+import { describe, describeFiles, index, packDigest, validateManifest, validateSource } from '../../src/job.js';
 
 const commit = 'a'.repeat(40);
 const file = (content: string) => ({ data: Buffer.from(content).toString('base64') });
@@ -102,4 +102,73 @@ test('a manifest of local files equals the one of the files that were sent', () 
   ]) {
     assert.throws(() => validateManifest(bad, local), /一致しません/);
   }
+});
+
+const pack: Files = {
+  'skills/audit/SKILL.md': file('手順\n'),
+  'skills/audit/scripts/run.mjs': { ...file('run\n'), executable: true },
+  'skills/audit/empty.csv': file(''),
+  'skills/style/SKILL.md': file('書き方\n'),
+};
+
+test('a pack holds complete skills and nothing of the project', () => {
+  validateSource({ ...local, pack }, false);
+  validateSource({ ...remote, pack }, true);
+  const { 'skills/audit/SKILL.md': guide, ...headless } = pack;
+  assert.ok(guide);
+  for (const bad of [
+    {},
+    null,
+    files,
+    headless,
+    { ...pack, 'src/example': file('x') },
+    { ...pack, 'skills/README.md': file('x') },
+    { ...pack, 'skills/_private/SKILL.md': file('x') },
+    { ...pack, 'skills/audit/../../outside': file('x') },
+    { ...pack, 'skills/audit/.env': file('x') },
+    { ...pack, 'skills/audit/skill.md': file('x') },
+    { ...pack, 'skills/audit/data': { data: null } },
+  ]) {
+    assert.throws(() => validateSource({ ...local, pack: bad }, false), Error, JSON.stringify(bad));
+    assert.throws(() => validateSource({ ...remote, pack: bad }, true), Error, JSON.stringify(bad));
+  }
+});
+
+test('a pack that was lost, changed or mixed with the base is noticed', () => {
+  const snapshot = { commit, files, excluded: 0 };
+  const plain = index(snapshot);
+  const other = (changes: Files): Manifest => index(snapshot, { ...pack, ...changes });
+  const { 'skills/audit/empty.csv': dropped, ...rest } = pack;
+  assert.ok(dropped);
+  const script = 'skills/audit/scripts/run.mjs';
+  for (const source of [local, remote]) {
+    const sent: Source = { ...source, pack };
+    validateManifest(index(snapshot, pack), sent);
+    validateManifest(plain, source);
+    for (const bad of [
+      plain,
+      { ...plain, pack: {} },
+      { ...plain, pack: null },
+      { ...plain, entries: { ...plain.entries, ...describeFiles(pack) } },
+      index(snapshot, rest),
+      other({ [script]: file('run\n') }),
+      other({ [script]: { ...file('ran\n'), executable: true } }),
+      other({ 'skills/audit/added.md': file('x') }),
+    ]) {
+      assert.throws(() => validateManifest(bad, sent), Error, JSON.stringify(bad));
+    }
+    // A pack that nobody has sent is no better than a missing one.
+    assert.throws(() => validateManifest(index(snapshot, pack), source), Error);
+  }
+});
+
+test('the controller and the runtime name a pack alike, and the base stays as it was', () => {
+  const snapshot = { commit, files, excluded: 0 };
+  const manifest = index(snapshot, pack);
+  assert.equal(packDigest(manifest.pack), digest(describeFiles(pack)));
+  assert.equal(packDigest(undefined), undefined);
+  assert.deepEqual(manifest.entries, index(snapshot).entries);
+  // Tasks that are already running keep the digest of their manifest.
+  assert.equal(digest(index(snapshot)), digest({ commit, entries: describeFiles(files) }));
+  assert.notEqual(digest(manifest), digest(index(snapshot)));
 });

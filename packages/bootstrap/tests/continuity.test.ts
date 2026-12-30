@@ -17,7 +17,7 @@ import { run } from '@sacty/system/process';
 
 import { createPorts } from '../src/ports.js';
 import { type OpenedService, openService, type StartOptions } from '../src/start.js';
-import { git, tempDir } from './support.js';
+import { git, images, tempDir } from './support.js';
 
 const settings = `version: 1
 defaults: {backend: local, orchestration: false}
@@ -165,6 +165,7 @@ async function openWith(
   const service = createService({
     ...ports,
     ...outside,
+    images,
     secrets: { ...ports.secrets, resolve: async () => 'synthetic' },
     execution: { ...ports.execution, open: async () => backend },
   });

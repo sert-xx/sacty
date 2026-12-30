@@ -8,6 +8,7 @@ import { runExtra } from './extra.js';
 import { HelpRequest, invalid } from './extra/arguments.js';
 import type { Sibling } from './launch.js';
 import { CommandOptions } from './options.js';
+import { projects } from './projects.js';
 import { RemoteClient } from './remote/client.js';
 import { createRemoteService } from './remote/service.js';
 import { checkSettings, showGuidance } from './settings.js';
@@ -50,6 +51,7 @@ const localCreator: Creator = { id: 'local', name: 'ローカル利用者', sour
 const commands: ReadonlyMap<string, Command> = new Map<string, Command>([
   ['create', create],
   ['prepare', prepare],
+  ['projects', projects],
   ['list', list],
   ['show', show],
   ['history', history],
@@ -79,6 +81,7 @@ const extraCommands: ReadonlySet<string> = new Set([
 /** The others need the journal or the settings of the service. */
 const remoteCommands: ReadonlySet<string> = new Set([
   'catalog',
+  'projects',
   'context',
   'survey',
   'prepare',
@@ -167,11 +170,11 @@ async function runLocal(name: string, args: readonly string[], globals: Globals,
   const paths = resolvePaths({ config, state, driver, dsn }, host.env);
   const output: OutputContext = { json: globals.json, signal: host.signal, write: host.write };
   if (name === 'check') {
-    await checkSettings(args, paths.config, output);
+    await checkSettings(args, { paths, env: host.env }, output);
     return;
   }
   if (name === 'context') {
-    await showGuidance(args, paths.config, output);
+    await showGuidance(args, { paths, env: host.env }, output);
     return;
   }
   // A misspelled command must not create a journal.
@@ -204,9 +207,10 @@ async function runRemote(
     identityRef: env.SACTY_V2_IDENTITY_REF ?? '',
   });
   const service = createRemoteService(client);
+  const catalog = (signal: AbortSignal): Promise<Catalog> => client.call('catalog', signal);
   if (name === 'catalog') {
     if (args.length > 0) throw invalid('catalog に引数は指定できません');
-    write(formatJson(await client.call<Catalog>('catalog', signal)));
+    write(formatJson(await catalog(signal)));
     return;
   }
   if (name === 'context') {
@@ -215,13 +219,13 @@ async function runRemote(
     write(formatJson(await service.projectContext('', guidance, signal)));
     return;
   }
-  await runCommand(name, args, commandContext(globals, host, { service, remote: true }));
+  await runCommand(name, args, commandContext(globals, host, { service, catalog, remote: true }));
 }
 
 function commandContext(
   { json }: Globals,
   { interactive, read, signal, write }: Host,
-  place: Pick<CommandContext, 'service' | 'publishFrom' | 'remote'>,
+  place: Pick<CommandContext, 'service' | 'catalog' | 'publishFrom' | 'remote'>,
 ): CommandContext {
   return { ...place, creator: localCreator, interactive, json, read, signal, write };
 }

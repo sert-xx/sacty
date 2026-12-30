@@ -3,9 +3,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { executionCode } from '@sacty/application/ports';
+import { exceedsTransfer, executionCode } from '@sacty/application/ports';
 import { parseConfig } from '@sacty/config/load';
 import type { Project } from '@sacty/contracts/config';
+import { ExecutionError, TransferLimitError } from '@sacty/execution/errors';
 import { openStore } from '@sacty/storage/index';
 
 import { createPorts } from '../src/ports.js';
@@ -82,6 +83,12 @@ test('a project without a repository does not fall back to the working directory
   await assert.rejects(sources.survey(notes, commit, undefined), expected);
 });
 
+test('the application tells data that was too large to send from a refused reply', () => {
+  const unsent = new TransferLimitError();
+  assert.deepEqual([executionCode(unsent), exceedsTransfer(unsent)], ['invalid', true]);
+  assert.equal(exceedsTransfer(new ExecutionError('invalid')), false);
+});
+
 test('the ports are connected to the adapters of this host', async (t) => {
   const dir = await tempDir(t);
   const store = await openStore({ driver: 'sqlite', directory: join(dir, 'state') });
@@ -90,7 +97,17 @@ test('the ports are connected to the adapters of this host', async (t) => {
   const ports = createPorts(config, store);
 
   assert.equal(ports.store, store);
-  assert.deepEqual(await ports.settings(), { config, revision: 0 });
+  const { config: current, git: rules, revision } = await ports.settings();
+  assert.deepEqual([current, revision], [config, 0]);
+  const registered = 'https://github.com/example/shop';
+  assert.equal(rules?.permission(registered, registered), 'granted');
+  const database = { driver: 'postgres', dsn: 'env:SACTY_TEST_UNSET_DSN' } as const;
+  const { git: several } = await createPorts({ ...config, database }, store).settings();
+  assert.equal(several?.permission(registered, registered), 'denied', 'without a list for several people');
+  // The reader follows the same rule, and it is refused before any connection.
+  const shared = { ...config, database, registrations: { sacty: registered } };
+  const reading = await createPorts(shared, store).projects?.read(shared, 'sacty');
+  assert.equal(reading?.fault?.code, 'forbidden');
   assert.deepEqual(ports.contexts.layers(config, 'default'), []);
   assert.deepEqual(ports.compareDecisions({}, {}, 'shop'), { added: [], changed: [], removed: [] });
   await assert.rejects(ports.secrets.resolve('not a reference'), /認証情報を取得できません/);
@@ -99,6 +116,9 @@ test('the ports are connected to the adapters of this host', async (t) => {
   const file = { data: Buffer.from('text\n').toString('base64') };
   const { paths, added, deleted } = await ports.diff({}, { 'src/new.txt': file });
   assert.deepEqual([paths, added, deleted], [['src/new.txt'], 1, 0]);
+  const definition = { data: Buffer.from('22\n').toString('base64') };
+  const stated = [{ tool: 'node', version: '22', source: '.nvmrc' }];
+  assert.deepEqual(ports.statedVersions?.({ '.nvmrc': definition }), stated);
 
   const image = `registry.example.com/worker@sha256:${'c'.repeat(64)}`;
   const manager = { kind: 'manager', workspace: 'task', base_url: 'http://127.0.0.1:4782', image } as const;

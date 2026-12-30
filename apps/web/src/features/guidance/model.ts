@@ -1,0 +1,129 @@
+// 規約の採用結果の表示で使う、画面に依存しない処理。依頼前の確認と、受付時に固定した内容の両方で使う。
+import { lookup } from '@/lib/lookup';
+import type {
+  ContextItem,
+  ContextMaterial,
+  ContextRecord,
+  ContextVersion,
+  ItemUse,
+  StageMaterial,
+  UnavailableFeature,
+} from '@/lib/types';
+
+type LayerItem = ContextRecord['items'][number];
+type Denial = NonNullable<StageMaterial['denials']>[number];
+
+const exclusions: Record<Exclude<ItemUse, 'adopted'>, string> = {
+  replaced: '後の層にある同じ名前の定義を使います',
+  removed: '後の層が取り除いています',
+  refused: '前の層が保護している名前なので、置き換えません',
+  shadowed: '同じ層にある別の定義を優先します',
+};
+
+const features: Record<UnavailableFeature['kind'], string> = {
+  mcp: '外部ツールの接続',
+  platform: '外部環境の接続',
+  image: 'イメージの定義',
+};
+
+const providers: Record<Denial['provider'], string> = { claude: 'Claude Code', codex: 'Codex' };
+
+export interface Guidance {
+  rules: number;
+  skills: number;
+  adopted: LayerItem[];
+  excluded: { item: LayerItem; reason: string }[];
+  /** 使うスキルがないまま保護された名前。使わなかった定義ではないので、excluded に数えない。 */
+  reserved: LayerItem[];
+  warnings: ContextRecord['warnings'];
+  unavailable: { label: string; source: string }[];
+  /** 再現できない禁止。その担当を使う工程は始まらない。 */
+  blocked: { provider: string; reason: string; source: string }[];
+  /** 担当に守らせる禁止の件数。規則とコマンドの中身は示さない。 */
+  denials: { provider: string; source: string; count: number }[];
+  files: number;
+  scripts: number;
+}
+
+/** 保護に当たって使わない定義も refused になるが、それ自体は保護されていない。 */
+const reserves = ({ locked, use }: LayerItem): boolean => use === 'refused' && locked === true;
+
+/** 採用の記録がない形式では null を返す。記録がないことから、除外がないとは言えない。 */
+export function describeGuidance({ record, stages }: ContextMaterial): Guidance | null {
+  if (!record) return null;
+  const materials = Object.values(stages ?? {});
+  const denials = distinct(materials.flatMap((material) => material.denials ?? []));
+  const adopted = record.items.filter((item) => item.use === 'adopted');
+  return {
+    rules: adopted.filter((item) => item.kind === 'rule').length,
+    skills: adopted.filter((item) => item.kind === 'skill').length,
+    adopted,
+    excluded: record.items
+      .filter((item) => item.use !== 'adopted' && !reserves(item))
+      .map((item) => ({ item, reason: lookup(exclusions, item.use) ?? '使いません' })),
+    reserved: record.items.filter(reserves),
+    warnings: record.warnings,
+    unavailable: distinct(materials.flatMap((material) => material.unavailable ?? [])).map(
+      ({ kind, name, source }) => ({
+        label: `${name ?? '名前を読めない定義'}（${lookup(features, kind) ?? kind}）`,
+        source,
+      }),
+    ),
+    blocked: denials.flatMap((denial) =>
+      'unenforceable' in denial
+        ? [{ provider: providerName(denial), reason: denial.unenforceable, source: denial.source }]
+        : [],
+    ),
+    denials: countDenials(denials.filter((denial) => !('unenforceable' in denial))),
+    files: Object.keys(record.files ?? {}).length,
+    scripts: record.scripts?.length ?? 0,
+  };
+}
+
+const providerName = ({ provider }: Denial): string => lookup(providers, provider) ?? provider;
+
+function countDenials(denials: Denial[]): Guidance['denials'] {
+  const counts = new Map<string, Guidance['denials'][number]>();
+  for (const denial of denials) {
+    const key = JSON.stringify([denial.provider, denial.source]);
+    const known = counts.get(key);
+    if (known) known.count += 1;
+    else counts.set(key, { provider: providerName(denial), source: denial.source, count: 1 });
+  }
+  return [...counts.values()];
+}
+
+/** どの工程にも同じ内容が入るので、重なりを除いて 1 回だけ示す。 */
+function distinct<T>(values: T[]): T[] {
+  return [...new Map(values.map((value) => [JSON.stringify(value), value])).values()];
+}
+
+export function itemLabel({ kind, name, source }: LayerItem): string {
+  return kind === 'skill' ? `スキル ${name ?? source}` : '規約';
+}
+
+type Place = Pick<ContextVersion, 'origin' | 'url' | 'github' | 'ref' | 'directory'>;
+
+/** 層の取得元。手元のフォルダーは、場所を示さずに種類だけを伝える。 */
+export function layerPlace(layer: Place): string {
+  if (layer.origin === 'builtin') return 'Sacty に同梱';
+  const source =
+    layer.origin === 'local' ? '運用者が許可したフォルダー' : layer.url || layer.github || 'ローカル Git';
+  return [source, layer.ref, layer.directory || '/'].filter(Boolean).join(' · ');
+}
+
+/** 登録したプロジェクトの規約がどこで決まるか。規約を読めないときは、どちらとも断定しない。 */
+export function guidanceOrigin(material: Pick<ContextMaterial, 'versions'> | undefined): string {
+  if (!material) return 'プロジェクトの定義は、登録した Git から読みます';
+  // Git の規約は手元を継承できないので、手元の層が 1 つでもあれば、起点も手元にある。
+  return material.versions?.some(({ origin }) => origin === 'local')
+    ? '規約は、運用者が指定した制御側のフォルダーから読みます。ほかの定義は、登録した Git で決まります'
+    : '規約は、登録した Git の定義で決まります';
+}
+
+/** 補助ファイルと一緒に渡すスキルは、応答に本文がない。空の本文として見せない。 */
+export function skillText({ description, packed, text }: ContextItem): string {
+  if (!packed) return text;
+  const note = '補助ファイルと一緒に作業環境へ渡します。本文は取得元の Git かフォルダーで確認できます。';
+  return description ? `${description}\n${note}` : note;
+}

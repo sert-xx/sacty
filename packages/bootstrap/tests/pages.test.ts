@@ -15,7 +15,7 @@ import type { Creator, PageReleaseRequest, Task } from '@sacty/contracts/task';
 import { openStore } from '@sacty/storage/index';
 
 import { createPorts } from '../src/ports.js';
-import { tempDir } from './support.js';
+import { images, tempDir } from './support.js';
 
 const pagesPath = '/wiki/api/v2/pages';
 const place = { space: '7', parent: '42', created: '81' };
@@ -172,6 +172,7 @@ async function createWorld(t: TestContext) {
       const ports = createPorts(await loadConfig(config), store);
       return createService({
         ...ports,
+        images,
         now: () => Date.now() + world.ahead,
         secrets: { ...ports.secrets, resolve: async () => 'synthetic' },
         execution: { ...ports.execution, open: async () => backend },

@@ -38,6 +38,9 @@ export const isNewInput = exact<NewInput>(
     from: texts,
     issue: integer,
     allowed_paths: texts,
+    target: text,
+    issue_url: text,
+    preview: text,
   },
 );
 

@@ -246,7 +246,7 @@ test('a failure that existed before the change is named as such', async () => {
   const { request } = await createWorld({ changes: { stage: 'implement', environment }, fixed });
   const { format, input } = await request();
   assert.equal(format, 'biome');
-  assert.match(input.repair ?? '', /^変更前の基準版でも.+\nnpm test\n以前からの失敗$/);
+  assert.match(input.repair ?? '', /^変更前の基準版でも.+依存の不足.+\nnpm test\n以前からの失敗$/);
   assert.equal(input.evidence, undefined);
 });
 

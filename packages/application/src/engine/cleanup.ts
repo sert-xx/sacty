@@ -2,6 +2,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 
 import type { Spec } from '@sacty/contracts/job';
 import type { Attempt, Pinned, State, Task } from '@sacty/contracts/task';
+import { unmetProblem } from '@sacty/domain/task';
 
 import type { Dependencies } from '../service.js';
 import { hold, type Transition } from '../transitions.js';
@@ -40,9 +41,9 @@ export async function clean(
   return { next: release(task, after), change: { event } };
 }
 
-/** A postponed problem stops the task as soon as no attempt is left. */
-function continues({ after, deferred_problem: deferred, peers = [] }: Task): boolean {
-  return after === 'queued' && (peers.length > 0 || deferred === undefined);
+/** A postponed problem or unmet work stops the task as soon as no attempt is left. */
+function continues({ after, deferred_problem: deferred, peers = [], unmet }: Task): boolean {
+  return after === 'queued' && (peers.length > 0 || (deferred === undefined && unmet === undefined));
 }
 
 /** Requests the removal once and waits until the environment is gone. */
@@ -78,7 +79,7 @@ function keep(task: Task): Transition {
 /** The task without the removed environment. All attempts in a shared one have ended with it. */
 function release(task: Task, after: State): Task {
   const next = structuredClone(task);
-  const { deferred_problem: deferred, workspace } = next;
+  const { deferred_problem: deferred, unmet, workspace } = next;
   const rest = workspace === undefined ? (next.peers ?? []) : [];
   delete next.workspace;
   activate(next, rest);
@@ -97,7 +98,11 @@ function release(task: Task, after: State): Task {
   next.state = after;
   delete next.after;
   delete next.deferred_problem;
-  if (after === 'queued' && deferred !== undefined) {
+  if (unmet !== undefined && after !== 'canceled') {
+    // Even after a pause, only a decision about the missing work leads on.
+    next.state = 'blocked';
+    next.problem = unmetProblem(unmet);
+  } else if (after === 'queued' && deferred !== undefined) {
     next.state = 'blocked';
     next.problem = deferred;
   }

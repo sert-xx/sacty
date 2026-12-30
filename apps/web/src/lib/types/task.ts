@@ -8,7 +8,7 @@ import type {
   Verification as StoredVerification,
 } from '@sacty/contracts/task';
 
-export type { Answer, Check, Problem, Sample, Usage } from '@sacty/contracts/job';
+export type { Answer, Check, Problem, Sample, ToolNeed, Unmet, Usage } from '@sacty/contracts/job';
 export type {
   Amendment,
   Assessment,
@@ -114,9 +114,12 @@ type TaskFields = Pick<
   | 'context_digest'
   | 'context_versions'
   | 'environment'
+  | 'definition'
+  | 'base_image'
   // 進み方
   | 'after'
   | 'problem'
+  | 'unmet'
   | 'action_at'
   | 'preference'
   | 'route_reason'

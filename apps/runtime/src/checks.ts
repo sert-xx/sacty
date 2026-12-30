@@ -9,7 +9,7 @@ import { measure } from './checks/measure.js';
 import { reportedTests, retainDiagnostics } from './checks/suite.js';
 import { baseEnv } from './invocation.js';
 
-export { formatChanges } from './checks/format.js';
+export { checkFormatter, formatChanges } from './checks/format.js';
 
 /** How much of a log is searched for the tests it reports. */
 const maxLog = 1024 * 1024;

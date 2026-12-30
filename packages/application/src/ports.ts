@@ -4,11 +4,12 @@ import type { CompareDecisions, Contexts } from './ports/contexts.js';
 import type { Execution, Images } from './ports/execution.js';
 import type { GitHub } from './ports/github.js';
 import type { Pages } from './ports/pages.js';
+import type { Projects } from './ports/projects.js';
 import type { ReadSettings, Secrets } from './ports/settings.js';
-import type { CreateDiff, Sources } from './ports/sources.js';
+import type { CreateDiff, Sources, StatedVersions } from './ports/sources.js';
 
 export type { CompareDecisions, Contexts, ContextSelection, KnowledgeProposal } from './ports/contexts.js';
-export { executionCode, type Execution, type Images } from './ports/execution.js';
+export { exceedsTransfer, executionCode, type Execution, type Images } from './ports/execution.js';
 export {
   publicationFailure,
   type GitHub,
@@ -17,8 +18,22 @@ export {
   type Ruling,
 } from './ports/github.js';
 export { unconfirmedWrite, type Pages } from './ports/pages.js';
+export type {
+  ProjectGuidance,
+  ProjectReading,
+  ProjectRefusal,
+  ProjectRequest,
+  Projects,
+  ResolvedProject,
+} from './ports/projects.js';
 export type { ReadSettings, Secrets, Settings } from './ports/settings.js';
-export type { CreateDiff, Sources, SurveyedProject } from './ports/sources.js';
+export {
+  truncatedListing,
+  type CreateDiff,
+  type Sources,
+  type StatedVersions,
+  type SurveyedProject,
+} from './ports/sources.js';
 
 /**
  * Everything outside the process that the application needs. An adapter rejects
@@ -30,8 +45,12 @@ export interface Ports {
   settings: ReadSettings;
   secrets: Secrets;
   sources: Sources;
+  /** Without it, a verification does not mention a changed version that does not fit. */
+  statedVersions?: StatedVersions;
   diff: CreateDiff;
   contexts: Contexts;
+  /** Without it, no request for a project that a URL registers can be accepted. */
+  projects?: Projects;
   compareDecisions: CompareDecisions;
   images: Images;
   execution: Execution;

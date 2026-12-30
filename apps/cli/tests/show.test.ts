@@ -112,6 +112,131 @@ test('only a person who logged in is shown with an identifier', async () => {
   }
 });
 
+test('the overview names what was fixed for a registered project', async () => {
+  const definition = { url: 'https://github.com/example/context.git', commit: 'c'.repeat(40), digest: 'd' };
+  const { input } = task();
+  const survey = { commit: 'b', files: 1, bytes: 1, tests: 1 };
+  const image = { reference: 'web:dev', id: 'sha256:1234' };
+  const environment = { name: 'web', reason: '版が一致', image: image.reference, survey, resolved: image };
+  const developed = task({
+    definition,
+    github: 'example/warehouse',
+    input: { ...input, target: 'web' },
+    created_by: { id: 'local', name: 'ローカル利用者', source: 'local' },
+    issue_author: { id: '2', name: 'octo', source: 'github' },
+    environment: { ...environment, method: 'rule' },
+  });
+  includes(await show(detail({ task: developed, artifact: artifact({}) })), [
+    '作成者　ローカル利用者\nIssue の著者　octo\n',
+    '定義の Git の版　https://github.com/example/context.git@cccccccccccc\n作業対象　web　example/warehouse　main@',
+    '作業環境 web　版が一致　web:dev\n  選び方　登録内容と調査結果から決定\n  固定した実体　sha256:1234\n',
+    `create -project app -target web -from ${id}@4 -title '…'`,
+  ]);
+
+  const consulted = task({ definition, base_image: image, runs: 1 });
+  includes(await show(detail({ task: consulted, artifact: artifact({}) })), [
+    '作業対象　なし（コードは取得しません）\n基本の作業環境　web:dev　固定した実体 sha256:1234\n',
+    '-target で対象を加える　名前は projects app',
+  ]);
+
+  const earlier = await show(detail({ task: task({ runs: 1 }) }));
+  includes(earlier, ['イメージの実体は記録されていません']);
+  assert.ok(!earlier.includes('定義の Git の版') && !earlier.includes('作業対象'));
+});
+
+test('a failure on the base is named without its command and output', async () => {
+  const survey = { commit: 'b', files: 1, bytes: 1, tests: 1 };
+  const checks = [
+    { command: ['true'], exit: 0, output: '', truncated: false, duration_ms: 1 },
+    { command: ['private-command'], exit: 7, output: 'private-log', truncated: false, duration_ms: 1 },
+  ];
+  const held = (passed: boolean): Detail => {
+    const baseline = { owner: id, key: 'k', checks: passed ? checks.slice(0, 1) : checks, passed };
+    const environment = { name: 'web', reason: '版が一致', image: 'web:dev', survey, baseline };
+    return detail({ task: task({ state: 'blocked', stage: 'verify', environment }), actions: ['retry'] });
+  };
+  const record = `-json show ${id} の task.environment.baseline.checks`;
+
+  const failed = held(false);
+  const logs = await output(['logs', id], { get: async () => failed.task, comparisons: async () => [] });
+  includes(logs, ['この版の検証記録はありません。\n', row('変更前の検証', record)]);
+  const text = await show(failed);
+  includes(text, [
+    `変更前の検証\u3000変更前から失敗あり\u30002 件（記録 ${id}）\n  検証 2\u3000終了コード 7 で失敗\n`,
+    row('  コマンドと出力', record),
+    '次の操作　retry',
+  ]);
+  for (const shown of [logs, text]) assert.doesNotMatch(shown, /private-/);
+  // The path that both texts name leads to the whole record.
+  const { task: stored } = JSON.parse(await output(['-json', 'show', id], methods(failed))) as Detail;
+  assert.deepEqual(stored.environment?.baseline?.checks, checks);
+
+  const passing = await show(held(true));
+  assert.ok(passing.includes('変更前の検証　合格　1 件') && !passing.includes(record));
+});
+
+test('a proposal that cannot be approved leads to a new request for the change', async () => {
+  const definition = { url: 'https://github.com/example/context.git', commit: 'c'.repeat(40), digest: 'd' };
+  const output = { ref: `${id}@4`, kind: 'plan' as const, digest: 'd', title: '提案' };
+  const { input } = task();
+  const proposed = task({
+    state: 'proposal',
+    definition,
+    input: { ...input, target: 'web' },
+    outputs: [output],
+  });
+  const actions: Detail['actions'] = ['cancel', 'redirect'];
+  const reason = 'この提案は承認できません';
+  const command = `create -project app -target web -mode plan -from ${id}@4 -title '…'`;
+  const text = await show(detail({ task: proposed, actions }));
+  includes(text, ['次の操作　cancel / redirect\n', reason, row('開発に進める', command)]);
+  assert.ok(!text.includes('-target で対象を加える'));
+
+  const untargeted = await show(detail({ task: { ...proposed, input }, actions }));
+  includes(untargeted, [`create -project app -mode plan -from ${id}@4`, '-target で対象を加える']);
+
+  // A stopped source would only be refused again.
+  const held = { ...proposed, outputs: [{ ...output, withdrawn: true }] };
+  for (const parts of [{ task: held }, { task: proposed, source_warning: '停止中' }]) {
+    const stopped = await show(detail({ ...parts, actions }));
+    assert.ok(stopped.includes(reason) && !stopped.includes('-mode plan'));
+  }
+
+  const approvable = await show(detail({ task: proposed, actions: ['approve', 'cancel', 'redirect'] }));
+  const unregistered = await show(detail({ task: { ...proposed, definition: undefined }, actions }));
+  for (const other of [approvable, unregistered]) {
+    assert.ok(!other.includes(reason) && !other.includes('-mode plan'));
+  }
+});
+
+test('unmet work is listed in full with the way to answer, also beside a result', async () => {
+  const items = Array.from({ length: 3 }, (_, i) => ({
+    feature: `照会 ${i}`,
+    reason: '最新の数が条件に必要',
+    done: i === 0 ? '表の合計は 12' : '',
+    remaining: `棚 ${i} の在庫を確かめる`,
+  }));
+  const problem = { code: 'unmet', message: '短くした一覧' };
+  const held = task({ state: 'blocked', unmet: { id: 'u', stage: 'respond', items }, problem });
+  for (const parts of [{}, { artifact: artifact({ answer: '途中の回答' }) }]) {
+    const text = await show(detail({ task: held, actions: ['answer', 'cancel'], ...parts }));
+    includes(text, [
+      '未実施　照会 0\n  残る作業　棚 0 の在庫を確かめる\n  必要な理由　最新の数が条件に必要\n  分かったこと（未検証）　表の合計は 12\n',
+      '  残る作業　棚 2 の在庫を確かめる\n',
+      row('回答', `answer ${id} -rev 5 -note '…'`),
+    ]);
+    assert.ok(!text.includes('短くした一覧') && text.split('分かったこと').length === 2);
+  }
+
+  const cleaning = await show(detail({ task: held, actions: ['cleanup'] }));
+  assert.ok(cleaning.includes('未実施　照会 0') && !cleaning.includes(`answer ${id}`));
+
+  const answers = { 'unmet-00000005': { question: '在庫は', answer: '12 個だった', revision: 6 } };
+  const settled = await show(detail({ task: task({ answers }) }));
+  includes(settled, ['未実施の作業への回答　r6　12 個だった\n  問い　在庫は\n']);
+  assert.ok(!settled.includes('納品や承認に進めません'));
+});
+
 test('dropped problems are shown before an approval', async () => {
   const withdrawal: Withdrawal = {
     decision: 2,
@@ -131,6 +256,15 @@ test('dropped problems are shown before an approval', async () => {
     row('残り 2 件と根拠', `decisions ${id}`),
   ]);
   assert.equal(text.split('問題例').length, 4);
+});
+
+test('a version that the checks say nothing about is shown before the approval', async () => {
+  const note = '環境 web に登録した版が合いません。src/a: node <21（package.json）に対して登録は 22.14.0。';
+  const checks = [{ command: ['true'], exit: 0, output: '', truncated: false, duration_ms: 1 }];
+  const ready = task({ state: 'ready', stage: 'decide', checks, check_notes: [note] });
+  const text = await show(detail({ task: ready, actions: ['accept', 'revise'] }));
+  const shown = text.indexOf(row('検証時の注意', note));
+  assert.ok(shown >= 0 && shown < text.indexOf('次の操作　accept / revise'), text);
 });
 
 test('an unfinished decision never looks like a result', async () => {

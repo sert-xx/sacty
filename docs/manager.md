@@ -66,13 +66,23 @@ node examples/manager/local.mjs .local/agent-manager/api.sock sacty-v2-demo:dev
 
 標準のワーカーイメージ（`make image`）には `git` と `gh` が入っています。デモ用のイメージには入っていません。GitHub Enterprise Server には対応していません。
 
-GitHub から取得できるのは、この Manager を使うプロジェクトに登録した `github` だけです。`source.paths` は登録した `source_paths` と順序まで一致させます。公開には `-publish` と、登録した `branch` との一致も必要です。
+### 使える GitHub のリポジトリ
+
+標準版が使えるリポジトリは、起動時に `-config` で渡した運用設定で決まります。[URL の登録](settings.md#git-の-url-で登録する)（`~/.sacty/config.yaml` など）は読みません。
+
+| 操作 | Manager の運用設定に必要なもの |
+|---|---|
+| `projects` に書いたプロジェクトの取得 | この Manager を使う `source: github` のプロジェクトに、同じ `github`。`source.paths` は `source_paths` と順序まで一致させる |
+| URL で登録したプロジェクトの作業対象の取得 | `git_access.repositories` に作業対象の URL。`source.paths` は指定できず、全体を取得する。`projects` で同じリポジトリの `source_paths` を絞っていると取得できない |
+| 公開 | `-publish` と、この Manager を使う `source: github` のプロジェクトに、同じ `github` と `branch`。**`git_access.repositories` だけでは公開できない** |
+
+URL で登録したプロジェクトから公開するときの書き方は、[Manager から PR を作る](git-project.md#manager-から-pr-を作る)にあります。
 
 ## 接続条件
 
 複数の[作業環境](environments.md)を使う場合、標準 Manager は許可された構築済みイメージと `spec.image` を照合します。許可する範囲は、起動時に設定ファイルから読みます。変えたら Manager も再起動してください。独自実装も未登録のイメージを拒み、`choose` などの工程や `format` は Runtime に転送します。
 
-切り替え時には、新しい環境名で登録し、既存の依頼が完了するまで以前の設定とイメージを残してください。許可撤回は `403 access`（公開だけは `422 unwritten`）、一時的な読込障害は `503 unavailable` です。撤回後や設定障害時も `remove` は受け付けます。削除前に実体とイメージ、起動条件、所有者を照合します。撤回後の `inspect` は終了を確認するための `lost` または `missing` だけを返せます。実体 ID や作業結果は返しません。
+切り替え時には、新しい環境名で登録し、既存の依頼が完了するまで以前の設定とイメージを残してください。許可撤回は `403 access`（公開だけは `422 unwritten`）、一時的な読込障害は `503 unavailable` です。撤回後や設定障害時も `remove` は受け付けます。起動を断った環境の `remove` も、対象がなければ成功です。断ると、依頼は後片付けの保留から進めず、再試行も取り消しもできません。削除前に実体とイメージ、起動条件、所有者を照合します。撤回後の `inspect` は終了を確認するための `lost` または `missing` だけを返せます。実体 ID や作業結果は返しません。
 
 - 同じ運用者が管理する専用ディレクトリ（0700）内の `socket` を使用します。所有者は統括と Manager の実行ユーザーと同じにし、ほかにはマウントしません。パスは設定ファイルからの相対指定または絶対指定で、展開後 103 バイト以内、末尾は `.sock` です。
 - Kubernetes を扱う同居サイドカーに限り、`socket` の代わりに `base_url: http://127.0.0.1:4782` のような明示したループバック IP とポートを選べます。外部公開、ポート転送、別テナントとの共有、ログプロキシは禁止です。API に認証機能はありません。HTTP ヘッダーの検査はブラウザからの誤操作を防ぐもので、同一ホストのプロセスを識別できません。
@@ -114,6 +124,18 @@ GitHub から取得できるのは、この Manager を使うプロジェクト�
 | `invalid` | `400 invalid` |
 | `need_bootstrap` | 次の節の方法で認証を渡す。用意できなければ `403 access` |
 
+次の項目は任意です。落ちると、担当が手順や禁止を知らないまま進んだり、未完了の仕事が完了に見えたりします。内容を解釈せず、そのまま中継してください。
+
+| 項目 | 届く場所 | 意味 |
+|---|---|---|
+| `source.pack` | `load` の要求 | スキルのファイル一式。一度だけ届く。作業対象の `source.files` とは別 |
+| `manifest.pack` | `load` の応答 | Runtime が受け取った内容の一覧。要求から作り直さない |
+| `request.context.pack` | `submit` の要求 | 使うスキルの識別値。ロード済みの内容と違えば開始しない |
+| `request.context.denials` | `submit` の要求 | 規約が定める禁止 |
+| `result.unmet` | `inspect`・`submit` の応答 | 依頼に必要だが、できなかった作業 |
+
+対応していない版では、項目を落とさず `400 invalid` を返します。統括は `source.pack` と `manifest.pack` を照合し、欠けや違いがあれば作業を始めません。`denials` と `unmet` の欠落は統括から確認できないため、中継の実装で守る必要があります。
+
 確保・回収の成功は 200 と `{}`。起動環境には [標準イメージ](../docker/Dockerfile) を使います。独自の宣言で工程や結果の内容を解釈する必要はありません。
 
 検証進捗を使う場合は、制御側・マネージャー・Runtime・ワーカーを同じ版に更新してください。検証結果には任意の `test_selection`（合格ファイル数 `count`、スキップ数 `skipped`、合格したパスの完全な一覧が取れた場合のみ `files`）が付きます。両方の件数が 0 なら集計不明です。総合判断や修正に渡す `test_changes` は検証ごとの比較記録です。中継時に未知の項目を捨てると証跡が一致しなくなります。
@@ -122,7 +144,7 @@ GitHub から取得できるのは、この Manager を使うプロジェクト�
 
 ### GitHub に対応する
 
-ローカルの入力だけを扱う実装では不要です。その場合、`spec.remote: true` には `403 access` を返します。
+ローカルの入力だけを扱う実装では不要です。その場合、`spec.remote: true` の `ensure` には `403 access` を返し、`inspect` と `remove` は未登録のイメージと同じ扱いにします。
 
 - **取得**：`spec.remote: true` の環境は、`local` の代わりに `github-stdin` を指定して起動します。最初の `load` に Runtime が `need_bootstrap` を返したら、同じ JSON に `bootstrap`（トークンの base64）を足して送り直します。Runtime は認証を環境に残しません。取得済みなら、認証なしで同じ `manifest` を返します。
 - **公開**：新しいコンテナで `/usr/local/bin/sacty-github --github-stdin` を実行します。標準入力には `publication` の項目と `bootstrap` を一つの JSON で渡します。こちらの `bootstrap` は base64 にしないトークンです。標準出力の 40 桁の SHA を `head` として返します。
@@ -162,6 +184,7 @@ node --import tsx scripts/contract/manager.ts \
 確認するのは次の点です。
 
 - 契約外のヘッダー、不正な入力、未登録のイメージの拒否
+- 起動を断った環境の後片付けの成功と、イメージの違う環境の保護
 - 確保・初期化・投入の重複、別実体の保護、異なる入力での再送の拒否
 - 検証入力の変更と残留プロセスの検出、操作の実測、以前の結果の再取得
 - 応答を待たない切断と Manager の強制終了の後も、試行が一度だけ実行され、結果を回収できること
@@ -170,4 +193,4 @@ node --import tsx scripts/contract/manager.ts \
 
 `--docker` は、実体 ID がローカル Docker のコンテナ ID である実装用です。ネットワークなしで起動したことと、コンテナが残っていないことを Docker からも確かめます。起動コマンドを省略すると、稼働中の Manager を検査します。その場合、強制終了からの復旧と通常の終了は確認しません。
 
-GitHub からの取得と公開、AI の工程、許可の撤回はこの試験に含みません。実運用には、対象基盤での復旧とアクセス制御の検証も必要です。
+GitHub からの取得と公開、AI の工程、稼働中の環境の許可の撤回はこの試験に含みません。実運用には、対象基盤での復旧とアクセス制御の検証も必要です。

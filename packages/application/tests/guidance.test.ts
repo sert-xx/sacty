@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { Agent, Auth, Bundle, Config, ContextVersion } from '@sacty/contracts/config';
+import type { Agent, Auth, Bundle, Config, ContextVersion, Denial } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { Citation, DecisionRecord, Deliverable } from '@sacty/contracts/policy';
+import type { FixedDefinition } from '@sacty/contracts/project';
 import { StoreError, type Object as StoredObject } from '@sacty/contracts/store';
 import type {
   Artifact,
   ContextChange,
   ContextEdit,
+  ContextRecord,
   Feedback,
   KnowledgeRequest,
   Pinned,
@@ -21,7 +23,7 @@ import { citesRecord, lessonText } from '../src/guidance/draft.js';
 import { createGuidance } from '../src/guidance.js';
 import { original } from '../src/history.js';
 import { createStudy } from '../src/outputs.js';
-import type { Contexts, ContextSelection } from '../src/ports.js';
+import type { Contexts, ContextSelection, ProjectReading, Projects } from '../src/ports.js';
 import { openTasks, type NewTask, type Tasks } from '../src/tasks.js';
 import { memoryStore, newTask, pinnedSettings } from './support.js';
 
@@ -252,6 +254,96 @@ test('the guidance of a task is the one that was fixed for it', async () => {
     next.context_digest = digest(bundle('第二版'));
   });
   await assert.rejects(world.service.snapshotContext(id), { code: 'snapshot' });
+});
+
+test('the guidance of a task tells how it was composed, but not where on this host it was read', async () => {
+  const world = createWorld();
+  const context_record: ContextRecord = {
+    format: 'sacty-v1',
+    reader: 1,
+    items: [{ kind: 'rule', source: 'team/rules.md', use: 'adopted' }],
+    warnings: [{ source: 'team/mcp.yaml', message: 'この機能は使えません' }],
+  };
+  await world.accept({}, { ...fixed, context_record, context_origins: ['/srv/private-rules'] });
+  const material = await world.service.snapshotContext(id);
+  assert.deepEqual(material.record, context_record);
+  assert.ok(!JSON.stringify(material).includes('private-rules'));
+});
+
+/** A world whose project "shop" is defined in Git. */
+function withRegistered(guidance: ProjectReading['guidance'], changes: Partial<ProjectReading> = {}) {
+  const world = createWorld();
+  world.config.registrations = { shop: 'https://git.example.org/team/shop.git' };
+  const definition: FixedDefinition = {
+    url: 'https://git.example.org/team/shop.git',
+    commit: 'f'.repeat(40),
+    digest: 'definition',
+    definition: {
+      name: '店舗',
+      context: { format: 'sacty-v1', path: '.' },
+      base_environment: 'sacty-base',
+      targets: {},
+    },
+  };
+  const projects: Projects = {
+    read: async () => ({ definition, warnings: [], faults: {}, guidance, ...changes }),
+    resolve: async () => assert.fail('a preview decides nothing'),
+  };
+  return { ...world, service: createGuidance({ ...world.deps, projects }) };
+}
+
+test('a registered project shows its definition, its guidance and what is still missing', async () => {
+  const stages = bundle('Git の規約');
+  const snapshot = { stages, digest: digest(stages), versions: [later], origins: ['/srv/private-rules'] };
+  const { config, loads, service } = withRegistered({ snapshot }, { warnings: ['使わないファイル'] });
+  const shown = await service.previewProject('shop');
+  const context = { stages, digest: digest(stages), versions: [later] };
+  assert.deepEqual([shown.definition.name, shown.context], ['店舗', context]);
+  assert.deepEqual(shown.warnings, ['使わないファイル']);
+  assert.ok(!JSON.stringify(shown).includes('private-rules'));
+
+  // The name of the project stands for its guidance. The settings have none for it.
+  assert.deepEqual(await service.projectContext('shop', 'shop'), context);
+  await assert.rejects(service.projectContext('shop', 'base'), { code: 'scope', message: /登録名/ });
+  assert.deepEqual(loads, []);
+
+  config.providers = {};
+  config.backends = {};
+  const { warnings = [] } = await service.previewProject('shop');
+  assert.equal(warnings.length, 3);
+  assert.match(warnings[1], /AI の接続先がない.*providers/);
+  assert.match(warnings[2], /sacty-base .*backends/);
+  await assert.rejects(createGuidance(createWorld().deps).previewProject('stock'), { code: 'settings' });
+});
+
+test('a preview tells what the CLI in use does with prohibitions, without changing the guidance', async () => {
+  const denials: Denial[] = [
+    { provider: 'claude', source: 'team/agents/claude/settings.json', rule: 'Read(./private/**)' },
+    { provider: 'codex', source: 'team/agents/codex/rules/a.rules', command: ['git', 'push'] },
+  ];
+  const stages: Bundle = { implement: { rules: [], skills: {}, denials } };
+  const snapshot = { stages, digest: digest(stages), versions: [later] };
+  const { config, service } = withRegistered({ snapshot });
+  const before = await service.previewProject('shop');
+  assert.equal(before.warnings, undefined);
+
+  config.agents.author = { provider: 'codex' };
+  const { context, preview, warnings = [] } = await service.previewProject('shop');
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0], /使う CLI は Codex です。Claude Code 用の禁止 1 件/);
+  assert.match(warnings[1], /^実装では、.*直接の呼び出しだけを Codex が拒否します/);
+  assert.deepEqual([context, preview], [before.context, before.preview]);
+});
+
+test('guidance that cannot be used is a finding of the preview, but no guidance', async () => {
+  for (const [fault, code] of [
+    [{ code: 'invalid', message: '継承が循環しています' }, 'scope'],
+    [{ code: 'unreachable', message: '取得元に接続できません' }, 'external'],
+  ] as const) {
+    const { service } = withRegistered({ fault });
+    assert.deepEqual((await service.previewProject('shop')).context_fault, fault);
+    await assert.rejects(service.projectContext('shop', 'shop'), { code, message: fault.message });
+  }
 });
 
 test('missing evidence is not an empty guidance, and a failed store is neither', async () => {

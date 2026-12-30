@@ -2,14 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { Problem } from '@sacty/contracts/job';
-import type { Pinned, Task } from '@sacty/contracts/task';
-import { actions } from '@sacty/domain/task';
+import type { Pinned, Task, UnmetRecord } from '@sacty/contracts/task';
+import { actions, unmetProblem } from '@sacty/domain/task';
 
 import { clean } from '../../src/engine/cleanup.js';
+import type { NewTask } from '../../src/tasks.js';
 import { createExecution, pinned, shared, space } from './execution-support.js';
 import { attempt } from './step-support.js';
 
 const deferred: Problem = { code: 'limit', message: '利用上限に達しました。' };
+const unmet: UnmetRecord = {
+  id: 'a'.repeat(32),
+  stage: 'observe',
+  items: [{ feature: '在庫API', reason: '最新の値が必要', done: '', remaining: '現在の在庫数を照会する' }],
+};
 
 test('a removal is requested once and awaited until the environment is gone', async () => {
   const world = createExecution();
@@ -122,6 +128,44 @@ test('a retired environment ends all of its attempts, and a postponed problem st
   assert.deepEqual(world.calls, ['remove worker']);
   assert.deepEqual([next.state, next.problem, next.deferred_problem], ['blocked', deferred, undefined]);
   assert.deepEqual([next.active, next.peers, next.workspace], [undefined, undefined, undefined]);
+});
+
+test('unmet work outlives its environment and stops the task, except for a cancellation', async () => {
+  const shapes: Partial<NewTask>[] = [
+    // A retired environment also ends the attempts that would have gone on.
+    { state: 'cleaning', after: 'queued', workspace: { ...space, retire: true }, peers: [shared('b')] },
+    { state: 'cleaning', after: 'queued', workspace: space, deferred_problem: deferred },
+    { state: 'stopping', after: 'paused', workspace: space },
+  ];
+  for (const shape of shapes) {
+    const world = createExecution();
+    const { task } = await world.keep({ ...shape, active: shared('a'), unmet });
+    const { next } = await clean(world.deps, task, pinned);
+    assert.deepEqual(world.calls, ['remove worker']);
+    assert.deepEqual([next.state, next.problem, next.unmet], ['blocked', unmetProblem(unmet), unmet]);
+    assert.deepEqual([next.deferred_problem, next.workspace], [undefined, undefined]);
+    assert.deepEqual(actions(next), ['answer', 'cancel', 'amend']);
+  }
+
+  const world = createExecution();
+  const running = { workspace: space, active: shared('a'), unmet };
+  const { task } = await world.keep({ state: 'stopping', after: 'canceled', ...running });
+  assert.equal((await clean(world.deps, task, pinned)).next.state, 'canceled');
+});
+
+test('attempts beside a report of unmet work go on in the shared environment', async () => {
+  const world = createExecution();
+  const { task } = await world.keep({
+    state: 'cleaning',
+    after: 'queued',
+    workspace: space,
+    active: shared('a'),
+    peers: [shared('b')],
+    unmet,
+  });
+  const { next } = await clean(world.deps, task, pinned);
+  assert.deepEqual([next.state, next.active, next.unmet], ['running', shared('b'), unmet]);
+  assert.deepEqual(world.calls, []);
 });
 
 test('an environment is removed with the image that it was created from', async () => {

@@ -12,3 +12,11 @@ test('the provider looks for exactly the markers that the tests send', async () 
   assert.deepEqual([...known].sort(), Object.values(markers).sort());
   assert.ok(provider.includes(`if (data.includes('${markers.hidden}')) diagnostic = `));
 });
+
+test('the file that no tool may show still has the text that would reveal it', async () => {
+  const read = (name: string) => readFile(new URL(`../../../docker/${name}`, import.meta.url), 'utf8');
+  const constants = /^const outside = '\/usr\/local\/bin\/([\w-]+)';\nconst hidden = '(.+)';$/m;
+  const [, name, hidden] = constants.exec(await read('test-skill.mjs')) ?? [];
+  assert.ok(name && hidden);
+  assert.ok((await read(name)).includes(hidden));
+});

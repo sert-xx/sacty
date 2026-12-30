@@ -133,13 +133,65 @@ test('an inventory lists only regular files that may be read', async () => {
 
 test('an incomplete inventory is not used', async () => {
   const file = { path: 'a.ts', type: 'blob', mode: '100644', sha: blob, size: 3 };
+  // The login is fine here, so the failure must not be reported like one of the login.
+  const cut = serveTree([file], { truncated: true });
+  await assert.rejects(cut.inventory(repo, base, undefined), failsWith('truncated'));
   for (const github of [
-    serveTree([file], { truncated: true }),
+    serveTree([file], { truncated: undefined }),
     serveTree([file], { sha: base }),
     serveTree([{ ...file, size: undefined }]),
     serveTree([{ ...file, sha: 'main' }]),
   ]) {
     await assert.rejects(github.inventory(repo, base, undefined), failsWith('unavailable'));
+  }
+});
+
+test('the selected parts of a very large repository are listed on their own', async () => {
+  const [apps, web] = ['e'.repeat(40), 'f'.repeat(40)];
+  const file = { type: 'blob', mode: '100644', sha: blob, size: 3 };
+  const directory = { type: 'tree', mode: '040000' };
+  const trees: Record<string, object> = {
+    [`${tree}?recursive=1`]: { truncated: true, tree: [{ ...file, path: 'a.ts' }] },
+    [tree]: {
+      tree: [
+        { ...directory, path: 'apps', sha: apps },
+        { ...file, path: 'package.json' },
+      ],
+    },
+    [apps]: { tree: [{ ...directory, path: 'web', sha: web }] },
+    [`${web}?recursive=1`]: {
+      tree: [
+        { ...file, path: 'src/a.ts' },
+        { ...file, path: '.env' },
+      ],
+    },
+  };
+  const replies = Object.entries(trees).map(([name, reply]) => [
+    `repos/${repo}/git/trees/${name}`,
+    { sha: name.slice(0, 40), truncated: false, ...reply },
+  ]);
+  const complete: Record<string, unknown> = {
+    [`repos/${repo}/git/commits/${base}`]: { sha: base, tree: { sha: tree }, parents: [] },
+    ...Object.fromEntries(replies),
+  };
+  const github = serve(complete);
+  assert.deepEqual(await github.inventory(repo, base, ['apps/web', 'package.json', 'absent']), [
+    { path: 'apps/web/src/a.ts', oid: blob, size: 3 },
+    { path: 'package.json', oid: blob, size: 3 },
+  ]);
+  // Nothing narrows this list, so it would be incomplete.
+  await assert.rejects(github.inventory(repo, base, undefined), failsWith('truncated'));
+
+  // A part that is cut off itself, or a directory on the way to it, is not used either.
+  for (const [name, sha] of [
+    [`${web}?recursive=1`, web],
+    [apps, apps],
+  ]) {
+    const cut = serve({
+      ...complete,
+      [`repos/${repo}/git/trees/${name}`]: { sha, truncated: true, tree: [] },
+    });
+    await assert.rejects(cut.inventory(repo, base, ['apps/web']), failsWith('truncated'), name);
   }
 });
 

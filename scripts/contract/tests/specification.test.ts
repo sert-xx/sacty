@@ -7,10 +7,10 @@ import { parseYaml } from '@sacty/config/load/yaml';
 import type { Node } from '@sacty/config/load/yaml';
 import { ManagerOperation, PublicationRejection } from '@sacty/contracts/backend';
 import { maxChecks } from '@sacty/contracts/config';
-import { ObservedReason, Phase, RepairBase, SampleStatus, version } from '@sacty/contracts/job';
+import { maxPlaces, ObservedReason, Phase, RepairBase, SampleStatus, version } from '@sacty/contracts/job';
 import type { Spec } from '@sacty/contracts/job';
 import { Stage } from '@sacty/contracts/policy';
-import { validateSource, validateSpec } from '@sacty/domain/job';
+import { validateResult, validateSource, validateSpec } from '@sacty/domain/job';
 import { errorStatus, protocolHeader, protocolVersion, rejectionStatus } from '@sacty/execution/http/messages';
 
 // 独自の Manager を作る人は、公開仕様と文書だけを頼りにする。実装とのずれをここで見つける。
@@ -109,6 +109,8 @@ test('公開仕様の上限と下限は、実装が受け付ける範囲と一�
   for (const seconds of [limit('minimum') - 1, limit('maximum') + 1]) assert.throws(() => check(seconds));
 
   assert.equal(scalar(request('checks', 'maxItems')), maxChecks);
+  assert.equal(scalar(request('input', 'properties', 'places', 'maxItems')), maxPlaces);
+  assert.equal(scalar(schema('Choice', 'properties', 'places', 'maxItems')), maxPlaces);
   // 最後の検証が終われば完了になるので、進捗はそれより少ない。
   assert.equal(scalar(observed('passed_checks', 'maximum')), maxChecks - 1);
 });
@@ -118,6 +120,53 @@ test('空のファイルは空文字で表し、null は公開仕様でも実装
   const source = (data: string | null) => ({ commit: 'c'.repeat(40), files: { 'empty.txt': { data } } });
   assert.doesNotThrow(() => validateSource(source(''), false));
   assert.throws(() => validateSource(source(null), false));
+});
+
+test('スキルのファイルとして公開仕様が認めるパスは、実装が受け付けるものと一致する', () => {
+  const pattern = new RegExp(
+    String(scalar(schema('Source', 'properties', 'pack', 'propertyNames', 'pattern'))),
+  );
+  const file = { data: '' };
+  const send = (name: string): void => {
+    const pack = { 'skills/audit/SKILL.md': file, [name]: file };
+    validateSource({ commit: 'c'.repeat(40), files: {}, pack }, false);
+  };
+  for (const name of ['skills/audit/table.csv', 'skills/audit/scripts/run.mjs']) {
+    assert.match(name, pattern);
+    assert.doesNotThrow(() => send(name), name);
+  }
+  for (const name of ['table.csv', 'skills/README.md', 'skills/_audit/SKILL.md', 'src/skills/audit/SKILL.md']) {
+    assert.doesNotMatch(name, pattern);
+    assert.throws(() => send(name), Error, name);
+  }
+});
+
+test('未実施の報告と、選べない時の回答の上限は、公開仕様と実装で一致する', () => {
+  const usage = { input_tokens: 0, output_tokens: 0 };
+  const limit = (node: Node, name: string): number => Number(scalar(at(node, name)));
+  const longest = (node: Node): string => 'あ'.repeat(limit(node, 'maxLength'));
+
+  const report = observed('result', 'properties', 'unmet');
+  const names = ['feature', 'reason', 'done', 'remaining'];
+  assert.deepEqual(sortedItems(schema('Unmet', 'required')), [...names].sort());
+  const item: Record<string, string> = Object.fromEntries(
+    names.map((name) => [name, longest(schema('Unmet', 'properties', name))]),
+  );
+  const accept = (unmet: object[]): void => validateResult({ usage, unmet }, 'respond', { holdsUnmet: true });
+  const items = Array.from({ length: limit(report, 'maxItems') }, () => item);
+  assert.doesNotThrow(() => accept(items));
+  assert.throws(() => accept([...items, item]));
+  for (const name of names) assert.throws(() => accept([{ ...item, [name]: `${item[name]}あ` }]), Error, name);
+
+  const missing = schema('Choice', 'properties', 'missing');
+  const reason = longest(schema('Choice', 'properties', 'reason'));
+  const entry = longest(at(missing, 'items'));
+  const choose = (entries: string[]): void =>
+    validateResult({ usage, choice: { name: '', reason, missing: entries } }, 'choose');
+  const entries = Array.from({ length: limit(missing, 'maxItems') }, () => entry);
+  assert.doesNotThrow(() => choose(entries));
+  assert.throws(() => choose([...entries, entry]));
+  assert.throws(() => choose([`${entry}あ`]));
 });
 
 for (const name of ['docs/manager.md', 'docs/runtime.md']) {
