@@ -117,6 +117,7 @@ export function createWorld(adjust: (pinned: Pinned) => void = () => {}) {
       return owner;
     },
     revisions: unused,
+    positions: unused,
     events: unused,
     workset: unused,
     scan: unused,

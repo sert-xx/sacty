@@ -3,7 +3,7 @@ import type { RequestListener } from 'node:http';
 import { ApplicationError, callPort, describeFailure } from '@sacty/application/errors';
 import { permitsRegisteredDrafts } from '@sacty/application/permission';
 import type { Service } from '@sacty/application/service';
-import type { OpenedService, StartOptions } from '@sacty/bootstrap/start';
+import type { OpenedConsole, StartOptions } from '@sacty/bootstrap/start';
 import type { Secrets } from '@sacty/config/secrets';
 
 import type { HandlerOptions } from '../http.js';
@@ -22,7 +22,7 @@ export interface ControlOptions extends AccessOptions {
 export interface Parts {
   env: NodeJS.ProcessEnv;
   secret: Secrets;
-  openService: (options: StartOptions, signal?: AbortSignal) => Promise<OpenedService>;
+  openService: (options: StartOptions, signal?: AbortSignal) => Promise<OpenedConsole>;
   createHandler: (options: HandlerOptions) => RequestListener;
   info: (line: string) => void;
 }
@@ -51,7 +51,7 @@ export function isInterruption(error: unknown, signal: AbortSignal): boolean {
 }
 
 async function serve(
-  { notices = [], service }: OpenedService,
+  { notices = [], service }: OpenedConsole,
   access: Access,
   webRoot: string,
   signal: AbortSignal,

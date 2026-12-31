@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { TestContext } from 'node:test';
 
-import type { Service } from '@sacty/application/service';
+import type { ConsoleService } from '@sacty/application/service';
 
 import { createHandler } from '../../src/http.js';
 import type { HandlerOptions } from '../../src/http.js';
@@ -45,7 +45,7 @@ export function loginHeaders(subject: string): Headers {
 }
 
 /** Every operation that a test does not expect fails the request. */
-export function service(operations: Partial<Service>): Service {
+export function service(operations: Partial<ConsoleService>): ConsoleService {
   const unexpected = async (): Promise<never> => assert.fail('unexpected operation');
   return {
     create: unexpected,
@@ -55,6 +55,7 @@ export function service(operations: Partial<Service>): Service {
     get: unexpected,
     list: unexpected,
     rows: unexpected,
+    olderRows: unexpected,
     detail: unexpected,
     comparisons: unexpected,
     patch: unexpected,
@@ -84,7 +85,7 @@ export function service(operations: Partial<Service>): Service {
 }
 
 /** Records the name and the arguments of every call, without the signal. */
-export function recorder(result: unknown): { calls: unknown[][]; service: Service } {
+export function recorder(result: unknown): { calls: unknown[][]; service: ConsoleService } {
   const calls: unknown[][] = [];
   const recorded = new Proxy(service({}), {
     get:

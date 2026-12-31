@@ -1,4 +1,4 @@
-import type { Service } from '@sacty/application/service';
+import type { ConsoleService, Service } from '@sacty/application/service';
 
 import {
   isAction,
@@ -18,7 +18,7 @@ import {
 import { createCatalog } from './catalog.js';
 import { trackChecks } from './checks.js';
 import { json, plain } from './reply.js';
-import { queryValue, readJson, requestKey } from './request.js';
+import { queryGroup, queryPosition, queryValue, readJson, requestKey } from './request.js';
 import type { Call, Routes } from './router.js';
 
 /** The number of recent tasks in the list. */
@@ -32,7 +32,7 @@ const maxDefinition = 2 * maxDocument;
  * Every operation of the console. The caller has already been authenticated,
  * and for /api/admin/ also by the additional token.
  */
-export function createRoutes(service: Service, manage: boolean): Routes {
+export function createRoutes(service: ConsoleService, manage: boolean): Routes {
   const checks = trackChecks(service);
   return {
     'GET /api/me': async ({ creator }) => json(200, creator),
@@ -52,6 +52,9 @@ export function createRoutes(service: Service, manage: boolean): Routes {
       json(200, await service.projectContext(queryValue(query, 'project'), name, signal)),
 
     'GET /api/tasks': async ({ signal }) => json(200, await service.rows(maxRows, signal)),
+    // Beside the tasks and not below them, where a name stands for one task.
+    'GET /api/older-tasks': async ({ query, signal }) =>
+      json(200, await service.olderRows(queryPosition(query), queryGroup(query), signal)),
     'POST /api/tasks': async ({ request, creator, signal }) => {
       const key = requestKey(request);
       const input = await readJson(request, isNewInput);

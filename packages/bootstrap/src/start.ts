@@ -1,7 +1,7 @@
 import { ApplicationError, callPort } from '@sacty/application/errors';
 import { createService } from '@sacty/application/factory';
 import { findOutstanding, type Outstanding } from '@sacty/application/outstanding';
-import type { Service } from '@sacty/application/service';
+import type { ConsoleService, Service } from '@sacty/application/service';
 import { systemSecret } from '@sacty/config/secrets';
 import type { Database } from '@sacty/contracts/config';
 import type { OpenedStore } from '@sacty/contracts/store';
@@ -22,6 +22,11 @@ export interface OpenedService {
   close: () => Promise<void>;
 }
 
+/** What the control process needs for the console. */
+export interface OpenedConsole extends OpenedService {
+  service: ConsoleService;
+}
+
 /** What only a person at the command line of this host can use. Never connect it to HTTP. */
 export interface OperatorService extends OpenedService {
   /**
@@ -40,7 +45,7 @@ export async function openService(
   options: StartOptions,
   signal?: AbortSignal,
   env: NodeJS.ProcessEnv = process.env,
-): Promise<OperatorService> {
+): Promise<OperatorService & OpenedConsole> {
   const { config, notices, problems } = await callPort(() => loadSettings(options, env), signal);
   signal?.throwIfAborted();
   const store = await callPort(() => openJournal(config.database, options.state), signal);

@@ -18,12 +18,15 @@ import type {
   LearnRequest,
   Lookup,
   NewInput,
+  OlderTasks,
   PagePreview,
   PageReleaseRequest,
   ProjectPreview,
   SharingMode,
+  StandingGroup,
   Survey,
   Task,
+  TaskPosition,
   TaskRow,
 } from '@sacty/contracts/task';
 
@@ -147,14 +150,29 @@ export interface Service {
   work(untilIdle: boolean, signal?: AbortSignal): Promise<void>;
 }
 
+/** Adds what only the console uses. The command line for a remote service has no counterpart of it. */
+export interface ConsoleService extends Service {
+  /**
+   * One part of the tasks that follow a place in the order of `rows`, or of all tasks.
+   * With a group, only its tasks and the damaged ones. Each call reads a limited number
+   * of tasks, so it is meant for a person who asks for more, and never for polling.
+   */
+  olderRows(
+    after: TaskPosition | undefined,
+    group: StandingGroup | undefined,
+    signal?: AbortSignal,
+  ): Promise<OlderTasks>;
+}
+
 // The parts of the service. One module implements each of them.
 export type Intake = Pick<Service, 'create' | 'learn' | 'survey'>;
 export type Decisions = Pick<Service, 'act'>;
 export type Records = Pick<
-  Service,
+  ConsoleService,
   | 'get'
   | 'list'
   | 'rows'
+  | 'olderRows'
   | 'detail'
   | 'comparisons'
   | 'patch'

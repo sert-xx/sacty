@@ -28,7 +28,7 @@ interface Call {
 }
 
 /** Longer than one publication can take, so that two of them never run at once. */
-const reconcileAfter = 180_000;
+export const reconcileAfter = 180_000;
 const publishTimeout = 150_000;
 /**
  * Longer than a publisher elsewhere can keep running after this process has given

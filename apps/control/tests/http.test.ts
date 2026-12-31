@@ -70,6 +70,19 @@ test('every operation of the console reaches the service with its input', async 
     ['GET /api/contexts/team?project=stock', undefined, 200, ['projectContext', 'stock', 'team']],
     ['GET /api/contexts/team', undefined, 200, ['projectContext', '', 'team']],
     ['GET /api/tasks', undefined, 200, ['rows', 500]],
+    ['GET /api/older-tasks', undefined, 200, ['olderRows', undefined, undefined]],
+    [
+      `GET /api/older-tasks?updated=1700000000000&id=${id}`,
+      undefined,
+      200,
+      ['olderRows', { updated: 1_700_000_000_000, id }, undefined],
+    ],
+    [
+      `GET /api/older-tasks?group=attention&updated=0&id=${id}`,
+      undefined,
+      200,
+      ['olderRows', { updated: 0, id }, 'attention'],
+    ],
     ['POST /api/tasks', input, 201, ['create', input, 'request-1', creator]],
     ['POST /api/tasks', imported, 201, ['create', imported, 'request-1', creator]],
     ['POST /api/tasks', shown, 201, ['create', shown, 'request-1', creator]],
@@ -151,6 +164,30 @@ test('a survey without a clear target tells which ones there are', async (t) => 
   const repeated = await send({ line: `${line}?target=api&target=web`, headers: localHeaders });
   assert.equal(repeated.status, 400);
   assert.match(repeated.body, /同じ条件が複数/);
+});
+
+test('a place or a group that nobody can follow is refused instead of ignored', async (t) => {
+  const { calls, service: recorded } = recorder({ rows: [] });
+  const send = await start(t, { service: recorded });
+  for (const query of [
+    'updated=1',
+    `id=${id}`,
+    `updated=-1&id=${id}`,
+    `updated=1.5&id=${id}`,
+    `updated=1e3&id=${id}`,
+    `updated=9999999999999999&id=${id}`,
+    'updated=1&id=%00',
+    `updated=1&id=${'a'.repeat(129)}`,
+    `updated=1&updated=2&id=${id}`,
+    'group=waiting',
+    'group=constructor',
+    'group=active&group=result',
+  ]) {
+    const reply = await send({ line: `GET /api/older-tasks?${query}`, headers: localHeaders });
+    assert.equal(reply.status, 400, query);
+  }
+  assert.equal((await send({ line: 'GET /api/older-tasks' })).status, 401);
+  assert.deepEqual(calls, []);
 });
 
 test('requests without a key are never mistaken for a repetition', async (t) => {

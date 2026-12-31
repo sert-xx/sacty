@@ -71,6 +71,7 @@ export function createWorld() {
     ...memory,
     shared: false,
     revisions: unused,
+    positions: unused,
     workset: unused,
     scan: unused,
     events: unused,

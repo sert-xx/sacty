@@ -5,6 +5,7 @@ import type { FixedDefinition, ProjectFault } from '../project.js';
 import type { OutputKind } from './artifact.js';
 import type { Creator, TaskMode } from './input.js';
 import type { ContextMaterial } from './knowledge.js';
+import type { Standing } from './standing.js';
 import type { PullRequestStatus, State } from './task.js';
 
 /** The body of every response that reports a failure. */
@@ -44,6 +45,26 @@ export interface TaskRow {
   pr_status?: PullRequestStatus;
   /** Tells a draft that is still to come from one that needs a person. Never the message. */
   problem?: Pick<Problem, 'code'>;
+  /** The same as in the detail. Absent from an earlier service. */
+  standing?: Standing;
+}
+
+/** A place in the order of the list. Every entry of the list, also a damaged one, names its own. */
+export interface TaskPosition {
+  /** In milliseconds since the Unix epoch. */
+  updated: number;
+  id: string;
+}
+
+/**
+ * One part of the tasks that follow a place in the list, the most recently updated
+ * first. A task that changes moves to the front of the list, so it can be missing here.
+ */
+export interface OlderTasks {
+  /** Can be empty although a later part has more. Damaged tasks are never left out. */
+  rows: (TaskRow | DamagedTask)[];
+  /** Where to go on. Absent once every task has been looked at. */
+  next?: TaskPosition;
 }
 
 /**

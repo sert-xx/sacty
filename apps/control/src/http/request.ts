@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http';
 
 import { newId } from '@sacty/contracts/digest';
 import { parseJson } from '@sacty/contracts/json';
-import type { Creator } from '@sacty/contracts/task';
+import { type Creator, StandingGroup, type TaskPosition } from '@sacty/contracts/task';
 import type { Guard } from '@sacty/domain/policy/shape';
 
 import { headerValues } from '../identity/request.js';
@@ -26,6 +26,27 @@ export function queryValue(query: URLSearchParams, name: string): string {
   const values = query.getAll(name);
   if (values.length > 1) throw new RequestError(400, '同じ条件が複数あります。1つだけ指定してください');
   return values[0] ?? '';
+}
+
+/** A place in the list, as one of its entries names it. Undefined if none is given. */
+export function queryPosition(query: URLSearchParams): TaskPosition | undefined {
+  const updated = queryValue(query, 'updated');
+  const id = queryValue(query, 'id');
+  if (updated === '' && id === '') return undefined;
+  // One of them alone would silently begin elsewhere.
+  if (!/^\d{1,15}$/.test(updated) || !/^[A-Za-z0-9_.-]{1,128}$/.test(id)) {
+    throw new RequestError(400, '一覧の続きの位置を確認できません。一覧を読み込み直してください');
+  }
+  return { updated: Number(updated), id };
+}
+
+/** Undefined if none is given. */
+export function queryGroup(query: URLSearchParams): StandingGroup | undefined {
+  const value = queryValue(query, 'group');
+  if (value === '') return undefined;
+  const group = Object.values(StandingGroup).find((known) => known === value);
+  if (group === undefined) throw new RequestError(400, '一覧の区分を確認してください');
+  return group;
 }
 
 /**

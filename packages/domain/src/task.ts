@@ -5,7 +5,7 @@
  * `behavior`. The former uses `feedback`, `text` and `version` from here, so
  * these three must never import it.
  */
-export { actions, mergedMeanwhile, overtaken, publishesItself } from './task/actions.js';
+export { actions, isRefused, mergedMeanwhile, overtaken, publishesItself } from './task/actions.js';
 export { attribute } from './task/acts.js';
 export { canEscalate, earlyObserver, pendingParts, validAssignment, validParts } from './task/attempts.js';
 export { currentBehavior, currentHistory, exploring } from './task/behavior.js';

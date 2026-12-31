@@ -20,6 +20,7 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import type { OpenedStore } from '@sacty/contracts/store';
+import type { TaskPosition } from '@sacty/contracts/task';
 
 import { openStore } from '../src/index.js';
 import { checkJournal } from './journal-behavior.js';
@@ -316,6 +317,31 @@ test('only one scheduler runs, and a killed one leaves its tasks but not its lea
   });
   await second.withLease(signal, () => Promise.resolve());
   assert.equal(store.shared, false);
+});
+
+test('tasks that were saved at the same time have an order of their own', async (t) => {
+  const directory = privateDirectory(t);
+  const path = await makeJournal(directory);
+  const store = await open(directory);
+  t.after(() => store.close());
+  for (const id of ['b', 'd', 'a', 'c']) await store.save(sampleDraft(id), created);
+  // A damaged body does not matter, because nobody reads it for the order.
+  makeDatabase(path, "UPDATE tasks SET updated=5; UPDATE tasks SET updated=4,body='' WHERE id='d'");
+
+  const found: string[] = [];
+  for (let place: TaskPosition | undefined; ;) {
+    place = (await store.positions(1, place)).at(0);
+    if (place === undefined) break;
+    found.push(place.id);
+  }
+  assert.deepEqual(found, ['c', 'b', 'a', 'd']);
+  // The task at a place can have moved, or there never was one.
+  assert.deepEqual(await store.positions(9, { updated: 5, id: 'aa' }), [
+    { updated: 5, id: 'a' },
+    { updated: 4, id: 'd' },
+  ]);
+  assert.deepEqual(await store.positions(9, { updated: 4, id: '' }), []);
+  await assert.rejects(store.positions(-1), TypeError);
 });
 
 test('a damaged body is reported for its own task and never written over', async (t) => {

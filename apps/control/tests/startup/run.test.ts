@@ -9,7 +9,7 @@ import { test, type TestContext } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { ApplicationError } from '@sacty/application/errors';
-import type { Service } from '@sacty/application/service';
+import type { ConsoleService, Service } from '@sacty/application/service';
 import type { Config, Database } from '@sacty/contracts/config';
 
 import { type ControlOptions, isInterruption, type Parts, runControl } from '../../src/startup/run.js';
@@ -99,7 +99,7 @@ function start(t: TestContext, setup: Setup = {}): Running {
       events.push('open');
       setup.open?.(stop);
       return {
-        service: members as Service,
+        service: members as ConsoleService,
         ...(setup.notices && { notices: setup.notices }),
         close: async () => void events.push('close'),
       };

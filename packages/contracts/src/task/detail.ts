@@ -3,6 +3,7 @@ import type { Event } from '../store.js';
 import type { Artifact, Basis, OutputKind } from './artifact.js';
 import type { CostSummary } from './attempts.js';
 import type { ActionKind, Creator } from './input.js';
+import type { Standing } from './standing.js';
 import type { Task } from './task.js';
 
 export interface HistoryEvent extends Event {
@@ -184,6 +185,11 @@ export interface Detail {
   history: HistoryEvent[];
   /** The actions that are possible now. */
   actions: ActionKind[];
+  /**
+   * The same as in the list, which cannot tell whether a source has been stopped. So a
+   * `source_warning` comes before whatever this suggests. Absent from an earlier service.
+   */
+  standing?: Standing;
   decision: Decision;
   judgment?: Judgment;
   /** The current criteria, including every amendment. */

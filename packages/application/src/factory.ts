@@ -6,11 +6,11 @@ import { createPagePublishing } from './pages.js';
 import type { Ports } from './ports.js';
 import { createProjectEditing } from './project-editing.js';
 import { createRecords } from './records.js';
-import type { Dependencies, Service } from './service.js';
+import type { ConsoleService, Dependencies } from './service.js';
 import { openTasks } from './tasks.js';
 
 /** Creates everything that the command line and the HTTP API can do from the same parts. */
-export function createService(ports: Ports): Service {
+export function createService(ports: Ports): ConsoleService {
   const deps: Dependencies = { ...ports, tasks: openTasks(ports.store) };
   return {
     ...createIntake(deps),

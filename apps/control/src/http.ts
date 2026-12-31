@@ -1,6 +1,6 @@
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 
-import type { Service } from '@sacty/application/service';
+import type { ConsoleService } from '@sacty/application/service';
 
 import { findPage, loadPages } from './http/pages.js';
 import { empty, failure, RequestError, send, wrongMethod } from './http/reply.js';
@@ -11,7 +11,7 @@ import { createRoutes } from './http/routes.js';
 import type { Gate } from './identity.js';
 
 export interface HandlerOptions {
-  service: Service;
+  service: ConsoleService;
   gate: Gate;
   /** The directory of the exported console. It is read once, at the start. */
   webRoot: string;

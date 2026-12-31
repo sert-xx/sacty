@@ -133,6 +133,23 @@ export async function checkJournal(t: TestContext, open: () => Promise<OpenedSto
       );
     });
 
+    await t.test('the places in the list lead to every task, also while one of them moves', async () => {
+      const listed = (await a.list(99)).map(({ id, updated }) => ({ updated, id }));
+      assert.deepEqual(await b.positions(99), listed);
+      assert.deepEqual(await b.positions(2), listed.slice(0, 2));
+      for (const [index, place] of listed.entries()) {
+        assert.deepEqual(await b.positions(99, place), listed.slice(index + 1));
+      }
+
+      // Somebody saves the task at the end of the first part before the second one is read.
+      const [latest, moved] = listed;
+      assert.equal(latest.id, first.id);
+      while (Date.now() <= latest.updated) await pause(1);
+      const { updated } = await a.save(await a.get(moved.id), { kind: 'noted', detail: '' });
+      assert.deepEqual(await b.positions(99, moved), listed.slice(2));
+      assert.deepEqual(await b.positions(1), [{ updated, id: moved.id }]);
+    });
+
     await t.test('every save of a task counts, whether it creates or replaces', async () => {
       const revisions = (await a.revisions(99)).map(({ revision }) => revision);
       const before = await b.saves();

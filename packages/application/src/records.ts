@@ -6,7 +6,7 @@ import { readDetail } from './records/detail.js';
 import { compareExamples } from './records/examples.js';
 import { addFeedback } from './records/feedback.js';
 import { openJournal } from './records/journal.js';
-import { listRows } from './records/rows.js';
+import { listOlder, listRows } from './records/rows.js';
 import { changeSharing } from './records/sharing.js';
 import { confirmedVersion, confirmHandover } from './release.js';
 import type { Dependencies, Records } from './service.js';
@@ -22,7 +22,9 @@ const deliverable: ReadonlySet<State> = new Set(['ready', 'approved', 'publishin
  * Shows tasks, their records and their results. Only `annotate` and `sharing`
  * store something, and neither of them changes a recorded result.
  */
-export function createRecords(deps: Pick<Dependencies, 'tasks' | 'store' | 'settings' | 'contexts'>): Records {
+export function createRecords(
+  deps: Pick<Dependencies, 'tasks' | 'store' | 'settings' | 'contexts' | 'now'>,
+): Records {
   const { tasks } = deps;
 
   async function readPatch(
@@ -44,6 +46,7 @@ export function createRecords(deps: Pick<Dependencies, 'tasks' | 'store' | 'sett
     get: async (id) => (await tasks.get(id)).task,
     list: (limit) => tasks.list(limit),
     rows: listRows(deps),
+    olderRows: listOlder(deps),
     detail: (id, signal) => readDetail(deps, id, signal),
     comparisons: (task) => compareExamples(deps, task),
     patch: (id, deliver, signal) => readPatch(id, deliver, undefined, signal),

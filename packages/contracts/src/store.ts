@@ -1,4 +1,4 @@
-import type { Creator, DamagedTask, PageLedger, Task } from './task.js';
+import type { Creator, DamagedTask, PageLedger, Task, TaskPosition } from './task.js';
 
 /**
  * A task as the journal keeps it. The fields outside the body are authoritative:
@@ -131,6 +131,12 @@ export interface Store {
   list(limit: number): Promise<(TaskRecord | DamagedTask)[]>;
   /** Like `list`, without the bodies. Finds the tasks that any process has changed. */
   revisions(limit: number): Promise<Revision[]>;
+  /**
+   * The places in the order of `list` that follow the given one, or the first ones. No
+   * task has to be at the given place any more. A save moves its task to the front, so
+   * whoever goes on from the last place finds every other task exactly once.
+   */
+  positions(limit: number, after?: TaskPosition): Promise<TaskPosition[]>;
   /**
    * `limit` applies to the queued tasks only. The tasks in `except` are left
    * out as if they did not exist, so they take neither a place nor an attempt.

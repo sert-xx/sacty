@@ -18,7 +18,7 @@ import {
   type TaskRecord,
   type Workset,
 } from '@sacty/contracts/store';
-import type { DamagedTask, PageLedger, Task } from '@sacty/contracts/task';
+import type { DamagedTask, PageLedger, Task, TaskPosition } from '@sacty/contracts/task';
 
 import { bytes, DuplicateError, integer, run, text, type Database, type Row, type Script } from './sql.js';
 
@@ -81,6 +81,10 @@ export class SqlStore implements OpenedStore {
 
   revisions(limit: number): Promise<Revision[]> {
     return this.#db.read(listRevisions(limit));
+  }
+
+  positions(limit: number, after?: TaskPosition): Promise<TaskPosition[]> {
+    return this.#db.read(listPositions(limit, after));
   }
 
   scan(after: string, limit: number, state?: Task['state']): Promise<(TaskRecord | DamagedTask)[]> {
@@ -248,6 +252,17 @@ function* listTasks(limit: number): Script<(TaskRecord | DamagedTask)[]> {
 function* listRevisions(limit: number): Script<Revision[]> {
   const { rows } = yield* run(`SELECT id,rev FROM tasks ORDER BY updated DESC,id DESC ${limited(limit)}`);
   return rows.map((row) => ({ id: text(row, 'id'), revision: integer(row, 'rev') }));
+}
+
+// The first comparison alone limits the range of the index, which not every database
+// would derive from the others. An offset would skip tasks once another one has moved.
+function* listPositions(limit: number, after: TaskPosition | undefined): Script<TaskPosition[]> {
+  const rest = after === undefined ? '' : ' WHERE updated<=? AND (updated<? OR id<?)';
+  const { rows } = yield* run(
+    `SELECT id,updated FROM tasks${rest} ORDER BY updated DESC,id DESC ${limited(limit)}`,
+    ...(after === undefined ? [] : [after.updated, after.updated, after.id]),
+  );
+  return rows.map((row) => ({ updated: integer(row, 'updated'), id: text(row, 'id') }));
 }
 
 // By ID, because a save changes the order of the times while somebody goes through it.

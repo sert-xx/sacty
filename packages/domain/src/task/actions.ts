@@ -79,7 +79,7 @@ const refusals: Readonly<Record<Withdrawal, true>> = {
  * be refused again. Once it is restored, a retry continues with what was fixed
  * at intake.
  */
-function isRefused({ state, problem }: Task): boolean {
+export function isRefused({ state, problem }: Task): boolean {
   return state === 'blocked' && problem !== undefined && Object.hasOwn(refusals, problem.code);
 }
 

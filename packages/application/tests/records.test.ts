@@ -93,6 +93,7 @@ function createWorld() {
       return saved;
     },
     revisions: async (limit) => (await memory.list(limit)).map(({ id, revision }) => ({ id, revision })),
+    positions: unused,
     events: async (id) =>
       history
         .filter((item) => item.id === id)
@@ -134,7 +135,7 @@ function createWorld() {
     edit: unused,
     propose: unused,
   };
-  const deps = { tasks, store, contexts, settings: async () => ({ config, revision: 0 }) };
+  const deps = { tasks, store, contexts, settings: async () => ({ config, revision: 0 }), now: () => 0 };
 
   function draft(id: string, input: Partial<Input>, changes: Partial<Task>): Task {
     return {
@@ -773,8 +774,12 @@ test('the list reads a task again only after a change and never shows a request'
 
   await world.change('b', (next) => void (next.state = 'approved'));
   reads.length = 0;
-  assert.equal((await records.rows(1))[0].state, 'approved');
+  const [approved] = await records.rows(1);
+  assert.equal(approved.state, 'approved');
   assert.deepEqual(reads, ['b']);
+  assert.ok('standing' in approved);
+  assert.deepEqual(approved.standing, { group: 'result', code: 'approved' });
+  assert.deepEqual((await records.detail('b')).standing, approved.standing);
   assert.deepEqual(
     (await records.list(1)).map(({ id }) => id),
     ['b'],

@@ -22,11 +22,12 @@ import { compareExamples } from './examples.js';
 import { pullPosts } from './pull-posts.js';
 import { describeRevision } from './revised.js';
 import { compareSources } from './source-changes.js';
+import { standingOf } from './standing.js';
 import { findTestEdits } from './test-edits.js';
 
 /** Reads a task with everything that a person needs to judge it. Nothing of it is stored or decided here. */
 export async function readDetail(
-  deps: Pick<Dependencies, 'tasks' | 'store' | 'settings'>,
+  deps: Pick<Dependencies, 'tasks' | 'store' | 'settings' | 'now'>,
   id: string,
   signal?: AbortSignal,
 ): Promise<Detail> {
@@ -42,6 +43,7 @@ export async function readDetail(
     task,
     history,
     actions: actions(task),
+    standing: standingOf(task, deps.now()),
     decision: decision(task),
     judgment: currentJudgment(task),
     criteria: some(criteria(task)),
