@@ -29,7 +29,7 @@
 
 ## 手元の kind で確かめる
 
-統括、画面、Manager、共有 DB、専用の名前空間で動くワーカーの組み合わせは、使い捨ての [kind](https://kind.sigs.k8s.io/) クラスタで試せます。必要なのは Node.js 24.22 以上と npm、Docker 28 以上、kind、kubectl 1.31 以上、curl、jq、Git、OpenSSL です。AI は合成の応答に置き換え、クラウドと実際の認証は使いません。
+統括、画面、Manager、共有 DB、専用の名前空間で動くワーカーの組み合わせは、使い捨ての [kind](https://kind.sigs.k8s.io/) クラスタで試せます。必要なのは Node.js 24.22 以上と npm、Docker 28 以上、kind、kubectl 1.31 以上、curl、jq、Git、OpenSSL です。ソースの一式で実行します。すぐ使える配布物には、この試験のスクリプトがありません。AI は合成の応答に置き換え、クラウドと実際の認証は使いません。
 
 ```sh
 make demo-setup contract-image service-test-image

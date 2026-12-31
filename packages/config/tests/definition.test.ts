@@ -231,6 +231,10 @@ test('an error in one target leaves the other ones usable', () => {
     [`${repository}, checks: [["", synthetic]]`, /web\.checks: 検証コマンドが不正/],
     [`${repository}, image: synthetic`, /web\.image は未定義の項目/],
     [`${repository}, path: /srv/synthetic`, /web\.path は未定義の項目/],
+    // The guides tell editors that only a project in the settings can have these.
+    [`${repository}, comparison: {}`, /web\.comparison は未定義の項目/],
+    [`${repository}, inspections: []`, /web\.inspections は未定義の項目/],
+    [`${repository}, pages: {}`, /web\.pages は未定義の項目/],
   ] as const) {
     assert.match(targetFault(fields), expected);
   }

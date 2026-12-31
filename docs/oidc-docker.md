@@ -92,7 +92,7 @@ export GH_TOKEN
 bin/sacty-manager -config ~/sacty-team/sacty-v2.yaml -backend docker
 ```
 
-`Sacty v2 Manager` とソケットの場所が表示されたら、そのまま動かしておきます。常駐させるときは、同じ利用者のサービスとして systemd などに登録してください。
+`Sacty Manager` とソケットの場所が表示されたら、そのまま動かしておきます。常駐させるときは、同じ利用者のサービスとして systemd などに登録してください。
 
 ## 4. 統括とプロキシを設定する
 

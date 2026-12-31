@@ -57,6 +57,21 @@ test('資料が案内する名称が画面にある', () => {
   assert.ok(checked > 0);
 });
 
+// 以前の名称が残ると、依頼の欄で選ぶ種類が見つからない。
+test('資料が案内する開発の種類は、画面の名称と一致する', () => {
+  const screen = globSync('apps/web/src/**/*.{ts,tsx}', { cwd: root }).map(read).join('\n');
+  let checked = 0;
+  for (const name of documents) {
+    const text = read(name);
+    assert.doesNotMatch(text, /「開発提案」/, name);
+    for (const label of capture(text, /「(開発 · [^」\n]+)」/g)) {
+      assert.ok(screen.includes(label), `${name}: ${label}`);
+      checked++;
+    }
+  }
+  assert.ok(checked > 0);
+});
+
 // 登録だけで、差分の承認の前に GitHub へ書き込む。書き込む先と止め方を知らずに始められる入口を残さない。
 test('PR を自動で作る先と、書き込みの止め方を、入口の資料が示す', () => {
   for (const name of ['README.md', 'README.en.md', 'SECURITY.md', guide]) {
