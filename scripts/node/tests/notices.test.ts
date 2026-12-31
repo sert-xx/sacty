@@ -88,9 +88,9 @@ test('画面に入った依存だけの利用条件を付け、ソースマッ�
   assert.deepEqual(
     notices.map(({ title }) => title),
     [
-      'Sacty v2 (LICENSE)',
-      'Sacty v2 (LICENSE.Kouba)',
-      'Sacty v2 (licenses/shadcn-ui.txt)',
+      'Sacty (LICENSE)',
+      'Sacty (LICENSE.Kouba)',
+      'Sacty (licenses/shadcn-ui.txt)',
       'bundled 1.0.0',
       'another 2.0.0',
       '@example/ui 1.0.0',
@@ -185,7 +185,7 @@ test('polyfill に入った依存の原文がなければ、保存先を示し�
 });
 
 test('配布物の一覧は、どれかの表示が欠けるか食い違えば作らない', async (t) => {
-  const product: Notice = { title: 'Sacty v2 (LICENSE)', text: 'product terms' };
+  const product: Notice = { title: 'Sacty (LICENSE)', text: 'product terms' };
   const driver: Notice = { title: 'driver 1.0.0', text: 'driver terms' };
   const files: Record<string, string> = { [`${out}/${noticesFile}`]: renderNotices([product]) };
   for (const name of Object.values(programs)) {
@@ -193,6 +193,9 @@ test('配布物の一覧は、どれかの表示が欠けるか食い違えば�
   }
   const collected = await collectNotices(await place(t, files));
   assert.deepEqual(parseNotices(collected), [product, driver]);
+  // 表示は製品名だけにする。区切りは、作成済みのプログラムからも読み取れるように変えない。
+  assert.ok(collected.startsWith('Licenses and third-party notices for Sacty\n'));
+  assert.match(collected, /^#### sacty-v2 notice: Sacty \(LICENSE\)$/m);
 
   const stale = { ...files, 'bin/sacty-runtime': 'run();\n' };
   await assert.rejects(collectNotices(await place(t, stale)), /bin\/sacty-runtime/);

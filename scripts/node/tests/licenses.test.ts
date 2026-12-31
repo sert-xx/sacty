@@ -38,7 +38,7 @@ test('プログラムに、製品と実際に束ねた依存だけの利用条�
   const notices = parseNotices(fromComment(code));
   assert.deepEqual(
     notices.map(({ title }) => title),
-    ['Sacty v2 (LICENSE)', 'Sacty v2 (LICENSE.Kouba)', 'used 1.2.3'],
+    ['Sacty (LICENSE)', 'Sacty (LICENSE.Kouba)', 'used 1.2.3'],
   );
   const text = notices.at(-1)?.text ?? '';
   assert.ok(text.includes(terms));

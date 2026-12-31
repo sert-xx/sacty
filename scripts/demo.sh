@@ -48,7 +48,7 @@ esac
     cp examples/stock/test/stock.test.mjs "$repo/test/"
     git -C "$repo" init -q --template= -b feat/issue-1-demo
     git -C "$repo" add -- README.md src/stock.mjs test/stock.test.mjs
-    git -C "$repo" -c user.name='Sacty v2 Demo' -c user.email=demo@example.invalid \
+    git -C "$repo" -c user.name='Sacty Demo' -c user.email=demo@example.invalid \
       -c core.hooksPath=/dev/null -c commit.gpgSign=false commit -qm 'test: 出庫後の残数の合成サンプル' \
       -m 'Co-authored-by: Codex <codex@openai.com>'
     git -C "$repo" branch main HEAD

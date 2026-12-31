@@ -30,7 +30,7 @@ const fullTerms = /permission is hereby granted|redistribution and use|permissio
 
 /** 製品の一部として配布する利用条件。files は root からの位置。 */
 export async function productNotices(root: string, files: readonly string[]): Promise<Notice[]> {
-  const originals = files.map((file) => ({ title: `Sacty v2 (${file})`, file }));
+  const originals = files.map((file) => ({ title: `Sacty (${file})`, file }));
   return savedNotices(root, originals);
 }
 

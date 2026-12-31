@@ -119,7 +119,7 @@ export async function collectNotices(base: string): Promise<string> {
   await add(`${web}/${noticesFile}`, (text) => text);
 
   const introduction = [
-    'Licenses and third-party notices for Sacty v2',
+    'Licenses and third-party notices for Sacty',
     '',
     `This file covers the programs in bin/ and the console in ${web}/.`,
     'It does not cover container images or tools that you obtain separately.',
