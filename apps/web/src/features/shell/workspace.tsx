@@ -1,26 +1,43 @@
-import { ArrowLeft, Keyboard, Plus, UserRound } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ArrowLeft, ArrowRight, Keyboard, Plus, UserRound } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { TaskActions } from '@/features/actions';
 import { ProjectContexts } from '@/features/contexts';
 import { NewTask } from '@/features/create';
 import { TaskDetail } from '@/features/detail';
 import type { Navigation } from '@/features/detail/parts';
 import { createApi, createLoginApi } from '@/lib/api';
+import type { TaskRow } from '@/lib/types';
 import { AccountDialog, HelpDialog } from './dialogs';
-import { classes, initialQuery, stamp } from './model';
-import { guardApi, showTaskInAddress, taskFromSearch, type Access } from './session';
+import {
+  attentionOrder,
+  classes,
+  initialQuery,
+  nextAttention,
+  projectOptions,
+  settleQuery,
+  stamp,
+  visibleRows,
+} from './model';
+import { homeRoute, useRoute, type Route } from './route';
+import { guardApi, type Access } from './session';
 import { createConsoleStore, type ConsoleStore } from './store';
-import { TaskList } from './task-list';
+import { selectStyle, TaskList } from './task-list';
 import { Toast, useToast } from './toast';
 import { TopBar } from './top-bar';
 
 const baseTitle = 'Sacty v2 · ソフトウェアファクトリー';
 const pollInterval = 2200;
 const noRefs: string[] = [];
-
-type Panel = { kind: 'new'; refs: string[] } | { kind: 'help' } | { kind: 'account' };
+const noRows: TaskRow[] = [];
 
 type Props = {
   access: Access;
@@ -30,71 +47,47 @@ type Props = {
   onLogout: () => void;
 };
 
-// 接続ごとに key を変えて作り直す部品。取得した内容はすべてこの中にだけ置く。
+// 接続ごとに key を変えて作り直す部品。取得した内容と絞り込みは、すべてこの中にだけ置く。
 export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogout }: Props) {
   const { message, notify } = useToast();
+  const { route, open, home, back } = useRoute();
+  const taskId = route.name === 'task' ? route.id : null;
   const login = access.kind === 'login' ? access.user : null;
   const [api] = useState(() =>
     guardApi(access.kind === 'login' ? createLoginApi(access.user) : createApi(access.token), onDenied),
   );
   const [store] = useState(() =>
-    createConsoleStore({
-      api,
-      login,
-      initial: taskFromSearch(window.location.search),
-      wide: () => window.matchMedia('(min-width: 48rem)').matches,
-      notify,
-      onDenied,
-      onIdentityChange,
-    }),
+    createConsoleStore({ api, login, initial: taskId, onDenied, onIdentityChange }),
   );
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
-  const [query, setQuery] = useState(initialQuery);
-  const [panel, setPanel] = useState<Panel | null>(null);
+  const [chosen, setQuery] = useState(initialQuery);
+  const [dialog, setDialog] = useState<'help' | 'account' | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
-  const moveFocus = useRef(false);
   // 本文の外にある承認の画面から、本文のタブと記録を開く。
   const navigation = useRef<Navigation>(null);
   const now = useClock();
   usePolling(store);
+  useEffect(() => {
+    if (store.getState().selected !== taskId) void store.select(taskId);
+  }, [store, taskId]);
+  const scroll = usePaneMoves(route, paneRef);
+  useSearchKey(searchRef);
 
-  const { catalog, detail, selected, composing, loaded, rows } = state;
-  const detailId = detail?.task.id;
-  const title = detail?.task.input.title;
-  const inlineForm = !selected && composing;
+  const { catalog, loaded, me, rows } = state;
+  const query = settleQuery(chosen, rows, me);
+  // 画面を移った直後は、まだ前の依頼の内容が残っている。
+  const current = state.selected === taskId;
+  const detail = current ? state.detail : null;
+  const error = current ? state.detailError : '';
+  const composing = route.name === 'home' && state.composing;
+  // 依頼を書いている間は、対象をフォームだけで選ぶ。一覧の絞り込みと「新しい依頼」は出さない。
+  const writing = route.name === 'new' || composing;
+  const listed = rows.length + state.damaged.length > 0;
+  const heading = detail?.task.input.title ?? rows.find((row) => row.id === taskId)?.title;
+  const next = useNextAttention(taskId ? visibleRows(rows, { ...query, filter: 'all' }, me) : noRows, taskId);
 
-  const refresh = useCallback(() => void store.sync(true), [store]);
-  const select = useCallback(
-    (id: string) => {
-      moveFocus.current = true;
-      void store.select(id);
-    },
-    [store],
-  );
-  const create = useCallback(
-    (refs?: string[]) => {
-      if (inlineForm) paneRef.current?.querySelector<HTMLElement>('input, textarea, select')?.focus();
-      else setPanel({ kind: 'new', refs: refs ?? noRefs });
-    },
-    [inlineForm],
-  );
-  const created = useCallback(
-    (id: string) => {
-      setPanel(null);
-      setQuery(initialQuery);
-      select(id);
-      refresh();
-    },
-    [select, refresh],
-  );
-  const backToList = () => {
-    void store.select(null);
-    window.requestAnimationFrame(() => document.getElementById('task-list')?.focus());
-  };
-
-  useEffect(() => showTaskInAddress(selected), [selected]);
-
+  const title = route.name === 'new' ? '依頼の作成' : heading;
   useEffect(() => {
     document.title = title ? `${title} · Sacty v2` : baseTitle;
     return () => {
@@ -102,35 +95,91 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
     };
   }, [title]);
 
-  useEffect(() => {
-    if (!detailId) return;
-    paneRef.current?.scrollTo(0, 0);
-    if (moveFocus.current) paneRef.current?.focus({ preventScroll: true });
-    moveFocus.current = false;
-  }, [detailId]);
-
-  useEffect(() => {
-    const focusSearch = (event: KeyboardEvent) => {
-      if (event.key !== '/' || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('input, textarea, select, [contenteditable], [role="dialog"]')) return;
-      if (document.querySelector('[role="dialog"]') || !searchRef.current?.offsetParent) return;
-      event.preventDefault();
-      searchRef.current.focus();
-    };
-    document.addEventListener('keydown', focusSearch);
-    return () => document.removeEventListener('keydown', focusSearch);
-  }, []);
-
-  // 狭い画面では、一覧と作業領域のどちらか一方だけを出す。
-  const showPane = Boolean(selected) || composing || !loaded;
-  const closePanel = () => setPanel(null);
+  const refresh = useCallback(() => void store.sync(true), [store]);
+  const select = useCallback((id: string) => open({ name: 'task', id }), [open]);
+  const create = useCallback(
+    (refs: string[] = noRefs, mode?: 'plan') =>
+      open(mode ? { name: 'new', refs, mode } : { name: 'new', refs }),
+    [open],
+  );
+  // 登録できた依頼に置き換え、「戻る」で空の作成画面に戻さない。
+  const replacing = route.name === 'new';
+  const created = useCallback(
+    (id: string) => {
+      open({ name: 'task', id }, replacing);
+      refresh();
+    },
+    [open, refresh, replacing],
+  );
+  // 最初の依頼欄を閉じる。ほかの依頼が届いていれば、一覧に替わる。
+  const closeFirst = () => {
+    if (!state.composing) return;
+    void store.select(null);
+    // アドレスは変わらないので、本文の先頭と、消えるボタンのフォーカスをここで合わせる。
+    scroll.reset();
+    paneRef.current?.focus({ preventScroll: true });
+  };
+  const goHome = () => {
+    closeFirst();
+    home();
+  };
+  const cancel = () => {
+    closeFirst();
+    if (route.name === 'new') back();
+  };
+  const switchProject = (project: string) => {
+    setQuery({ ...query, project });
+    scroll.reset();
+    if (route.name !== 'home') open(homeRoute);
+  };
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
-      <TopBar connection={state.connection}>
-        {catalog && <ProjectContexts api={api} catalog={catalog} notify={notify} refresh={refresh} />}
-        <Button id="help" variant="ghost" size="sm" onClick={() => setPanel({ kind: 'help' })}>
+      <TopBar
+        connection={state.connection}
+        onHome={goHome}
+        work={
+          catalog &&
+          !writing && (
+            <>
+              <select
+                id="project-switch"
+                aria-label="表示するプロジェクト"
+                value={query.project}
+                onChange={(event) => switchProject(event.target.value)}
+                className={`${selectStyle} grow md:max-w-56 lg:max-w-72`}
+              >
+                <option value="">全プロジェクト</option>
+                {projectOptions(catalog, rows, query.project).map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              {/* 詳細では、その依頼の操作を優先して目立たせない。 */}
+              <Button
+                id="new"
+                variant={taskId ? 'outline' : 'default'}
+                className="max-sm:px-2.5"
+                onClick={() => create()}
+              >
+                <Plus aria-hidden="true" />
+                新しい依頼
+              </Button>
+            </>
+          )
+        }
+      >
+        {catalog && (
+          <ProjectContexts
+            api={api}
+            catalog={catalog}
+            notify={notify}
+            refresh={refresh}
+            initialProject={query.project || undefined}
+          />
+        )}
+        <Button id="help" variant="ghost" size="sm" onClick={() => setDialog('help')}>
           <Keyboard aria-hidden="true" />
           <span className="max-lg:sr-only">操作ヒント</span>
         </Button>
@@ -139,14 +188,10 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
           variant="ghost"
           size="sm"
           title={login ? 'ログイン中の利用者' : '接続の切り替えとログアウト'}
-          onClick={() => setPanel({ kind: 'account' })}
+          onClick={() => setDialog('account')}
         >
           <UserRound aria-hidden="true" />
-          <span className="max-w-40 truncate max-lg:sr-only">{state.me?.name ?? '接続'}</span>
-        </Button>
-        <Button id="new" disabled={!catalog} onClick={() => create()}>
-          <Plus aria-hidden="true" />
-          <span className="max-sm:sr-only">新しい依頼</span>
+          <span className="max-w-40 truncate max-lg:sr-only">{me?.name ?? '接続'}</span>
         </Button>
       </TopBar>
 
@@ -154,7 +199,7 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
         <div
           id="notice"
           role="status"
-          className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b bg-amber-50 px-4 py-2 sm:px-5"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b bg-warning-subtle px-4 py-2 sm:px-6"
         >
           <p>
             {state.notice}
@@ -166,98 +211,55 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1">
-        <aside
-          id="sidebar"
-          aria-label="依頼の一覧"
-          className={classes(
-            'min-h-0 w-full flex-col md:flex md:w-72 md:shrink-0 md:border-r lg:w-84',
-            showPane ? 'hidden' : 'flex',
-          )}
+      {/* 操作は本文の外に置く。本文がどれだけ長くても、下部の操作は隠れない。 */}
+      <main id="main" className="flex min-h-0 flex-1 flex-col">
+        {/* relative は、本文の sr-only（absolute）をこの中に収める。外すと、ページ全体が延びてスクロールする。 */}
+        <div
+          ref={paneRef}
+          id="pane"
+          tabIndex={-1}
+          onScroll={scroll.remember}
+          className="relative min-h-0 flex-1 overflow-y-auto"
         >
-          <TaskList
-            rows={rows}
-            damaged={state.damaged}
-            me={state.me}
-            loaded={loaded}
-            selected={selected}
-            concurrency={catalog?.concurrency}
-            query={query}
-            now={now}
-            searchRef={searchRef}
-            onQuery={setQuery}
-            onSelect={select}
-            onRefresh={refresh}
-          />
-        </aside>
-
-        {/* 操作は本文の外に置く。本文がどれだけ長くても、下部の操作は隠れない。 */}
-        <main
-          id="main"
-          className={classes('min-h-0 min-w-0 flex-1 flex-col md:flex', showPane ? 'flex' : 'hidden')}
-        >
-          {/* relative は、本文の sr-only（absolute）をこの中に収める。外すと、ページ全体が延びてスクロールする。 */}
-          <div ref={paneRef} id="pane" tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 lg:px-8">
-              {rows.length > 0 && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="back-link mb-3 -ml-2 md:hidden"
-                  onClick={backToList}
-                >
+          <div className="mx-auto w-full max-w-6xl px-4 py-4 sm:px-6 sm:py-5">
+            {/* 依頼が 1 件もなければ、戻っても同じ依頼欄しかない。 */}
+            {(taskId || (writing && listed)) && (
+              <div
+                className={classes(
+                  'mb-3 flex flex-wrap items-center justify-between gap-2',
+                  writing && 'mx-auto max-w-3xl',
+                )}
+              >
+                <Button variant="ghost" size="sm" className="back-link -ml-2" onClick={goHome}>
                   <ArrowLeft aria-hidden="true" />
                   依頼の一覧
                 </Button>
-              )}
-              {detail && state.detailError && (
-                <p role="status" className="mb-4 border-l-2 border-amber-500 pl-3">
-                  最新の内容を読み込めませんでした。{state.detailError}
-                </p>
-              )}
-              {detail && catalog ? (
-                <TaskDetail
-                  key={detail.task.id}
-                  handle={navigation}
-                  api={api}
-                  detail={detail}
-                  catalog={catalog}
-                  notify={notify}
-                  refresh={refresh}
-                  select={select}
-                  onNew={create}
-                />
-              ) : inlineForm && catalog ? (
-                <section className="mx-auto max-w-3xl sm:py-6">
-                  <h1 className="text-xl">{rows.length ? '依頼を作成' : '最初の依頼を作成'}</h1>
-                  <p className="mt-1 mb-6 text-muted-foreground">
-                    調べたいことや実現したいことを書いてください。調査や企画はここで受け取れます。開発は提案から始められます。
-                  </p>
-                  <NewTask
-                    api={api}
-                    catalog={catalog}
-                    initialRefs={noRefs}
-                    onCreated={created}
-                    onCancel={rows.length ? backToList : undefined}
-                    notify={notify}
-                    refresh={refresh}
-                  />
-                </section>
-              ) : (
-                <Placeholder
-                  heading={rows.find((row) => row.id === selected)?.title}
-                  error={state.detailError || (loaded ? '' : state.notice)}
-                  loading={!loaded || Boolean(selected)}
-                  onRetry={refresh}
-                />
-              )}
-            </div>
-          </div>
-          {detail && catalog && (
-            <div id="footer" className="max-h-[45dvh] shrink-0 overflow-y-auto">
-              <TaskActions
+                {next && (
+                  <Button
+                    id="next-attention"
+                    variant="ghost"
+                    size="sm"
+                    title={next.title}
+                    className="-mr-2"
+                    onClick={() => select(next.id)}
+                  >
+                    次の確認へ
+                    <ArrowRight aria-hidden="true" />
+                  </Button>
+                )}
+              </div>
+            )}
+            {detail && error && (
+              <p role="status" className="mb-4 border-l-2 border-warning pl-3">
+                最新の内容を読み込めませんでした。{error}
+              </p>
+            )}
+            {!catalog || (!loaded && !detail) || (taskId && !detail) ? (
+              <Placeholder heading={heading} error={error || (loaded ? '' : state.notice)} onRetry={refresh} />
+            ) : detail ? (
+              <TaskDetail
                 key={detail.task.id}
-                navigation={navigation}
+                handle={navigation}
                 api={api}
                 detail={detail}
                 catalog={catalog}
@@ -266,46 +268,65 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
                 select={select}
                 onNew={create}
               />
-            </div>
-          )}
-        </main>
-      </div>
-
-      {/* 書きかけの依頼を、外側の押し間違いで失わないようにする。 */}
-      <Dialog
-        open={panel?.kind === 'new'}
-        disablePointerDismissal
-        onOpenChange={(open) => !open && closePanel()}
-      >
-        {/* 見出しはフォームが持つ。右上の閉じるボタンと重ならないだけの余白を上に取る。 */}
-        <DialogContent className="pt-11 sm:max-w-3xl">
-          {panel?.kind === 'new' && catalog && (
-            <>
-              <DialogTitle className="sr-only">
-                {panel.refs.length ? 'この成果から依頼' : '新しい依頼'}
-              </DialogTitle>
+            ) : route.name === 'new' || composing ? (
               <NewTask
                 api={api}
                 catalog={catalog}
-                initialRefs={panel.refs}
+                initialRefs={route.name === 'new' ? route.refs : noRefs}
+                initialProject={query.project || undefined}
+                initialMode={route.name === 'new' ? route.mode : undefined}
                 onCreated={created}
-                onCancel={closePanel}
+                // 依頼が 1 件もない一覧で出したときは、戻る先がない。
+                onCancel={route.name === 'new' || rows.length ? cancel : undefined}
                 notify={notify}
-                refresh={refresh}
+                refresh={store.reread}
               />
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
-      <HelpDialog open={panel?.kind === 'help'} onClose={closePanel} />
+            ) : (
+              <TaskList
+                rows={rows}
+                damaged={state.damaged}
+                me={me}
+                query={query}
+                until={state.until}
+                older={state.older}
+                concurrency={catalog.concurrency}
+                now={now}
+                searchRef={searchRef}
+                onQuery={setQuery}
+                onOpen={select}
+                onRefresh={refresh}
+                onOlder={() => void store.loadOlder()}
+                onCancelOlder={store.cancelOlder}
+              />
+            )}
+          </div>
+        </div>
+        {detail && catalog && (
+          <div id="footer" className="max-h-[45dvh] shrink-0 overflow-y-auto">
+            <TaskActions
+              key={detail.task.id}
+              navigation={navigation}
+              api={api}
+              detail={detail}
+              catalog={catalog}
+              notify={notify}
+              refresh={refresh}
+              select={select}
+              onNew={create}
+            />
+          </div>
+        )}
+      </main>
+
+      <HelpDialog open={dialog === 'help'} onClose={() => setDialog(null)} />
       <AccountDialog
-        open={panel?.kind === 'account'}
+        open={dialog === 'account'}
         login={Boolean(login)}
-        me={state.me}
-        onClose={closePanel}
-        onSwitch={(next) => {
-          closePanel();
-          onSwitch(next);
+        me={me}
+        onClose={() => setDialog(null)}
+        onSwitch={(token) => {
+          setDialog(null);
+          onSwitch(token);
         }}
         onLogout={onLogout}
       />
@@ -314,9 +335,9 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
   );
 }
 
-type PlaceholderProps = { heading?: string; error: string; loading: boolean; onRetry: () => void };
+type PlaceholderProps = { heading?: string; error: string; onRetry: () => void };
 
-function Placeholder({ heading, error, loading, onRetry }: PlaceholderProps) {
+function Placeholder({ heading, error, onRetry }: PlaceholderProps) {
   if (error) {
     return (
       <div role="alert" className="grid justify-items-start gap-3 py-6">
@@ -332,10 +353,73 @@ function Placeholder({ heading, error, loading, onRetry }: PlaceholderProps) {
     <div className="py-6">
       {heading && <h1 className="mb-2 text-lg">{heading}</h1>}
       <p role="status" className="text-muted-foreground">
-        {loading ? '依頼を読み込んでいます…' : '一覧から依頼を選んでください。'}
+        読み込んでいます…
       </p>
     </div>
   );
+}
+
+/** 次に確認する依頼。rows は、一覧と同じ条件と並び順の行。 */
+function useNextAttention(rows: TaskRow[], taskId: string | null): TaskRow | null {
+  const [kept, setOrder] = useState<string[]>([]);
+  const order = attentionOrder(kept, rows, taskId);
+  // 一覧に戻ったときと、並びにない確認待ちを開いたときだけ変わる。
+  if (order !== kept) setOrder(order);
+  return taskId ? nextAttention(rows, taskId, order) : null;
+}
+
+/** 画面を移ったら先頭とフォーカスを合わせ、一覧に戻ったら元の位置と、最後に開いた依頼に戻す。 */
+function usePaneMoves(route: Route, paneRef: RefObject<HTMLDivElement | null>) {
+  const screen = JSON.stringify(route);
+  const last = useRef({ screen, top: 0, task: route.name === 'task' ? route.id : '' });
+
+  useLayoutEffect(() => {
+    const pane = paneRef.current;
+    const memory = last.current;
+    if (!pane || memory.screen === screen) return;
+    memory.screen = screen;
+    // 上部の切り替えを操作している間は、キーボードの位置を動かさない。
+    const switching = document.activeElement instanceof HTMLSelectElement;
+    if (route.name !== 'home') {
+      if (route.name === 'task') memory.task = route.id;
+      pane.scrollTo(0, 0);
+      if (!switching) pane.focus({ preventScroll: true });
+      return;
+    }
+    pane.scrollTo(0, memory.top);
+    if (switching) return;
+    const row = [...pane.querySelectorAll<HTMLElement>('[data-task]')].find(
+      ({ dataset }) => dataset.task === memory.task,
+    );
+    row?.scrollIntoView({ block: 'nearest' });
+    (row ?? pane).focus({ preventScroll: true });
+  }, [paneRef, route, screen]);
+
+  return {
+    remember: () => {
+      if (route.name === 'home') last.current.top = paneRef.current?.scrollTop ?? 0;
+    },
+    /** 一覧の中身が替わったので、前の位置には戻さない。 */
+    reset: () => {
+      last.current.top = 0;
+      if (route.name === 'home') paneRef.current?.scrollTo(0, 0);
+    },
+  };
+}
+
+function useSearchKey(searchRef: RefObject<HTMLInputElement | null>): void {
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable], [role="dialog"]')) return;
+      if (document.querySelector('[role="dialog"]') || !searchRef.current) return;
+      event.preventDefault();
+      searchRef.current.focus();
+    };
+    document.addEventListener('keydown', focusSearch);
+    return () => document.removeEventListener('keydown', focusSearch);
+  }, [searchRef]);
 }
 
 function useClock(): number {

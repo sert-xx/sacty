@@ -113,6 +113,23 @@ export function pageTools() {
   const real = () => (window.smokeFetch ??= window.fetch);
   const pathOf = (input) => new URL(String(input), location.href).pathname;
 
+  // Until restore, whatever the page reads has to wait. It keeps the version that it shows, while
+  // its actions go to the real server at once.
+  const hold = (losesFirst) => {
+    const fetch = real();
+    const { promise: released, resolve: release } = Promise.withResolvers();
+    const replies = [];
+    window.smokeHold = { release, replies };
+    window.fetch = async (...args) => {
+      if ((args[1]?.method ?? 'GET') === 'GET') await released;
+      const reply = await fetch(...args);
+      if (!pathOf(args[0]).endsWith('/actions')) return reply;
+      replies.push(reply.status);
+      if (losesFirst && replies.length === 1) throw new TypeError('connection lost');
+      return reply;
+    };
+  };
+
   return {
     /** Marks the only match for the next MCP call. Returns why it cannot be used. */
     locate(kind, wanted, within) {
@@ -131,6 +148,19 @@ export function pageTools() {
       (kind === 'field' ? el.parentElement : el).scrollIntoView({ block: 'start' });
       return '';
     },
+    /** How far below the edge of the window the only match begins, or null. */
+    top(kind, wanted, within) {
+      const found = matching(kind, wanted, within);
+      return found.length === 1 ? Math.round(found[0].getBoundingClientRect().top) : null;
+    },
+    /** The buttons that a person cannot press at once: missing, disabled, outside of the window or covered. */
+    unreachable: (wanted, within) =>
+      wanted.filter((name) => {
+        const [el, ...more] = find('button', name, within);
+        if (!el || more.length || el.matches(':disabled, [aria-disabled=true]')) return true;
+        const { left, top, width, height } = el.getBoundingClientRect();
+        return !el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      }),
     unfolded: () => Boolean(marked()?.parentElement?.open),
     chosen: () => marked()?.getAttribute('aria-selected') === 'true',
     holds: (value) => marked()?.value === value,
@@ -188,16 +218,10 @@ export function pageTools() {
       overflow(issues);
       return issues;
     },
-    /** Drops the next reply to an action after the server has stored it. */
-    loseReply() {
-      const fetch = real();
-      window.fetch = async (...args) => {
-        const reply = await fetch(...args);
-        if (!pathOf(args[0]).endsWith('/actions')) return reply;
-        window.fetch = fetch;
-        throw new TypeError('connection lost');
-      };
-    },
+    /** Keeps the page from noticing what others change, until restore. */
+    holdReads: () => hold(false),
+    /** Also drops the next reply to an action, after the server has stored it. */
+    loseReply: () => hold(true),
     /** Adds a sample to what this page reads about one task. The server keeps its own. */
     overlay(id, sample) {
       const fetch = real();
@@ -208,8 +232,11 @@ export function pageTools() {
         return new Response(body, { headers: { 'Content-Type': 'application/json' } });
       };
     },
+    /** Ends all of these. Returns how the server answered each action while reads had to wait. */
     restore() {
       window.fetch = real();
+      window.smokeHold?.release();
+      return window.smokeHold?.replies;
     },
   };
 }

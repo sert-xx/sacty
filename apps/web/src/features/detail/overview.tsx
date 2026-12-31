@@ -1,21 +1,24 @@
 'use client';
 
 import { isHeld } from '@/features/actions/available';
-import { ArtifactBody, BriefBody, Citations, Origins } from './artifact';
+import { pullPhase } from '@/lib/publication';
+import type { Catalog } from '@/lib/types';
+import { ArtifactBody, BriefBody, Origins } from './artifact';
 import { Reconsideration, TestEdits, Withdrawals } from './cautions';
 import { authNotice } from './cost';
 import { DiffStats } from './diff-view';
 import { CheckLog, EvidenceSummary } from './evidence';
-import { nameOf, WORKING } from './labels';
+import { attention, decisionLead, outcomes } from './focus';
 import {
   type AnswerRow,
   answerRows,
-  attention,
   exchangeNote,
-  fixedFacts,
+  type Fact,
   followUpFacts,
   list,
-  pullNotice,
+  type Notice,
+  preparationNote,
+  preparing,
   running,
   selectionFacts,
   selectionMethod,
@@ -35,17 +38,22 @@ import {
   TextButton,
   useNavigation,
 } from './parts';
+import { Working } from './progress';
+import { Criteria, Proposal, ProposalBasis } from './proposal';
+import { PullDetails, PullLead } from './pull-lead';
+import { type PullNotice, pullNotice } from './pull-notice';
+import { pullProof } from './pull-proof';
+import { leadsWithReply } from './pull-reply';
 import { PullPanel } from './pull-view';
-import { Outputs, SourceNotice } from './sources';
-import type { BriefView, CitationView, DetailView, TaskView } from './types';
+import { Outputs, PageRoute, ResultBar, SourceNotice } from './sources';
+import type { DetailView, TaskView } from './types';
 
-function Notices({ view }: { view: DetailView }) {
+/** 止まった理由か質問、続けて、今決めること。どちらもなければ何も出さない。 */
+function Focus({ view, notice }: { view: DetailView; notice: Notice | null }) {
   const { openTab } = useNavigation();
   const { task: t } = view;
-  const notice = attention(view);
+  const lead = decisionLead(view);
   const label = notice?.evidence;
-  const pull = pullNotice(view);
-  const login = authNotice(view);
   return (
     <>
       {notice && (
@@ -54,11 +62,31 @@ function Notices({ view }: { view: DetailView }) {
           {label && <TextButton onClick={() => openTab('evidence')}>{label}</TextButton>}
         </Callout>
       )}
-      {pull && (
-        <Callout tone={pull.tone} title={pull.title}>
-          <Prose>{pull.body}</Prose>
-          <Facts rows={pull.facts} />
-          {t.published_url && <GitHubLink url={t.published_url} label="PR を開く" />}
+      {lead && (
+        <Callout tone={lead.held ? 'hold' : 'attention'} title={lead.title}>
+          <Prose>{lead.body}</Prose>
+        </Callout>
+      )}
+      {t.state === 'proposal' && t.brief?.question && (
+        <Callout tone="attention" title="確認したいこと">
+          <Prose>{t.brief.question}</Prose>
+        </Callout>
+      )}
+    </>
+  );
+}
+
+function Warnings({ view, pulled }: { view: DetailView; pulled: boolean }) {
+  const { openTab } = useNavigation();
+  const { task: t } = view;
+  const login = authNotice(view);
+  return (
+    <>
+      <SourceNotice view={view} />
+      {t.page_pending && (
+        <Callout tone="hold" title="ページへの反映結果が未確認です">
+          <Prose>「{t.page_pending.target}」の反映結果を照合してください。</Prose>
+          <TextButton onClick={() => openTab('resources')}>関連情報で照合する</TextButton>
         </Callout>
       )}
       {login && (
@@ -67,15 +95,9 @@ function Notices({ view }: { view: DetailView }) {
           <TextButton onClick={() => openTab('history')}>履歴で担当と費用を見る</TextButton>
         </Callout>
       )}
-      {t.page_pending && (
-        <Callout tone="hold" title="ページへの反映結果が未確認です">
-          <Prose>「{t.page_pending.target}」の反映結果を照合してください。</Prose>
-          <TextButton onClick={() => openTab('resources')}>関連情報で照合する</TextButton>
-        </Callout>
-      )}
       <Reconsideration view={view} />
       <Withdrawals view={view} />
-      {!pull && t.published_url && (
+      {!pulled && t.published_url && (
         <Callout tone={isHeld(view) ? 'hold' : 'good'} title="ドラフト PR を作成しました">
           <Prose>
             {isHeld(view)
@@ -119,8 +141,37 @@ function Unmet({ task: t }: { task: TaskView }) {
   );
 }
 
-function Answers({ title, rows }: { title: string; rows: readonly AnswerRow[] }) {
+/** 選べる判断の違い。名前だけでは、どこからやり直すのかが分からない。 */
+function Outcomes({ rows }: { rows: readonly Fact[] }) {
   if (!rows.length) return null;
+  return (
+    <Section title="選んだ後に進む先">
+      <Facts rows={rows} />
+    </Section>
+  );
+}
+
+/** 冒頭だけを開いて示す長さ。超えた依頼は、全文を畳んで続ける。 */
+const PREMISE = 400;
+
+/** 質問に答えるための前提。書いた人の文を変えずに示す。 */
+function Premise({ task: t }: { task: TaskView }) {
+  const text = t.input.request || t.input.title;
+  const letters = Array.from(text);
+  const long = letters.length > PREMISE;
+  return (
+    <Section title="依頼の前提">
+      <Prose>{long ? `${letters.slice(0, PREMISE).join('')}…` : text}</Prose>
+      {long && (
+        <Fold summary="依頼の全文">
+          <Prose>{text}</Prose>
+        </Fold>
+      )}
+    </Section>
+  );
+}
+
+function Answers({ title, rows }: { title: string; rows: readonly AnswerRow[] }) {
   return (
     <Fold summary={`${title} · ${rows.length} 件`}>
       {rows.map(({ label, answer }, index) => (
@@ -141,19 +192,6 @@ function UnmetAnswers({ task: t }: { task: TaskView }) {
   return (
     <div className="border-t border-border">
       <Answers title="未実施の作業への回答" rows={rows} />
-    </div>
-  );
-}
-
-function FixedContent({ task: t }: { task: TaskView }) {
-  const rows = fixedFacts(t);
-  if (!rows.length) return null;
-  return (
-    <div className="border-t border-border">
-      <Fold summary="受付時に固定した内容">
-        <Facts rows={rows} />
-        <Hint>受付の後に Git が更新されても、この依頼は上に示した版を使い続けます。</Hint>
-      </Fold>
     </div>
   );
 }
@@ -217,22 +255,38 @@ function Preparation({ task: t }: { task: TaskView }) {
 
 function needsPreparation(t: TaskView): boolean {
   const undecided = t.stage === 'choose' && t.state === 'blocked';
-  return t.input.mode === 'prepare' || t.environment?.baseline?.passed === false || undecided;
+  return preparing(t) || t.environment?.baseline?.passed === false || undecided;
 }
 
-function ChangeSummary({ view }: { view: DetailView }) {
+/**
+ * pull は、PR の案内の下に置くときの案内。GitHub の投稿と紛れない見出しにし、PR に入った記録のない版を区別する。
+ * replied なら、返答までの行を減らし、案内から外した続け方と、履歴への入口を後に置く。
+ */
+function ChangeSummary({
+  view,
+  pull = null,
+  replied = false,
+}: {
+  view: DetailView;
+  pull?: PullNotice | null;
+  replied?: boolean;
+}) {
   const { openTab } = useNavigation();
-  const { exchange, revised } = view;
-  const candidate = view.task.candidate;
+  const onPull = pull !== null;
+  const { exchange, revised, task: t } = view;
+  const { candidate } = t;
   if (!candidate) return null;
   const paths = list(candidate.paths);
   const past = <TextButton onClick={() => openTab('history')}>履歴でこれまでのやり取りを見る</TextButton>;
+  // 直している間は、発行済みの版の差分が残っていることがあるので、検証を終えた版についてだけ書く。
+  const unissued = onPull && pullPhase(t) !== null && t.pr_head === undefined;
   return (
     <>
       {exchange && (
-        <Section title="修正の確認" aside={past}>
-          <Facts rows={followUpFacts(view)} />
+        <Section title={onPull ? 'Sacty への指摘と返答' : '修正の確認'} aside={!replied && past}>
+          <Facts rows={followUpFacts(view, replied)} />
           <Hint>{exchangeNote(exchange)}</Hint>
+          {replied && <div className="mt-2">{past}</div>}
         </Section>
       )}
       {/* 修正が済んだ後に別の作業を始めると、指摘は並べない。読む場所だけを残す。 */}
@@ -255,113 +309,10 @@ function ChangeSummary({ view }: { view: DetailView }) {
           </span>
           <TextButton onClick={() => openTab('diff')}>差分を見る</TextButton>
         </div>
+        {unissued && <Hint>この版が PR に入った記録はありません。</Hint>}
         {candidate.size_notice && <Hint>{candidate.size_notice}</Hint>}
+        {replied && pull && <PullDetails pull={pull} />}
       </Section>
-    </>
-  );
-}
-
-function Purpose({ task: t, brief }: { task: TaskView; brief: BriefView }) {
-  return (
-    <>
-      <Section title={t.stage === 'plan' && t.state !== 'proposal' ? '前回の提案' : '目的'}>
-        <Prose>{brief.goal}</Prose>
-      </Section>
-      {brief.question && t.state === 'proposal' && (
-        <Callout tone="attention" title="確認したいこと">
-          <Prose>{brief.question}</Prose>
-        </Callout>
-      )}
-    </>
-  );
-}
-
-function Request({ task: t }: { task: TaskView }) {
-  return (
-    <>
-      <Section title="依頼内容">
-        <Prose>{t.input.request || t.input.title}</Prose>
-      </Section>
-      {running(t) && (
-        <Callout
-          tone="active"
-          title={t.state === 'queued' ? '実行待ちです' : nameOf(WORKING, t.stage, '処理を進めています')}
-        >
-          <Prose>進行状況は自動で更新されます。画面を閉じても処理は続きます。</Prose>
-        </Callout>
-      )}
-    </>
-  );
-}
-
-function criteriaOf(view: DetailView): readonly string[] {
-  return list(view.criteria ?? view.task.brief?.criteria ?? view.task.input.criteria);
-}
-
-function Criteria({ view }: { view: DetailView }) {
-  const values = criteriaOf(view);
-  const changes = [...list(view.task.amendments)].reverse();
-  if (!values.length) return null;
-  return (
-    <Section title="受け入れ条件" count={values.length}>
-      <Bullets items={values} ordered />
-      {changes.length > 0 && (
-        <div className="mt-3">
-          <Fold summary={`条件の変更履歴 · ${changes.length} 件`}>
-            {changes.map((change) => (
-              <div key={change.revision}>
-                <Subheading>
-                  条件 {change.number} · r{change.revision}
-                </Subheading>
-                <Facts
-                  rows={
-                    change.before
-                      ? [
-                          ['変更前', change.before],
-                          ['変更後', change.after],
-                        ]
-                      : [['追加', change.after]]
-                  }
-                />
-              </div>
-            ))}
-          </Fold>
-        </div>
-      )}
-    </Section>
-  );
-}
-
-// 承認前と実装中の方針。差分ができた後は、下の「承認した要件・設計」にまとめる。
-function Approach({ task: t, brief }: { task: TaskView; brief: BriefView }) {
-  const parts = t.work_order ? undefined : t.parts;
-  const saved = list(parts).filter((part) => part.id).length;
-  const heading = list(t.schedules).length
-    ? '承認時の方針'
-    : !brief.parallel
-      ? '変更方針'
-      : parts
-        ? `分担 ${saved} / ${list(parts).length} 件を保存`
-        : '分担する作業';
-  return (
-    <>
-      <Section title={heading}>
-        <Bullets
-          items={list(brief.approach).map(
-            (item, index) => (list(parts)[index]?.id ? '保存済み · ' : '') + item,
-          )}
-        />
-        {brief.parallel && t.state === 'proposal' && (
-          <Hint>
-            方針ごとに同じ基準版から着手し、統合した差分をまとめて検証します。承認前に一括実装へ変更できます。
-          </Hint>
-        )}
-      </Section>
-      {list(brief.excludes).length > 0 && (
-        <Section title="対象外">
-          <Bullets items={brief.excludes} />
-        </Section>
-      )}
     </>
   );
 }
@@ -395,27 +346,10 @@ function Schedule({ task: t }: { task: TaskView }) {
   );
 }
 
-function ProposalBasis({ view }: { view: DetailView }) {
-  const evidence = list(view.task.proposal_evidence);
-  if (!evidence.length) return null;
-  const criteria = criteriaOf(view);
-  // 承認時の編集で番号が変わるため、条件は番号ではなく本文で照合する。
-  const labelOf = ({ condition }: CitationView) => {
-    if (!condition) return '提案全体';
-    const index = criteria.indexOf(condition);
-    return index < 0 ? `提案時のみ　${condition}` : `条件 ${index + 1}　${condition}`;
-  };
-  return (
-    <Fold summary={`提案の根拠 · ${evidence.length} 件`}>
-      <Citations source={view.task.input} items={evidence} labelOf={labelOf} />
-    </Fold>
-  );
-}
-
 function Guidance({ view }: { view: DetailView }) {
   const { exchange, task: t } = view;
   const paths = list(t.revision_paths);
-  // 直近の修正依頼と同じ文は、上の「修正の確認」に出ている。
+  // 直近の修正依頼と同じ文は、上の指摘と返答に出ている。
   const repeated = exchange?.asked.detail.endsWith(t.guidance ?? '') ?? false;
   if ((!t.guidance && !paths.length) || repeated) return null;
   return (
@@ -426,91 +360,136 @@ function Guidance({ view }: { view: DetailView }) {
   );
 }
 
-function Background({ view }: { view: DetailView }) {
+/** premised は、元の依頼を「依頼の前提」に出したか。同じ原文を 2 度は示さない。 */
+function Background({ view, premised }: { view: DetailView; premised: boolean }) {
   const { task: t } = view;
-  return (
-    <Section title="経緯と資料">
-      <TestEdits view={view} />
-      <Schedule task={t} />
-      <ProposalBasis view={view} />
-      <Answers title="確認事項と回答" rows={answerRows(t)} />
-      {(t.brief || t.candidate) && (
-        <Fold summary="元の依頼">
-          <Subheading>{t.input.title}</Subheading>
-          {t.input.request && <Prose>{t.input.request}</Prose>}
-        </Fold>
-      )}
-      {t.candidate && t.brief && (
-        <Fold summary="承認した要件・設計">
-          <BriefBody brief={t.brief} />
-        </Fold>
-      )}
-      {!needsPreparation(t) && <Preparation task={t} />}
-    </Section>
-  );
+  const answers = answerRows(t);
+  const items = [
+    list(view.test_edits).length > 0 && <TestEdits key="edits" view={view} />,
+    list(t.schedules).length > 0 && <Schedule key="schedule" task={t} />,
+    // 差分ができる前の提案では、根拠を提案のすぐ下に出している。
+    (t.candidate || !t.brief) && list(t.proposal_evidence).length > 0 && (
+      <ProposalBasis key="basis" view={view} />
+    ),
+    answers.length > 0 && <Answers key="answers" title="確認事項と回答" rows={answers} />,
+    (t.brief || t.candidate) && !premised && (
+      <Fold key="request" summary="元の依頼">
+        <Subheading>{t.input.title}</Subheading>
+        {t.input.request && <Prose>{t.input.request}</Prose>}
+      </Fold>
+    ),
+    t.candidate && t.brief && (
+      <Fold key="brief" summary="承認した要件・設計">
+        <BriefBody brief={t.brief} />
+      </Fold>
+    ),
+    t.environment && !needsPreparation(t) && <Preparation key="environment" task={t} />,
+  ].filter(Boolean);
+  return items.length > 0 && <Section title="経緯と資料">{items}</Section>;
 }
 
-function hasBackground(view: DetailView): boolean {
+/** 「指摘と動作の確認」に出した比較と注意を除く。同じ表と文を、検証の要約で二度読ませない。 */
+function unrepeated(view: DetailView): DetailView {
+  const proof = pullProof(view);
+  if (!proof) return view;
   const { task: t } = view;
-  return Boolean(
-    t.brief ||
-    t.candidate ||
-    list(view.test_edits).length ||
-    list(t.schedules).length ||
-    list(t.proposal_evidence).length ||
-    answerRows(t).length ||
-    (t.environment && !needsPreparation(t)),
-  );
+  const behavior = proof.operation ? undefined : t.behavior;
+  return { ...view, comparisons: undefined, task: { ...t, behavior, check_notes: undefined } };
 }
 
-function Progress({ view }: { view: DetailView }) {
+/**
+ * 成果が届く前の本文。差分があれば変更、なければ提案、どちらもなければ依頼そのものを示す。
+ * onPull は、変更を PR の案内の下に出したか。
+ */
+function Work({ view, premised, onPull }: { view: DetailView; premised: boolean; onPull: boolean }) {
   const { task: t } = view;
   return (
     <>
+      {preparing(t) && (
+        <Section title="作業環境の確認">
+          <Prose>{preparationNote(t)}</Prose>
+        </Section>
+      )}
       {needsPreparation(t) && <Preparation task={t} />}
       {t.candidate ? (
-        <ChangeSummary view={view} />
+        <>
+          {!onPull && <ChangeSummary view={view} />}
+          <Criteria view={view} />
+          <EvidenceSummary view={onPull ? unrepeated(view) : view} />
+        </>
       ) : t.brief ? (
-        <Purpose task={t} brief={t.brief} />
+        <Proposal view={view} brief={t.brief} />
       ) : (
-        <Request task={t} />
+        <>
+          {!premised && (
+            <Section title="依頼内容">
+              <Prose>{t.input.request || t.input.title}</Prose>
+            </Section>
+          )}
+          <Criteria view={view} />
+        </>
       )}
-      <Criteria view={view} />
-      {t.brief && !t.candidate && <Approach task={t} brief={t.brief} />}
-      {t.candidate && <EvidenceSummary view={view} />}
       <Guidance view={view} />
-      {hasBackground(view) && <Background view={view} />}
-      {t.demo && <Hint>デモでは実装・レビューの応答を再現し、検証コマンドと差分検査を実行します。</Hint>}
     </>
   );
 }
 
-export function Overview({ view }: { view: DetailView }) {
-  const { openTab } = useNavigation();
-  const { artifact } = view;
+export interface OverviewProps {
+  view: DetailView;
+  catalog: Catalog;
+  onNew: (refs?: string[], mode?: 'plan') => void;
+}
+
+/**
+ * 今決めること、必要な警告、本文、選んだ後の進み先、経緯の順に示す。
+ * PR で承認する依頼では、確認の要点、指摘と返答、変更、動作の根拠を、レビューと投稿の詳細より先に示す。
+ * 人の修正依頼に答えた版では、先に読む注意が残っていなければ、指摘と返答、変更を、確認の要点より前に置く。
+ */
+export function Overview({ view, catalog, onNew }: OverviewProps) {
+  const { artifact, task: t } = view;
+  const notice = attention(view);
+  const pull = pullNotice(view);
+  const premised = Boolean(notice?.question);
+  const onPull = pull !== null && !pull.ahead && !artifact;
+  const replied = onPull && leadsWithReply(view);
+  const choices = <Outcomes rows={outcomes(view)} />;
   return (
     <>
-      <Notices view={view} />
-      <PullPanel view={view} />
-      <Unmet task={view.task} />
-      <SourceNotice view={view} />
-      <Origins from={view.task.input.from} />
+      <Focus view={view} notice={notice} />
+      {pull && !pull.ahead && <PullLead view={view} pull={pull} replied={replied} />}
+      <Warnings view={view} pulled={pull !== null} />
+      <Unmet task={t} />
+      {premised && <Premise task={t} />}
+      {/* 止まっているときは、本文を読む前に、進め方の違いを示す。 */}
+      {notice && choices}
+      <Working task={t} />
       {view.decision_notice && <Hint>{view.decision_notice}</Hint>}
+      <PullPanel view={view} replied={replied}>
+        {onPull && <ChangeSummary view={view} pull={pull} replied={replied} />}
+      </PullPanel>
       {artifact ? (
         <>
+          <ResultBar view={view} artifact={artifact} catalog={catalog} onNew={onNew} />
           <ArtifactBody artifact={artifact} />
-          {artifact.content.page && (
-            <p className="py-3">
-              <TextButton onClick={() => openTab('resources')}>関連情報で公開先と反映結果を確認する</TextButton>
-            </p>
-          )}
+          {artifact.content.page && <PageRoute view={view} catalog={catalog} />}
         </>
       ) : (
-        <Progress view={view} />
+        <Work view={view} premised={premised} onPull={onPull} />
       )}
-      <UnmetAnswers task={view.task} />
+      {!notice && choices}
+      {pull?.ahead && (
+        <Section title={pull.title}>
+          <Prose>{pull.body}</Prose>
+          <PullDetails pull={pull} />
+        </Section>
+      )}
+      <Origins from={t.input.from} />
+      {!artifact && <Background view={view} premised={premised} />}
+      <UnmetAnswers task={t} />
       <Outputs view={view} />
-      <FixedContent task={view.task} />
+      {!artifact && t.demo && (
+        <Hint>デモでは実装・レビューの応答を再現し、検証コマンドと差分検査を実行します。</Hint>
+      )}
     </>
   );
 }

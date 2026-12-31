@@ -203,9 +203,12 @@ test('PR 方式の資料が案内する CLI の表示がある', () => {
 // 止めた版は GitHub でマージできてしまう。資料から探せない警告では、続け方もやめ方も分からない。
 test('PR ができた後に止めた版の資料は、画面と CLI の表示から引ける', () => {
   const section = /^#### PR ができた後に止めたとき\n([^]*?)^#{1,4} /m.exec(read(guide))?.[1] ?? '';
-  const labels = read('apps/web/src/features/detail/model.ts');
-  for (const text of ['この PR はマージしないでください', '引き継ぎ停止中'])
-    assert.ok(section.includes(`「${text}」`) && labels.includes(`'${text}'`), text);
+  for (const [text, file] of [
+    ['この PR はマージしないでください', 'apps/web/src/features/detail/pull-notice.ts'],
+    ['引き継ぎ停止中', 'apps/web/src/features/detail/model.ts'],
+  ] as const) {
+    assert.ok(section.includes(`「${text}」`) && read(file).includes(`'${text}'`), text);
+  }
   const cli = read('apps/cli/src/show/pull.ts');
   for (const text of ['この依頼を続ける', 'この版をやめる'])
     assert.ok(section.includes(`| ${text} |`) && cli.includes(`'${text}'`), text);

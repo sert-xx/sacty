@@ -3,6 +3,7 @@
 //   GET  /api/me                               Creator（サーバーが確認した今の利用者）
 //   GET  /api/catalog                          Catalog
 //   GET  /api/tasks                            (TaskRow | DamagedTask)[]（splitTasks で分ける）
+//   GET  /api/older-tasks?updated=&id=         OlderTasks（人が求めたときだけ。olderPath で作る）
 //   POST /api/tasks                            NewTaskInput → Task（key を使う）
 //   GET  /api/tasks/{id}                       Detail
 //   POST /api/tasks/{id}/actions               ActionInput → Task

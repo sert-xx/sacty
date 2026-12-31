@@ -1,6 +1,6 @@
 import { ApiError } from '@/lib/api';
 import { lookup } from '@/lib/lookup';
-import { initialProject, projectNames, registration } from '@/lib/projects';
+import { projectNames, registration } from '@/lib/projects';
 import { recipientNote } from '@/lib/recipients';
 import type {
   Catalog,
@@ -15,6 +15,7 @@ import type {
 } from '@/lib/types';
 import type { Option } from './fields';
 import {
+  isLocal,
   issueRepositories,
   limitOf,
   needsCode,
@@ -53,6 +54,7 @@ export interface Plan {
   modes: TaskMode[];
   mode: TaskMode;
   contexts: string[];
+  /** 空なら、作業環境に合わせるか、登録した Git で決まる。人が選んだ名前は、backend と同じく残す。 */
   context: string;
   backends: string[];
   /** 人が選んだ名前は、候補から消えても残す。黙って既定に替えず、lostChoice で見つけて止める。 */
@@ -79,6 +81,8 @@ export interface RegisteredPlan extends Targets {
   lost: string;
   /** 人が選ばなくても 1 つに決まった。 */
   automatic: boolean;
+  /** 対象のコードを、対象の URL ではなく、サービス側に用意したコピーから読む。 */
+  local: boolean;
   /** 対象の定義で絞られた取得範囲。空ならリポジトリ全体。 */
   sources: string[];
   /** 対象の定義で絞られた変更範囲。省かれていれば取得範囲と同じ。空ならリポジトリ全体。 */
@@ -106,6 +110,7 @@ export type FieldName =
   | 'criteria'
   | 'issue'
   | 'paths'
+  | 'context'
   | 'backend'
   | 'environment';
 
@@ -120,7 +125,7 @@ export interface Problem {
 
 /** 選んでいたが、今は使えないもの。別のものに替えず、選び直すまで送らない。 */
 export interface LostChoice {
-  field: 'target' | 'environment' | 'backend';
+  field: 'target' | 'environment' | 'context' | 'backend';
   label: string;
   name: string;
 }
@@ -138,7 +143,7 @@ export const modeLabels: Record<TaskMode, string> = {
   prepare: '作業環境を事前に確認',
 };
 
-const modeNotes: Record<TaskMode, string> = {
+export const modeNotes: Record<TaskMode, string> = {
   prepare: '未変更の版で環境を準備し、検証結果を保存します。コードを変更せず、AI も呼び出しません。',
   ask: '調査・企画・下書き・点検は成果を返して終了します。開発は提案への承認後に始まります。',
   research: '根拠と未確認事項を含む回答を返します。',
@@ -190,9 +195,35 @@ export function continuedMode({ outputs, state }: Pick<TaskRow, 'outputs' | 'sta
   return state === 'proposal' && kind === 'plan' ? 'plan' : '';
 }
 
-/** 書いた文章は残し、プロジェクトごとに意味が変わる選択だけを既定に戻す。 */
+/**
+ * 書いた文章は残し、プロジェクトごとに意味が変わる選択を既定に戻す。Issue の番号と変更範囲は別のリポジトリでは
+ * 違うものを指すので消す。Issue の URL はリポジトリも表すので残す。最初に選ぶときは、前のリポジトリがないので消さない。
+ */
 export function changeProject(draft: Draft, project: string): Draft {
-  return { ...draft, project, target: '', shown: '', context: '', backend: '', environment: '', refs: [] };
+  const moved = draft.project !== '' && draft.project !== project;
+  return {
+    ...draft,
+    project,
+    target: '',
+    shown: '',
+    context: '',
+    backend: '',
+    environment: '',
+    issue: moved && !readIssueUrl(draft.issue) ? '' : draft.issue,
+    paths: moved ? '' : draft.paths,
+    refs: [],
+  };
+}
+
+/** プロジェクトを替えて消した入力の知らせ。変更範囲の制限が外れたことに、送る前に気付けるようにする。 */
+export function droppedNote(before: Draft, after: Draft): string {
+  const names = [
+    before.issue !== after.issue ? 'Issue 番号' : '',
+    before.paths !== after.paths ? '変更可能なパス' : '',
+    before.refs.length > after.refs.length ? '参照する成果' : '',
+  ].filter(Boolean);
+  if (!names.length) return '';
+  return `前のプロジェクトの${names.join('、')}は引き継いでいません。必要なら入力し直してください。`;
 }
 
 /** 読み直す前に、使うことになっていた対象を控える。まだ決まっていなければ、前に控えたものを残す。 */
@@ -206,12 +237,18 @@ function choose(value: string, list: string[], fallback = ''): string {
   return list.includes(fallback) ? fallback : (list[0] ?? '');
 }
 
+/** 人が選ばなくても決まるプロジェクト。候補が 1 件でも、Git で登録したものは選ばれるまで読まない。 */
+function onlyProject(catalog: Catalog): string {
+  const [name = '', ...others] = projectNames(catalog);
+  return others.length || registration(catalog, name) ? '' : name;
+}
+
 /**
  * 依頼するプロジェクト。fixed は参照元で決まるプロジェクトで、確認中は空文字列。
- * 指定したプロジェクトが設定にないときは、別のものへ黙って切り替えず空にする。
+ * 候補が複数あるときと、指定したプロジェクトが設定にないときは、黙って決めずに空にする。
  */
 export function projectOf(catalog: Catalog, draft: Draft, fixed?: string): string {
-  const wanted = fixed ?? (draft.project || initialProject(catalog));
+  const wanted = fixed ?? (draft.project || onlyProject(catalog));
   return projectNames(catalog).includes(wanted) ? wanted : '';
 }
 
@@ -248,7 +285,8 @@ export function settle(catalog: Catalog, draft: Draft, fixed?: string, preview?:
   if (environments.length && fixed === undefined) modes.push('prepare');
   const mode = modes.find((name) => name === draft.mode) ?? modes[0];
   const preparing = mode === 'prepare';
-  const automatic = environments.length > 0 && !contexts.includes(draft.context);
+  // 作業環境があれば、規約は受付時に決まる作業環境に合わせる。
+  const standard = environments.length ? '' : choose('', contexts, catalog.context);
   const backend = (p && draft.backend) || choose('', backends, catalog.backend);
   const environment = p ? draft.environment : '';
   return {
@@ -257,7 +295,7 @@ export function settle(catalog: Catalog, draft: Draft, fixed?: string, preview?:
     modes,
     mode,
     contexts,
-    context: automatic ? '' : choose(draft.context, contexts, catalog.context),
+    context: (p && draft.context) || standard,
     backends,
     backend,
     environments,
@@ -350,6 +388,7 @@ function settleRegistered(
       target,
       lost,
       automatic: found !== '',
+      local: preview !== undefined && isLocal(preview, target),
       sources: defined?.source_paths ?? [],
       scope: defined?.allowed_paths ?? defined?.source_paths ?? [],
       repositories,
@@ -364,10 +403,11 @@ function settleRegistered(
 
 /** 選び直しが要るもののうち、先に直すもの。使える作業環境は作業対象で決まるので、対象から直す。 */
 export function lostChoice(plan: Plan): LostChoice | null {
-  const { backend, backends, environment, environments, registered } = plan;
+  const { backend, backends, context, contexts, environment, environments, registered } = plan;
   if (registered?.lost) return { field: 'target', label: '作業対象', name: registered.lost };
   if (environment && !environments.includes(environment))
     return { field: 'environment', label: '作業環境', name: environment };
+  if (context && !contexts.includes(context)) return { field: 'context', label: '規約', name: context };
   if (backend && !backends.includes(backend)) return { field: 'backend', label: '実行先', name: backend };
   return null;
 }
@@ -390,13 +430,15 @@ export function environmentOptions(catalog: Catalog, plan: Plan): Option[] {
 
 /** 作業対象の選択欄。決まらないうちは、次にすることが分かる空の項目を選んだ状態にする。 */
 export function targetField(draft: Draft, plan: Plan): { value: string; options: Option[] } | null {
-  if (!plan.registered) return null;
-  const { automatic, lost, preview, target, usable } = plan.registered;
+  const { registered } = plan;
+  if (!registered) return null;
+  const { automatic, lost, preview, target, usable } = registered;
   if (!preview) return draft.target ? { value: draft.target, options: [[draft.target, draft.target]] } : null;
   if (!usable.length && !lost) return null;
   const options = keepLost(
     lost,
-    usable.map((name): Option => [name, name]),
+    // 選んでから開発を断られないよう、読むだけの対象を見分けられるようにする。
+    usable.map((name): Option => [name, limitOf(registered, name) ? `${name}（今は読むだけ）` : name]),
   );
   // 対象が要る依頼では、未選択に戻すと残った 1 つに決まってしまうので、名前で選んでもらう。
   const unselectable = automatic || (lost !== '' && needsCode(plan.mode));
@@ -435,6 +477,8 @@ export function modeNote(plan: Plan): string {
     // 使える作業対象がなければ開発の種類は候補にないので、選ぶようには案内しない。
     if (!plan.modes.includes('plan'))
       return `${reading}調査や企画などの成果を返します。今は開発に使える作業対象がありません。`;
+    if (limitOf(plan.registered, plan.registered.target))
+      return `調査や企画などの成果を返します。作業対象 ${plan.registered.target} は今は読むだけで、コードを変える依頼には使えません。`;
     return `${reading}開発すると決まっているなら、種類で「${modeLabels.plan}」を選んでください。自動で選ぶと提案までで終わり、開発には新しい依頼が必要です。`;
   }
   if (plan.notes && plan.registered)
@@ -443,7 +487,7 @@ export function modeNote(plan: Plan): string {
   return modeNotes[plan.mode];
 }
 
-const callsAgent = (plan: Plan): boolean => !plan.preparing && plan.mode !== 'inspect';
+export const callsAgent = (plan: Plan): boolean => !plan.preparing && plan.mode !== 'inspect';
 
 /** この依頼を受け取り得る AI。AI を呼び出さない種類と、デモ応答だけで動く依頼では空文字列。 */
 export function sendNote({ recipients }: Pick<Catalog, 'recipients'>, plan: Plan): string {
@@ -456,7 +500,7 @@ export function sendNote({ recipients }: Pick<Catalog, 'recipients'>, plan: Plan
 }
 
 /** 受付後にコードを変え得る種類か。登録したプロジェクトの相談は提案までで終わるので、含めない。 */
-const changesCode = (plan: Plan): boolean =>
+export const changesCode = (plan: Plan): boolean =>
   development.includes(plan.mode) || (plan.mode === 'ask' && !plan.registered && !plan.notes);
 
 /** デモ応答だけで動く依頼の説明。GitHub につながる開発でも、PR が自動でできるとは思わせない。 */
@@ -617,13 +661,20 @@ function checkTarget(draft: Draft, plan: Plan, registered: RegisteredPlan): Prob
 
 /** 画面だけで分かる不足を、送る前に返す。権限や範囲はサーバーが判断する。 */
 export function check(draft: Draft, plan: Plan): Problem | null {
-  if (!plan.project)
+  if (!plan.project) {
+    if (!plan.projects.length)
+      return {
+        field: 'project',
+        message:
+          '今は依頼できるプロジェクトがありません。運用者に登録を確認してください。入力した内容は残っています。',
+      };
+    // 成果を引き継ぐときは、プロジェクトを選ぶ欄を使えない。
+    const unchosen = !draft.project && !draft.refs.length;
     return {
       field: 'project',
-      message: plan.projects.length
-        ? '対象のプロジェクトを確認してください。'
-        : '今は依頼できるプロジェクトがありません。運用者に登録を確認してください。入力した内容は残っています。',
+      message: unchosen ? '依頼するプロジェクトを選んでください。' : '対象のプロジェクトを確認してください。',
     };
+  }
   const unchecked = plan.registered ? checkPreview(plan.registered) : null;
   if (unchecked) return unchecked;
   const lost = lostChoice(plan);
@@ -675,6 +726,9 @@ export function toInput(catalog: Catalog, draft: Draft, plan: Plan): NewTaskInpu
     if (registered.target) input.target = registered.target;
   } else {
     input.context = plan.context;
+    // 一覧の確認値は、読む場所、範囲、PR の扱いを指す。前の版のサーバーは返さないので、付けずに送る。
+    const shown = lookup(catalog.projects, plan.project)?.preview;
+    if (shown) input.preview = shown;
     // 「送信先なし」も見せた内容なので、空の一覧のまま送る。
     if (catalog.recipients && callsAgent(plan)) input.recipients = catalog.recipients;
   }
@@ -732,10 +786,19 @@ export function selectable(rows: TaskRow[], project: string, selected: string[])
     .map((output) => output.ref);
 }
 
-export function describeRef(rows: TaskRow[], ref: string): string {
+export function titleOfRef(rows: TaskRow[], ref: string): string {
+  const owner = ownerOf(ref);
+  return rows.find((row) => row.id === owner)?.title ?? '参照資料';
+}
+
+/** 固定した版を見分ける、短い識別番号と版番号。長い題名と一緒に省かれないよう、題名とは分けて示せる。 */
+export function editionOfRef(ref: string): string {
   const [owner, edition] = ownerAndEdition(ref);
-  const title = rows.find((row) => row.id === owner)?.title ?? '参照資料';
-  return `${title} · ${owner.slice(0, 8)} · r${edition}`;
+  return `${owner.slice(0, 8)} · r${edition}`;
+}
+
+export function describeRef(rows: TaskRow[], ref: string): string {
+  return `${titleOfRef(rows, ref)} · ${editionOfRef(ref)}`;
 }
 
 export function messageOf(error: unknown): string {
@@ -743,15 +806,15 @@ export function messageOf(error: unknown): string {
 }
 
 /**
- * 応答を確認できなかった依頼は、同じ key で送り直して二重の登録を防ぐ。
- * 409 はサーバーが登録を断った結果なので、次に送る内容は別の依頼として扱う。
+ * サーバーか手前の入口が受け付けなかったか。応答がないときと 5xx は、登録済みの可能性がある。
+ * 送り直しへの断りからは、先の送信が登録されなかったとは分からない。その区別は控えの側で行う。
  */
-export function needsNewKey(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 409;
+export function isRefused(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
 }
 
 /**
- * 登録したプロジェクトの、見せた内容が古い可能性がある断り。対象の改名、削除、許可の取消しは 400 で届き、
+ * 見せたプロジェクトの内容が古い可能性がある断り。対象の改名、削除、許可の取消しは 400 で届き、
  * 入力の誤りと区別できないので、どちらも今の内容を読み直す。依頼は自動で送り直さない。
  */
 export function needsReread(error: unknown): boolean {
@@ -763,7 +826,8 @@ export function needsReread(error: unknown): boolean {
  * 文が変わって見分けられなければ、変更点の案内と重なっても、エラーを隠さず残す。
  */
 export function isOutdated(error: unknown): boolean {
-  return (
-    needsReread(error) && /確認した後に更新されました|^指定した対象は .+ にありません/.test(messageOf(error))
-  );
+  // 規約の指定への断りは、直接書いたものから Git での登録に替わったときに届く。読み直すと、規約の欄はなくなる。
+  const updated =
+    /確認した後に更新されました|規約の指定を外してから依頼してください|^指定した対象は .+ にありません/;
+  return needsReread(error) && updated.test(messageOf(error));
 }

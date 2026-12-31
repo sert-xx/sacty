@@ -1,4 +1,4 @@
-// Editing the rules of a project in Git. The settings file belongs to the operator.
+// What a project uses, and editing its rules in Git. The settings file belongs to the operator.
 import assert from 'node:assert/strict';
 import { openProjects } from './tasks.mjs';
 
@@ -6,6 +6,17 @@ const text = '検証用の売上記録です。';
 
 export async function contexts({ app, ui }) {
   await openProjects(ui);
+  // Where a request reads, sends and writes comes first, and asks for no other credential.
+  await ui.see([
+    'サービス側のローカル Git',
+    'AI には送りません。デモ応答だけを返します。',
+    '変更の PR は作りません。承認した変更は、パッチで受け取ります。',
+  ]);
+  await ui.absent('field', '管理トークン');
+  await ui.screens('projects');
+  await ui.click('現在の規約');
+  await ui.see('工程ごとの内容');
+  await ui.absent('field', '管理トークン');
   await ui.screens('contexts');
   await ui.click('Git の規約を編集');
   await ui.see('編集する規約を開く');

@@ -1,8 +1,9 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { checkNotes, SCOPE_NOTE, testEditTitle } from '@/features/detail/cautions';
 import { nameOf, VERDICTS } from '@/features/detail/labels';
-import { behaviorStatus, conclusive, exchangeFacts, exchangeNote, unmetAnswers } from '@/features/detail/model';
+import { exchangeFacts, exchangeNote, unmetAnswers } from '@/features/detail/model';
 import { TextButton } from '@/features/detail/parts';
 import type { Detail } from '@/lib/types';
 import { type ActionDialogProps, ActionForm, type ActionSession, sendFrom, useOpened } from './action-form';
@@ -49,9 +50,7 @@ export function AcceptanceNotes({
 }) {
   return (
     <>
-      {Boolean(detail.task.source_paths?.length) && (
-        <p>この依頼は取得範囲を絞っています。範囲の外での利用や影響は未確認です。</p>
-      )}
+      {Boolean(detail.task.source_paths?.length) && <p>{SCOPE_NOTE}</p>}
       <UnsentNote detail={detail} unsent={unsent} />
       <RevisionNote detail={detail} leave={leave} />
       <ReconsiderationNote detail={detail} />
@@ -137,20 +136,6 @@ function Items({ name, items }: { name: string; items: readonly ReactNode[] }) {
   );
 }
 
-/** 検証に成功していても、確かめられていないこと。サーバーが返した記録だけから作る。 */
-function checkNotes({ task, comparisons = [], current_behavior_id: id, reconsideration }: Detail): string[] {
-  const failed = comparisons.filter(({ rows }) => !rows?.length);
-  const run = id === undefined ? undefined : task.behavior?.find((known) => known.id === id);
-  // 以前の指摘との比較は、専用の注意が詳しく伝える。
-  const unclear =
-    run && !reconsideration && run.status !== 'skipped' && !conclusive(run) ? behaviorStatus(run).label : '';
-  return [
-    ...(task.check_notes ?? []),
-    ...failed.map(({ check }) => `検証 ${check} の動作は、同じ入力と環境で変更前と比較できていません。`),
-    ...(unclear ? [`操作の比較は「${unclear}」です。変更前後の動作の違いは確認できていません。`] : []),
-  ];
-}
-
 function CheckNote({ detail, leave }: { detail: Detail; leave: Leave }) {
   const notes = checkNotes(detail);
   if (!notes.length) return null;
@@ -175,7 +160,7 @@ function TestEditNote({ detail, leave }: { detail: Detail; leave: Leave }) {
   const edits = detail.test_edits ?? [];
   if (!edits.length) return null;
   return (
-    <Notice title={`失敗ログに出たテスト行を ${edits.length} 件変更しています`}>
+    <Notice title={testEditTitle(edits.length)}>
       <p>依頼に沿った変更か、元の失敗と見比べてください。</p>
       <Items
         name="変更"

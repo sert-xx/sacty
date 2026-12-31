@@ -9,8 +9,7 @@ const secret = '個別記号ABC123';
 const rule = '残数が負なら <b>0</b> と表示する。';
 
 export async function preparation({ ui, steps }) {
-  await ui.click('新しい依頼');
-  await ui.dialog('新しい依頼');
+  await steps.begin();
   await steps.compose({ project: 'warehouse', kind: 'prepare' });
   await ui.see('AI も呼び出しません。');
   await ui.absent('field', '何を実現したいですか');
@@ -122,6 +121,7 @@ export async function decision(tools, { task }) {
   await ui.click('決定の原文 · amend-');
   await ui.see(['検索結果に戻る', secret]);
 
+  await ui.unfold('進み方と実行条件');
   await ui.click('固定した規約を見る');
   await ui.dialog('受付時に固定した規約');
   await ui.click('現在の決定と比べる');

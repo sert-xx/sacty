@@ -12,8 +12,9 @@ import type {
   UsageRecord,
   UsedAgent,
 } from '@/lib/types';
+import { attention } from './focus';
 import { AGENT_STOPS, EVENTS, LENSES, nameOf, OBSERVERS, STAGES } from './labels';
-import { attention, type Fact, list, type Notice, stamp, type Status } from './model';
+import { type Fact, list, type Notice, stamp, type Status } from './model';
 import type { DetailView } from './types';
 
 type Provider = UsedAgent['provider'];

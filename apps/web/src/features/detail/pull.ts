@@ -5,7 +5,7 @@
 import { availableActions, isHeld } from '@/features/actions/available';
 import { ACTION_LABELS } from '@/features/actions/labels';
 import { lookup } from '@/lib/lookup';
-import { approvesOnPull, pullPhase, reviewsPull, watchFailed } from '@/lib/publication';
+import { approvesOnPull, draftLifted, pullPhase, reviewsPull, watchFailed } from '@/lib/publication';
 import type { Lens, PostReason } from '@/lib/types';
 import { ADVICE, CI_STATES, LENSES, nameOf, POST_KINDS, PULL_REVIEWS, VERDICT_TONES, VERDICTS } from './labels';
 import {
@@ -20,6 +20,7 @@ import {
   stamp,
   type Status,
 } from './model';
+import { openPull } from './open-pull';
 import type {
   DetailView,
   FindingView,
@@ -103,7 +104,7 @@ const UNSAFE = /[^\P{Cc}\n\t]|\p{Bidi_Control}/gu;
 export const visibleText = (text: string): string => text.replace(/\r\n?/g, '\n').replace(UNSAFE, '\ufffd');
 
 /** 投稿と、それを読んだ AI の文を、表示の前にまとめて置き換える。 */
-function visible<T>(value: T | undefined): T | undefined {
+export function visible<T>(value: T | undefined): T | undefined {
   if (value === undefined) return undefined;
   return JSON.parse(JSON.stringify(value), (_key, item: unknown) =>
     typeof item === 'string' ? visibleText(item) : item,
@@ -154,7 +155,7 @@ export function pullActivity(view: DetailView): PullActivity | null {
     pending: rows(posts?.pending),
     excluded: rows(posts?.excluded),
     unsorted: !posts && [feed, review].some((record) => list(record?.comments).length > 0),
-    next: nextSteps(view, feed, current),
+    next: nextSteps(view, current),
   };
 }
 
@@ -469,11 +470,8 @@ function leftNote(pending: List<OtherPostView>): string {
   return left > 0 ? `レビューで判定していない投稿が ${left} 件あります。` : '';
 }
 
-function nextSteps(
-  view: DetailView,
-  feed: PullFeedView | undefined,
-  review: PullReviewView | undefined,
-): string[] {
+/** 今の状況の説明は、上の PR の案内が行う。ここでは同じ文を繰り返さず、続け方だけを示す。 */
+function nextSteps(view: DetailView, review: PullReviewView | undefined): string[] {
   const { task: t } = view;
   if (!isOpen(t)) return [];
   const offered = availableActions(view, false);
@@ -490,37 +488,48 @@ function nextSteps(
       cleanup,
     );
   if (reviewsPull(t)) {
-    if (running(t)) return ['レビューの結果を待ってから、GitHub でマージを判断してください。'];
+    if (running(t)) return [];
     return [cleanup || 'GitHub で差分と CI を直接確認してください。'];
   }
-  const revise = offered.includes('revise')
-    ? `直すときは「${ACTION_LABELS.revise}」で、直す内容を伝えます。`
-    : '';
+  const lifted = draftLifted(t);
+  // 下書きを解除した PR への修正の依頼は、サーバーが受け付けない。
+  const revise = !offered.includes('revise')
+    ? ''
+    : lifted
+      ? '直すときは、先に GitHub で PR を下書きに戻してください。'
+      : `直すときは「${ACTION_LABELS.revise}」で、直す内容を伝えます。`;
   if (!review) {
-    const waiting =
-      feed?.draft === false ? '自動のレビューは行いません。' : '今の版のレビュー結果はまだありません。';
+    const waiting = lifted ? '自動のレビューは行いません。' : '今の版のレビュー結果はまだありません。';
     return steps(`${waiting}GitHub で差分と CI を確認できます。`);
   }
+  const code = openPull(view)?.code;
   switch (review.phase) {
     case 'clear':
-      return steps('GitHub で差分と CI を確かめ、問題がなければ人が PR をマージします。');
-    case 'attention':
+      // 指摘がなくても、CI、投稿、PR の状態のどれかが未確認なら、マージに進めるとは書かない。
       return steps(
-        'レビュー結果の保留の理由を確かめてください。',
-        revise,
-        '直さない場合は、GitHub で差分と CI を確かめてからマージを判断します。',
+        code === 'pull_ready' ? 'GitHub で差分と CI を確かめ、問題がなければ人が PR をマージします。' : '',
       );
+    case 'attention':
+      return code === 'pull_attention'
+        ? steps(revise, '直さない場合は、GitHub で差分と CI を確かめてからマージを判断します。')
+        : steps('レビュー結果の保留の理由を確かめてください。', revise);
     case 'fix':
       return steps(
-        feed?.draft === false
+        lifted
           ? '下書きが解除されているため、自動では修正しません。'
           : 'PR が今の版の下書きのままで、投稿と CI をすべて確認でき、自動修正の上限内なら、自動で修正を始めます。',
-        revise && `始まらないときや、別の直し方にするときは「${ACTION_LABELS.revise}」を選びます。`,
-        '先にマージすると、修正候補が入らないままこの依頼は完了します。',
+        lifted
+          ? revise
+          : revise && `始まらないときや、別の直し方にするときは「${ACTION_LABELS.revise}」を選びます。`,
       );
     case 'applied':
       return steps('GitHub で今の版の差分を確かめてください。', revise);
     default:
-      return steps('レビューの結果に頼らず、GitHub で差分と CI を直接確認してください。', revise);
+      return steps(
+        code === 'review_incomplete'
+          ? ''
+          : 'レビューの結果に頼らず、GitHub で差分と CI を直接確認してください。',
+        revise,
+      );
   }
 }

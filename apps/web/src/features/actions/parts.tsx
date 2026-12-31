@@ -7,7 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 export const NOTE_LIMIT = 1200;
 
 export const selectClass =
-  'h-9 w-full min-w-0 rounded-lg border border-border bg-background px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50';
+  'h-9 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm disabled:opacity-50';
 
 export function Hint({ children, id }: { children: ReactNode; id?: string }) {
   return (
@@ -62,6 +62,7 @@ export function TextField({
   required = false,
   placeholder,
   inputRef,
+  autoFocus,
 }: {
   label: string;
   value: string;
@@ -72,6 +73,7 @@ export function TextField({
   required?: boolean;
   placeholder?: string;
   inputRef?: Ref<HTMLTextAreaElement>;
+  autoFocus?: boolean;
 }) {
   const id = useId();
   return (
@@ -87,6 +89,7 @@ export function TextField({
         maxLength={limit}
         required={required}
         placeholder={placeholder}
+        autoFocus={autoFocus}
         aria-describedby={hint ? `${id}-hint` : undefined}
         onChange={(event) => onChange(event.target.value)}
       />

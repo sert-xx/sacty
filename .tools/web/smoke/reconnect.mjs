@@ -12,6 +12,10 @@ export async function reconnect(tools, { task }) {
   await steps.open(task);
   const { title } = app.task(task).input;
   const count = await app.revisions(task);
+  const { length } = app.tasks();
+  await steps.begin();
+  await steps.compose({ text: '再接続の前に書いた依頼' });
+  await steps.leave(title);
   await steps.act('修正を依頼');
   await ui.fill(label, '再接続後に見直すメモ');
   await app.stop();
@@ -35,14 +39,19 @@ export async function reconnect(tools, { task }) {
   await ui.see('起動時に表示された URL から接続してください', '#connect');
   await ui.fill('接続トークン', app.token);
   await ui.click('接続する');
-  await ui.heading(title);
+  await steps.arrive(title);
   assert.equal(await ui.task(), task);
 
-  // Another token can be another person. The text is neither sent nor offered.
+  // Another token can be another person. Neither text is sent or offered.
   await steps.act('修正を依頼');
   await ui.holds(label, '');
   await ui.escape();
+  await steps.begin();
+  await ui.holds('何を実現したいですか', '');
+  await ui.gone(['前に書いた内容の続きです。', 'ほかの書きかけ']);
+  await steps.leave(title);
   assert.equal(await app.revisions(task), count);
+  assert.equal(app.tasks().length, length);
   await finish(tools, waiting);
 
   await ui.click(app.creator.name);

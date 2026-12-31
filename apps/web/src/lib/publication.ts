@@ -59,6 +59,12 @@ export const mergedMeanwhile = (
   task.pr_feed.head === task.pr_previous;
 
 /**
+ * 前の版がマージ済みなのに、その修正が残っているか。続けられる操作があっても、同じ PR には反映できない。
+ * 修正を反映できないと確定した後の previousMerged と、取り消した後は含まない。
+ */
+export const revisesMerged = (task: Task): boolean => updatesPull(task) && mergedMeanwhile(task);
+
+/**
  * 合格した版の誤りを直せる場所。
  * task では、不採用にした後も修正を依頼できる。pull では発行した版が PR にあり、不採用にすると、
  * 再開するまで同じ PR を直せない。none では、この依頼の修正を反映する先がない。
@@ -84,9 +90,30 @@ export function watchFailed(task: Task): boolean {
   return stopped && updatesPull(task) && !mergedMeanwhile(task);
 }
 
-/** 一覧の行で、発行した版のレビュー中か。修正を始めると、次に発行するまで pr_status がなくなる。 */
-export const reviewsListed = ({ pr_first, pr_status, state }: Published): boolean =>
-  approvesOnPull({ pr_first }) && pr_status !== undefined && ['queued', 'running'].includes(state);
+/**
+ * 開いている PR で、次に動くもの。person は人が GitHub で確かめる番、review は今の版のレビュー結果待ち、
+ * repair は修正候補の反映待ち。どれも承認やマージの可否は示さない。
+ */
+export type PullTurn = 'person' | 'review' | 'repair';
+
+/** 発行した版のまま、PR の下書きが解除されたか。自動のレビューと修正、修正の依頼は、下書きに戻すまで始まらない。 */
+export const draftLifted = ({ pr_feed: feed, pr_head: head }: Pick<Task, 'pr_feed' | 'pr_head'>): boolean =>
+  head !== undefined && feed?.head === head && !feed.draft;
+
+/** 開いている PR に、今の版のレビューが出した修正候補が、まだ入っていないか。 */
+export const lacksRepair = (task: Task): boolean =>
+  pullPhase(task) === 'open' &&
+  task.pr_head !== undefined &&
+  task.pr_review?.head === task.pr_head &&
+  task.pr_review.phase === 'fix';
+
+/** 開いた PR でなければ null。下書きを解除した後と、PR を確かめ直せない間は、自動の処理を待たせない。 */
+export function pullTurn(task: Task): PullTurn | null {
+  if (pullPhase(task) !== 'open') return null;
+  if (draftLifted(task) || watchFailed(task)) return 'person';
+  if (task.pr_head === undefined || task.pr_review?.head !== task.pr_head) return 'review';
+  return lacksRepair(task) ? 'repair' : 'person';
+}
 
 export type PullPhase =
   | 'waiting'

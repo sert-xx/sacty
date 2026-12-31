@@ -388,14 +388,15 @@ test('壊れた定義でも、理由と直し方を示して編集を続けら�
 });
 
 test('登録がないときと管理用の認証がないときは、誰が何をするかを示す', () => {
-  const show = (catalog: SettingsCatalog) =>
+  const show = (catalog: SettingsCatalog, project = '') =>
     renderToStaticMarkup(
       createElement(ProjectSettingsEditor, {
         api: fakeApi({}).api,
         catalog,
-        project: '',
+        project,
         onProject: () => {},
         onGuard: () => {},
+        onGit: () => {},
       }),
     );
   assert.match(show({ manage: true }), /運用者が行います/);
@@ -403,6 +404,10 @@ test('登録がないときと管理用の認証がないときは、誰が何�
   const html = show({ manage: true, registered: { stock: { url } } });
   assert.match(html, /管理トークン/);
   assert.ok(html.includes(url));
+  // 運用設定に直接書いたものを選んでいたら、変更できるのは別の登録だけだと伝える。
+  const direct = show({ manage: true, registered: { stock: { url } } }, 'local');
+  assert.match(direct, /local は運用設定に直接書いたプロジェクトなので、ここでは変更できません/);
+  assert.doesNotMatch(html, /直接書いたプロジェクトなので/);
 });
 
 test('選択が登録したプロジェクトでなければ、複数の中から推測しない', () => {

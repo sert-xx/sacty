@@ -1,4 +1,5 @@
 import { lookup } from '@/lib/lookup';
+import { registration } from '@/lib/projects';
 import type { CorrectionPath } from '@/lib/publication';
 import type {
   Artifact,
@@ -80,12 +81,23 @@ export function pageState(detail: Detail, catalog: Catalog): PageState {
   if (detail.source_warning) {
     return { kind: 'blocked', reason: '参照元の確認が必要なため、反映できません。' };
   }
-  const targets = catalog.projects[task.input.project]?.pages ?? [];
-  if (!targets.length) {
-    return { kind: 'blocked', reason: 'このプロジェクトには公開先が登録されていません。' };
+  const { project } = task.input;
+  const configured = lookup(catalog.projects, project);
+  // 登録を足しても使えるようにならないものを、登録の不足に見せない。
+  if (!configured) {
+    const unsupported = task.definition || registration(catalog, project);
+    return { kind: 'blocked', reason: unsupported ? UNSUPPORTED_PAGES : MISSING_PROJECT };
   }
+  const targets = configured.pages;
+  if (!targets.length) return { kind: 'blocked', reason: NO_PAGES };
   return { kind: 'ready', targets };
 }
+
+const UNSUPPORTED_PAGES =
+  'Git で登録したプロジェクトの下書きは、この画面からの反映に対応していません。本文は「成果」で読めます。';
+const MISSING_PROJECT = 'このプロジェクトが今の設定にないため、反映できません。本文は「成果」で読めます。';
+const NO_PAGES =
+  'このプロジェクトの公開先が設定にないため、反映できません。使うには、運用者が公開先を設定します。本文は「成果」で読めます。';
 
 export function canProposeStudy(detail: Detail, catalog: Catalog): boolean {
   const { task } = detail;

@@ -31,7 +31,7 @@ function Receipt({ result }: { result: PageResult }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
       <span className="inline-flex items-center gap-1.5">
-        <Check aria-hidden="true" className="size-4 text-primary" />
+        <Check aria-hidden="true" className="size-4 text-success" />
         照合済み
       </span>
       {link ? (

@@ -9,6 +9,8 @@ const direction = 'いいえ。負の在庫は元の計算を残してくださ�
 const draft = '通常の出庫も確認してください。<b>下書き</b>';
 const limit = '修正先をファイル単位で絞る';
 const file = 'src/stock.mjs';
+const choose = '変更してよいファイルを選んでください。';
+const moved = '確認中にタスクが更新されました。この内容のままでは送信できません。';
 const unsure = '送信を確認できません。';
 const unsent = '送信を確認できなかった入力が残っています';
 
@@ -23,7 +25,7 @@ export async function correction(tools, { other }) {
   await loseReply(tools, id);
   await overtake(tools, id, other);
 
-  // The input that was never sent is shown before the approval, which does not send it either.
+  // The input that may not have arrived is shown before the approval, which does not send it either.
   await steps.act('差分を承認');
   await ui.see(['から変わったファイル 1 件', unsent, '承認しても、この入力は送られません。']);
   await ui.literal(draft);
@@ -47,6 +49,7 @@ async function loseReply({ app, ui, steps }, id) {
     await ui.see(unsure);
     await ui.focused('修正を依頼');
   }
+  assert.deepEqual(await ui.run('restore'), [200, 409]);
   await ui.holds(label, direction);
   await ui.click('戻る');
   await ui.closed();
@@ -75,24 +78,52 @@ async function loseReply({ app, ui, steps }, id) {
   await ui.escape();
 }
 
-/** The text and its files wait for a review by hand and never reach another task. */
+/** The text waits for a review by hand and never reaches another task. */
 async function overtake({ app, ui, steps }, id, other) {
   await steps.act('修正を依頼');
   await ui.fill(label, '通常の出庫も確認してください。');
   await ui.toggle(limit);
   await ui.click('修正を依頼');
-  await ui.see('変更してよいファイルを選んでください。');
+  await ui.see(choose);
   await ui.toggle(file);
   const { outputs, revision } = app.task(id);
   const share = (rev, mode) => app.cli('sharing', outputs.at(-1).ref, '-rev', String(rev), '-mode', mode);
+
+  // The page already knows the version of the other client. It says so instead of the earlier error,
+  // and neither its button nor the Enter key in the form sends anything.
   const held = share(revision, 'stop');
+  await ui.status(states.stopped);
+  await ui.see(moved, '[role=dialog] [role=alert]');
+  await ui.gone([choose, unsure]);
+  assert.equal(await ui.run('locate', 'button', '修正を依頼'), '操作できない状態');
+  await ui.focused(file);
+  // Only to record how the server answers, if anything is sent.
+  await ui.run('holdReads');
+  await ui.key('Enter');
+  await ui.see(moved, '[role=dialog] [role=alert]');
+  assert.deepEqual(await ui.run('restore'), []);
+  await ui.gone(unsure);
+  await ui.click('戻る');
+  await ui.closed();
+  await ui.absent('button', ['差分を承認', 'パッチを保存'], '#footer');
+  await steps.act('修正を依頼', '書きかけの文章を確認');
+  await ui.see(['まだ送信していません。', `r${revision} から r${held.revision} に進みました。`]);
+  await ui.click('再利用する');
+  await ui.see('書きかけの文章を戻しました');
+  await chooseAgain(ui);
+  await ui.toggle(file);
+
+  // Now it does not know the next version yet. The server refuses what was sent, and the page
+  // cannot tell this from an earlier request that has arrived.
+  await ui.run('holdReads');
+  const resumed = share(held.revision, 'resume');
   await ui.click('修正を依頼');
   await ui.see(unsure);
+  assert.deepEqual(await ui.run('restore'), [409]);
   await ui.fill(label, draft);
   await ui.click('戻る');
   await ui.closed();
-  await ui.status(states.stopped);
-  await ui.absent('button', ['差分を承認', 'パッチを保存'], '#footer');
+  await ui.status(states.ready);
 
   await steps.open(other);
   await steps.act('修正を依頼');
@@ -103,20 +134,26 @@ async function overtake({ app, ui, steps }, id, other) {
   for (const choice of ['戻る', '再利用する']) {
     await steps.act('修正を依頼', '前回の入力を確認');
     await ui.see(['この画面ではまだ受領を確認できていません。', '入力時の修正先' + file]);
-    await ui.see('入力時の版r' + revision);
+    await ui.see('入力時の版r' + held.revision);
     await ui.literal(draft);
     await ui.click(choice);
     if (choice === '戻る') await ui.closed();
   }
-  await ui.see(['前回の入力を戻しました', `今の版（r${held.revision}）に合うか確認してください。`]);
+  await ui.see(['前回の入力を戻しました', `今の版（r${resumed.revision}）に合うか確認してください。`]);
   await ui.holds(label, draft);
-  assert((await ui.field(limit)).checked && (await ui.field(file)).checked);
+  await chooseAgain(ui);
   await ui.screens('unsent');
   await ui.click('戻る');
   await ui.closed();
   assert.equal(await app.revisions(id), 1);
-  share(held.revision, 'resume');
-  await ui.status(states.ready);
+}
+
+/** The limit stays, but not the files of another version. Until a person chooses again, nothing is sent. */
+async function chooseAgain(ui) {
+  await ui.see('前の版での選択は引き継いでいません。選び直してください。');
+  assert((await ui.field(limit)).checked && !(await ui.field(file)).checked);
+  await ui.click('修正を依頼');
+  await ui.see(choose);
 }
 
 /** Revising an approved version cancels the approval, even if nothing changes. */
@@ -124,6 +161,9 @@ async function repeat({ app, ui, steps }, id) {
   await steps.act('修正を依頼', '前回の入力を確認');
   await ui.click('再利用する');
   await ui.see('今の承認は取り消されます。');
+  await chooseAgain(ui);
+  assert.equal(await app.revisions(id), 1);
+  await ui.toggle(file);
   await steps.submit('修正を依頼');
   await ui.status(states.ready);
   await ui.see([

@@ -1,7 +1,7 @@
 'use client';
 
 import { Play } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -10,21 +10,20 @@ import { projectLabel, projectNames, registration } from '@/lib/projects';
 import type { Catalog, Lens, Task } from '@/lib/types';
 import {
   backendLabel,
-  blank,
+  callsAgent,
   changeProject,
   check,
   demoNote,
   type Draft,
   draftNote,
+  droppedNote,
   environmentOptions,
   type FieldName,
   isOutdated,
+  isRefused,
   keepLost,
   lostChoice,
   messageOf,
-  modeLabels,
-  modeNote,
-  needsNewKey,
   needsReread,
   type Problem,
   projectOf,
@@ -42,22 +41,43 @@ import {
   toInput,
 } from './draft';
 import { Field, hintId, named, type Option, Section, SelectField } from './fields';
+import { KindField } from './kind-field';
+import { checkMode, lostMode } from './kinds';
+import { OtherDrafts } from './other-drafts';
+import { outcomeOf } from './outcome';
 import { ContextPreview, ProjectSurvey } from './preview';
-import { MissingOrigin, NoProjects, ProjectBrief, ProjectUpdate } from './project-brief';
+import { MissingOrigin, NoProjects, ProjectBrief, ProjectReread, ProjectUpdate } from './project-brief';
 import { takesPack, targetPlace } from './registered';
 import { SourcePicker, useSources } from './sources';
-import { replacement, useProject } from './use-project';
+import { StartSummary } from './start-summary';
+import {
+  leftover,
+  type Seed,
+  seedDraft,
+  sentName,
+  type Unfinished,
+  unfinishedFor,
+  type UnfinishedStore,
+  written,
+} from './unfinished';
+import { type ProjectLook, replacement, useProject } from './use-project';
+import { shownOf, useShown } from './use-shown';
 
 export interface NewTaskProps {
   api: Api;
   catalog: Catalog;
   /** 引き継ぐ成果の版。あるときは、その成果と同じプロジェクトに固定する。 */
   initialRefs: string[];
+  /** 今の画面で選んでいるプロジェクトの登録名。成果を引き継ぐときは使わない。 */
+  initialProject?: string;
+  /** 成果から開発へ進むと明示した操作のときだけ渡す。種類の初期値になるだけで、送信はしない。 */
+  initialMode?: 'plan';
+  /** 画面が残っている間に登録できたときだけ呼ぶ。 */
   onCreated: (id: string) => void;
   onCancel?: () => void;
   notify: (message: string) => void;
-  /** catalog を読み直す。 */
-  refresh: () => void;
+  /** catalog を読み直し、今の内容を読めたかを返す。読めたときは、その内容を渡し終えている。 */
+  refresh: () => Promise<boolean>;
 }
 
 const optionalLenses: [Lens, string][] = [
@@ -65,23 +85,79 @@ const optionalLenses: [Lens, string][] = [
   ['maintenance', '保守性'],
 ];
 
+const noRefs: string[] = [];
+
+/** 今開いている依頼。wanted は開いたときの指定で、変わったら対応する依頼を開き直す。 */
+interface Opened {
+  store: UnfinishedStore;
+  wanted: string;
+  unfinished: Unfinished;
+  resumed: boolean;
+  /** 画面の中で切り替えた。押したボタンが消えるので、入力欄へ移す。 */
+  switched: boolean;
+}
+
 export function NewTask(props: NewTaskProps) {
-  const listed = projectNames(props.catalog).length > 0;
+  const { api, catalog, initialRefs, initialProject = '', initialMode = '' } = props;
+  const listed = projectNames(catalog).length > 0;
   // 書いている間に登録がすべてなくなっても、フォームを閉じて入力を捨てない。
   const [started, setStarted] = useState(listed);
   if (listed && !started) setStarted(true);
-  return started ? <RequestForm {...props} /> : <NoProjects onCancel={props.onCancel} />;
+
+  const store = unfinishedFor(api);
+  const seed: Seed = {
+    refs: catalog.orchestrator ? initialRefs : noRefs,
+    project: initialProject,
+    mode: initialMode,
+  };
+  // 設定の読み直しだけで、書いている依頼を別のものに切り替えない。
+  const wanted = JSON.stringify([initialRefs, initialProject, initialMode]);
+  const show = (unfinished: Unfinished, switched: boolean): Opened => {
+    return { store, wanted, unfinished, resumed: store.has(unfinished.id), switched };
+  };
+  const [state, setState] = useState(() => show(store.open(seed), false));
+  let opened = state;
+  if (state.store !== store || state.wanted !== wanted) {
+    opened = show(store.open(seed), false);
+    setState(opened);
+  }
+
+  if (!started) return <NoProjects onCancel={props.onCancel} />;
+  return (
+    <RequestForm
+      key={opened.unfinished.id}
+      {...props}
+      seed={seed}
+      opened={opened}
+      onSwitch={(next) => setState(show(next, true))}
+    />
+  );
 }
 
-function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, refresh }: NewTaskProps) {
+interface RequestFormProps extends NewTaskProps {
+  seed: Seed;
+  opened: Opened;
+  onSwitch: (unfinished: Unfinished) => void;
+}
+
+function RequestForm(props: RequestFormProps) {
+  const { api, catalog, initialRefs, onCreated, onCancel, notify, refresh, seed, opened, onSwitch } = props;
+  const { resumed, store, switched, unfinished } = opened;
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
-  const requestKey = useRef('');
-  const sending = useRef(false);
-  const [origin, setOrigin] = useState(() => (catalog.orchestrator ? initialRefs : []));
-  const [entered, setDraft] = useState(() => blank(origin));
+  const mounted = useRef(true);
+  const [origin, setOrigin] = useState(unfinished.origin);
+  const [entered, setDraft] = useState(unfinished.draft);
   const [reported, setProblem] = useState<Problem | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [dropped, setDropped] = useState('');
+
+  // 送信の結果は画面を移った後にも届くので、状態は部品ではなく控えから読む。
+  useSyncExternalStore(store.subscribe, store.version, store.version);
+  const sent = store.sent(unfinished.id);
+  const busy = sent?.sending ?? false;
+  const unconfirmed = sent?.unconfirmed ?? false;
+  // 送った内容と画面の内容を食い違わせないよう、登録できたか分からない間も入力を止める。
+  const locked = sent !== undefined;
 
   const orchestrated = Boolean(catalog.orchestrator);
   const child = origin.length > 0;
@@ -92,44 +168,111 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
   const project = projectOf(catalog, draft, fixed);
   const missing = project ? '' : (fixed ?? '');
   const entry = registration(catalog, project);
-  const look = useProject(api, entry && !entry.fault ? project : '');
-  // 確認が進んで古くなったエラーや、変更点の案内と重なるエラーを残さない。
-  const note = replacement(reported, look);
-  const problem = note === null ? reported : null;
-  const held = busy || look.loading;
+  const look = useProject(api, entry && !entry.fault ? project : '', unfinished);
   const plan = settle(catalog, draft, fixed, look.preview);
+  const current = entry && !look.preview ? null : shownOf(catalog, project, look.preview);
+  const confirmed = useShown(current, callsAgent(plan), unfinished.shown, refresh);
+  // 設定に直接書いた内容と登録の方法の変更点も、Git から読んだ内容の変更点と同じ所で示す。
+  const update: ProjectLook = {
+    ...look,
+    changes: [...new Set([...confirmed.changes, ...look.changes])],
+  };
+  // 確認が進んで古くなったエラーや、変更点の案内と重なるエラーを残さない。
+  const note = replacement(reported, update);
+  const problem = note === null ? reported : null;
+  // 同じ内容の送り直しは、今の内容の確認を待たない。
+  const held = busy || (!locked && (look.loading || confirmed.loading));
   const lost = lostChoice(plan);
   const target = targetField(draft, plan);
   const surveyed = surveyTarget(plan);
   const place = targetPlace(look.preview, plan.registered?.target ?? '');
   const unfit = plan.registered?.unfit ?? '';
-  const simulated = demoNote(plan);
-  const recipients = sendNote(catalog, plan);
-  const drafting = draftNote(catalog, plan);
+  const lostKind = lostMode(draft, plan);
+  // 種類を選び直すまでは、仮の種類で始まることを説明しない。
+  const outcome = lostKind ? null : outcomeOf(catalog, draft, plan);
+  const simulated = outcome ? demoNote(plan) : '';
+  const recipients = outcome ? sendNote(catalog, plan) : '';
+  const drafting = outcome ? draftNote(catalog, plan) : '';
+  const limited = Boolean(look.preview?.stops?.length);
+  let waitingFor = 'プロジェクトの今の内容を確かめられる';
+  if (!plan.project) waitingFor = child ? '引き継ぐ成果を確かめられる' : 'プロジェクトを選ぶ';
+  else if (lostKind) waitingFor = '種類を選び直す';
   const manual = !plan.issue && !plan.preparing;
-  const demo = child ? null : sample(catalog);
+  /** 最初に直す欄。 */
+  let main: FieldName = 'request';
+  if (plan.issue) main = 'issue';
+  else if (plan.preparing) main = 'mode';
+  const example = child ? null : sample(catalog);
+  // プロジェクトを決めて開いた画面から、別のプロジェクトのデモへ移らない。
+  const demo = !seed.project || example?.project === seed.project ? example : null;
   const trying = demo !== null && draft.title === demo.title;
-  // デモは入力を置き換えるため、何か書いてあるときは出さない。
-  const written = Boolean(
-    draft.request || draft.title || draft.criteria || draft.issue || draft.paths || draft.refs.length,
-  );
   const projects = plan.projects.map((name): Option => [name, projectLabel(catalog, name)]);
   const waiting = sources.loading ? '確認しています…' : '未選択';
   if (!plan.project) projects.unshift(['', child ? waiting : '選んでください']);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (switched)
+      form.current
+        ?.querySelector<HTMLElement>(
+          '[name="request"]:enabled, [name="issue"]:enabled, [name="project"]:enabled, [type="submit"]',
+        )
+        ?.focus();
+  }, [switched]);
+
+  // 画面を移っても続きを書けるよう、表示するたびに控える。決まっていた対象も残し、開き直したときに黙って替えない。
+  useEffect(() => {
+    const chosen = draft.project || plan.project;
+    store.keep({
+      id: unfinished.id,
+      origin,
+      project: plan.project || draft.project,
+      draft: { ...rememberTarget(draft, plan), project: chosen },
+      shown: confirmed.shown,
+      seen: look.seen,
+    });
+  });
 
   const replace = (next: Draft) => {
     setDraft(next);
     setProblem(null);
   };
-  const edit = (change: Partial<Draft>) => replace({ ...draft, ...change });
+  // 書き始めた後に登録が増えても、既定だったプロジェクトを黙って替えない。
+  const edit = (change: Partial<Draft>) =>
+    replace({ ...draft, project: draft.project || plan.project, ...change });
+  const chooseProject = (name: string) => {
+    const next = changeProject(draft, name);
+    replace(next);
+    setDropped(droppedNote(draft, next));
+  };
   const reread = () => {
     setDraft((now) => rememberTarget(now, plan));
+    confirmed.expect();
     look.reload();
+    // Git での登録をやめていたら、定義は何度読んでも得られない。設定も読み直して、今の登録に合わせる。
+    void refresh();
+  };
+  /** 入力はそのままにして、今の内容だけを読み直す。 */
+  const catchUp = () => {
+    if (plan.registered) reread();
+    else confirmed.reload();
   };
 
   const fieldId = (name: string) => `${id}-${name}`;
   const errorId = fieldId('error');
-  const told = [simulated && 'simulated', recipients && 'recipients', drafting && 'drafting']
+  const told = [
+    unconfirmed ? 'unconfirmed' : '',
+    limited ? 'limited' : '',
+    simulated && 'simulated',
+    recipients && 'recipients',
+    drafting && 'drafting',
+  ]
     .filter(Boolean)
     .map(fieldId)
     .join(' ');
@@ -141,23 +284,70 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
   });
 
   const reveal = (name: FieldName) => {
-    const target = form.current?.querySelector<HTMLElement>(`[name="${name}"]`);
+    const find = (selector: string) => form.current?.querySelector<HTMLElement>(selector);
+    const target = find(`[name="${name}"]:checked`) ?? find(`[name="${name}"]`);
     const closed = target?.closest('details');
     if (closed) closed.open = true;
     target?.focus();
   };
 
   const release = () => {
-    setOrigin([]);
+    setOrigin(noRefs);
     // 今はない名前を残し、本人が選ぶまで既定のプロジェクトに替えない。
     replace(changeProject(draft, missing));
     // 押したボタンは消え、選択欄は次の描画で使えるようになる。
     window.requestAnimationFrame(() => reveal('project'));
   };
 
+  const cite = (refs: string[]) => {
+    if (refs.length || !child) {
+      edit({ refs });
+      return;
+    }
+    // 参照をすべて外したら、成果に合わせたプロジェクトの固定も外す。選んであるプロジェクトは替えない。
+    setOrigin(noRefs);
+    edit({ refs, project: plan.project || missing });
+  };
+
+  const discard = ({ id: discarded }: Unfinished) => {
+    store.discard(discarded);
+    // 押したボタンは消えるので、一覧の見出しか入力欄へ移す。
+    window.requestAnimationFrame(() => {
+      const summary = form.current?.querySelector<HTMLElement>('[data-other-drafts] summary');
+      if (summary) summary.focus();
+      else reveal(main);
+    });
+  };
+
+  const separate = () => {
+    store.separate(unfinished.id);
+    setProblem(null);
+    catchUp();
+    // 押したボタンは消え、入力欄は次の描画で使えるようになる。
+    window.requestAnimationFrame(() => reveal(main));
+  };
+
+  const failed = (error: unknown) => {
+    const message = messageOf(error);
+    store.fail(unfinished.id, isRefused(error));
+    const uncertain = store.sent(unfinished.id) !== undefined;
+    if (!mounted.current) {
+      const result = uncertain ? '依頼を登録できたか確認できませんでした' : '依頼は登録されませんでした';
+      notify(`${result}。入力は「新しい依頼」に残っています。${message}`);
+      return;
+    }
+    setProblem({ message, outdated: !uncertain && isOutdated(error) });
+    // 見た内容と食い違った可能性がある。登録できたか分からない間は、送る内容が決まっているので読み直さない。
+    if (!uncertain && needsReread(error)) catchUp();
+  };
+
   const submit = async () => {
-    if (sending.current) return;
-    const found = check(draft, plan);
+    const before = store.sent(unfinished.id);
+    if (before?.sending) return;
+    // 見せた後に設定が替わっていたら、今回は送らず、変更点を確かめてもらう。
+    if (!before && confirmed.hold()) return;
+    // 登録できたか分からない依頼は、設定が変わっていても、前と同じ内容だけを送り直す。
+    const found = before ? null : (check(draft, plan) ?? checkMode(draft, plan));
     // 読み直している間に続けて押されても、受け付けられなかった理由を消さない。
     if (found?.unchecked && look.loading && reported) return;
     setProblem(found);
@@ -166,28 +356,24 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
       if (found.field && !look.loading) reveal(found.field);
       return;
     }
-    sending.current = true;
-    setBusy(true);
+    const { input, key } = store.begin(unfinished.id, before?.input ?? toInput(catalog, draft, plan));
+    let task: Task;
     try {
-      requestKey.current ||= crypto.randomUUID();
-      const input = toInput(catalog, draft, plan);
-      const task = await api.post<Task>('/api/tasks', input, { key: requestKey.current });
-      requestKey.current = '';
-      setDraft(blank(origin));
-      notify('依頼を開きました');
-      onCreated(task.id);
+      task = await api.post<Task>('/api/tasks', input, { key });
     } catch (error) {
-      if (needsNewKey(error)) requestKey.current = '';
-      setProblem({ message: messageOf(error), outdated: isOutdated(error) });
-      // 見た内容と食い違った可能性がある。入力はそのままにして、今の内容だけを読み直す。
-      if (needsReread(error)) {
-        if (plan.registered) reread();
-        else refresh();
-      }
-    } finally {
-      sending.current = false;
-      setBusy(false);
+      failed(error);
+      return;
     }
+    store.complete(unfinished.id);
+    // 送っている間に別の画面へ移った人を、作った依頼へ引き戻さない。
+    if (!mounted.current) {
+      notify('依頼を登録しました。一覧から開けます');
+      void refresh();
+      return;
+    }
+    onSwitch(store.fresh(seed));
+    notify('依頼を開きました');
+    onCreated(task.id);
   };
 
   const criteria = (
@@ -214,18 +400,53 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
       noValidate
       aria-labelledby={fieldId('heading')}
       aria-busy={busy}
-      className="w-full min-w-0 space-y-4"
+      className="mx-auto w-full max-w-3xl min-w-0 space-y-5"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
       }}
     >
-      {/* 送信中に書き足した内容は成功時に消えるため、入力を止める。 */}
-      <fieldset disabled={busy} className="min-w-0 space-y-4">
-        <h2 id={fieldId('heading')} className="text-sm">
-          {child ? 'この成果から依頼' : '新しい依頼'}
-        </h2>
+      <fieldset disabled={busy} className="min-w-0 space-y-5">
+        <div className="min-w-0 space-y-2">
+          <h1 id={fieldId('heading')} className="text-xl">
+            {child ? 'この成果から依頼' : '新しい依頼'}
+          </h1>
+          {initialRefs.length && !orchestrated ? (
+            <p className="text-sm text-muted-foreground">
+              今の設定では、成果を引き継いだ依頼を作れません。必要な内容は本文に書いてください。
+            </p>
+          ) : null}
+          {resumed || unconfirmed ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+              <p className={`min-w-0 wrap-anywhere ${unconfirmed ? '' : 'text-muted-foreground'}`}>
+                {unconfirmed
+                  ? 'この依頼は、登録できたか確認できていません。入力を止めています。続け方は下のボタンで選べます。'
+                  : '前に書いた内容の続きです。'}
+              </p>
+              <Button variant="outline" size="sm" onClick={() => onSwitch(store.fresh(seed))}>
+                白紙から書く
+              </Button>
+            </div>
+          ) : null}
+          {store.sending(unfinished.id).map((other) => (
+            <p key={other.key} role="status" className="text-sm wrap-anywhere">
+              「{sentName(other)}」を登録しています。終わると一覧に出るので、もう一度書く必要はありません。
+            </p>
+          ))}
+        </div>
+        <div data-other-drafts="" className="min-w-0 empty:hidden">
+          <OtherDrafts
+            catalog={catalog}
+            entries={store.others(unfinished.id)}
+            sentOf={(other) => store.sent(other)}
+            rows={sources.rows}
+            onResume={onSwitch}
+            onDiscard={discard}
+          />
+        </div>
+      </fieldset>
 
+      <fieldset disabled={locked} className="min-w-0 space-y-5">
         {manual ? (
           <Field id={fieldId('request')} label="何を実現したいですか">
             <Textarea
@@ -234,9 +455,11 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
               className="max-h-[50dvh] min-h-36 px-3.5 py-3 md:text-base"
               value={draft.request}
               placeholder={
-                child
-                  ? '例: この調査から改善エピックを作って'
-                  : '例: 通知が遅れる条件を調べて。企画メモや前提条件も、そのまま貼り付けられます。'
+                !child
+                  ? '例: 通知が遅れる条件を調べて。企画メモや前提条件も、そのまま貼り付けられます。'
+                  : plan.mode === 'plan'
+                    ? '例: @1 の提案に沿って実装して。今の一覧の並び順は変えないで'
+                    : '例: この調査から改善エピックを作って'
               }
               onChange={(event) => edit({ request: event.target.value })}
               {...describe('request', false)}
@@ -257,12 +480,13 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
               className={entry ? undefined : 'max-w-48'}
               value={draft.issue}
               placeholder={entry ? '例: https://github.com/所有者/リポジトリ/issues/42' : '例: 42'}
-              onChange={(event) => edit({ issue: event.target.value })}
+              // 別の Issue にしたら、前の Issue で決まっていた対象に縛らない。
+              onChange={(event) => edit({ issue: event.target.value, shown: '' })}
               {...describe('issue', true)}
             />
           </Field>
         ) : null}
-        {/* ダイアログが最初にフォーカスする要素を入力欄にするため、入力欄より後に置く。 */}
+        {/* 先に触れる操作を入力欄にするため、入力欄より後に置く。 */}
         {(plan.github || plan.issue) && !plan.preparing ? (
           <Button
             variant="link"
@@ -273,9 +497,17 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
             {plan.issue ? '文章で依頼する' : 'GitHub Issue から依頼する'}
           </Button>
         ) : null}
+        {leftover(draft, plan) ? (
+          <p role="status" className="text-sm wrap-anywhere text-muted-foreground">
+            ほかに書いた依頼の内容は、今回は送りません。登録した後も「新しい依頼」に残します。
+          </p>
+        ) : null}
 
         {/* 選び直す欄と送信ボタンの間を空けないよう、変更点は選択欄より前に置く。 */}
-        <ProjectUpdate look={look} lost={lost} />
+        {unconfirmed ? null : (
+          // 続けて替わったときも、見える所へ動かして読み上げ直す。
+          <ProjectUpdate key={update.changes.join('\n')} look={update} lost={lost} />
+        )}
         <div className="space-y-2">
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             <SelectField
@@ -284,22 +516,15 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
               label="プロジェクト"
               value={plan.project}
               options={projects}
+              hint={
+                child && plan.project
+                  ? '引き継ぐ成果と同じプロジェクトです。参照をすべて外すと選べます。'
+                  : undefined
+              }
               disabled={child}
               invalid={problem?.field === 'project'}
               describedBy={problem?.field === 'project' ? errorId : undefined}
-              onChange={(name) => replace(changeProject(draft, name))}
-            />
-            <SelectField
-              id={fieldId('mode')}
-              name="mode"
-              label="種類"
-              value={plan.mode}
-              options={plan.modes.map((mode) => [mode, modeLabels[mode]])}
-              invalid={problem?.field === 'mode'}
-              describedBy={
-                problem?.field === 'mode' ? `${fieldId('mode-note')} ${errorId}` : fieldId('mode-note')
-              }
-              onChange={(mode) => edit({ mode })}
+              onChange={chooseProject}
             />
             {target ? (
               <SelectField
@@ -311,17 +536,21 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
                 disabled={!look.preview}
                 invalid={problem?.field === 'target'}
                 describedBy={problem?.field === 'target' ? errorId : undefined}
-                // 開発を選べず相談として見せている間に選んだら、見えている種類で依頼する。
-                onChange={(name) => edit({ target: name, shown: '', mode: plan.mode })}
+                // 使えなくなった対象を選び直したら、今選べる種類で依頼する。ほかの場合は、種類の選び直しを省かない。
+                onChange={(name) =>
+                  edit({ target: name, shown: '', mode: lost?.field === 'target' ? plan.mode : draft.mode })
+                }
               />
             ) : null}
           </div>
-          <p id={fieldId('mode-note')} className="text-sm text-muted-foreground">
-            {modeNote(plan)}
-          </p>
           {place ? (
             <p className="text-sm wrap-anywhere text-muted-foreground">
               作業対象 {plan.registered?.target} · {place}
+            </p>
+          ) : null}
+          {dropped ? (
+            <p role="status" className="text-sm wrap-anywhere">
+              {dropped}
             </p>
           ) : null}
         </div>
@@ -334,32 +563,38 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
             onChooseBackend={() => reveal('backend')}
             orchestrated={orchestrated}
           />
-        ) : null}
+        ) : unconfirmed ? null : (
+          <ProjectReread look={confirmed} />
+        )}
 
         {orchestrated && !plan.preparing ? (
-          <SourcePicker
-            sources={sources}
-            project={plan.project}
-            refs={draft.refs}
-            onChange={(refs) => edit({ refs })}
-          />
+          <SourcePicker sources={sources} project={plan.project} refs={draft.refs} onChange={cite} />
         ) : null}
+        <KindField
+          id={fieldId('mode')}
+          plan={plan}
+          lost={lostKind}
+          invalid={problem?.field === 'mode'}
+          describedBy={problem?.field === 'mode' ? errorId : undefined}
+          onChange={(mode) => edit({ mode })}
+        />
         {manual && plan.mode === 'quick' ? criteria : null}
-        {simulated ? (
-          <p id={fieldId('simulated')} className="text-sm text-muted-foreground">
-            {simulated}
-          </p>
-        ) : null}
-        {recipients ? (
-          <p id={fieldId('recipients')} className="text-sm wrap-anywhere">
-            {recipients}
-          </p>
-        ) : null}
-        {drafting ? (
-          <p id={fieldId('drafting')} className="text-sm wrap-anywhere">
-            {drafting}
-          </p>
-        ) : null}
+        <StartSummary
+          id={fieldId('outcome')}
+          outcome={outcome}
+          waiting={waitingFor}
+          limited={
+            limited
+              ? {
+                  id: fieldId('limited'),
+                  onShow: () => form.current?.querySelector<HTMLElement>('[data-stops]')?.focus(),
+                }
+              : null
+          }
+          simulated={simulated ? <p id={fieldId('simulated')}>{simulated}</p> : null}
+          recipients={recipients ? <p id={fieldId('recipients')}>{recipients}</p> : null}
+          drafting={drafting ? <p id={fieldId('drafting')}>{drafting}</p> : null}
+        />
       </fieldset>
 
       {problem ? (
@@ -371,6 +606,12 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
           {note}
         </p>
       ) : null}
+      {unconfirmed ? (
+        <p id={fieldId('unconfirmed')} className="text-sm wrap-anywhere">
+          同じ内容で送り直しても、依頼は 2
+          件になりません。すでに一覧にあれば、送り直す必要はありません。内容を変えるときは、一覧にないことを確かめてから「別の依頼として書き直す」を選んでください。
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         {/* 失敗後もキーボードの位置を保つため、disabled ではなく aria-disabled にする。 */}
         <Button
@@ -380,15 +621,26 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
           aria-describedby={told || undefined}
           className={held ? 'opacity-60' : undefined}
         >
-          {busy ? '登録しています…' : '依頼する'}
+          {busy ? '登録しています…' : unconfirmed ? '同じ内容で送り直す' : '依頼する'}
         </Button>
+        {unconfirmed ? (
+          <Button variant="outline" size="lg" disabled={busy} onClick={separate}>
+            別の依頼として書き直す
+          </Button>
+        ) : null}
         {demo && trying ? (
-          <Button variant="ghost" size="lg" disabled={busy} onClick={() => replace(blank())}>
+          <Button
+            variant="ghost"
+            size="lg"
+            disabled={locked}
+            onClick={() => replace(seedDraft({ ...seed, refs: noRefs }))}
+          >
             デモをやめる
           </Button>
         ) : null}
-        {demo && !written ? (
-          <Button variant="outline" size="lg" disabled={busy} onClick={() => replace(demo)}>
+        {/* デモは入力を置き換えるため、何か書いてあるときは出さない。 */}
+        {demo && !written({ draft, origin }) ? (
+          <Button variant="outline" size="lg" disabled={locked} onClick={() => replace(demo)}>
             <Play aria-hidden="true" />
             在庫表示のデモを試す
           </Button>
@@ -400,7 +652,7 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
         ) : null}
       </div>
 
-      <fieldset disabled={busy} className="min-w-0 border-b border-border">
+      <fieldset disabled={locked} className="min-w-0 border-b border-border">
         {manual ? (
           <Section title={plan.mode === 'quick' ? 'タイトル' : 'タイトル・受け入れ条件'} note={titleOf(draft)}>
             <Field id={fieldId('title')} label="タイトル（任意）" hint="空欄なら、依頼の最初の文から付けます。">
@@ -430,13 +682,18 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
         >
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             {/* 登録したプロジェクトの規約は Git の定義で決まり、ここでは選ばない。 */}
-            {plan.contexts.length ? (
+            {plan.contexts.length || plan.context ? (
               <SelectField
                 id={fieldId('context')}
                 name="context"
                 label="規約"
                 value={plan.context}
-                options={named(plan.contexts, plan.environments.length ? '作業環境に合わせる' : undefined)}
+                options={keepLost(
+                  plan.context,
+                  named(plan.contexts, plan.environments.length ? '作業環境に合わせる' : undefined),
+                )}
+                invalid={problem?.field === 'context'}
+                describedBy={problem?.field === 'context' ? errorId : undefined}
                 onChange={(context) => edit({ context })}
               />
             ) : null}
@@ -503,13 +760,14 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
               <legend className="font-medium">レビュー観点</legend>
               <div className="flex flex-wrap gap-x-4 gap-y-1">
                 <label className="flex items-center gap-2">
-                  <input type="checkbox" disabled checked readOnly />
+                  <input type="checkbox" className="accent-primary" disabled checked readOnly />
                   受け入れ条件（必須）
                 </label>
                 {optionalLenses.map(([lens, label]) => (
                   <label key={lens} className="flex items-center gap-2">
                     <input
                       type="checkbox"
+                      className="accent-primary"
                       name="lens"
                       value={lens}
                       checked={draft.lenses.includes(lens)}

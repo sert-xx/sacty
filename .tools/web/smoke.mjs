@@ -1,6 +1,7 @@
 // Run only the bundled demo in a separate journal and a fresh Playwright MCP
 // profile. The application is driven through the same UI a user sees. Every
-// scenario lives in smoke/ and leaves the page wide and without a dialog.
+// scenario lives in smoke/ and leaves the page wide and without a dialog. Once
+// there is a task, it also leaves the list or a task open, not a form.
 //
 // Without an argument, every scenario runs. While working on some of them,
 // --from NAME and --to NAME run that part and what it builds on.

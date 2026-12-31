@@ -11,7 +11,12 @@ const target = '[data-smoke-target]';
 const soon = 30_000;
 // Several containers run one after another before a task is ready.
 export const work = 180_000;
-const sizes = { wide: { width: 1400, height: 1000 }, narrow: { width: 390, height: 844 } };
+const sizes = {
+  wide: { width: 1400, height: 1000 },
+  narrow: { width: 390, height: 844 },
+  // The narrowest page that has to keep every word and control in reach.
+  compact: { width: 320, height: 640 },
+};
 // Scenarios provoke these on purpose. Any other error in the console fails.
 const provoked = ['401', '403', '409', 'ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'];
 
@@ -167,6 +172,11 @@ export async function openBrowser({ origin, out, secrets }) {
         assert.equal(await run('count', tag, within), 0, `${text} が要素として解釈されています。`);
       }
     },
+    /** A click scrolls to its target. This does not, so it notices a button that a person has to look for. */
+    reachable: (names, within) =>
+      until('すぐに押せない操作があります。', async () =>
+        (await run('unreachable', all(names), within)).join(' / '),
+      ),
     async absent(kind, names, within) {
       for (const name of all(names)) {
         assert.equal(await run('matches', kind, name, within), 0, `「${name}」は表示しない操作です。`);

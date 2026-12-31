@@ -3,19 +3,29 @@
 import { useState } from 'react';
 import { approvesOnPull } from '@/lib/publication';
 import type { Brief, Task } from '@/lib/types';
-import { type ActionDialogProps, ActionForm, sendFrom, useOpened } from './action-form';
+import { type ActionDialogProps, ActionForm, useOpened } from './action-form';
 import { isManaged, questionFor } from './available';
 import { BRIEF_LIMIT, type BriefDraft, briefLength, draftOf, editedBrief } from './brief';
+import { DiscardKept, type KeptForm, KeptInput, KeptNotice, sendTextFrom, writeText } from './kept-input';
 import { ACTION_LABELS } from './labels';
 import { Hint, NOTE_LIMIT, TextField } from './parts';
 import { InputError } from './request';
 
 export function ApproveDialog({ session }: ActionDialogProps) {
+  return (
+    <KeptInput kind="approve" session={session}>
+      {(form) => <ApproveForm session={session} {...form} />}
+    </KeptInput>
+  );
+}
+
+// 残すのは質問への回答だけ。提案の編集は、その提案の本文に対するものなので、開き直した提案には当てはめない。
+function ApproveForm({ session, kept, resumed, onDiscard }: ActionDialogProps & KeptForm) {
   const opened = useOpened(session);
   const { task } = opened;
   const original = task.brief;
   const question = questionFor('approve', opened);
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(question ? (kept?.note ?? '') : '');
   const [draft, setDraft] = useState(() => original && draftOf(original));
   const edited = original && draft && editedBrief(draft, original);
   return (
@@ -25,21 +35,37 @@ export function ApproveDialog({ session }: ActionDialogProps) {
       kind="approve"
       title={ACTION_LABELS.approve}
       submitLabel={edited ? '編集して承認' : ACTION_LABELS.approve}
+      keepsInput={Boolean(note.trim())}
       send={async () => {
         if (question && !note.trim()) throw new InputError('内容を入力してください。');
-        return sendFrom(session, opened, 'approve', { note: note.trim(), brief: edited });
+        const fields = { note: note.trim(), brief: edited };
+        return sendTextFrom(session, opened, 'approve', { note, question }, fields);
       }}
     >
+      <KeptNotice kind="approve" kept={kept} revision={task.revision} />
       <p>この提案を確定し、実装を開始します。</p>
       {approvesOnPull(task) && (
         <p>ここで承認するのは提案だけです。できた差分は {task.github} のドラフト PR で確認します。</p>
       )}
       {question && (
-        <TextField label={question} value={note} onChange={setNote} rows={4} limit={NOTE_LIMIT} required />
+        <TextField
+          label={question}
+          value={note}
+          onChange={(value) => {
+            setNote(value);
+            writeText(session, opened, 'approve', { note: value, question });
+          }}
+          rows={4}
+          limit={NOTE_LIMIT}
+          required
+          autoFocus={resumed}
+        />
       )}
+      <DiscardKept kept={kept} onDiscard={onDiscard} />
       {original && draft && (
         <BriefEditor task={task} draft={draft} length={briefLength(edited ?? original)} onChange={setDraft} />
       )}
+      {edited && <Hint>提案の編集は、閉じると消えます。必要な文章は、閉じる前に写してください。</Hint>}
     </ActionForm>
   );
 }

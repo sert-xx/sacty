@@ -2,10 +2,11 @@
 
 import { useState } from 'react';
 import { lookup } from '@/lib/lookup';
-import { mergedMeanwhile, previousMerged, updatesPull } from '@/lib/publication';
+import { previousMerged, revisesMerged, updatesPull } from '@/lib/publication';
 import type { Detail } from '@/lib/types';
 import { type ActionDialogProps, ActionForm, sendFrom, useOpened } from './action-form';
 import { actionLabel, publishNote, versionName } from './available';
+import { DiscardKept, type KeptForm, KeptInput, KeptNotice, sendTextFrom, writeText } from './kept-input';
 import { ACTION_LABELS, LENSES, STAGES, short } from './labels';
 import { Facts, NOTE_LIMIT, TextField } from './parts';
 
@@ -31,7 +32,10 @@ export function PublishDialog({ kind, session }: ActionDialogProps & { kind: 'pu
       <Facts
         rows={[
           ['対象', task.github],
-          ['更新する PR', updatesPull(task) ? task.published_url : undefined],
+          [
+            revisesMerged(task) ? '照合する PR' : '更新する PR',
+            updatesPull(task) ? task.published_url : undefined,
+          ],
           ['マージ先', task.branch],
           ['基準', short(task.base)],
           [versionName(task), short(task.candidate?.digest)],
@@ -55,7 +59,7 @@ export function CancelDialog({ session }: ActionDialogProps) {
       <p>実行中の処理を終了します。取り消した依頼は再開できません。</p>
       {updatesPull(opened.task) && (
         <p>
-          {mergedMeanwhile(opened.task)
+          {revisesMerged(opened.task)
             ? '前に発行した版の PR はマージ済みです。途中の修正は含まれていません。'
             : '前に発行した PR は閉じずに残ります。不要なら GitHub で閉じてください。'}
         </p>
@@ -80,24 +84,39 @@ function retryScope({ task, decision }: Detail): string {
 }
 
 export function RetryDialog({ session }: ActionDialogProps) {
+  return (
+    <KeptInput kind="retry" session={session}>
+      {(form) => <RetryForm session={session} {...form} />}
+    </KeptInput>
+  );
+}
+
+function RetryForm({ session, kept, resumed, onDiscard }: ActionDialogProps & KeptForm) {
   const opened = useOpened(session);
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(kept?.note ?? '');
   return (
     <ActionForm
       session={session}
       opened={opened}
       kind="retry"
       title={ACTION_LABELS.retry}
-      send={() => sendFrom(session, opened, 'retry', { note: note.trim() })}
+      keepsInput={Boolean(note.trim())}
+      send={() => sendTextFrom(session, opened, 'retry', { note, question: '' }, { note: note.trim() })}
     >
+      <KeptNotice kind="retry" kept={kept} revision={opened.task.revision} />
       <p>{retryScope(opened)}</p>
       <TextField
         label="追加の補足（任意）"
         value={note}
-        onChange={setNote}
+        onChange={(value) => {
+          setNote(value);
+          writeText(session, opened, 'retry', { note: value, question: '' });
+        }}
         limit={NOTE_LIMIT}
         hint="空欄でも、これまでの指示は引き継ぎます。補足は後の工程にも渡ります。"
+        autoFocus={resumed}
       />
+      <DiscardKept kept={kept} onDiscard={onDiscard} />
     </ActionForm>
   );
 }

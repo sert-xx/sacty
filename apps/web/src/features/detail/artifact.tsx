@@ -30,7 +30,7 @@ export function Origins({ from }: { from: List<string> }) {
   const refs = list(from);
   if (!refs.length) return null;
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm">
+    <div className="my-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm">
       <span className="text-muted-foreground">参照元</span>
       {refs.map((ref, index) => (
         <ArtifactButton key={ref} target={ref} label={`@${index + 1}　${refLabel(ref)}`} />
@@ -265,14 +265,14 @@ export function ArtifactBody({ artifact }: { artifact: ArtifactView }) {
           )}
         </>
       )}
-      {list(content.assumptions).length > 0 && (
-        <Section title="仮説">
-          <Bullets items={content.assumptions} />
-        </Section>
-      )}
       {list(content.unknowns).length > 0 && (
         <Section title="未確認・未決事項">
           <Bullets items={content.unknowns} />
+        </Section>
+      )}
+      {list(content.assumptions).length > 0 && (
+        <Section title="仮説">
+          <Bullets items={content.assumptions} />
         </Section>
       )}
       {list(content.evidence).length > 0 && (

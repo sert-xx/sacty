@@ -24,8 +24,14 @@ export const ACTION_LABELS: Record<ActionName, string> = {
 /** 発行した PR に対する reconcile の名前。公開の結果が不明なときの照合とは、目的が違う。 */
 export const SYNC_LABEL = 'マージ状態を確認';
 
+/** 発行した PR を開くだけのリンク。依頼にも GitHub にも何も送らない。 */
+export const PULL_LINK_LABEL = 'GitHub で PR を開く';
+
 /** 発行済みの PR に修正を反映するときの publish の名前。別の PR を作るように見せない。 */
 export const UPDATE_LABEL = 'ドラフト PR を更新';
+
+/** 前の版がマージ済みのときの publish の名前。もう反映できないので、更新できるように見せない。 */
+export const SETTLE_LABEL = 'マージ済みの PR と照合';
 
 /** 発行した版のレビュー中の pause の名前。止まるのはレビューだけで、依頼と PR はそのまま残る。 */
 export const STOP_REVIEW_LABEL = 'レビューを止める';

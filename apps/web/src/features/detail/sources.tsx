@@ -1,8 +1,12 @@
 'use client';
 
+import { Plus } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { canReuse, pageState } from '@/features/resources/model';
+import type { Catalog, OutputKind } from '@/lib/types';
 import { editionOf, list, outputRows } from './model';
-import { ArtifactButton, Callout, Prose, Section, StatusText, TextButton, useNavigation } from './parts';
-import type { DetailView } from './types';
+import { ArtifactButton, Callout, Hint, Prose, Section, StatusText, TextButton, useNavigation } from './parts';
+import type { ArtifactView, DetailView, OutputView } from './types';
 
 // 版の比較と新版での依頼は「関連情報」が受け持つ。ここでは判断の前に気付けるようにする。
 export function SourceNotice({ view }: { view: DetailView }) {
@@ -24,16 +28,83 @@ export function SourceNotice({ view }: { view: DetailView }) {
   );
 }
 
-// 現在と過去の成果を同じ一覧に置き、版を取り違えずに開けるようにする。
+const DEVELOPABLE: readonly OutputKind[] = ['research', 'epic', 'research-epic', 'inspect'];
+
+/** 開発に進む入口を出せるか。資料だけのプロジェクトと、知識を整理する依頼の成果からは、開発を始められない。 */
+export function canDevelop(output: OutputView, view: DetailView, catalog: Catalog): boolean {
+  const { notes_only: notes, study } = view.task;
+  return !notes && !study && DEVELOPABLE.includes(output.kind) && canReuse(output, view, catalog);
+}
+
+/** 届いた成果の種類と版、次の使い道。本文を押し下げないよう、1 行に収める。 */
+export function ResultBar({
+  view,
+  artifact,
+  catalog,
+  onNew,
+}: {
+  view: DetailView;
+  artifact: ArtifactView;
+  catalog: Catalog;
+  onNew: (refs?: string[], mode?: 'plan') => void;
+}) {
+  const { openTab } = useNavigation();
+  const row = outputRows(view.task).find(({ output }) => output.ref === artifact.ref);
+  if (!row) return null;
+  const { kind, output } = row;
+  const develops = canDevelop(output, view, catalog);
+  return (
+    <div className="mb-6 border-b border-border pb-3 text-sm">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span className="font-medium">
+          {kind} · r{editionOf(output.ref)}
+        </span>
+        {output.withdrawn && <StatusText tone="hold">引き継ぎ停止中</StatusText>}
+        <TextButton onClick={() => openTab('resources')}>引き継ぎの設定</TextButton>
+        {develops && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="sm:ml-auto"
+            onClick={() => onNew([output.ref], 'plan')}
+          >
+            <Plus aria-hidden="true" />
+            開発の依頼を用意
+          </Button>
+        )}
+      </div>
+      {develops && (
+        <Hint>
+          「開発の依頼を用意」は、この版を参照した新しい依頼を開きます。送信するまで何も始まりません。
+        </Hint>
+      )}
+    </div>
+  );
+}
+
+/** 下書きの次の行き先。反映できないときは、その理由を先に示す。 */
+export function PageRoute({ view, catalog }: { view: DetailView; catalog: Catalog }) {
+  const { openTab } = useNavigation();
+  const state = pageState(view, catalog);
+  return (
+    <Section title="ページへの反映">
+      {state.kind === 'blocked' && <Prose>{state.reason}</Prose>}
+      <TextButton onClick={() => openTab('resources')}>関連情報で公開先と反映結果を確認する</TextButton>
+    </Section>
+  );
+}
+
+// 本文に出している版は並べず、取り違えずに開けるよう、ほかの版には新旧を添える。
 export function Outputs({ view }: { view: DetailView }) {
   const { openTab } = useNavigation();
-  const rows = outputRows(view.task);
+  const { artifact } = view;
+  const rows = outputRows(view.task).filter(({ output }) => output.ref !== artifact?.ref);
   if (!rows.length) return null;
   return (
     <Section
-      title="成果物"
+      title={artifact ? 'ほかの版の成果' : '成果物'}
       count={rows.length}
-      aside={<TextButton onClick={() => openTab('resources')}>引き継ぎの設定</TextButton>}
+      aside={!artifact && <TextButton onClick={() => openTab('resources')}>引き継ぎの設定</TextButton>}
     >
       <ul>
         {rows.map(({ output, kind, latest }) => (

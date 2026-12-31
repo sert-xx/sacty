@@ -1,14 +1,23 @@
 'use client';
 
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type FormEvent, type ReactNode, useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { Navigation } from '@/features/detail/parts';
 import type { Api } from '@/lib/api';
 import { useFormFocus } from '@/lib/form-focus';
 import type { ActionKind, Detail } from '@/lib/types';
+import { canReuseText } from './available';
 import type { Target } from './contract';
-import { type ActionFields, describeFailure, InputError, sendAction, statusOf } from './request';
+import {
+  type ActionFields,
+  formNotes,
+  InputError,
+  isStale,
+  sendAction,
+  type SendFailure,
+  statusOf,
+} from './request';
 
 // ダイアログを開いている間、フッターが渡す状態と操作。detail は常に最新の取得結果。
 export interface ActionSession {
@@ -63,27 +72,32 @@ export function ActionForm({
   title: string;
   submitLabel?: string;
   danger?: boolean;
+  // 書いた文章が、閉じた後も残るか。
   keepsInput?: boolean;
   send: () => Promise<Target>;
   children: ReactNode;
 }) {
-  const [error, setError] = useState('');
+  const [failure, setFailure] = useState<SendFailure>();
   const [done, setDone] = useState(false);
   const { busy } = session;
-  const stale = !busy && !done && opened.task.revision !== session.detail.task.revision;
+  // 応答を待つ間に進んだ版は、この送信の結果かもしれないので、まだ版違いとは伝えない。
+  const stale = !busy && !done && isStale(opened.task, session.detail.task);
+  const notes = formNotes(failure, stale, keepsInput, canReuseText(kind, session.detail));
+  const notesId = useId();
   // 受理された後は閉じるだけなので、フォーカスを戻さない。
   const heading = useFormFocus(busy || done, kind);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (done) return;
+    // ボタンを押さない送信（Enter など）も、ここで止める。
+    if (done || stale) return;
     void session.run(async () => {
-      setError('');
+      setFailure(undefined);
       let updated: Target;
       try {
         updated = await send();
       } catch (cause) {
-        setError(describeFailure(cause, keepsInput));
+        setFailure({ cause, kept: keepsInput });
         // 公開の失敗のように、エラーを返しても版が進む操作がある。
         if (!(cause instanceof InputError) && statusOf(cause) !== 401) session.refresh();
         return;
@@ -105,25 +119,29 @@ export function ActionForm({
           {children}
         </fieldset>
       </div>
-      {error ? (
-        <p role="alert" className="text-sm leading-relaxed text-destructive wrap-anywhere">
-          {error}
-        </p>
-      ) : (
-        stale && (
-          <p role="status" className="text-sm leading-relaxed text-muted-foreground">
-            確認中にタスクが更新されました。この内容のままでは送信できません。一度閉じて、最新の状態を確認してください。
-          </p>
-        )
+      {notes.length > 0 && (
+        <div
+          id={notesId}
+          role="alert"
+          className="grid gap-1.5 text-sm leading-relaxed text-destructive wrap-anywhere"
+        >
+          {notes.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+        </div>
       )}
       <DialogFooter>
         <Button type="button" variant="ghost" disabled={busy} onClick={session.close}>
           戻る
         </Button>
+        {/* 版違いは操作の途中で届く。フォーカスを失わず理由を読めるよう、disabled ではなく aria-disabled にする。 */}
         <Button
           type="submit"
-          variant={danger ? 'destructive' : 'default'}
+          variant={stale ? 'outline' : danger ? 'destructive' : 'default'}
+          className={stale ? 'pointer-events-none opacity-50' : undefined}
           disabled={busy || done}
+          aria-disabled={stale || undefined}
+          aria-describedby={stale ? notesId : undefined}
           aria-busy={busy}
         >
           {busy ? '処理中…' : submitLabel}

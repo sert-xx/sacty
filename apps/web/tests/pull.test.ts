@@ -3,8 +3,11 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { actionLabel, availableActions, footerNote } from '@/features/actions/available';
-import { pipeline, pullNotice, taskStatus } from '@/features/detail/model';
+import { pipeline, taskStatus } from '@/features/detail/model';
+import { NavigationProvider } from '@/features/detail/parts';
 import { MAX_POSTS, postLink, pullActivity, visibleText } from '@/features/detail/pull';
+import { pullNotice } from '@/features/detail/pull-notice';
+import { pullProof } from '@/features/detail/pull-proof';
 import { PullPanel } from '@/features/detail/pull-view';
 import { reviewsPull, updatesPull } from '@/lib/publication';
 import type {
@@ -72,6 +75,12 @@ const detail = (
   actions,
   decision: { verdict: 'pass' },
   pull_posts,
+});
+
+/** レビューと CI が揃い、人が GitHub で判断する段階だとサーバーが示した依頼。 */
+const ready = (...parts: Parameters<typeof detail>): Detail => ({
+  ...detail(...parts),
+  standing: { group: 'attention', code: 'pull_ready' },
 });
 
 /** 投稿の扱い。選ぶ規則はサーバーの試験で確かめるので、ここでは選んだ結果を渡す。 */
@@ -427,7 +436,7 @@ test('自動確認に失敗している間は、前回の成功を今の成功�
   const notice = pullNotice(detail(stored));
   assert.equal(notice?.tone, 'hold');
   assert.match(notice?.body ?? '', /^PR の自動確認に失敗しています。.*最後に確認できた時点.*履歴にあります/);
-  assert.match(footerNote(task(stored)), /マージ待ちです。PR の自動確認に失敗しています$/);
+  assert.equal(footerNote(task(stored)), 'PR の今の状態を確認できていません。PR の自動確認に失敗しています');
 
   // 回復した後と、もう確かめないマージの後には示さない。
   for (const more of [{ pr_watch_failed: undefined }, { pr_status: 'merged' as const }]) {
@@ -463,13 +472,102 @@ test('次にできることは、サーバーが示した操作だけを案内�
   const next = (phase: PullReview['phase'], actions: Detail['actions']) =>
     activityOf({ pr_review: review({ phase }) }, actions).next.join('');
   assert.match(next('attention', ['reconcile', 'revise']), /「修正を依頼」/);
-  assert.match(next('fix', ['reconcile', 'revise']), /自動で修正を始めます.*「修正を依頼」.*先にマージすると/);
+  assert.match(next('fix', ['reconcile', 'revise']), /自動で修正を始めます.*「修正を依頼」/);
+  // 先にマージしたときの結果は、欄の上の案内が一度だけ伝える。
+  const proposed = pullNotice(detail({ pr_review: review({ phase: 'fix' }) }, ['reconcile', 'revise']));
+  assert.match(proposed?.body ?? '', /^先にマージすると、候補が入らないまま/);
   for (const phase of ['attention', 'fix', 'incomplete', 'applied'] as const)
     assert.doesNotMatch(next(phase, ['reconcile']), /「/, phase);
   // 下書きでなければ自動の修正は始まらない。
   const marked = activityOf({ pr_feed: feed({ draft: false }), pr_review: review({ phase: 'fix' }) });
   assert.match(marked.next[0], /自動では修正しません/);
-  assert.match(next('clear', ['reconcile', 'revise']), /人が PR をマージします/);
+  const cleared = pullActivity(ready({ pr_review: review() }, ['reconcile', 'revise']));
+  assert.match(cleared?.next.join('') ?? '', /人が PR をマージします/);
+  // 指摘がないという結果だけでは、マージに進めるとは案内しない。
+  assert.doesNotMatch(next('clear', ['reconcile', 'revise']), /マージ/);
+  // 受け付けられない修正の依頼へは案内せず、先に下書きへ戻してもらう。
+  for (const phase of ['attention', 'fix'] as const) {
+    const lifted = { pr_feed: feed({ draft: false }), pr_review: review({ phase }) };
+    const text = activityOf(lifted, ['reconcile', 'revise']).next.join('');
+    assert.match(text, /先に GitHub で PR を下書きに戻してください/, phase);
+    assert.doesNotMatch(text, /「修正を依頼」/, phase);
+  }
+});
+
+const candidate = {
+  id: 'v1',
+  digest: 'digest-1',
+  paths: ['src/stock.mjs'],
+  added: 1,
+  deleted: 1,
+  summary: '下限を設けた',
+};
+
+test('指摘の確認と、変わった動作、変わらなかった動作を、今の判断と実行の記録からだけ示す', () => {
+  const adopted = { file: 'pull-1', line: 1, fact: '-1 と出る\u202e', impact: '0 と出る', uncertainty: '' };
+  const reports = {
+    scope: report('scope'),
+    maintenance: report('maintenance'),
+    earlier: report('earlier', { 'earlier-1': adopted }),
+  };
+  const judgment: Judgment = {
+    verdict: 'pass',
+    action: '',
+    responses: [{ ref: 'earlier-1', use: 'keep', reason: '下限で止まる' }],
+  };
+  const record = { id: 'one', candidate_id: 'v1', digest: 'digest-1', inputs: '', reports, judgment };
+  const changed = { input: '在庫 0 で 1 個注文', before: '-1', after: '0' };
+  const kept = { input: '在庫 3 で 1 個注文', before: '2', after: '2' };
+  const view: Detail = {
+    ...detail({ candidate, decisions: [record], source_paths: ['src'] }),
+    judgment,
+    comparisons: [{ check: 1, rows: [changed, kept] }, { check: 2 }],
+  };
+  const proof = pullProof(view) ?? assert.fail('根拠がない');
+  // 指摘の確認を先に示し、投稿を読んだ文の、並び順を変える文字は働かせない。
+  assert.deepEqual(
+    proof.groups.map(({ lens }) => lens),
+    ['earlier', 'maintenance'],
+  );
+  const [answer] = proof.groups[0].rows;
+  assert.deepEqual([answer.label, answer.fact], ['解消と判断', '-1 と出る\ufffd']);
+  assert.deepEqual([proof.changed, proof.kept, proof.operation], [[changed], [kept], null]);
+
+  const nothing = () => undefined;
+  const navigation = { openTab: nothing, openArtifact: nothing, openRecord: nothing };
+  const show = (shown: Detail) =>
+    renderToStaticMarkup(
+      createElement(NavigationProvider, { value: navigation }, createElement(PullPanel, { view: shown })),
+    );
+  const html = show(view);
+  assert.match(html, /指摘と動作の確認.*発行した版の記録です.*下限で止まる.*公開後レビュー 1 の修正 1/);
+  assert.match(html, /結果が変わった例 · 1 件.*変更前と同じ結果の例 · 1 件.*ここにない動作は比べていません/);
+  assert.match(html, /未確認の点と注意 · 2 件.*範囲の外での利用や影響は未確認.*検証 2 の動作は/);
+
+  // 今の判断がなければ、前の判断の結論を引き継がない。比べた結果がなければ、維持したとも書かない。
+  const undecided = { ...view, judgment: undefined, comparisons: undefined };
+  assert.deepEqual(pullProof(undecided)?.groups, []);
+  assert.match(show(undecided), /比べられた結果はありません/);
+  assert.doesNotMatch(show(undecided), /解消と判断|同じ結果の例/);
+});
+
+test('根拠は、PR との関係が分かる版にだけ示し、違う版の結果に見せない', () => {
+  const scope = (overrides: Partial<Task>) =>
+    pullProof(detail({ candidate, check_notes: ['注意'], ...overrides }))?.scope;
+  assert.equal(scope({}), '発行した版の記録です。');
+  assert.equal(
+    scope({ state: 'running', pr_review: review({ phase: 'observing' }) }),
+    '発行した版の記録です。',
+  );
+  assert.match(scope({ pr_status: 'changed' }) ?? '', /今の先端は別の版/);
+  const revised = { pr_head: undefined, pr_status: undefined, pr_previous: previous };
+  assert.match(scope({ ...revised, state: 'ready' }) ?? '', /まだ PR に入っていない版/);
+  const problem = { code: 'publish_unconfirmed', message: '' };
+  assert.match(scope({ ...revised, state: 'publishing', problem }) ?? '', /確認できていない版/);
+  // 作り直している間と、ほかの方式の依頼には出さない。
+  assert.equal(scope({ ...revised, state: 'running', stage: 'implement' }), undefined);
+  assert.equal(scope({ pr_first: undefined }), undefined);
+  assert.equal(pullProof(detail({ candidate })), null);
 });
 
 test('使えない版では、レビューのどの結果からも、マージや自動の修正を勧めない', () => {
@@ -489,7 +587,9 @@ test('使えない版では、レビューのどの結果からも、マージ�
       assert.doesNotMatch(next(view), /「修正を依頼」|修正を始めます|マージを判断|人が PR をマージ/, phase);
     }
   }
-  assert.match(next(detail({ outputs: [trial], pr_review: review() }, actions)), /人が PR をマージします/);
+  assert.match(next(ready({ outputs: [trial], pr_review: review() }, actions)), /人が PR をマージします/);
+  // 停止は、マージに進めるというサーバーの案内より優先する。
+  assert.doesNotMatch(next(ready({ outputs, pr_review: review() }, actions)), /人が PR をマージします/);
 
   const pr_review = review({ phase: 'observing' });
   const reviewing = detail({ state: 'running', stage: 'observe', outputs, pr_review }, ['pause', 'cancel']);

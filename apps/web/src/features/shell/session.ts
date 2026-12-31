@@ -85,17 +85,6 @@ export function keyFromHash(hash: string): { found: boolean; key: string } {
   return { found: key !== null, key: key?.trim() ?? '' };
 }
 
-export function taskFromSearch(search: string): string | null {
-  const id = new URLSearchParams(search).get('task') ?? '';
-  return /^[A-Za-z0-9_-]{1,128}$/.test(id) ? id : null;
-}
-
-export function showTaskInAddress(id: string | null): void {
-  const { pathname, search } = window.location;
-  const query = id ? `?task=${encodeURIComponent(id)}` : '';
-  if (query !== search) window.history.replaceState(null, '', pathname + query);
-}
-
 // 最初の置き換えで、トークンをアドレス欄と履歴からすぐに外す。Next.js のルーターは
 // 起動時の URL を覚えていて後から書き戻すため、起動が済んでから同じ URL を伝え直す。
 export function removeHash(): void {

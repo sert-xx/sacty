@@ -1,10 +1,13 @@
+import { openPull } from '@/features/detail/open-pull';
 import { lookup } from '@/lib/lookup';
 import {
   approvesOnPull,
   publishUnconfirmed,
   type PullPhase,
   pullPhase,
+  pullTurn,
   reviewsPull,
+  revisesMerged,
   updatesPull,
   watchFailed,
 } from '@/lib/publication';
@@ -14,6 +17,7 @@ import {
   ACTION_LABELS,
   type Intent,
   INTENTS,
+  SETTLE_LABEL,
   STAGES,
   STOP_REVIEW_LABEL,
   SYNC_LABEL,
@@ -75,18 +79,65 @@ export function availableActions(detail: Detail, orchestrator: boolean): ActionN
   return names.filter((name) => !refused.includes(name));
 }
 
+/**
+ * 状態を変える操作を今もフッターから選べて、選ぶと内容を確かめる画面が開くか。
+ * 開いている間に、選べなくなることも、選ぶとすぐに始まる操作に変わることもある。
+ */
+export const canReopen = (kind: ActionKind, detail: Detail): boolean =>
+  availableActions(detail, false).includes(kind) && opensDialog(kind, detail.task);
+
+/** 書いた文章を、開き直した画面の入力欄に戻せるか。質問がなくなった提案の承認には、文章の欄がない。 */
+export const canReuseText = (kind: ActionKind, detail: Detail): boolean =>
+  canReopen(kind, detail) && (kind !== 'approve' || Boolean(questionFor('approve', detail)));
+
+/** 引き継ぐ先が開発に決まっているか。ほかの成果は、次の進め方を新しい依頼で選ぶ。 */
+export const followMode = (detail: Pick<Detail, 'actions' | 'task'>): 'plan' | undefined =>
+  continuesAnew(detail) || pullPhase(detail.task) === 'overtaken' ? 'plan' : undefined;
+
 export interface ActionLayout {
   primary?: ActionName;
   secondary: ActionName[];
-  // 目立たせない操作。条件と進め方の変更、取り消し。
+  // 目立たせない操作。条件と進め方の変更、取り消し、PR で承認する依頼の補助。
   minor: ActionName[];
 }
 
-export function arrangeActions(names: ActionName[]): ActionLayout {
-  const minor = names.filter((name) => ['amend', 'replan', 'cancel'].includes(name));
+/** PR で承認する依頼で、待てば進むか、確かめ直すだけの操作。人に求めている操作に見せない。 */
+function assistsPull(name: ActionName, phase: PullPhase | null): boolean {
+  if (phase === null) return false;
+  if (name === 'publish') return phase === 'waiting';
+  if (name === 'reconcile') return phase !== 'unconfirmed';
+  return name === 'download' && phase !== 'overtaken';
+}
+
+/** 前の版がマージ済みでも勧めてよい操作。作業を続けても同じ PR には反映できないので、片付けと照合だけにする。 */
+const SETTLING: readonly ActionName[] = ['cleanup', 'publish', 'reconcile'];
+
+export function arrangeActions(names: ActionName[], task: Task): ActionLayout {
+  const phase = pullPhase(task);
+  const minor = names.filter(
+    (name) => ['amend', 'replan', 'cancel'].includes(name) || assistsPull(name, phase),
+  );
   const main = names.filter((name) => !minor.includes(name));
-  const primary = main.find((name) => name !== 'revise') ?? main[0];
+  // 一時停止と、PR で承認する依頼の修正や保存は、選べるだけで、次に行うことではない。
+  const optional: ActionName[] = phase === null ? ['pause'] : ['pause', 'revise', 'download'];
+  const behind = revisesMerged(task);
+  const choices = main.filter((name) => !optional.includes(name) && (!behind || SETTLING.includes(name)));
+  const primary = choices.find((name) => name !== 'revise') ?? choices[0];
   return { primary, secondary: main.filter((name) => name !== primary), minor };
+}
+
+/**
+ * PR を開くリンクの見せ方。人が GitHub で確かめる番のときだけ主操作にし、
+ * 使えない版、違う版、閉じた PR、自動の処理や CI を待つ間は、開けるだけにする。
+ */
+export function pullEntry(
+  detail: Pick<Detail, 'pull_posts' | 'source_warning' | 'standing' | 'task'>,
+): 'default' | 'outline' | null {
+  const { task } = detail;
+  const issued = task.state === 'published' || pullPhase(task) === 'overtaken';
+  if (!approvesOnPull(task) || !task.published_url || !issued) return null;
+  const waits = isHeld(detail) || openPull(detail)?.code === 'ci_pending';
+  return pullTurn(task) === 'person' && !waits ? 'default' : 'outline';
 }
 
 /** 発行した PR の今の状態を読むだけの照合。何も作らないので、送る前の確認を挟まない。 */
@@ -95,17 +146,17 @@ export const syncsPull = (name: ActionName, task: Task): boolean =>
 
 export function actionLabel(name: ActionName, task: Task): string {
   if (syncsPull(name, task)) return SYNC_LABEL;
-  if (name === 'publish' && updatesPull(task)) return UPDATE_LABEL;
+  if (name === 'publish' && updatesPull(task)) return revisesMerged(task) ? SETTLE_LABEL : UPDATE_LABEL;
   if (name === 'pause' && reviewsPull(task)) return STOP_REVIEW_LABEL;
   return ACTION_LABELS[name === 'revise' && isPlanningQuestion(task) ? 'answer' : name];
 }
 
 // 公開の処理中と結果が不明なときの説明は、ほかの方式と同じなので footerNote に任せる。
-const PULL_NOTES: Readonly<Record<Exclude<PullPhase, 'publishing' | 'unconfirmed'>, string>> = {
+// 開いた PR の説明は、詳細の案内と同じ見出しを使う。
+const PULL_NOTES: Readonly<Record<Exclude<PullPhase, 'open' | 'publishing' | 'unconfirmed'>, string>> = {
   waiting: '検証を終えました。ドラフト PR を自動で作成します',
   failed: 'ドラフト PR を作成できていません',
   overtaken: '前に発行した版がマージ済みです。今回の修正版は反映されていません',
-  open: '差分の承認は GitHub の PR で行います。マージ待ちです',
   changed: 'PR が、発行した版と違います',
   closed: 'PR はマージされずに閉じられました',
   merged: '対象の PR のマージを確認しました',
@@ -117,9 +168,14 @@ const UPDATE_NOTES: typeof PULL_NOTES = {
   failed: 'ドラフト PR を更新できていません。前に発行した PR は残っています',
 };
 
-/** warned は参照元の警告があるか。依頼の記録だけでは分からない。 */
-export function footerNote(task: Task, warned = false): string {
+/** warned は参照元の警告があるか。derived はサーバーが導いた状況。どちらも依頼の記録だけでは分からない。 */
+export function footerNote(
+  task: Task,
+  warned = false,
+  derived: Pick<Detail, 'pull_posts' | 'standing'> = {},
+): string {
   if (task.page_pending) return '反映後の照合が必要です';
+  if (revisesMerged(task)) return PULL_NOTES.overtaken;
   if (['ready', 'approved'].includes(task.state) && trialWithdrawn(task))
     return '納品停止中です。引き継ぎの設定を確認してください';
   if (awaitsUnmet(task)) return '未実施の作業への回答が必要です';
@@ -128,14 +184,15 @@ export function footerNote(task: Task, warned = false): string {
   const reason = stopped ? '。引き継ぎは停止中です' : '';
   if (reviewsPull(task) && ['queued', 'running'].includes(task.state))
     return `発行した版をレビューしています。PR と差分は変わりません${reason}`;
-  const phase = pullPhase(task);
-  const pull = lookup(updatesPull(task) ? UPDATE_NOTES : PULL_NOTES, phase ?? undefined);
-  if (pull) {
-    const failing = watchFailed(task) ? '。PR の自動確認に失敗しています' : '';
-    if (phase === 'open' && (stopped || warned))
+  const failing = watchFailed(task) ? '。PR の自動確認に失敗しています' : '';
+  const open = openPull({ pull_posts: derived.pull_posts, standing: derived.standing, task });
+  if (open) {
+    if (stopped || warned)
       return `この PR はマージしないでください${reason || '。参照元の確認が必要です'}${failing}`;
-    return `${pull}${reason}${failing}`;
+    return `${open.title}${failing}`;
   }
+  const pull = lookup(updatesPull(task) ? UPDATE_NOTES : PULL_NOTES, pullPhase(task) ?? undefined);
+  if (pull) return `${pull}${reason}${failing}`;
   switch (task.state) {
     case 'delivered':
       return '成果を保存しました';
@@ -179,6 +236,8 @@ export const versionName = (task: Task): string => (approvesOnPull(task) ? '検�
 // 対象と、行わないことを送る前に示す。
 export function publishNote(kind: 'publish' | 'reconcile', task: Task): string {
   const updating = updatesPull(task);
+  if (revisesMerged(task))
+    return `前に発行した版はマージ済みです。${versionName(task)}が、その PR に入っているかを照合します。入っていなければ、この依頼では反映できないことを記録します。PR の作成、更新、マージは行いません。`;
   if (kind === 'publish') {
     if (updating)
       return '前に発行したドラフト PR に、修正した版を加えます。別の PR の作成とマージは行いません。閉じた PR と、下書きを解除した PR は更新できません。';

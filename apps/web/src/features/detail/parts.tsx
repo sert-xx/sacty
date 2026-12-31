@@ -33,12 +33,13 @@ export function useNavigation(): Navigation {
   return value;
 }
 
+// 同じ色を使う状態があるので、色だけに頼らず、形の違うアイコンと文字を必ず添える。
 const TONES: Readonly<Record<Tone, { icon: LucideIcon; text: string; box: string }>> = {
-  good: { icon: CircleCheck, text: 'text-emerald-700', box: 'border-emerald-600' },
-  active: { icon: Clock, text: 'text-sky-700', box: 'border-sky-600' },
-  attention: { icon: CircleAlert, text: 'text-amber-700', box: 'border-amber-500' },
-  hold: { icon: CirclePause, text: 'text-amber-700', box: 'border-amber-500' },
-  withdrawn: { icon: Undo2, text: 'text-violet-700', box: 'border-violet-500' },
+  good: { icon: CircleCheck, text: 'text-success', box: 'border-success' },
+  active: { icon: Clock, text: 'text-info', box: 'border-info' },
+  attention: { icon: CircleAlert, text: 'text-warning', box: 'border-warning' },
+  hold: { icon: CirclePause, text: 'text-warning', box: 'border-warning' },
+  withdrawn: { icon: Undo2, text: 'text-warning', box: 'border-warning' },
   idle: { icon: CircleDashed, text: 'text-muted-foreground', box: 'border-border' },
 };
 

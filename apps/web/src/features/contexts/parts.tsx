@@ -5,7 +5,7 @@ import { Label } from '@/components/ui/label';
 import { diffLines } from './model';
 
 export const selectClass =
-  'h-9 w-full min-w-0 rounded-lg border border-border bg-background px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50';
+  'h-9 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50';
 
 export function Field({
   id,
@@ -45,8 +45,8 @@ export function Prose({ children }: { children: string }) {
 }
 
 const lineClass = {
-  add: 'bg-primary/10',
-  remove: 'bg-destructive/10',
+  add: 'bg-success-subtle',
+  remove: 'bg-destructive-subtle',
   hunk: 'text-muted-foreground',
   plain: '',
 };
@@ -63,7 +63,7 @@ export function Diff({ children }: { children: string }) {
       aria-label="変更の差分"
       // 長い差分をキーボードでもスクロールできるようにする。
       tabIndex={0}
-      className="max-h-[50dvh] overflow-auto rounded-lg border border-border py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="max-h-[50dvh] overflow-auto rounded-lg border border-border py-2"
     >
       <pre className="font-mono text-xs leading-6 wrap-anywhere whitespace-pre-wrap">
         {lines.map((line) => (

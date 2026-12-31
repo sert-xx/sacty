@@ -10,7 +10,8 @@ export interface TaskActionsProps {
   notify: (message: string) => void;
   refresh: () => void;
   select: (id: string) => void;
-  onNew: (refs?: string[]) => void;
+  // 'plan' は、成果を引き継いで開発の提案から始めるときに渡す。
+  onNew: (refs?: string[], mode?: 'plan') => void;
   // 本文側のタブと記録を開く入口。本文が表示されるまでは null。
   navigation: RefObject<Navigation | null>;
 }
@@ -18,6 +19,8 @@ export interface TaskActionsProps {
 // follow と download はタスクの状態を変えないため、サーバーの actions には含まれない。
 export type ActionName = ActionKind | 'follow' | 'download';
 export type DirectionKind = 'revise' | 'answer' | 'replan';
+// 人が文章を書く操作。書いた文章は、接続の間だけ、依頼と操作の組ごとに残す。
+export type TextKind = DirectionKind | 'amend' | 'approve' | 'redirect' | 'retry';
 
 // 操作の対象にする版。
 export interface Target {

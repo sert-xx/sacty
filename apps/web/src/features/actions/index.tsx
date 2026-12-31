@@ -2,7 +2,9 @@
 
 import {
   Check,
+  ChevronDown,
   Download,
+  ExternalLink,
   GitPullRequest,
   type LucideIcon,
   MessageCircleQuestion,
@@ -12,9 +14,10 @@ import {
   Plus,
   RefreshCw,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { githubLink } from '@/features/detail/model';
 import type { Navigation } from '@/features/detail/parts';
 import type { ActionKind } from '@/lib/types';
 import { AcceptDialog } from './accept-dialog';
@@ -25,16 +28,19 @@ import {
   arrangeActions,
   availableActions,
   continuesAnew,
+  followMode,
   footerNote,
   isPlanningQuestion,
   opensDialog,
+  pullEntry,
   syncsPull,
 } from './available';
 import { AmendDialog, RedirectDialog } from './change-dialogs';
 import { CancelDialog, PublishDialog, RetryDialog } from './confirm-dialogs';
 import type { ActionName, Target, TaskActionsProps } from './contract';
 import { DirectionDialog } from './direction-dialog';
-import { resultMessage, short } from './labels';
+import { foldedActions } from './folding';
+import { PULL_LINK_LABEL, resultMessage, short } from './labels';
 import { describeFailure, patchPath, sendAction, statusOf } from './request';
 
 export type { TaskActionsProps } from './contract';
@@ -57,12 +63,18 @@ const ICONS: Partial<Record<ActionName, LucideIcon>> = {
   revise: Pencil,
 };
 
+/** 狭い画面では、主操作を残りの幅まで広げて、補助の操作より選びやすくする。 */
+const EMPHASIS = { default: 'max-sm:grow', outline: '', ghost: 'text-muted-foreground' } as const;
+
 function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }: TaskActionsProps) {
   const { task } = detail;
   const [dialog, setDialog] = useState<{ kind: ActionKind; serial: number }>();
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [settled, setSettled] = useState(0);
+  // 狭い画面で、補助の操作を開いているか。
+  const [more, setMore] = useState(false);
+  const controls = useId();
   // state の反映を待たずに二度押しを止める。
   const lock = useRef(false);
   const leaving = useRef<(navigation: Navigation) => void>(undefined);
@@ -76,7 +88,10 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
 
   // 操作が受理された版を取得し終えるまで、古い内容に対する次の操作を受け付けない。
   const waiting = task.revision < settled;
-  const { primary, secondary, minor } = arrangeActions(availableActions(detail, Boolean(catalog.orchestrator)));
+  const offered = availableActions(detail, Boolean(catalog.orchestrator));
+  const { primary, secondary, minor } = arrangeActions(offered, task);
+  const entry = pullEntry(detail);
+  const pullUrl = entry && githubLink(task.published_url);
 
   const run = async (work: () => Promise<void>) => {
     if (lock.current) return;
@@ -121,7 +136,7 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
     if (lock.current || waiting) return;
     if (name === 'follow') {
       const latest = task.outputs?.at(-1);
-      if (latest) onNew([latest.ref]);
+      if (latest) onNew([latest.ref], followMode(detail));
     } else if (name === 'download') {
       void download();
     } else if (opensDialog(name, task)) {
@@ -149,6 +164,11 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
     },
   };
 
+  const folded = foldedActions({ primary, secondary, minor }, task, Boolean(pullUrl));
+  // 全部を隠す組は、枠ごと隠して隙間を残さない。
+  const tucked = (...names: ActionName[]) =>
+    !more && names.every((name) => folded.includes(name)) ? 'max-sm:hidden' : '';
+
   const control = (name: ActionName, variant: 'default' | 'outline' | 'ghost') => {
     const Icon =
       name === 'revise' && isPlanningQuestion(task)
@@ -159,7 +179,7 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
         key={name}
         type="button"
         variant={variant}
-        className={variant === 'ghost' ? 'text-muted-foreground max-sm:px-2' : 'max-sm:px-2'}
+        className={`max-sm:px-2 ${EMPHASIS[variant]} ${tucked(name)}`}
         disabled={busy || waiting}
         onClick={() => start(name)}
       >
@@ -173,25 +193,52 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
     <footer
       aria-label="タスクの操作"
       aria-busy={busy || waiting}
-      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-border bg-background px-4 py-2 sm:gap-y-3 sm:px-6 sm:py-3"
+      // 縦に短い画面では、本文を読む高さを残すために余白を詰める。
+      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-border bg-background px-4 py-2 sm:gap-x-6 sm:gap-y-3 sm:px-6 sm:py-3 [@media(max-height:30rem)]:gap-y-1 [@media(max-height:30rem)]:py-1.5"
     >
-      <p role="status" className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+      <p
+        role="status"
+        className={`flex min-w-0 items-center gap-2 text-sm text-muted-foreground max-sm:text-[0.8125rem] max-sm:leading-5 ${folded.length > 0 ? 'max-sm:flex-1' : ''}`}
+      >
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary" />
         {waiting
           ? '最新の状態を読み込んでいます'
           : continuesAnew(detail)
             ? '提案を引き継いで、新しい依頼で開発に進めます'
-            : footerNote(task, Boolean(detail.source_warning))}
+            : footerNote(task, Boolean(detail.source_warning), detail)}
       </p>
+      {folded.length > 0 && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="-mr-2 px-2 text-muted-foreground sm:hidden"
+          aria-expanded={more}
+          aria-controls={controls}
+          onClick={() => setMore((open) => !open)}
+        >
+          ほかの操作
+          <ChevronDown aria-hidden="true" className={more ? 'rotate-180' : ''} />
+        </Button>
+      )}
       {/* 幅が足りないときは、変更・取り消しと、判断を進める操作の間で折り返す。 */}
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <div
+        id={controls}
+        className={`flex flex-wrap items-center justify-end gap-2 empty:hidden max-sm:grow ${folded.length > 0 ? 'max-sm:basis-full' : ''}`}
+      >
         {minor.length > 0 && (
-          <div className="flex flex-wrap justify-end gap-2">{minor.map((name) => control(name, 'ghost'))}</div>
+          <div className={`flex flex-wrap justify-end gap-2 ${tucked(...minor)}`}>
+            {minor.map((name) => control(name, 'ghost'))}
+          </div>
         )}
-        {primary && (
-          <div className="flex flex-wrap justify-end gap-2">
+        {(primary || secondary.length > 0 || pullUrl) && (
+          <div className="flex flex-wrap justify-end gap-2 max-sm:grow">
             {secondary.map((name) => control(name, 'outline'))}
-            {control(primary, 'default')}
+            {pullUrl && (
+              // 操作を受理した後、最新の版を読み込むまでは、前の版の確認を勧めない。
+              <PullLink url={pullUrl} variant={waiting ? 'outline' : entry} />
+            )}
+            {primary && control(primary, 'default')}
           </div>
         )}
       </div>
@@ -213,6 +260,22 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
         </DialogContent>
       </Dialog>
     </footer>
+  );
+}
+
+function PullLink({ url, variant }: { url: string; variant: 'default' | 'outline' }) {
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      // relative は sr-only をこの中に収める。外すと、ページの高さに影響する。
+      className={buttonVariants({ variant, className: `relative max-sm:px-2 ${EMPHASIS[variant]}` })}
+    >
+      {PULL_LINK_LABEL}
+      <ExternalLink aria-hidden="true" />
+      <span className="sr-only">（新しいタブで開きます）</span>
+    </a>
   );
 }
 

@@ -73,8 +73,8 @@ export function Hint({ children }: { children: ReactNode }) {
 
 export function Notice({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex gap-3 border-l-2 border-amber-500 bg-muted/40 py-3 pr-4 pl-3 text-sm">
-      <CircleAlert aria-hidden="true" className="mt-1 size-4 shrink-0 text-amber-700" />
+    <div className="flex gap-3 border-l-2 border-warning bg-muted/40 py-3 pr-4 pl-3 text-sm">
+      <CircleAlert aria-hidden="true" className="mt-1 size-4 shrink-0 text-warning" />
       <div className="min-w-0 space-y-1 wrap-anywhere">
         <p className="font-semibold">{title}</p>
         <p>{children}</p>
@@ -199,7 +199,7 @@ export function OuterLink({ href, children }: { href: string; children: ReactNod
 }
 
 export const selectClass =
-  'h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 md:text-sm';
+  'h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-base disabled:opacity-50 md:text-sm';
 
 type FieldProps = { id: string; 'aria-describedby': string | undefined };
 

@@ -13,13 +13,14 @@ import {
   describeRef,
   type Draft,
   draftNote,
+  droppedNote,
   environmentOptions,
   isOutdated,
+  isRefused,
   keepLost,
   type LostChoice,
   lostChoice,
   modeNote,
-  needsNewKey,
   needsReread,
   rememberTarget,
   sample,
@@ -144,15 +145,46 @@ test('既定の規約と実行先を使い、作業環境があれば規約を�
 });
 
 test('設定から消えたプロジェクトや確認中の参照元を、別のプロジェクトで代用しない', () => {
-  assert.equal(settle(catalog, blank()).project, 'memo');
   assert.equal(problemField({ project: 'removed', request: '調べて' }), 'project');
   assert.equal(settle(catalog, draft(), '').project, '');
   assert.equal(settle(catalog, draft(), 'warehouse').project, 'warehouse');
 });
 
+test('候補が複数なら本人が選ぶまで送らず、直接設定した 1 件だけのときは選ばせない', () => {
+  const value = { ...blank(), request: '調べて' };
+  const problem = check(value, settle(catalog, value));
+  assert.deepEqual([problem?.field, problem?.message], ['project', '依頼するプロジェクトを選んでください。']);
+  // 引き継ぐ成果を確かめている間は、選べない欄を選ばせない。
+  const child = { ...value, refs: ['a@1'] };
+  assert.doesNotMatch(check(child, settle(catalog, child, ''))?.message ?? '', /選んで/);
+
+  const only: Catalog = { ...catalog, projects: { stock: project() } };
+  assert.equal(settle(only, value).project, 'stock');
+  // Git で登録したものは、1 件だけでも、ほかの 1 件と並んでいても、黙って選ばない。
+  const shopOnly = { shop: { url: 'https://github.com/example/shop' } };
+  assert.equal(settle({ ...only, registered: shopOnly }, value).project, '');
+  assert.equal(settle({ ...only, projects: {}, registered: shopOnly }, value).project, '');
+});
+
 test('プロジェクトを替えても文章を残し、固有の選択と参照を戻す', () => {
   const next = changeProject(draft({ request: '本文', context: 'base', refs: ['a@1'] }), 'memo');
   assert.deepEqual([next.request, next.context, next.refs], ['本文', '', []]);
+});
+
+test('Issue 番号と変更パスを別のプロジェクトへ引き継がず、消したことを知らせる', () => {
+  const writing = draft({ request: '本文', source: 'issue', issue: '42', paths: 'src' });
+  const moved = changeProject(writing, 'warehouse');
+  assert.deepEqual([moved.request, moved.issue, moved.paths], ['本文', '', '']);
+  assert.match(droppedNote(writing, moved), /Issue 番号、変更可能なパスは引き継いでいません/);
+  // 設定から消えたプロジェクトから選び直すときも、前のリポジトリの指定は使わない。
+  assert.equal(changeProject({ ...writing, project: 'removed' }, 'stock').paths, '');
+
+  // URL はリポジトリも表す。最初に選ぶときは、前のリポジトリがない。
+  const linked = draft({ source: 'issue', issue: 'https://github.com/example/shop-api/issues/7' });
+  assert.equal(changeProject(linked, 'shop').issue, linked.issue);
+  const first = { ...blank(), paths: 'src' };
+  assert.equal(changeProject(first, 'stock').paths, 'src');
+  assert.equal(droppedNote(first, changeProject(first, 'stock')), '');
 });
 
 test('手入力の依頼は、条件・範囲・参照した版をそのまま送る', () => {
@@ -306,10 +338,12 @@ test('運用設定のプロジェクトへは、見せた送信先を添え、AI
   assert.ok(!('recipients' in send([codex], { project: 'warehouse', mode: 'prepare' })));
 });
 
-test('応答が不明なら同じ依頼として送り直し、409 の後は新しい依頼にする', () => {
-  assert.equal(needsNewKey(new ApiError(0, '不明')), false);
-  assert.equal(needsNewKey(new ApiError(504, '期限')), false);
-  assert.equal(needsNewKey(new ApiError(409, '別の内容')), true);
+test('応答がないときとサーバー側の失敗を、断られたとはみなさない', () => {
+  const refused = [0, 400, 403, 409, 412, 413, 500, 503, 504].filter((status) =>
+    isRefused(new ApiError(status, '理由')),
+  );
+  assert.deepEqual(refused, [400, 403, 409, 412, 413]);
+  assert.equal(isRefused(new Error('不明')), false);
 });
 
 const targets: Record<string, TargetDefinition> = {
@@ -353,7 +387,7 @@ test('Git で登録したプロジェクトを、選ばれる前に選ばず、�
   assert.deepEqual(projectNames(registered), ['memo', 'stock', 'warehouse', 'broken', 'shop']);
   assert.equal(projectLabel(registered, 'shop'), '店舗（shop）');
   assert.match(projectLabel(registered, 'broken'), /今は使えません/);
-  assert.equal(settle(registered, blank()).project, 'memo');
+  assert.equal(settle(registered, blank()).project, '');
   assert.equal(settle({ ...registered, projects: {} }, blank()).project, '');
   assert.equal(settle(registered, draft({ project: 'shop' })).registered?.preview, '');
 });
@@ -659,7 +693,6 @@ test('更新で断られた後は、同じ入力のまま、読み直した版�
     assert.equal(problem, null);
     return toInput(registered, value, plan);
   };
-  assert.equal(needsNewKey(new ApiError(409, '確認した後に更新されました')), true);
   const before = send(shop(['api']));
   assert.deepEqual(send(shop(['api'], { preview: 'p2' })), { ...before, preview: 'p2' });
 });
@@ -681,8 +714,6 @@ test('古い内容で断られた可能性がある 400 と 409 だけ、今の�
     statuses.filter((status) => needsReread(new ApiError(status, '理由'))),
     [400, 409],
   );
-  // 400 では何も登録されていないので、同じ key のまま直して送れる。
-  assert.equal(needsNewKey(new ApiError(400, '指定した対象はありません')), false);
 });
 
 test('自動で決まっていた対象が改名されたら、残った 1 つへ替えず、選び直した対象と版だけを送る', () => {
@@ -916,6 +947,24 @@ test('従来のプロジェクトでも、設定から消えた作業環境と�
   assert.equal(lostChoice(settle(updated, draft({ ...value, project: 'removed' }))), null);
 });
 
+test('選んでいた規約が設定から消えたら、既定の規約に替えず、選び直すまで送らない', () => {
+  const contexts = (names: string[], environments: string[] = []): Catalog => ({
+    ...catalog,
+    projects: { ...catalog.projects, stock: project({ contexts: names, environments }) },
+  });
+  const value = draft({ request: '調べて', context: 'base' });
+  assert.equal(check(value, settle(catalog, value)), null);
+  for (const settings of [contexts(['shared']), contexts(['shared'], ['node']), contexts([])]) {
+    const plan = settle(settings, value);
+    assert.equal(plan.context, 'base');
+    assert.equal(check(value, plan)?.field, 'context');
+  }
+  const again = { ...value, context: 'shared' };
+  assert.equal(check(again, settle(contexts(['shared']), again)), null);
+  // 選んでいなければ、今までどおり既定に従う。
+  assert.equal(settle(contexts(['base']), draft()).context, 'base');
+});
+
 test('依頼できるプロジェクトがなくなったら、運用者への確認と、入力が残ることを示す', () => {
   const value = draft({ project: 'shop', request: '書きかけ' });
   const empty = settle({ ...catalog, projects: {} }, value);
@@ -1043,6 +1092,8 @@ test('依頼を止める内容は、誰が何を直すかを注意より先に�
   assert.match(shown, /受け付けない依頼.*実装を始められません。規約の Git.*もう一度確認する.*対象は使いません/);
   assert.doesNotMatch(shown, /a\.rules/);
   assert.match(html, /team\/a\.rules: 使えない書き方/);
+  // 送信ボタンの近くの案内から、フォーカスを移せる。
+  assert.match(html, /<div(?=[^>]* data-stops="")[^>]* tabindex="-1"[^>]*>.*受け付けない依頼/i);
 });
 
 test('補助ファイルを渡せない実行先では送る前に止め、本人が選び直すまで別の実行先に替えない', () => {
@@ -1310,7 +1361,7 @@ test('最初の画面に入力欄・送信・デモを出し、インライン�
         initialRefs,
         onCreated: () => {},
         notify: () => {},
-        refresh: () => {},
+        refresh: unused,
       }),
     );
   const only = render([], { ...registered, projects: {} });
@@ -1324,6 +1375,7 @@ test('最初の画面に入力欄・送信・デモを出し、インライン�
   assert.match(first, /<textarea[^>]*name="request"/);
   assert.match(first, /type="submit"/);
   assert.match(first, /在庫表示のデモを試す/);
+  assert.match(first, /<option value="" selected="">選んでください<\/option>/);
   assert.doesNotMatch(first, /<details[^>]* open=""|style=/);
   assert.doesNotMatch(first, /AI の送信先/);
   const told = render([], { ...catalog, projects: { stock: project() }, recipients: [codex, claude] });

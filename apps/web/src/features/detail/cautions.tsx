@@ -4,9 +4,47 @@ import { availableActions, trialWithdrawn } from '@/features/actions/available';
 import { ACTION_LABELS } from '@/features/actions/labels';
 import { correctionPath } from '@/lib/publication';
 import { BASES, nameOf } from './labels';
-import { type Fact, list, short } from './model';
+import { behaviorStatus, conclusive, type Fact, list, short, unmetAnswers } from './model';
 import { Callout, Code, Facts, Fold, Prose, TextButton, useNavigation } from './parts';
-import type { DetailView, WithdrawalView } from './types';
+import type { BehaviorView, DetailView, WithdrawalView } from './types';
+
+export const SCOPE_NOTE = 'この依頼は取得範囲を絞っています。範囲の外での利用や影響は未確認です。';
+export const testEditTitle = (count: number): string => `失敗ログに出たテスト行を ${count} 件変更しています`;
+
+/** 今の差分で測った操作。以前の候補の比較は返さない。 */
+export const measuredRun = ({ current_behavior_id: id, task }: DetailView): BehaviorView | undefined =>
+  id === undefined ? undefined : list(task.behavior).find((run) => run.id === id);
+
+/** 検証に成功していても、確かめられていないこと。サーバーが返した記録だけから作る。 */
+export function checkNotes(view: DetailView): string[] {
+  const failed = list(view.comparisons).filter(({ rows }) => !rows?.length);
+  const run = measuredRun(view);
+  // 以前の指摘との比較は、専用の注意が詳しく伝える。
+  const unclear =
+    run && !view.reconsideration && run.status !== 'skipped' && !conclusive(run)
+      ? behaviorStatus(run).label
+      : '';
+  return [
+    ...list(view.task.check_notes),
+    ...failed.map(({ check }) => `検証 ${check} の動作は、同じ入力と環境で変更前と比較できていません。`),
+    ...(unclear ? [`操作の比較は「${unclear}」です。変更前後の動作の違いは確認できていません。`] : []),
+  ];
+}
+
+/**
+ * 差分をどこで承認する人にも伝える注意。
+ * 送れていない入力のように、この画面を使う本人だけに関わるものは含めない。
+ */
+export function sharedCautions(view: DetailView): string[] {
+  const edits = list(view.test_edits).length;
+  const unmet = unmetAnswers(view.task).length;
+  return [
+    ...(list(view.task.source_paths).length ? [SCOPE_NOTE] : []),
+    ...checkNotes(view),
+    ...(edits ? [`${testEditTitle(edits)}。依頼に沿った変更か、元の失敗と見比べてください。`] : []),
+    ...(unmet ? [`担当が実施できず、人の回答で進めた作業が ${unmet} 件あります。`] : []),
+  ];
+}
 
 export function Reconsideration({ view }: { view: DetailView }) {
   const r = view.reconsideration;

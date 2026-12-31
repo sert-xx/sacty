@@ -27,7 +27,8 @@ export async function questions({ ui, steps }) {
     criteria: '出庫超過の表示は 0 にする',
   });
   await ui.status(states.blocked);
-  await ui.see([question, 'いいえ＝元の計算を保つ']);
+  // The question comes with the request that it is about, and with where an answer leads.
+  await ui.see([question, 'いいえ＝元の計算を保つ', '依頼の前提負の在庫の扱いを確認', '選んだ後に進む先']);
   await ui.absent('button', blocked, '#footer');
   await ui.screens('question');
   await steps.act('回答する');
@@ -105,11 +106,11 @@ async function notices({ app, ui, steps }, id) {
     '必要だった結果' + withdrawn.expected,
     '撤回の理由' + withdrawn.reason,
   ];
+  // Opening the task from the list reads it again.
   const load = async (sample) => {
     await ui.run('restore');
-    await ui.run('overlay', id, sample);
-    await ui.tab('概要');
-    await ui.click('再読み込み');
+    if (sample) await ui.run('overlay', id, sample);
+    await steps.open(id);
   };
   const show = async (sample, parts, name) => {
     await load(sample);
@@ -192,7 +193,6 @@ async function notices({ app, ui, steps }, id) {
   await ui.focused('差分を承認');
   assert.equal(app.task(id).state, 'ready', '記録を見ただけで差分が承認されました。');
 
-  await ui.run('restore');
-  await ui.click('再読み込み');
+  await load();
   await ui.gone([unconfirmed, '撤回しています', incomparable]);
 }

@@ -26,6 +26,8 @@ export interface ProjectSettingsEditorProps {
   project: string;
   onProject: (name: string) => void;
   onGuard: (guard: Guard) => void;
+  /** Git の今の設定を読んだか、変わったと分かった。ほかの表示が前に読んだ内容は古くなり得る。 */
+  onGit: () => void;
 }
 
 const titles = {
@@ -41,6 +43,7 @@ export function ProjectSettingsEditor({
   project: picked,
   onProject,
   onGuard,
+  onGit,
 }: ProjectSettingsEditorProps) {
   const id = useId();
   const [state, dispatch] = useReducer(reduceSettings, initialSettings);
@@ -97,6 +100,7 @@ export function ProjectSettingsEditor({
       setAccepted(false);
     } else if (failure.kind === 'stale') {
       dispatch({ type: 'conflict' });
+      onGit();
     } else if (failure.kind === 'unknown') {
       dispatch({ type: 'uncertain' });
     } else if (failure.kind === 'refused' && kind === 'sending' && !sent) {
@@ -122,6 +126,7 @@ export function ProjectSettingsEditor({
       setAccepted(true);
       if (type === 'opened') dispatch({ type: 'opened', project: target, settings: latest });
       else dispatch({ type: 'reread', settings: latest });
+      onGit();
     });
   }
 
@@ -148,6 +153,8 @@ export function ProjectSettingsEditor({
       if (signal.aborted) return;
       setAccepted(true);
       dispatch({ type: 'proposed', proposal: result });
+      // 照合で見つかった PR は、すでにマージされている場合がある。反映されたかは Git を読んで確かめる。
+      onGit();
     });
   }
 
@@ -173,7 +180,7 @@ export function ProjectSettingsEditor({
             Git で直接変更してください。
           </p>
         </Note>
-        <HowToRegister />
+        <HowToRegister open={!registeredNames(catalog).length} />
       </div>
     );
   if (step === 'open' && !registeredNames(catalog).length)
@@ -220,6 +227,11 @@ export function ProjectSettingsEditor({
         )}
         {step === 'open' ? (
           <>
+            {picked && !registration(catalog, picked) ? (
+              <p className="text-sm leading-6 wrap-anywhere text-muted-foreground">
+                {picked} は運用設定に直接書いたプロジェクトなので、ここでは変更できません。
+              </p>
+            ) : null}
             <Field
               id={`${id}-project`}
               label="設定を開くプロジェクト"

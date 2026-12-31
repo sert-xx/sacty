@@ -38,6 +38,8 @@ export interface ContextEditorProps {
   notify: (message: string) => void;
   refresh: () => void;
   onGuard: (guard: Guard) => void;
+  /** Git の今の内容を読んだか、変わった可能性がある。ほかの表示が前に読んだ内容は古くなり得る。 */
+  onGit: () => void;
 }
 
 const titles = {
@@ -52,7 +54,15 @@ const writeHints = {
   pull_request: '変更はドラフト PR になります。マージ後の依頼から反映します。',
 };
 
-export function ContextEditor({ api, profiles, preferred = '', notify, refresh, onGuard }: ContextEditorProps) {
+export function ContextEditor({
+  api,
+  profiles,
+  preferred = '',
+  notify,
+  refresh,
+  onGuard,
+  onGit,
+}: ContextEditorProps) {
   const id = useId();
   const [state, dispatch] = useReducer(
     reduceEditor,
@@ -103,6 +113,8 @@ export function ContextEditor({ api, profiles, preferred = '', notify, refresh, 
         setAccepted(false);
       }
       if (kind === 'saving' || failure.stale) dispatch({ type: 'back', stale: failure.stale });
+      // 結果が不明な保存も、書き込めている場合がある。
+      if (failure.stale) onGit();
       setError(failure.message);
     } finally {
       running.current = false;
@@ -118,6 +130,7 @@ export function ContextEditor({ api, profiles, preferred = '', notify, refresh, 
       if (signal.aborted) return;
       setAccepted(true);
       dispatch({ type, data });
+      onGit();
     });
   }
 
@@ -142,6 +155,7 @@ export function ContextEditor({ api, profiles, preferred = '', notify, refresh, 
       const result = await saveEdit(api, pending, change.preview, admin);
       if (signal.aborted) return;
       dispatch({ type: 'saved', change: result });
+      onGit();
       notify(
         earlierPull(result) ||
           (result.policy === 'pull_request'
@@ -403,7 +417,7 @@ function Saved({ change }: { change: ContextChange }) {
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 rounded-sm text-primary underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="inline-flex items-center gap-1 rounded-sm text-primary underline underline-offset-4"
         >
           GitHub で確認
           <ExternalLinkIcon aria-hidden="true" className="size-3.5" />

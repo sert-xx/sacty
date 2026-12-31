@@ -42,8 +42,8 @@ In this example you decide halfway through what happens to stock that is already
 
 | Field | Value |
 |---|---|
-| **種類** (kind) | **開発 · 直接実装（条件が必要）** (development, implement directly) |
 | **何を実現したいですか** (what do you want?) | `負の在庫を修正で決める` (decide about negative stock in a correction) |
+| **種類** (kind) | Select **ほかの種類** (other kinds), then **開発 · 直接実装（条件が必要）** (development, implement directly) under **種類を指定** (choose a kind) |
 | **受け入れ条件** (acceptance criteria) | `出庫超過の表示は 0 にする` (show 0 when more is shipped than in stock) |
 
 1. The work stops with a question: should 0 also be the minimum when the stock was already negative? Press **修正を依頼** (request changes) and send `いいえ。負の在庫は元の計算を残してください。` (No. Keep the original calculation for negative stock.)
@@ -164,9 +164,12 @@ bin/sacty-v2 serve
 ```
 
 1. In the output of `projects stock`, fix everything listed under "要対応" (action needed). Make sure that "AI の送信先" (AI recipients) names only providers that may receive your code. No AI has been called so far.
-2. Open the URL that `serve` prints and send a request of the kind **調査のみ** (research only). From its answer, **この成果から依頼** (continue from this result) leads on to planning or development.
-3. For development, choose **開発 · 提案を先に承認** (approve a proposal first). After you edit and approve the proposal, the work goes on to implementation, checks and review. If it passes, you get a draft pull request.
-4. Read the diff and the CI results on GitHub. Send changes back with **修正を依頼** in Sacty v2 or with a comment on GitHub. When you are satisfied, mark the pull request as ready and merge it. While `serve` is running, it finds the merge and completes the request.
+2. Open the URL that the last command prints and write what you want to know in **何を実現したいですか**. Choose `stock` under **プロジェクト** (project) and `web` under **作業対象** (the code to work on). Research without a 作業対象 does not read any code. Under **種類**, select **ほかの種類** and then **調査のみ** (research only). Press **依頼する**.
+3. When the research arrives, press **開発の依頼を用意** (prepare a development request) above it. This opens a form that refers to the research and has the kind **開発 · 提案を先に承認** (approve a proposal first). Nothing is sent until you describe the change and press **依頼する**. To start with development, choose this kind yourself.
+4. After you edit and approve the proposal, the work goes on to implementation, checks and review. If it passes, you get a draft pull request.
+5. Press **GitHub で PR を開く** (open the pull request on GitHub), and read the diff and the CI results there. Send changes back with **修正を依頼** in Sacty v2 or with a comment on GitHub. When you are satisfied, mark the pull request as ready and merge it. While `serve` is running, it finds the merge and completes the request.
+
+When you come back, start with the requests under **確認待ち** (waiting for you) in the list. The list first loads the 500 requests that changed last, and search and filters cover only what is loaded. **さらに古い依頼を読み込む** (load older requests) above the list adds more. Text that you have not sent is lost when you reload the page or connect with another token. If the console cannot tell whether a request was registered, look for it in the list first. If it is not there, go back to **新しい依頼** and press **同じ内容で送り直す** (send the same content again), which never creates a second request.
 
 The default kind is **依頼文から自動で選ぶ** (choose from the text). For a project registered by URL, a proposal that comes from it cannot be approved, and development needs a new request.
 
@@ -183,7 +186,8 @@ If the code is on GitHub, as in the example above, the result of development arr
 - The draft pull request is created as soon as the checks and the review pass. **CI can run on the change before anyone has read it.** You still approve proposals in Sacty v2, but a direct implementation has none.
 - **As long as the pull request is a draft, `serve` or `work` also reads its CI and comments while running, and reviews it.** Only corrections that prove necessary are made. They are checked again and added to the same pull request. This costs AI usage and starts the CI again. Both `show ID` and the **概要** (overview) tab show what was read, what was found and what is left to you. See [what is reviewed and corrected](docs/guide.md#pr-を作った後の自動レビュー) (Japanese).
 - Only comments on the current version by people who can write to the repository are used, and only as information. If something has to change, write it in **修正を依頼**.
-- Only the merge of the published version counts as the approval. An approving review does not. The merge is found automatically. To check at once, or if nothing was running, press **マージ状態を確認** (check the merge status) or run `reconcile ID -rev N`.
+- Only the merge of the published version counts as the approval. An approving review does not. The merge is found automatically. To check at once, or if nothing was running, press **マージ状態を確認** (check the merge status) or run `reconcile ID -rev N`. On a narrow screen, the button can be under **ほかの操作** (other actions). **GitHub で PR を開く** only opens the page.
+- While you see **修正候補・未反映** (correction proposed, not in the pull request yet), **a merge completes the request without that correction.** Wait for the automatic correction, or read the reasons in the **概要** tab and decide.
 - **修正を依頼** (request changes) updates the same pull request while it is an open draft that nobody else has changed. Otherwise nothing is written, and the request stops with the reason.
 - **To stop writing to GitHub**, remove the write access of your `gh` account to that repository. No pull request is created then, and you take the result as a patch. To stop using the repository altogether, remove it from `git_access`. Read [the steps and what happens to accepted requests](docs/settings.md#書き込みを止める) (Japanese) first.
 - **If your settings still have `pr_first`**, remove it. The setting is retired, and Sacty v2 does not start while it is there. Accepted requests keep the way in which they are approved. See [how to migrate](docs/settings.md#pr_first-を使っていた場合) (Japanese).

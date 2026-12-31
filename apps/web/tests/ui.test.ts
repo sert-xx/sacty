@@ -37,28 +37,70 @@ function luminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-test('文字と背景の組み合わせは、WCAG AA のコントラスト比を満たす', async () => {
+/** 明色、暗色の順に、:root で宣言した色を返す。 */
+async function themes(): Promise<Map<string, string>[]> {
   const css = await readFile(new URL('../src/app/globals.css', import.meta.url), 'utf8');
-  const declarations = [...css.matchAll(/^ {2}--([\w-]+): (#[\da-f]{6});$/gm)];
-  const colors = new Map<string, string>(declarations.map((match) => [match[1], match[2]]));
+  return [...css.matchAll(/:root \{([^}]*)\}/g)].map((root) => {
+    const declarations = [...root[1].matchAll(/--([\w-]+): (#[\da-f]{6,8});/g)];
+    return new Map<string, string>(declarations.map((match) => [match[1], match[2]]));
+  });
+}
+
+function assertContrast(colors: Map<string, string>, pairs: string[][], minimum: number, theme: string) {
   const color = (name: string) => {
     const value = colors.get(name);
-    assert.ok(value, `${name} が未定義です`);
+    assert.ok(value, `${theme}: ${name} が未定義です`);
     return value;
   };
-  for (const [text, surface] of [
+  for (const [front, surface] of pairs) {
+    const [light, dark] = [luminance(color(front)), luminance(color(surface))].sort((a, b) => b - a);
+    const ratio = (light + 0.05) / (dark + 0.05);
+    assert.ok(ratio >= minimum, `${theme}: ${front} / ${surface}: ${ratio.toFixed(2)}`);
+  }
+}
+
+test('暗色でも、明色と同じ名前の色をすべて定義する', async () => {
+  const [light, dark, ...rest] = await themes();
+  assert.equal(rest.length, 0);
+  assert.ok(light.size > 0);
+  assert.deepEqual([...dark.keys()], [...light.keys()]);
+});
+
+test('文字と背景の組み合わせは、明色と暗色の両方で WCAG AA のコントラスト比を満たす', async () => {
+  const [light, dark] = await themes();
+  const pairs = [
     ['foreground', 'background'],
+    ['heading', 'background'],
+    ['heading', 'popover'],
     ['muted-foreground', 'background'],
     ['muted-foreground', 'muted'],
+    ['muted-foreground', 'popover'],
     ['placeholder', 'background'],
     ['primary', 'background'],
+    ['primary', 'muted'],
+    ['primary', 'popover'],
     ['primary-foreground', 'primary'],
     ['secondary-foreground', 'secondary'],
     ['accent-foreground', 'accent'],
-    ['destructive', 'background'],
-  ]) {
-    const [light, dark] = [luminance(color(text)), luminance(color(surface))].sort((a, b) => b - a);
-    const ratio = (light + 0.05) / (dark + 0.05);
-    assert.ok(ratio >= 4.5, `${text} / ${surface}: ${ratio.toFixed(2)}`);
-  }
+    ['popover-foreground', 'popover'],
+    ...['success', 'info', 'warning', 'destructive'].flatMap((tone) => [
+      [tone, 'background'],
+      [tone, 'muted'],
+      [tone, 'popover'],
+      [tone, `${tone}-subtle`],
+      ['foreground', `${tone}-subtle`],
+    ]),
+  ];
+  assertContrast(light, pairs, 4.5, '明色');
+  assertContrast(dark, pairs, 4.5, '暗色');
+});
+
+test('入力欄の輪郭とフォーカスの色は、明色と暗色の両方で背景と見分けられる', async () => {
+  const [light, dark] = await themes();
+  const pairs = ['input', 'ring'].flatMap((line) => [
+    [line, 'background'],
+    [line, 'popover'],
+  ]);
+  assertContrast(light, pairs, 3, '明色');
+  assertContrast(dark, pairs, 3, '暗色');
 });

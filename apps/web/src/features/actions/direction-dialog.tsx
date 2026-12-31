@@ -1,115 +1,45 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { lookup } from '@/lib/lookup';
-import { approvesOnPull } from '@/lib/publication';
+import { approvesOnPull, draftLifted, lacksRepair, revisesMerged } from '@/lib/publication';
 import type { Detail } from '@/lib/types';
-import { type ActionDialogProps, ActionForm, dialogFrame, useOpened } from './action-form';
+import { type ActionDialogProps, ActionForm, useOpened } from './action-form';
 import { actionLabel, awaitsUnmet, isManaged, openQuestion, questionFor } from './available';
 import type { DirectionKind } from './contract';
+import { DiscardKept, type KeptForm, KeptInput, KeptNotice, writeText } from './kept-input';
 import { LENSES, short } from './labels';
-import { Hint, NOTE_LIMIT, Notice, Quote, TextField } from './parts';
+import { Hint, NOTE_LIMIT, Quote, TextField } from './parts';
 import { sendDirection } from './request';
 import { DirectionNotes } from './review-notes';
-import { recordAfter, type UnsentInput, unsentFor } from './unsent';
+import { unsentFor } from './unsent';
 
 type DirectionDialogProps = ActionDialogProps & { kind: DirectionKind };
 
-// 送信を確認できなかった入力があれば、入力欄より先に扱いを選んでもらう。
 export function DirectionDialog({ kind, session }: DirectionDialogProps) {
-  const store = unsentFor(session.api);
-  const taskId = session.detail.task.id;
-  const [kept, setKept] = useState(() => store.get(taskId, kind));
-  const [choosing, setChoosing] = useState(kept !== undefined);
-  if (!choosing || !kept) return <DirectionForm kind={kind} session={session} kept={kept} />;
   return (
-    <UnsentChoice
-      kind={kind}
-      session={session}
-      kept={kept}
-      onReuse={() => setChoosing(false)}
-      onDiscard={() => {
-        store.discard(taskId, kind);
-        setKept(undefined);
-        setChoosing(false);
-      }}
-    />
+    <KeptInput kind={kind} session={session}>
+      {(form) => <DirectionForm kind={kind} session={session} {...form} />}
+    </KeptInput>
   );
 }
 
-function UnsentContext({ kept }: { kept: UnsentInput }) {
-  return (
-    <>
-      <Quote label="入力時の版">r{kept.revision}</Quote>
-      {kept.question && <Quote label="入力時の質問">{kept.question}</Quote>}
-      {kept.paths && <Quote label="入力時の修正先">{kept.paths.join('、')}</Quote>}
-    </>
-  );
-}
-
-function UnsentChoice({
-  kind,
-  session,
-  kept,
-  onReuse,
-  onDiscard,
-}: DirectionDialogProps & {
-  kept: UnsentInput;
-  onReuse: () => void;
-  onDiscard: () => void;
-}) {
-  const { detail } = session;
-  const next = recordAfter(detail.history, kind, kept);
-  return (
-    <div className={dialogFrame}>
-      <DialogHeader className="pr-8">
-        <DialogTitle>前回の入力を確認</DialogTitle>
-        <DialogDescription className="wrap-anywhere">{detail.task.input.title}</DialogDescription>
-      </DialogHeader>
-      <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto leading-relaxed">
-        <Notice title="送信を確認できなかった入力があります">
-          <p>
-            {next
-              ? '直後の記録と同じ内容なら受領済みです。破棄しても受領済みの内容は変わりません。'
-              : 'この画面ではまだ受領を確認できていません。'}
-          </p>
-        </Notice>
-        <Quote label="前回の入力">{kept.note}</Quote>
-        <UnsentContext kept={kept} />
-        {next && <Quote label={`直後の記録　r${next.revision}`}>{next.detail}</Quote>}
-        <Hint>
-          再利用すると入力欄に戻ります。そこで送信するまで何も送りません。選ばずに閉じても入力は残ります。
-        </Hint>
-      </div>
-      <DialogFooter>
-        <Button type="button" variant="ghost" onClick={session.close}>
-          戻る
-        </Button>
-        <Button type="button" variant="outline" onClick={onDiscard}>
-          破棄する
-        </Button>
-        <Button type="button" variant="outline" onClick={onReuse}>
-          再利用する
-        </Button>
-      </DialogFooter>
-    </div>
-  );
-}
-
-function DirectionForm({ kind, session, kept }: DirectionDialogProps & { kept?: UnsentInput }) {
+export function DirectionForm({ kind, session, kept, onDiscard }: DirectionDialogProps & KeptForm) {
   const opened = useOpened(session);
   const { task } = opened;
-  const store = unsentFor(session.api);
   const files = task.candidate?.paths ?? [];
   // 前回の絞り込みは、選べるファイルが残っていなくても隠さずに見せる。
   const canLimit = kind === 'revise' && (kept?.paths !== undefined || files.length > 0);
-  // 絞り込みは人が外すまで続く。
-  const prior = kept?.paths ?? task.revision_paths ?? [];
+  // 絞り込みは人が外すまで続く。前の版で書いた文章には、そのとき選んだファイルも、今の版で絞られているファイルも
+  // 当てはめない。絞り込みだけを残し、選び直すか制限を外すまで送らせない。
+  const outdated = kept !== undefined && kept.revision !== task.revision;
+  // 同じ版で書いた文章は、制限を外したことも含めて、書いたときの選択に戻す。
+  const prior = (kept && !outdated ? kept.paths : task.revision_paths) ?? [];
   const [note, setNote] = useState(kept?.note ?? '');
-  const [limited, setLimited] = useState(canLimit && prior.length > 0);
-  const [selected, setSelected] = useState(() => files.filter((path) => prior.includes(path)));
+  const [limited, setLimited] = useState(canLimit && (kept?.paths !== undefined || prior.length > 0));
+  const [selected, setSelected] = useState(() =>
+    outdated ? [] : files.filter((path) => prior.includes(path)),
+  );
   const noteRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => noteRef.current?.focus(), []);
 
@@ -117,12 +47,14 @@ function DirectionForm({ kind, session, kept }: DirectionDialogProps & { kept?: 
     note: text.trim(),
     paths: limit ? paths : undefined,
   });
-  // 一度送信に失敗した入力は、その後の書き直しも残す。
   const update = (text: string, limit: boolean, paths: string[]) => {
     setNote(text);
     setLimited(limit);
     setSelected(paths);
-    store.edit(task.id, kind, input(text, limit, paths));
+    writeText(session, opened, kind, {
+      ...input(text, limit, paths),
+      question: openQuestion(kind, opened),
+    });
   };
 
   const question = questionFor(kind, opened);
@@ -137,7 +69,7 @@ function DirectionForm({ kind, session, kept }: DirectionDialogProps & { kept?: 
       send={() =>
         sendDirection({
           api: session.api,
-          store,
+          store: unsentFor(session.api),
           opened: task,
           live: session.detail.task,
           kind,
@@ -146,12 +78,7 @@ function DirectionForm({ kind, session, kept }: DirectionDialogProps & { kept?: 
         })
       }
     >
-      {kept && (
-        <Notice title="前回の入力を戻しました">
-          <p>今の版（r{task.revision}）に合うか確認してください。</p>
-          <UnsentContext kept={kept} />
-        </Notice>
-      )}
+      <KeptNotice kind={kind} kept={kept} revision={task.revision} />
       <DirectionGuide kind={kind} detail={opened} />
       <TextField
         label={question || (awaitsUnmet(task) ? '確かめた結果、または不要という判断' : NOTE_LABELS[kind])}
@@ -162,6 +89,7 @@ function DirectionForm({ kind, session, kept }: DirectionDialogProps & { kept?: 
         required
         inputRef={noteRef}
       />
+      <DiscardKept kept={kept} onDiscard={onDiscard} />
       {canLimit && (
         <RevisionFiles
           files={files}
@@ -196,11 +124,21 @@ export function DirectionGuide({ kind, detail }: { kind: DirectionKind; detail: 
             {task.state === 'approved' && '今の承認は取り消されます。'}
           </p>
         )}
-        {approvesOnPull(task) && task.published_url && (
+        {revisesMerged(task) && (
+          <p>
+            前に発行した版はマージ済みです。直しても、同じ PR
+            には反映できません。続きは、マージ後の基準ブランチで新しい依頼にしてください。
+          </p>
+        )}
+        {approvesOnPull(task) && task.published_url && !revisesMerged(task) && (
           <p>
             合格すると、同じドラフト PR を更新します。終わるまで、PR
             にある前の版をマージしないでください。下書きを解除した PR は更新できません。
+            {draftLifted(task) && '最後の確認では解除されていました。先に GitHub で下書きに戻してください。'}
           </p>
+        )}
+        {lacksRepair(task) && (
+          <p>PR のレビューが出した修正候補は使わなくなります。必要な内容は、下に書いてください。</p>
         )}
         <DirectionNotes detail={detail} />
       </>

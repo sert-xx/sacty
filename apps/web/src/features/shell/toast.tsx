@@ -21,7 +21,7 @@ export function Toast({ message }: { message: string }) {
     <div
       id="toast"
       role="status"
-      className="pointer-events-none fixed inset-x-4 top-17 z-[60] flex justify-center"
+      className="pointer-events-none fixed inset-x-4 top-28 z-[60] md:top-17 flex justify-center"
     >
       {message && (
         <p className="max-w-lg rounded-lg bg-foreground px-4 py-2.5 text-sm text-background shadow-lg">

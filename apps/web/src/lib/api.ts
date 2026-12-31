@@ -83,8 +83,9 @@ async function confirmUser(user: Creator, signal: AbortSignal | undefined): Prom
   if (current.id !== user.id) throw new ApiError(401, userChanged);
 }
 
+// ほかの操作を送っている途中のこともあるので、「送信していない」とは言い切らない。
 export const userChanged =
-  'ログイン中の利用者が替わったため、前の画面を閉じました。書きかけの内容は送信していません。';
+  'ログイン中の利用者が替わったため、前の画面を閉じました。書きかけの内容は残していません。直前の操作は処理済みの場合があります。送り直す前に、依頼の一覧で確認してください。';
 
 const loginExpired = 'ログインの有効期限が切れています。画面を再読み込みしてログインし直してください。';
 

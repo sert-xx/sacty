@@ -11,7 +11,7 @@ export function LockedScreen({ login, message, onConnect }: Props) {
     <>
       <h1 className="text-xl">{login ? 'ログインを確認してください' : 'Sacty v2 に接続'}</h1>
       {message && (
-        <p role="status" className="mt-3 border-l-2 border-amber-500 pl-3">
+        <p role="status" className="mt-3 border-l-2 border-warning pl-3">
           {message}
         </p>
       )}

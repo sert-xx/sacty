@@ -286,6 +286,26 @@ describe('ページの反映', () => {
     assert.equal(pageState(detail({ outputs: [output({ withdrawn: true })] }), catalog()).kind, 'blocked');
   });
 
+  it('反映できない理由として、公開先の不足、未対応、設定から消えたことを分ける', () => {
+    const outputs = [output()];
+    const reason = (task: Partial<Task>, settings: Catalog) => {
+      const state = pageState(detail({ outputs, ...task }), settings);
+      return state.kind === 'blocked' ? state.reason : assert.fail(state.kind);
+    };
+    const absent = catalog({ projects: {} });
+    const definition = { url: 'https://github.com/example/stock', commit: 'c'.repeat(40), digest: 'e' };
+    assert.match(reason({}, catalog({}, [])), /運用者が公開先を設定します/);
+    // 登録を足しても使えるようにならないので、運用者への依頼を勧めない。
+    for (const unsupported of [
+      reason({ definition }, absent),
+      reason({}, catalog({ projects: {}, registered: { stock: {} } })),
+    ]) {
+      assert.match(unsupported, /対応していません.*「成果」で読めます/);
+      assert.doesNotMatch(unsupported, /運用者/);
+    }
+    assert.match(reason({}, absent), /今の設定にない/);
+  });
+
   it('結果が未確認の間は照合だけを出し、引き継ぎも変えさせない', () => {
     const waiting = detail({ outputs: [output()], page_pending: pending });
     assert.deepEqual(pageState(waiting, catalog()), { kind: 'pending' });

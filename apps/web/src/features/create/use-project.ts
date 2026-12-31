@@ -22,6 +22,8 @@ export interface ProjectLook {
   loading: boolean;
   /** 読み直したときの、前に見せた内容からの変更点。 */
   changes: string[];
+  /** 最後に見せた内容。画面を移っても、次に読めたときに比べられるよう控える。 */
+  seen?: ProjectPreview;
   reload: () => void;
 }
 
@@ -44,8 +46,10 @@ export function follow(
 export function checkNote({ changes, loading, preview }: ProjectLook): string | null {
   if (loading)
     return 'プロジェクトの今の内容を確認しています。終わるまで依頼できません。入力した内容は残っています。';
-  if (!preview || preview.context_fault) return null;
+  if (preview?.context_fault) return null;
+  // 確認を待つ間に、設定に直接書いたものへ替わると、preview がないまま変更点だけがある。
   if (changes.length) return '';
+  if (!preview) return null;
   return '今の内容を確認できました。もう一度「依頼する」を押してください。入力した内容は残っています。';
 }
 
@@ -58,10 +62,15 @@ export function replacement(problem: Problem | null, look: ProjectLook): string 
   return problem?.outdated && look.changes.length ? '' : null;
 }
 
-/** 選んだ 1 件だけを、その場で Git から読む。project が空なら何も読まない。 */
-export function useProject(api: Api, project: string): ProjectLook {
+/**
+ * 選んだ 1 件だけを、その場で Git から読む。project が空なら何も読まない。
+ * kept は、画面を移る前に見せた内容。今の内容としては使わず、読めた内容と比べるだけにする。
+ */
+export function useProject(api: Api, project: string, kept: Pick<Settled, 'project' | 'seen'>): ProjectLook {
   const [attempt, setAttempt] = useState(0);
-  const [settled, setSettled] = useState<Settled | null>(null);
+  const [settled, setSettled] = useState<Settled>(() => {
+    return { key: '', project: kept.project, seen: kept.seen, changes: [] };
+  });
   const key = `${project}#${attempt}`;
 
   useEffect(() => {
@@ -79,12 +88,13 @@ export function useProject(api: Api, project: string): ProjectLook {
   }, [api, key, project]);
 
   // 選び直した直後に、前のプロジェクトの内容を新しい選択の内容として見せない。
-  const current = settled?.key === key ? settled : null;
+  const current = settled.key === key ? settled : null;
   return {
     preview: current?.preview,
     error: current?.error,
     loading: project !== '' && !current,
     changes: current?.changes ?? [],
+    seen: settled.project === project ? settled.seen : undefined,
     reload: () => setAttempt((count) => count + 1),
   };
 }

@@ -1,17 +1,16 @@
 // From a question to the next task. Each one keeps the version it was based on.
 import assert from 'node:assert/strict';
-import { states } from './tasks.mjs';
+import { form, kinds, states } from './tasks.mjs';
 
 const development = ['差分を承認', 'パッチを保存', '提案を承認'];
 const correction = '入庫は対象外です。<b>確認用</b>';
 const article = 'article article';
 
 export async function consult({ app, ui, steps }) {
-  await ui.click('新しい依頼');
-  await ui.dialog('新しい依頼');
-  await ui.holds('種類', 'ask');
+  await steps.begin();
+  assert((await ui.field(kinds.ask, form)).checked);
   const text = '在庫不足のときに残数がどうなるか調べて';
-  await steps.compose({ text, criteria: '実装とテストを比較する' });
+  await steps.compose({ project: 'stock', text, criteria: '実装とテストを比較する' });
   await ui.screens('consult-request');
   const parent = await steps.send(text);
   await ui.status(states.delivered);
@@ -32,9 +31,9 @@ export async function consult({ app, ui, steps }) {
   const { outputs, runs } = app.task(parent);
   assert.deepEqual([outputs.length, runs], [2, 2]);
 
-  await steps.act('この成果から依頼');
-  await ui.see(['参照する成果', '@1', text]);
-  assert((await ui.field('プロジェクト')).disabled);
+  await steps.derive('この成果から依頼', '#footer');
+  await ui.see(['参照する成果', '@1', text], form);
+  assert((await ui.field('プロジェクト', form)).disabled);
   const next = 'この調査結果から改善エピックを起案して';
   await steps.compose({ text: next, context: 'shared' });
   await ui.screens('follow');
@@ -56,10 +55,11 @@ export async function consult({ app, ui, steps }) {
 /** A proposal shows its basis, and notices newer or suspended sources by itself. */
 export async function sources({ app, ui, steps }, { parent, trial }) {
   const [research, attempt] = [app.task(parent), app.task(trial)];
+  const text = '調査と試作をもとに下限を0にする開発提案をまとめて';
   await steps.request({
     kind: 'plan',
     sources: [research.outputs[0].ref, attempt.outputs[0].ref],
-    text: '調査と試作をもとに下限を0にする開発提案をまとめて',
+    text,
   });
   await ui.status(states.proposal);
   await ui.absent('button', 'パッチを保存', '#footer');
@@ -82,14 +82,23 @@ export async function sources({ app, ui, steps }, { parent, trial }) {
   await ui.unfold(newer);
   await ui.see('同じ行にあります');
   await ui.screens('source-changes');
-  await ui.click('新版で別の依頼を作る', article);
-  await ui.dialog('この成果から依頼');
-  const chosen = (task, output) =>
-    `${task.input.title} · ${task.id.slice(0, 8)} · r${task.outputs[output].ref.split('@')[1]}`;
-  await ui.see([chosen(research, 1), chosen(attempt, 0)]);
-  assert.equal((await ui.field('何を実現したいですか')).value, '');
-  assert((await ui.field('プロジェクト')).disabled);
-  await ui.escape();
+  await steps.derive('新版で別の依頼を作る', article);
+  // The version has a line of its own below the title. Reading a whole row joins them without a space.
+  const chosen = (name, task, output) =>
+    `${name}${task.input.title}${task.id.slice(0, 8)} · r${task.outputs[output].ref.split('@')[1]}`;
+  const wanted = JSON.stringify([chosen('@1', research, 1), chosen('@2', attempt, 0)]);
+  await ui.until('参照する成果と版が違います。', async () => {
+    const rows = JSON.stringify(await ui.read('li:has([data-remove-source])', form));
+    return rows === wanted ? '' : `${wanted} ではなく ${rows}`;
+  });
+  assert.equal((await ui.field('何を実現したいですか', form)).value, '');
+  assert((await ui.field('プロジェクト', form)).disabled);
+  await steps.leave(text);
+
+  // The offer is open again, so that its end can be seen.
+  await ui.tab('関連情報');
+  await ui.unfold(newer);
+  await ui.see('新版で別の依頼を作る', article);
 
   const share = (revision, mode) =>
     app.cli('sharing', research.outputs[0].ref, '-rev', String(revision), '-mode', mode);

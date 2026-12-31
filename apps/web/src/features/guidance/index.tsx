@@ -172,8 +172,8 @@ function Commit({ children }: { children: string }) {
 
 function Attention({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 gap-2.5 border-l-2 border-amber-500 bg-muted/40 py-2.5 pr-3 pl-3">
-      <CircleAlert aria-hidden="true" className="mt-1 size-4 shrink-0 text-amber-700" />
+    <div className="flex min-w-0 gap-2.5 border-l-2 border-warning bg-muted/40 py-2.5 pr-3 pl-3">
+      <CircleAlert aria-hidden="true" className="mt-1 size-4 shrink-0 text-warning" />
       <div className="min-w-0 flex-1 space-y-1.5">
         <p className="font-medium">{title}</p>
         <List>{children}</List>
@@ -194,7 +194,7 @@ function Source({ children }: { children: ReactNode }) {
 function Details({ summary, children }: { summary: string; children: ReactNode }) {
   return (
     <details className="min-w-0 border-t border-border open:[&>summary>svg]:rotate-90">
-      <summary className="flex min-w-0 cursor-pointer list-none items-center gap-2 rounded-sm py-2.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-w-0 cursor-pointer list-none items-center gap-2 rounded-sm py-2.5 [&::-webkit-details-marker]:hidden">
         <ChevronRight
           aria-hidden="true"
           className="size-4 shrink-0 text-muted-foreground transition-transform"

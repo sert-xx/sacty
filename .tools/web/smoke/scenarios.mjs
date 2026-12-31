@@ -14,8 +14,8 @@ import { boundaries, connect, mistakes } from './start.mjs';
 
 /**
  * A scenario needs the earlier ones whose tasks or page it builds on. Its input
- * is taken from their results. Only after the first delivery does the page open
- * a new request in a dialog.
+ * is taken from their results. The page starts with the form of a request only
+ * while there is no task, so most of them need the first delivery.
  */
 export const scenarios = [
   { run: connect, needs: [] },
@@ -39,8 +39,8 @@ export const scenarios = [
   { run: examples, needs: ['delivery'] },
   { run: knowledge, needs: ['examples'], input: (done) => ({ task: done.examples }) },
   { run: decision, needs: ['examples'], input: (done) => ({ task: done.examples }) },
-  // At least one task has to wait for a person.
-  { run: list, needs: ['examples'] },
+  // The change of this task waits for its approval, also after a new condition.
+  { run: list, needs: ['examples'], input: (done) => ({ ready: done.examples }) },
   { run: reconnect, needs: ['delivery'], input: (done) => ({ task: done.delivery }) },
 ];
 

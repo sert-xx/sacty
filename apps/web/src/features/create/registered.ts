@@ -42,28 +42,40 @@ export function limitOf({ readable }: Targets, target: string): string {
   return readable.find(([name]) => name === target)?.[1].message ?? '';
 }
 
-/** 選んだ対象の Git、ブランチと、絞られた取得範囲。対象や渡す範囲を取り違えないよう、依頼の前に示す。 */
+/** コードを、対象の URL ではなく、サービス側に用意したコピーから読むか。伝えない前の版のサーバーでは false。 */
+export const isLocal = ({ local = [] }: Pick<ProjectPreview, 'local'>, target: string): boolean =>
+  local.includes(target);
+
+/**
+ * 選んだ対象のコードを読む Git、ブランチと、絞られた取得範囲。対象や渡す範囲を取り違えないよう、依頼の前に示す。
+ * サービス側のコピーを読む対象では、対象の URL を取得元のように見せない。
+ */
 export function targetPlace(preview: ProjectPreview | undefined, target: string): string {
   const found = lookup(preview?.definition.targets ?? {}, target);
-  if (!found) return '';
+  if (!preview || !found) return '';
   const { branch = '既定のブランチ', repository, source_paths: sources } = found;
-  return [repository, branch, ...(sources ? [`取得範囲 ${shortPaths(sources)}`] : [])].join(' · ');
+  const local = isLocal(preview, target);
+  const range = sources ? [`取得範囲 ${shortPaths(sources)}`] : [];
+  const place = [local ? 'サービス側のローカル Git' : repository, branch, ...range].join(' · ');
+  return local ? `${place}（対象の URL ${repository} から直接は取得しません）` : place;
 }
 
 /** 取得範囲の要点。全件は「実行の設定・変更範囲」に出る。 */
-function shortPaths(paths: string[], shown = shownPaths): string {
+export function shortPaths(paths: string[], shown = shownPaths): string {
   const rest = paths.length - shown;
   return `${paths.slice(0, shown).join('、')}${rest > 0 ? ` ほか ${rest} 件` : ''}`;
 }
 
+type Ranges = Pick<TargetDefinition, 'repository' | 'source_paths' | 'allowed_paths'>;
+
 /** 前に見せた対象から変わった範囲。取得と変更は別の許可なので、分けて示す。 */
-function rangeChanges(before: TargetDefinition, after: TargetDefinition): string[] {
+export function rangeChanges(before: Ranges, after: Ranges): string[] {
   // 変更範囲が同じでも、AI に渡る範囲は変わる。
   const fetched = rangeChange('取得範囲', before.source_paths, after.source_paths);
   // 省かれた変更範囲は取得範囲に従う。同じパスを 2 度は並べない。
   if (fetched.length && !before.allowed_paths && !after.allowed_paths)
     return [...fetched, '変更範囲も同じように変わりました'];
-  const editable = ({ allowed_paths: allowed, source_paths: sources }: TargetDefinition) => allowed ?? sources;
+  const editable = ({ allowed_paths: allowed, source_paths: sources }: Ranges) => allowed ?? sources;
   const edited = rangeChange('変更範囲', editable(before), editable(after));
   const same = !fetched.length && !edited.length;
   if (before.repository === after.repository || same) return [...fetched, ...edited];
@@ -170,6 +182,26 @@ export function changesBetween(before: ProjectPreview, after: ProjectPreview): s
     const change = `作業対象 ${name} の${moved ? `リポジトリが ${repository} に` : '設定が'}変わりました`;
     return [change, ...rangeChanges(earlier, target)].join('。');
   };
+  // どこから読み、どこへ書き込むかは、定義が同じでも運用者の設定で変わる。
+  const moves = (name: string): string[] => {
+    const local = isLocal(after, name);
+    const pull = lookup(after.pr_first ?? {}, name);
+    const { repository } = after.definition.targets[name];
+    const place = local ? 'サービス側のローカル Git' : `対象の URL ${repository}`;
+    return [
+      ...(local === isLocal(before, name)
+        ? []
+        : [`作業対象 ${name} のコードを読む場所が、${place} に変わりました`]),
+      // 読むだけの対象では PR を作らないので、作成先にも触れない。
+      ...(limited(now, name) || pull === lookup(before.pr_first ?? {}, name)
+        ? []
+        : [
+            pull
+              ? `作業対象 ${name} の変更を、差分の承認の前に ${pull} のドラフト PR にするようになりました`
+              : `作業対象 ${name} の変更から、ドラフト PR を自動では作らなくなりました`,
+          ]),
+    ];
+  };
   const receiving = ({ recipients }: ProjectPreview) => JSON.stringify(recipients ?? []);
   const receivers = recipientNames(after.recipients);
   // 運用者の許可は定義の外で変わる。版が同じでも、使えるかどうかは比べる。
@@ -178,6 +210,7 @@ export function changesBetween(before: ProjectPreview, after: ProjectPreview): s
     ...(receiving(before) === receiving(after)
       ? []
       : [receivers ? `AI の送信先が ${receivers}に変わりました` : 'AI の送信先がなくなりました']),
+    ...now.usable.filter((name) => old.usable.includes(name)).flatMap(moves),
     ...now.usable
       .filter((name) => !old.usable.includes(name))
       .map((name) => {

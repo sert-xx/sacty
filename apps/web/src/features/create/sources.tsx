@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import type { Api } from '@/lib/api';
 import { splitTasks } from '@/lib/tasks';
 import type { DamagedTask, Detail, TaskRow } from '@/lib/types';
-import { continuedMode, describeRef, messageOf, ownerOf, selectable } from './draft';
+import { continuedMode, describeRef, editionOfRef, messageOf, ownerOf, selectable, titleOfRef } from './draft';
 import { selectClass } from './fields';
 
 interface Loaded {
@@ -116,10 +116,12 @@ export function SourcePicker({ sources, project, refs, onChange }: SourcePickerP
           <p className="text-sm font-medium">参照する成果</p>
           <ul>
             {refs.map((ref, index) => (
-              <li key={ref} className="flex min-w-0 items-center gap-2 text-sm">
-                <span className="shrink-0 text-muted-foreground">@{index + 1}</span>
-                <span className="min-w-0 flex-1 truncate" title={describeRef(sources.rows, ref)}>
-                  {describeRef(sources.rows, ref)}
+              <li key={ref} className="flex min-w-0 items-start gap-2 text-sm">
+                <span className="shrink-0 py-1.5 text-muted-foreground">@{index + 1}</span>
+                <span className="min-w-0 flex-1 py-1.5 wrap-anywhere" title={describeRef(sources.rows, ref)}>
+                  {/* 省くのは題名だけにし、固定した版はいつも読めるようにする。 */}
+                  <span className="line-clamp-3">{titleOfRef(sources.rows, ref)}</span>
+                  <span className="block text-xs text-muted-foreground">{editionOfRef(ref)}</span>
                 </span>
                 <Button
                   variant="ghost"

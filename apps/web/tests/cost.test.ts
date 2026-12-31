@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createElement } from 'react';
+import { type ComponentType, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   agentNotice,
@@ -13,11 +13,12 @@ import {
   usageFacts,
 } from '@/features/detail/cost';
 import { EvidencePanel } from '@/features/detail/evidence';
+import { attention } from '@/features/detail/focus';
 import { History } from '@/features/detail/history';
-import { attention, type Fact } from '@/features/detail/model';
-import { Overview } from '@/features/detail/overview';
+import type { Fact } from '@/features/detail/model';
+import { Overview, type OverviewProps } from '@/features/detail/overview';
 import { NavigationProvider } from '@/features/detail/parts';
-import type { AttemptRecord, CostSummary, Detail, Task, UsageRecord, UsedAgent } from '@/lib/types';
+import type { AttemptRecord, Catalog, CostSummary, Detail, Task, UsageRecord, UsedAgent } from '@/lib/types';
 
 const terra: UsedAgent = { provider: 'codex', model: 'gpt-6.1-terra', auth: 'api-key' };
 const opus: UsedAgent = { provider: 'claude', model: 'claude-opus-5-6', auth: 'subscription' };
@@ -121,12 +122,23 @@ const recorded = (attempts: AttemptRecord[], cost: Partial<CostSummary> = {}): D
 const value = (facts: readonly Fact[], name: string): string | undefined => new Map(facts).get(name);
 const withUsage = (usage: UsageRecord, agent = opus): AttemptRecord => ({ ...second, agent, usage });
 
-function render(component: typeof History, view: Detail): string {
+const catalog: Catalog = {
+  projects: {},
+  backends: {},
+  context: 'shared',
+  backend: 'local',
+  concurrency: 1,
+  max_reworks: 2,
+  orchestrator: 'judge',
+  manage: false,
+  git_profiles: [],
+};
+
+function render(component: ComponentType<OverviewProps>, view: Detail): string {
   const nothing = () => undefined;
   const navigation = { openTab: nothing, openArtifact: nothing, openRecord: nothing };
-  return renderToStaticMarkup(
-    createElement(NavigationProvider, { value: navigation }, createElement(component, { view })),
-  );
+  const shown = createElement(component, { view, catalog, onNew: nothing });
+  return renderToStaticMarkup(createElement(NavigationProvider, { value: navigation }, shown));
 }
 
 test('0 より大きい額を 0 に丸めず、下限の額を切り上げない', () => {

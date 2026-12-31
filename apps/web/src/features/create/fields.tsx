@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Label } from '@/components/ui/label';
 
 export const selectClass =
-  'h-9 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-destructive md:text-sm';
+  'h-9 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-base disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-destructive md:text-sm';
 
 /** 補足の id。入力欄の aria-describedby から参照する。 */
 export const hintId = (id: string) => `${id}-hint`;
@@ -43,6 +43,7 @@ interface SelectFieldProps {
   label: string;
   value: string;
   options: Option[];
+  hint?: string;
   disabled?: boolean;
   invalid?: boolean;
   describedBy?: string;
@@ -50,9 +51,9 @@ interface SelectFieldProps {
 }
 
 export function SelectField(props: SelectFieldProps) {
-  const { id, name, label, value, options, disabled, invalid, describedBy, onChange } = props;
+  const { id, name, label, value, options, hint, disabled, invalid, describedBy, onChange } = props;
   return (
-    <Field id={id} label={label}>
+    <Field id={id} label={label} hint={hint}>
       <select
         id={id}
         name={name}
@@ -60,7 +61,7 @@ export function SelectField(props: SelectFieldProps) {
         value={value}
         disabled={disabled}
         aria-invalid={invalid || undefined}
-        aria-describedby={describedBy}
+        aria-describedby={[hint && hintId(id), describedBy].filter(Boolean).join(' ') || undefined}
         onChange={(event) => onChange(event.target.value)}
       >
         {options.map(([key, text]) => (
@@ -87,7 +88,7 @@ export function Section({ title, note, onOpenChange, children }: SectionProps) {
       className="min-w-0 border-t border-border open:[&>summary>svg]:rotate-90"
       onToggle={(event) => onOpenChange?.(event.currentTarget.open)}
     >
-      <summary className="flex min-w-0 list-none items-center gap-2 rounded-sm py-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-w-0 list-none items-center gap-2 rounded-sm py-3 text-sm [&::-webkit-details-marker]:hidden">
         <ChevronRight
           aria-hidden="true"
           className="size-4 shrink-0 text-muted-foreground transition-transform"

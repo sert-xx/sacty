@@ -3,16 +3,8 @@
 import { useEffect, useReducer } from 'react';
 import { fetchLogin, userChanged } from '@/lib/api';
 import { LockedScreen } from './locked';
-import {
-  clearToken,
-  findAccess,
-  keyFromHash,
-  loadToken,
-  nextSession,
-  removeHash,
-  saveToken,
-  showTaskInAddress,
-} from './session';
+import { resetAddress } from './route';
+import { clearToken, findAccess, keyFromHash, loadToken, nextSession, removeHash, saveToken } from './session';
 import { TopBar } from './top-bar';
 import { Workspace } from './workspace';
 
@@ -50,8 +42,11 @@ export function ConsoleShell() {
   }, []);
 
   useEffect(() => {
-    if (session.phase === 'locked') clearToken();
-  }, [session.phase]);
+    if (session.phase !== 'locked') return;
+    clearToken();
+    // 次にログインするのが同じ人とは限らないので、開いていた依頼を引き継がない。
+    if (session.login) resetAddress();
+  }, [session]);
 
   const connect = (token: string) => {
     saveToken(token);
@@ -60,26 +55,26 @@ export function ConsoleShell() {
 
   if (session.phase === 'open') {
     const { epoch, access } = session;
-    const lock = (message: string) => {
-      // 次にログインするのが同じ人とは限らないので、開いていた依頼を引き継がない。
-      if (access.kind === 'login') showTaskInAddress(null);
-      dispatch({ type: 'lock', epoch, message });
-    };
+    const lock = (message: string) => dispatch({ type: 'lock', epoch, message });
     return (
       <Workspace
         key={epoch}
         access={access}
         onDenied={lock}
         onIdentityChange={() => {
-          if (access.kind === 'login') lock(userChanged);
-          else dispatch({ type: 'renew', epoch });
+          if (access.kind === 'login') {
+            lock(userChanged);
+            return;
+          }
+          resetAddress();
+          dispatch({ type: 'renew', epoch });
         }}
         onSwitch={(next) => {
-          if (access.kind !== 'token' || next !== access.token) showTaskInAddress(null);
+          if (access.kind !== 'token' || next !== access.token) resetAddress();
           connect(next);
         }}
         onLogout={() => {
-          showTaskInAddress(null);
+          resetAddress();
           dispatch({ type: 'lock', epoch, message: 'ログアウトしました。' });
         }}
       />

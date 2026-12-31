@@ -8,9 +8,10 @@ const confirmation = '公開先と本文の確認';
 export async function page({ app, ui, steps }, { parent, child }) {
   const { destinations } = app;
   const [research, epic] = [app.task(parent), app.task(child)];
-  await ui.click('新しい依頼');
-  await ui.dialog('新しい依頼');
-  await steps.compose({ sources: [research.outputs[1].ref, epic.outputs[0].ref, research.outputs[0].ref] });
+  await steps.begin();
+  // Only the results of the chosen project can be cited.
+  const cited = [research.outputs[1].ref, epic.outputs[0].ref, research.outputs[0].ref];
+  await steps.compose({ project: 'stock', sources: cited });
   await ui.click('@2 を外す');
   await ui.gone('@3');
   await ui.screens('sources');
@@ -85,7 +86,7 @@ export async function inspection({ app, ui, steps }) {
   await ui.absent('tab', '変更差分');
   await ui.screens('inspection');
 
-  await steps.act('この成果から依頼');
+  await steps.derive('この成果から依頼', '#footer');
   const text = '利用者向けに残数の読み方を説明して';
   await steps.compose({ kind: 'page', text });
   await steps.send(text);

@@ -8,10 +8,12 @@ import {
   availableActions,
   awaitsUnmet,
   canRequestWithAmend,
+  followMode,
   footerNote,
   openQuestion,
   opensDialog,
   publishNote,
+  pullEntry,
   questionFor,
   redirectModes,
   redirectNote,
@@ -41,7 +43,7 @@ import {
   unsentInputs,
 } from '../src/features/actions/unsent';
 import type { Api } from '../src/lib/api';
-import type { ActionKind, Brief, Catalog, Detail, Output, Task } from '../src/lib/types';
+import type { ActionKind, Brief, Catalog, Detail, Output, PullFeed, PullReview, Task } from '../src/lib/types';
 
 const task = (overrides: Partial<Task> = {}): Task => ({
   id: 'task-a',
@@ -98,6 +100,38 @@ const output = (overrides: Partial<Output> = {}): Output => ({
   ...overrides,
 });
 
+const review = (phase: PullReview['phase'], head = 'commit-a'): PullReview => ({
+  head,
+  round: 1,
+  phase,
+  summary: '',
+  seen: [],
+  comments: [],
+  ci: 'success',
+});
+/** 発行した版のまま、下書きだけが解除された PR。 */
+const undrafted: PullFeed = {
+  head: 'commit-a',
+  status: 'open',
+  draft: false,
+  ci: 'success',
+  comments: [],
+  partial: false,
+};
+/** 発行した版のまま開いている PR。 */
+const issued = (overrides: Partial<Task> = {}, rest: Partial<Omit<Detail, 'task'>> = {}): Detail =>
+  detail(
+    {
+      pr_first: true,
+      state: 'published',
+      published_url: 'https://github.com/example/shop/pull/7',
+      pr_head: 'commit-a',
+      pr_status: 'open',
+      ...overrides,
+    },
+    rest,
+  );
+
 interface Sent {
   path: string;
   body: unknown;
@@ -144,13 +178,16 @@ describe('使える操作', () => {
   });
 
   it('主操作を 1 つに決め、取り消しを主操作にしない', () => {
-    assert.deepEqual(arrangeActions(['accept', 'revise', 'cancel', 'amend', 'download']), {
+    assert.deepEqual(arrangeActions(['accept', 'revise', 'cancel', 'amend', 'download'], task()), {
       primary: 'accept',
       secondary: ['revise', 'download'],
       minor: ['cancel', 'amend'],
     });
-    assert.equal(arrangeActions(['revise', 'cancel']).primary, 'revise');
-    assert.equal(arrangeActions(['cancel']).primary, undefined);
+    assert.equal(arrangeActions(['revise', 'cancel'], task()).primary, 'revise');
+    assert.equal(arrangeActions(['cancel'], task()).primary, undefined);
+    // 進行中の一時停止は選べるだけで、勧めない。
+    const { primary, secondary } = arrangeActions(['pause', 'cancel'], task({ state: 'running' }));
+    assert.deepEqual([primary, secondary], [undefined, ['pause']]);
   });
 
   it('着手前の質問への修正依頼は、回答として見せる', () => {
@@ -185,7 +222,10 @@ describe('使える操作', () => {
     const outputs = [output({ kind: 'plan' })];
     const actions: ActionKind[] = ['cancel', 'redirect'];
     const open = detail({ ...base, outputs }, { actions });
-    assert.equal(arrangeActions(availableActions(open, true)).primary, 'follow');
+    assert.equal(arrangeActions(availableActions(open, true), open.task).primary, 'follow');
+    // 開発に決まっている引き継ぎだけ、進め方を指定する。
+    assert.equal(followMode(open), 'plan');
+    assert.equal(followMode(detail({ state: 'delivered', outputs: [output()] })), undefined);
     // 承認できる提案と従来のプロジェクトでは、今までどおり引き継ぎを出さない。
     const approvable = detail({ ...base, outputs }, { actions: ['approve', 'cancel'] });
     assert.deepEqual(availableActions(approvable, true), ['approve', 'cancel']);
@@ -256,7 +296,7 @@ describe('使える操作', () => {
     const running = task({ state: 'publishing' });
     // 照合が主操作のまま、承認済みのパッチも受け取れる。
     assert.deepEqual(availableActions(open, true), ['reconcile', 'download']);
-    assert.equal(arrangeActions(availableActions(open, true)).primary, 'reconcile');
+    assert.equal(arrangeActions(availableActions(open, true), open.task).primary, 'reconcile');
     assert.match(footerNote(open.task), /結果を確認できていません/);
     assert.match(footerNote(running), /照会しています/);
 
@@ -269,13 +309,20 @@ describe('使える操作', () => {
     const problem = { code: 'publish', message: '権限がありません' };
     const ready = detail({ pr_first: true }, { actions: ['accept', 'publish', 'revise', 'cancel'] });
     assert.deepEqual(availableActions(ready, true), ['publish', 'revise', 'cancel', 'download']);
-    assert.equal(arrangeActions(availableActions(ready, true)).primary, 'publish');
+    // 自動で作成する間は、手動の公開を求めない。失敗した後だけ、再試行を主操作にする。
+    const layout = (shown: Task) => arrangeActions(availableActions({ ...ready, task: shown }, true), shown);
+    assert.deepEqual(layout(ready.task), {
+      primary: undefined,
+      secondary: ['revise'],
+      minor: ['publish', 'cancel', 'download'],
+    });
+    assert.equal(layout({ ...ready.task, problem }).primary, 'publish');
     assert.match(footerNote(ready.task), /自動で作成します/);
     assert.match(footerNote({ ...ready.task, problem }), /作成できていません/);
     assert.match(publishNote('publish', ready.task), /マージは行いません。差分の承認は、作成した PR で/);
     // 受付時に固定されていない依頼は、GitHub があっても今までどおり画面で承認する。
     const former = detail({ github: 'example/shop' }, { actions: ['accept', 'revise', 'cancel'] });
-    assert.equal(arrangeActions(availableActions(former, true)).primary, 'accept');
+    assert.equal(arrangeActions(availableActions(former, true), former.task).primary, 'accept');
     assert.doesNotMatch(publishNote('publish', former.task), /承認/);
 
     // 結果が不明な公開の照合は確認を挟み、まだ承認されていない差分を承認済みと呼ばない。
@@ -303,11 +350,14 @@ describe('使える操作', () => {
     assert.match(unsure, /^検証済みの差分だけを、前に発行した PR と照合します。.*別の PR の作成/);
     assert.doesNotMatch(unsure, /から作成します/);
 
-    // 開いた PR では、状態の確認を主操作のまま、修正を依頼できる。
+    // 開いた PR では、修正を依頼でき、状態の確認は補助にする。
     const open: Partial<Task> = { pr_first: true, state: 'published', published_url, pr_status: 'open' };
     const view = detail({ ...open, pr_head: 'commit-a' }, { actions: ['reconcile', 'revise'] });
-    const { primary, secondary } = arrangeActions(availableActions(view, true));
-    assert.deepEqual([primary, secondary], ['reconcile', ['revise', 'download']]);
+    assert.deepEqual(arrangeActions(availableActions(view, true), view.task), {
+      primary: undefined,
+      secondary: ['revise'],
+      minor: ['reconcile', 'download'],
+    });
     const guide = (shown: Detail) =>
       renderToStaticMarkup(createElement(DirectionGuide, { kind: 'revise', detail: shown }));
     assert.match(guide(view), /同じドラフト PR を更新.*マージしないで.*解除した PR は更新できません/);
@@ -321,7 +371,8 @@ describe('使える操作', () => {
     const held = detail({ pr_first: true, pr_previous: 'commit-a', problem, outputs }, { actions: ['cancel'] });
     assert.deepEqual(availableActions(held, true), ['follow', 'cancel', 'download']);
     assert.deepEqual(availableActions(held, false), ['cancel', 'download']);
-    assert.equal(arrangeActions(availableActions(held, true)).primary, 'follow');
+    assert.equal(arrangeActions(availableActions(held, true), held.task).primary, 'follow');
+    assert.equal(followMode(held), 'plan');
     assert.match(footerNote(held.task), /前に発行した版がマージ済み.*修正版は反映されていません/);
     // ほかの理由で更新できないだけなら、今までどおり同じ依頼で続ける。
     const failed = detail({ ...held.task, problem: { ...problem, code: 'publish' } }, { actions: ['publish'] });
@@ -331,7 +382,7 @@ describe('使える操作', () => {
   it('PR の状態は、マージを確かめたときだけ、マージ済みと伝える', () => {
     const note = (pr_status?: Task['pr_status'], more: Partial<Task> = {}) =>
       footerNote(task({ pr_first: true, state: 'published', pr_status, ...more }));
-    assert.match(note(), /GitHub の PR で行います。マージ待ち/);
+    assert.match(note(), /レビュー結果はまだありません$/);
     assert.equal(note('open'), note());
     assert.match(note('changed'), /発行した版と違います/);
     assert.match(note('closed'), /マージされずに閉じられました/);
@@ -358,7 +409,47 @@ describe('使える操作', () => {
 
     const resumed = detail({ ...open, outputs: [output({ kind: 'trial' })] }, { actions });
     assert.deepEqual(availableActions(resumed, true), ['reconcile', 'revise', 'download']);
-    assert.match(note(resumed), /マージ待ちです$/);
+    // 再開しても、レビューの結果が届くまでは、マージを待っているようには伝えない。
+    assert.equal(note(resumed), '今の版のレビュー結果はまだありません');
+  });
+
+  it('GitHub で確かめる番のときだけ PR を開くことを主操作にし、ほかの間も開けるようにする', () => {
+    for (const phase of ['clear', 'attention', 'incomplete'] as const)
+      assert.equal(pullEntry(issued({ pr_review: review(phase) })), 'default', phase);
+    const pr_review = review('clear');
+    const waiting: Partial<Task>[] = [
+      // 作成した直後、前の版のレビューだけがある間、修正候補を反映する前。
+      {},
+      { pr_review: review('clear', 'commit-old') },
+      { pr_review: review('fix') },
+      // 発行した版と違うか、もう決まった PR。
+      { pr_review, pr_status: 'changed' },
+      { pr_review, pr_status: 'closed' },
+      { pr_review, pr_status: 'merged' },
+      // 引き継ぎを止めた版。
+      { pr_review, outputs: [output({ kind: 'trial', withdrawn: true })] },
+    ];
+    for (const overrides of waiting)
+      assert.equal(pullEntry(issued(overrides)), 'outline', JSON.stringify(overrides));
+    assert.equal(pullEntry(issued({ pr_review }, { source_warning: '停止中' })), 'outline');
+    // 下書きを解除した後は、自動の処理を待たない。候補が入っていないことは伝え続ける。
+    const lifted = issued({ pr_feed: undrafted, pr_review: review('fix') });
+    assert.equal(pullEntry(lifted), 'default');
+    assert.match(footerNote(lifted.task), /修正候補はまだ PR に入っていません/);
+    // PR がないか、差分を作り直している間と、ほかの方式では出さない。
+    for (const other of [{ published_url: undefined }, { state: 'running' as const }, { pr_first: undefined }])
+      assert.equal(pullEntry(issued(other)), null);
+  });
+
+  it('修正を頼むと使わなくなる修正候補と、下書きに戻す必要を、送る前に伝える', () => {
+    const guide = (overrides: Partial<Task>) =>
+      renderToStaticMarkup(createElement(DirectionGuide, { kind: 'revise', detail: issued(overrides) }));
+    const proposed = guide({ pr_review: review('fix') });
+    assert.match(proposed, /修正候補は使わなくなります/);
+    assert.doesNotMatch(proposed, /下書きに戻して/);
+    const lifted = guide({ pr_feed: undrafted });
+    assert.match(lifted, /先に GitHub で下書きに戻してください/);
+    assert.doesNotMatch(lifted, /修正候補/);
   });
 
   it('提案の承認では、差分の承認先が別にあることを、PR で承認する依頼だけに伝える', () => {
@@ -393,9 +484,8 @@ describe('使える操作', () => {
       git_profiles: [],
     };
     const unused = () => assert.fail('描画だけで呼ばれた');
-    // 組ごとのボタンの名前。空の組も、余分な隙間になるので見逃さない。
-    const groups = (view: Detail) => {
-      const html = renderToStaticMarkup(
+    const footer = (view: Detail) =>
+      renderToStaticMarkup(
         createElement(TaskActions, {
           api: fakeApi(async () => ({})).api,
           detail: view,
@@ -407,8 +497,12 @@ describe('使える操作', () => {
           navigation: { current: null },
         }),
       );
+    // 組ごとのボタンの名前。空の組も、余分な隙間になるので見逃さない。
+    const groups = (view: Detail) => {
       // 先頭の 2 つは、状態の説明と、全体を囲む枠の始まり。
-      const rows = html.split(/<div[^>]*>/).slice(2);
+      const rows = footer(view)
+        .split(/<div[^>]*>/)
+        .slice(2);
       return rows.map((row) =>
         [...row.matchAll(/<button.*?<\/button>/g)].map(([button]) => button.replace(/<[^>]*>/g, '')),
       );
@@ -421,6 +515,16 @@ describe('使える操作', () => {
     assert.deepEqual(groups(detail(idle, { actions: ['cancel'] })), [['取り消す']]);
     assert.deepEqual(groups(detail(idle, { actions: ['revise'] })), [['修正を依頼']]);
     assert.deepEqual(groups(detail(idle)), []);
+
+    // 開いた PR ではリンクを並べ、照合のボタンも押せるまま残す。GitHub の PR でない URL は開かせない。
+    const open = issued({ pr_review: review('clear') }, { actions: ['reconcile', 'revise'] });
+    assert.deepEqual(groups(open), [['マージ状態を確認', 'パッチを保存'], ['修正を依頼']]);
+    assert.match(
+      footer(open),
+      /<a href="https:\/\/github\.com\/example\/shop\/pull\/7" target="_blank" rel="noopener noreferrer"[^>]*>GitHub で PR を開く/,
+    );
+    const elsewhere = { ...open, task: { ...open.task, published_url: 'https://example.com/pull/7' } };
+    assert.doesNotMatch(footer(elsewhere), /<a /);
   });
 });
 

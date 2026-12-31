@@ -19,7 +19,7 @@ export interface TaskResourcesProps {
   notify: (message: string) => void;
   refresh: () => void;
   select: (id: string) => void;
-  onNew: (refs?: string[]) => void;
+  onNew: (refs?: string[], mode?: 'plan') => void;
 }
 
 type Open =

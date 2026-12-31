@@ -26,13 +26,12 @@ import type { SettingsAction, SettingsState } from './state';
 /** 畳まずに見せる提案の件数。 */
 const shownProposals = 2;
 
-const summaryClass =
-  'w-fit cursor-pointer rounded-sm text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50';
+const summaryClass = 'w-fit cursor-pointer rounded-sm text-sm font-medium';
 
 export function Note({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="flex min-w-0 gap-2.5 border-l-2 border-amber-500 bg-muted/40 px-3 py-2.5 text-sm leading-6">
-      <CircleAlert aria-hidden="true" className="mt-1 size-4 shrink-0 text-amber-700" />
+    <div className="flex min-w-0 gap-2.5 border-l-2 border-warning bg-muted/40 px-3 py-2.5 text-sm leading-6">
+      <CircleAlert aria-hidden="true" className="mt-1 size-4 shrink-0 text-warning" />
       <div className="min-w-0 flex-1 space-y-1 wrap-anywhere">
         <p className="font-medium">{title}</p>
         {children}
@@ -41,7 +40,7 @@ export function Note({ title, children }: { title: string; children?: ReactNode 
   );
 }
 
-function Facts({ values }: { values: readonly (readonly [name: string, value: string])[] }) {
+export function Facts({ values }: { values: readonly (readonly [name: string, value: ReactNode])[] }) {
   return (
     <dl className="grid min-w-0 gap-x-4 gap-y-1 text-sm sm:grid-cols-[9rem_minmax(0,1fr)]">
       {values.map(([name, value]) => (
@@ -164,7 +163,7 @@ export function ProposalFacts({
             href={link.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="rounded-sm text-primary underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="rounded-sm text-primary underline underline-offset-4"
           >
             {link.label} を GitHub で開く
           </a>
@@ -413,7 +412,7 @@ function Scroll({ label, children }: { label: string; children: string }) {
     <section
       aria-label={label}
       tabIndex={0}
-      className="mt-2 max-h-[40dvh] min-w-0 overflow-y-auto rounded-lg border border-border px-3 py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="mt-2 max-h-[40dvh] min-w-0 overflow-y-auto rounded-lg border border-border px-3 py-2"
     >
       <Prose>{children}</Prose>
     </section>

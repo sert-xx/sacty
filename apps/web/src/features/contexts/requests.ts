@@ -1,8 +1,17 @@
 import type { Api } from '@/lib/api';
-import type { ContextFiles } from '@/lib/types';
+import type { ContextFiles, ProjectPreview } from '@/lib/types';
 import type { ContextChange, ContextEdit, ContextMaterial, EditorData } from './model';
 
 export type ContextApi = Pick<Api, 'get' | 'post'>;
+
+/** Git で登録した 1 件の今の内容。呼ぶたびに Git を読むので、選ばれたものだけに使う。 */
+export function readPreview(
+  api: Pick<Api, 'get'>,
+  project: string,
+  signal?: AbortSignal,
+): Promise<ProjectPreview> {
+  return api.get<ProjectPreview>(`/api/projects/${encodeURIComponent(project)}/preview`, { signal });
+}
 
 export function readContext(
   api: ContextApi,

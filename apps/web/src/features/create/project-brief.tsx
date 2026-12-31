@@ -7,6 +7,7 @@ import { Section } from './fields';
 import { RegisteredContext } from './preview';
 import { headline, type Targets, targetsOf } from './registered';
 import type { ProjectLook } from './use-project';
+import type { ShownLook } from './use-shown';
 
 /** 畳まずに見せる変更点と注意の件数。残りは開くと読める。 */
 const shownChanges = 3;
@@ -22,7 +23,8 @@ interface ProjectBriefProps {
 }
 
 interface ProjectUpdateProps {
-  look: ProjectLook;
+  /** 設定に直接書いたプロジェクトでは、preview がない。 */
+  look: Pick<ProjectLook, 'changes' | 'preview'>;
   lost: LostChoice | null;
 }
 
@@ -33,8 +35,7 @@ function bringIntoView(element: HTMLElement | null) {
 
 /** 確認した後の更新の知らせ。断られた理由、変更点、次の操作を、ここだけで伝える。 */
 export function ProjectUpdate({ look: { changes, preview }, lost }: ProjectUpdateProps) {
-  if (!preview || !changes.length) return null;
-  const { commit, context } = preview;
+  if (!changes.length) return null;
   // 作業対象のほかは、閉じた欄の中にある。
   const place = lost?.field === 'target' ? '' : '「実行の設定・変更範囲」の';
   const rest = changes.slice(shownChanges);
@@ -43,17 +44,7 @@ export function ProjectUpdate({ look: { changes, preview }, lost }: ProjectUpdat
       <Notice
         urgent
         title="確認した後に、プロジェクトの内容か AI の送信先が更新されました"
-        after={
-          <p className="text-muted-foreground">
-            今の版は、定義 <code className="font-mono">{commit.slice(0, 8)}</code>
-            {context ? (
-              <>
-                、規約 <code className="font-mono">{context.digest.slice(0, 8)}</code>
-              </>
-            ) : null}{' '}
-            です。更新後の規約は、下の「使う規約を確認」で読めます。
-          </p>
-        }
+        after={preview ? <Editions preview={preview} /> : null}
       >
         <Lines values={changes.slice(0, shownChanges)} />
         {rest.length ? (
@@ -68,6 +59,36 @@ export function ProjectUpdate({ look: { changes, preview }, lost }: ProjectUpdat
         </p>
       </Notice>
     </div>
+  );
+}
+
+function Editions({ preview: { commit, context } }: { preview: ProjectPreview }) {
+  return (
+    <p className="text-muted-foreground">
+      今の版は、定義 <code className="font-mono">{commit.slice(0, 8)}</code>
+      {context ? (
+        <>
+          、規約 <code className="font-mono">{context.digest.slice(0, 8)}</code>
+        </>
+      ) : null}{' '}
+      です。更新後の規約は、下の「使う規約を確認」で読めます。
+    </p>
+  );
+}
+
+/** 設定に直接書いたプロジェクトで、断られた後に今の内容を読み直している間と、読めなかったときの案内。 */
+export function ProjectReread({ look }: { look: Pick<ShownLook, 'failed' | 'loading' | 'reload'> }) {
+  if (look.loading)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        プロジェクトの今の設定を確認しています。終わるまで依頼できません。入力した内容は残っています。
+      </p>
+    );
+  if (!look.failed) return null;
+  return (
+    <Notice alert title="プロジェクトの今の設定を確認できませんでした" after={<Again look={look} />}>
+      <p className="text-muted-foreground">書いた内容は残っています。確認できると依頼できます。</p>
+    </Notice>
   );
 }
 
@@ -154,22 +175,25 @@ function Checked({ look, preview, unfit, onChooseBackend, orchestrated }: Checke
 /** 受け付けない依頼と、誰が何を直すか。直す人だけが要る理由は畳む。 */
 function Stops({ look, stops }: { look: ProjectLook; stops: NonNullable<ProjectPreview['stops']> }) {
   const reasons = [...new Set(stops.flatMap((stop) => stop.reasons ?? []))];
+  // 送信ボタンの近くの案内から、ここへフォーカスを移して読み直せるようにする。
   return (
-    <Notice
-      title="今は受け付けない依頼があります"
-      after={
-        <>
-          {reasons.length ? (
-            <Fold summary="理由を読む">
-              <Lines values={reasons} />
-            </Fold>
-          ) : null}
-          <Again look={look} />
-        </>
-      }
-    >
-      <Lines values={stops.map(({ message }) => message)} />
-    </Notice>
+    <div data-stops="" tabIndex={-1} className="min-w-0 scroll-my-4">
+      <Notice
+        title="今は受け付けない依頼があります"
+        after={
+          <>
+            {reasons.length ? (
+              <Fold summary="理由を読む">
+                <Lines values={reasons} />
+              </Fold>
+            ) : null}
+            <Again look={look} />
+          </>
+        }
+      >
+        <Lines values={stops.map(({ message }) => message)} />
+      </Notice>
+    </div>
   );
 }
 
@@ -239,8 +263,8 @@ export function MissingOrigin({ project, onRelease }: { project: string; onRelea
 /** どのプロジェクトも登録されていないときの案内。空のフォームを見せて、送信で初めて気付かせない。 */
 export function NoProjects({ onCancel }: { onCancel?: () => void }) {
   return (
-    <section className="min-w-0 space-y-3 text-sm leading-6">
-      <h2 className="text-sm">依頼できるプロジェクトがありません</h2>
+    <section className="mx-auto w-full max-w-3xl min-w-0 space-y-3 text-sm leading-6">
+      <h1 className="text-xl">依頼できるプロジェクトがありません</h1>
       <p>最初に、運用者がプロジェクトの名前と Git の URL を登録します。登録すると、ここから依頼できます。</p>
       <p className="text-muted-foreground">
         運用者でない場合は、使うリポジトリの URL を運用者に伝えてください。過去の依頼は一覧で確認できます。
@@ -254,7 +278,7 @@ export function NoProjects({ onCancel }: { onCancel?: () => void }) {
   );
 }
 
-function Again({ look }: { look: ProjectLook }) {
+function Again({ look }: { look: Pick<ProjectLook, 'reload'> }) {
   return (
     <Button variant="outline" size="sm" onClick={look.reload}>
       もう一度確認する
@@ -266,9 +290,7 @@ function Again({ look }: { look: ProjectLook }) {
 function Fold({ summary, children }: { summary: string; children: ReactNode }) {
   return (
     <details className="min-w-0">
-      <summary className="w-fit cursor-pointer rounded-sm py-1.5 text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-        {summary}
-      </summary>
+      <summary className="w-fit cursor-pointer rounded-sm py-1.5 text-muted-foreground">{summary}</summary>
       <div className="min-w-0 pt-1">{children}</div>
     </details>
   );
@@ -298,11 +320,11 @@ interface NoticeProps {
 function Notice({ title, alert = false, urgent = alert, after, children }: NoticeProps) {
   return (
     <div
-      className={`flex min-w-0 gap-2.5 border-l-2 bg-muted/40 px-3 py-2.5 text-sm leading-6 ${alert ? 'border-destructive' : 'border-amber-500'}`}
+      className={`flex min-w-0 gap-2.5 border-l-2 bg-muted/40 px-3 py-2.5 text-sm leading-6 ${alert ? 'border-destructive' : 'border-warning'}`}
     >
       <CircleAlert
         aria-hidden="true"
-        className={`mt-1 size-4 shrink-0 ${alert ? 'text-destructive' : 'text-amber-700'}`}
+        className={`mt-1 size-4 shrink-0 ${alert ? 'text-destructive' : 'text-warning'}`}
       />
       <div className="min-w-0 flex-1 space-y-1.5 wrap-anywhere">
         <div role={urgent ? 'alert' : 'status'} className="space-y-1.5">

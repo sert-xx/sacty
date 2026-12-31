@@ -2,9 +2,6 @@
 @import 'tailwindcss' source(none);
 @source '../**/*.{ts,tsx}';
 
-/* 明るい配色だけを提供する。OS の設定で dark: のクラスを有効にしない。 */
-@custom-variant dark (&:is(.dark *));
-
 @theme {
   --font-sans:
     -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic', 'Noto Sans JP', 'Noto Sans CJK JP',
@@ -32,14 +29,29 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
+  --color-overlay: var(--overlay);
+  --color-success: var(--success);
+  --color-success-subtle: var(--success-subtle);
+  --color-info: var(--info);
+  --color-info-subtle: var(--info-subtle);
+  --color-warning: var(--warning);
+  --color-warning-subtle: var(--warning-subtle);
   --color-destructive: var(--destructive);
+  --color-destructive-subtle: var(--destructive-subtle);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-placeholder: var(--placeholder);
   --color-ring: var(--ring);
 }
 
+/*
+ * 配色は OS の設定に従い、ここの変数だけで切り替える。画面側は dark: や固定の色を使わず、役割の名前で選ぶ。
+ * 状態の色は、文字・アイコン・線に success などを、面に success-subtle などを使う。
+ * border は区切り線、input は操作できる部品の輪郭に使う。
+ */
 :root {
+  color-scheme: light dark;
+
   --background: #ffffff;
   --foreground: #263632;
   --heading: #17231f;
@@ -53,11 +65,50 @@
   --accent-foreground: #0e4a3d;
   --popover: #ffffff;
   --popover-foreground: #263632;
+  --overlay: #26363240;
+  --success: #0e7049;
+  --success-subtle: #eaf6ef;
+  --info: #1f6390;
+  --info-subtle: #edf4f9;
+  --warning: #8a4708;
+  --warning-subtle: #fdf6ec;
   --destructive: #ab363c;
+  --destructive-subtle: #fbeff0;
   --border: #dfe7e4;
-  --input: #c3d0cc;
+  --input: #80938c;
   --placeholder: #687874;
   --ring: #478f80;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #121816;
+    --foreground: #dbe5e1;
+    --heading: #e7eeeb;
+    --muted: #1b2421;
+    --muted-foreground: #a3b4ae;
+    --primary: #77b5a3;
+    --primary-foreground: #0c1f19;
+    --secondary: #26312d;
+    --secondary-foreground: #dbe5e1;
+    --accent: #1c3029;
+    --accent-foreground: #a9dcca;
+    --popover: #161d1b;
+    --popover-foreground: #dbe5e1;
+    --overlay: #00000099;
+    --success: #7cc9a0;
+    --success-subtle: #16291f;
+    --info: #8fc1e3;
+    --info-subtle: #18262f;
+    --warning: #e3ab6b;
+    --warning-subtle: #2c2418;
+    --destructive: #f19a98;
+    --destructive-subtle: #301d1d;
+    --border: #2b3733;
+    --input: #667a73;
+    --placeholder: #93a59f;
+    --ring: #8fcbb9;
+  }
 }
 
 @layer base {

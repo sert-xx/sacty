@@ -10,20 +10,20 @@ import { Code, Hint, LoadStatus, Section } from './parts';
 import type { TaskView } from './types';
 
 const ROWS: Readonly<Record<LineKind, string>> = {
-  add: 'bg-emerald-50 text-emerald-950',
-  delete: 'bg-red-50 text-red-950',
+  add: 'bg-success-subtle text-foreground',
+  delete: 'bg-destructive-subtle text-foreground',
   context: 'text-foreground',
-  hunk: 'bg-sky-50 text-sky-800',
+  hunk: 'bg-info-subtle text-info',
   meta: 'text-muted-foreground',
 };
 
 export function DiffStats({ added, deleted }: { added: number; deleted: number }) {
   return (
     <span className="inline-flex shrink-0 gap-2 font-mono text-xs">
-      <span className="text-emerald-700">
+      <span className="text-success">
         <span className="sr-only">追加 </span>+{added}
       </span>
-      <span className="text-red-700">
+      <span className="text-destructive">
         <span className="sr-only">削除 </span>−{deleted}
       </span>
     </span>

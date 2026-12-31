@@ -12,7 +12,8 @@ export async function connect({ app, ui }) {
   assert.deepEqual(await ui.run('traces', 'incorrect'), []);
 
   await ui.visit(app.origin + '/#key=' + app.token);
-  await ui.see('最初の依頼を作成');
+  // Without a task there is nothing to choose from, so the page starts with a request.
+  await ui.heading('新しい依頼');
   assert.deepEqual(await ui.run('traces', app.token), ['sessionStorage']);
   await ui.screens('start');
 
@@ -56,12 +57,16 @@ export async function boundaries({ app }) {
   assert.equal(app.tasks().length, 0);
 }
 
-export async function mistakes({ app, ui }) {
+export async function mistakes({ app, ui, steps }) {
+  // With several projects, none is chosen for a person.
+  await ui.click('依頼する');
+  await ui.see('依頼するプロジェクトを選んでください。');
+  await ui.focused('プロジェクト');
+  await steps.compose({ project: 'stock' });
   await ui.click('依頼する');
   await ui.see('依頼の内容を入力してください。');
   await ui.focused('何を実現したいですか');
-  await ui.choose('種類', 'quick');
-  await ui.fill('何を実現したいですか', '残数の下限を決めて');
+  await steps.compose({ kind: 'quick', text: '残数の下限を決めて' });
   await ui.click('依頼する');
   await ui.see('直接実装には受け入れ条件が 1 件以上必要です。');
   await ui.focused('受け入れ条件');

@@ -1,6 +1,6 @@
 // From the bundled demo to a patch, and again after a condition has changed.
 import assert from 'node:assert/strict';
-import { states } from './tasks.mjs';
+import { form, states } from './tasks.mjs';
 
 const title = '在庫を超える出庫で残数が負になる';
 const criterion = '在庫が2個で5個を出庫したとき、残数として0を表示する';
@@ -12,7 +12,13 @@ function checkFloor(remaining) {
 export async function delivery(tools) {
   const { app, ui, steps } = tools;
   await ui.click('在庫表示のデモを試す');
-  await ui.holds('種類', 'quick');
+  await ui.holds('種類を指定', 'quick');
+  // What is read, where it goes and what arrives is told before anything is sent.
+  await ui.see([
+    'サービス側のローカル Git のソース（src、test）',
+    '在庫表示のサンプルだけを対象にします。',
+    '検証に合格した変更。',
+  ]);
   await ui.unfold('実行の設定・変更範囲');
   await ui.see([
     '送信対象は src、test です。',
@@ -25,9 +31,11 @@ export async function delivery(tools) {
   const id = await steps.send(title);
   await ui.status(states.ready);
   await ui.see(['作成者 ' + app.creator.name, '検証とデモの総合判断', '見送り 1 件', '合格']);
+  // What to decide comes with where each choice leads.
+  await ui.see(['この差分を承認するかを決めてください', '選んだ後に進む先']);
   assert.deepEqual((await app.detail(id)).task.created_by, app.creator);
-  assert.equal((await ui.read('[aria-label="進行状況"] li')).length, 5);
   await ui.screens('ready');
+  assert.equal((await steps.stages()).length, 5);
 
   await trial(tools);
   await evidence(tools);
@@ -42,7 +50,7 @@ export async function delivery(tools) {
  * The trial can be read and handed over, but its code is never applied. Its
  * name starts with the outcome, so that a person knows it before opening it.
  */
-async function trial({ ui }) {
+async function trial({ ui, steps }) {
   const outcome = '検証・レビュー済み';
   await ui.click(`試作 ${outcome} ${title}`);
   await ui.dialog('参照した成果');
@@ -50,11 +58,10 @@ async function trial({ ui }) {
   await ui.screens('trial');
   await ui.escape();
   await ui.tab('関連情報');
-  await ui.click('この試作から依頼');
-  await ui.dialog('この成果から依頼');
-  await ui.see(['参照する成果', '@1', title]);
-  assert((await ui.field('プロジェクト')).disabled, '参照元と別のプロジェクトを選べます。');
-  await ui.escape();
+  await steps.derive('この試作から依頼');
+  await ui.see(['参照する成果', '@1', title], form);
+  assert((await ui.field('プロジェクト', form)).disabled, '参照元と別のプロジェクトを選べます。');
+  await steps.leave(title);
 }
 
 async function evidence({ ui }) {

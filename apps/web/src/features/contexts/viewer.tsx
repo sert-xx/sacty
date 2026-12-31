@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { GuidanceRecord } from '@/features/guidance';
 import { layerPlace, skillText } from '@/features/guidance/model';
-import { initialProject, projectLabel, projectNames, registration } from '@/lib/projects';
+import { registration } from '@/lib/projects';
 import {
   type ContextCatalog,
   type ContextItem,
@@ -14,7 +14,6 @@ import {
   contextNames,
   decisionProject,
   initialContext,
-  type ProjectEntry,
   type Rule,
   type StageView,
   shortId,
@@ -33,21 +32,20 @@ interface Loaded {
 interface ContextViewerProps {
   api: ContextApi;
   catalog: ContextCatalog;
-  /** 設定の表示と共通の選択。空なら、まだ選んでいない。 */
+  /** 概要と共通の選択。今の設定にある名前だけを受け取る。 */
   project: string;
-  onProject: (name: string) => void;
+  /** 進むと読み直す。保存を待つ間にこの表示へ移っても、保存前の規約を残さない。 */
+  version: number;
 }
 
-export function ContextViewer({ api, catalog, project: pickedProject, onProject }: ContextViewerProps) {
+export function ContextViewer({ api, catalog, project, version }: ContextViewerProps) {
   const id = useId();
-  const projects = projectNames(catalog);
   const [pickedContext, setPickedContext] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const project = projects.includes(pickedProject) ? pickedProject : initialProject(catalog);
   const registered = registration(catalog, project);
   const context = initialContext(catalog, project, pickedContext);
-  const key = JSON.stringify([project, context, attempt]);
+  const key = JSON.stringify([project, context, version, attempt]);
 
   useEffect(() => {
     if (!context) return;
@@ -63,57 +61,25 @@ export function ContextViewer({ api, catalog, project: pickedProject, onProject 
     return () => request.abort();
   }, [api, project, context, key]);
 
-  if (!projects.length)
-    return (
-      <p className="text-sm text-muted-foreground">
-        登録されたプロジェクトがありません。登録の方法は「プロジェクトの設定」で確かめられます。
-      </p>
-    );
-
   // 選び直した直後に、前の規約を新しい選択の内容として見せない。
   const current = loaded?.key === key ? loaded : null;
   return (
     <div className="grid min-w-0 gap-6">
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field id={`${id}-project`} label="プロジェクト">
+      {registered || !context ? null : (
+        <Field id={`${id}-context`} label="規約">
           <select
-            id={`${id}-project`}
+            id={`${id}-context`}
             className={selectClass}
-            value={project}
-            onChange={(event) => onProject(event.target.value)}
+            value={context}
+            onChange={(event) => setPickedContext(event.target.value)}
           >
-            {project ? null : <option value="">選んでください</option>}
-            {projects.map((name) => (
-              <option key={name} value={name}>
-                {projectLabel(catalog, name)}
-              </option>
+            {contextNames(catalog, project).map((name) => (
+              <option key={name}>{name}</option>
             ))}
           </select>
-          <p className="text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-            {registered ? registered.url : projectPlace(catalog.projects[project])}
-          </p>
         </Field>
-        {registered || !project ? null : (
-          <Field id={`${id}-context`} label="規約">
-            <select
-              id={`${id}-context`}
-              className={selectClass}
-              value={context}
-              disabled={!context}
-              onChange={(event) => setPickedContext(event.target.value)}
-            >
-              {contextNames(catalog, project).map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
-          </Field>
-        )}
-      </div>
-      {!project ? (
-        <p className="text-sm text-muted-foreground">
-          プロジェクトを選ぶと、登録した Git から今の規約を読み込みます。
-        </p>
-      ) : registered?.fault ? (
+      )}
+      {registered?.fault ? (
         <ErrorText>{registered.fault.message}</ErrorText>
       ) : !context ? (
         <p className="text-sm text-muted-foreground">このプロジェクトで選べる規約がありません。</p>
@@ -133,12 +99,6 @@ export function ContextViewer({ api, catalog, project: pickedProject, onProject 
       )}
     </div>
   );
-}
-
-function projectPlace(project: ProjectEntry | undefined): string {
-  if (!project) return '';
-  if (project.source === 'notes') return 'Git リポジトリを使わず、依頼文と資料だけを扱います。';
-  return [project.github || 'ローカル Git', project.branch].filter(Boolean).join(' · ');
 }
 
 function ContextContent({ view, orchestrated }: { view: ContextMaterial; orchestrated: boolean }) {
@@ -201,7 +161,7 @@ function StageContent({ stage }: { stage: StageView }) {
   if (stage.knowledge.length) counts.push(`資料 ${stage.knowledge.length}`);
   return (
     <details open={stage.stage === 'implement'} className="min-w-0 py-3">
-      <summary className="cursor-pointer rounded-sm text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+      <summary className="cursor-pointer rounded-sm text-sm font-medium">
         {stage.label}
         <span className="ml-3 text-xs font-normal text-muted-foreground">{counts.join(' · ')}</span>
       </summary>
@@ -249,7 +209,7 @@ function knowledgeLabel(name: string, item: ContextItem): string {
 function SkillContent({ label, item }: { label: string; item: ContextItem }) {
   return (
     <details className="min-w-0">
-      <summary className="cursor-pointer rounded-sm text-sm wrap-anywhere outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+      <summary className="cursor-pointer rounded-sm text-sm wrap-anywhere">
         {label}
         {item.locked ? (
           <Badge variant="outline" className="ml-2">
