@@ -18,6 +18,7 @@ import {
 } from '../src/features/actions/available';
 import { Dialog } from '../src/components/ui/dialog';
 import { AcceptanceNotes, AcceptDialog } from '../src/features/actions/accept-dialog';
+import { ApproveDialog } from '../src/features/actions/approve-dialog';
 import { TaskActions } from '../src/features/actions/index';
 import { briefLength, draftOf, editedBrief } from '../src/features/actions/brief';
 import {
@@ -262,6 +263,102 @@ describe('使える操作', () => {
     assert.match(publishNote('reconcile', open.task), /^承認済みの差分だけを.*上書きとマージは行いません/);
     assert.match(publishNote('reconcile', running), /^公開処理がまだ続いている場合があります/);
     assert.doesNotMatch(publishNote('publish', task({ state: 'approved' })), /照合/);
+  });
+
+  it('PR で承認する依頼では、差分の承認を出さず、作成の再試行とマージ状態の確認を分ける', () => {
+    const problem = { code: 'publish', message: '権限がありません' };
+    const ready = detail({ pr_first: true }, { actions: ['accept', 'publish', 'revise', 'cancel'] });
+    assert.deepEqual(availableActions(ready, true), ['publish', 'revise', 'cancel', 'download']);
+    assert.equal(arrangeActions(availableActions(ready, true)).primary, 'publish');
+    assert.match(footerNote(ready.task), /自動で作成します/);
+    assert.match(footerNote({ ...ready.task, problem }), /作成できていません/);
+    assert.match(publishNote('publish', ready.task), /マージは行いません。差分の承認は、作成した PR で/);
+    // 受付時に固定されていない依頼は、GitHub があっても今までどおり画面で承認する。
+    const former = detail({ github: 'example/shop' }, { actions: ['accept', 'revise', 'cancel'] });
+    assert.equal(arrangeActions(availableActions(former, true)).primary, 'accept');
+    assert.doesNotMatch(publishNote('publish', former.task), /承認/);
+
+    // 結果が不明な公開の照合は確認を挟み、まだ承認されていない差分を承認済みと呼ばない。
+    const publishing = task({ pr_first: true, state: 'publishing' });
+    assert.equal(actionLabel('reconcile', publishing), '公開の結果を照合');
+    assert.equal(opensDialog('reconcile', publishing), true);
+    assert.match(publishNote('reconcile', publishing), /検証済みの差分だけを/);
+    assert.doesNotMatch(publishNote('reconcile', publishing), /承認済み/);
+    const published = task({ pr_first: true, state: 'published' });
+    assert.equal(actionLabel('reconcile', published), 'マージ状態を確認');
+    assert.equal(opensDialog('reconcile', published), false);
+  });
+
+  it('発行済みの PR を修正する間は、作成ではなく同じ PR の更新として案内する', () => {
+    const published_url = 'https://github.com/example/shop/pull/7';
+    const revised = (overrides: Partial<Task> = {}) =>
+      task({ pr_first: true, published_url, pr_previous: 'commit-a', ...overrides });
+    const problem = { code: 'publish', message: '権限がありません' };
+    assert.equal(actionLabel('publish', revised()), 'ドラフト PR を更新');
+    assert.match(footerNote(revised()), /同じドラフト PR を自動で更新します/);
+    assert.match(footerNote(revised({ problem })), /更新できていません。前に発行した PR は残っています/);
+    assert.match(publishNote('publish', revised()), /別の PR の作成とマージは行いません/);
+    const lost = { code: 'publish_unconfirmed', message: '確認できません' };
+    const unsure = publishNote('reconcile', revised({ state: 'publishing', problem: lost }));
+    assert.match(unsure, /^検証済みの差分だけを、前に発行した PR と照合します。.*別の PR の作成/);
+    assert.doesNotMatch(unsure, /から作成します/);
+
+    // 開いた PR では、状態の確認を主操作のまま、修正を依頼できる。
+    const open: Partial<Task> = { pr_first: true, state: 'published', published_url, pr_status: 'open' };
+    const view = detail({ ...open, pr_head: 'commit-a' }, { actions: ['reconcile', 'revise'] });
+    const { primary, secondary } = arrangeActions(availableActions(view, true));
+    assert.deepEqual([primary, secondary], ['reconcile', ['revise', 'download']]);
+    const guide = (shown: Detail) =>
+      renderToStaticMarkup(createElement(DirectionGuide, { kind: 'revise', detail: shown }));
+    assert.match(guide(view), /同じドラフト PR を更新.*マージしないで.*解除した PR は更新できません/);
+    assert.doesNotMatch(guide(detail({ pr_first: true })), /ドラフト PR/);
+    assert.doesNotMatch(guide(detail({ published_url })), /ドラフト PR/);
+  });
+
+  it('修正前の版がマージされたら、新しい依頼とパッチの保存だけへ案内する', () => {
+    const problem = { code: 'previous_merged', message: 'マージ済みです' };
+    const outputs = [output({ kind: 'trial' })];
+    const held = detail({ pr_first: true, pr_previous: 'commit-a', problem, outputs }, { actions: ['cancel'] });
+    assert.deepEqual(availableActions(held, true), ['follow', 'cancel', 'download']);
+    assert.deepEqual(availableActions(held, false), ['cancel', 'download']);
+    assert.equal(arrangeActions(availableActions(held, true)).primary, 'follow');
+    assert.match(footerNote(held.task), /前に発行した版がマージ済み.*修正版は反映されていません/);
+    // ほかの理由で更新できないだけなら、今までどおり同じ依頼で続ける。
+    const failed = detail({ ...held.task, problem: { ...problem, code: 'publish' } }, { actions: ['publish'] });
+    assert.deepEqual(availableActions(failed, true), ['publish', 'download']);
+  });
+
+  it('PR の状態は、マージを確かめたときだけ、マージ済みと伝える', () => {
+    const note = (pr_status?: Task['pr_status'], more: Partial<Task> = {}) =>
+      footerNote(task({ pr_first: true, state: 'published', pr_status, ...more }));
+    assert.match(note(), /GitHub の PR で行います。マージ待ち/);
+    assert.equal(note('open'), note());
+    assert.match(note('changed'), /発行した版と違います/);
+    assert.match(note('closed'), /マージされずに閉じられました/);
+    assert.match(note('merged'), /マージを確認しました/);
+    assert.match(note('draft' as Task['pr_status']), /GitHub で確認してください/);
+    const outputs = [output({ kind: 'trial', withdrawn: true })];
+    assert.match(note('open', { outputs }), /マージ待ちです。引き継ぎは停止中です$/);
+    assert.equal(footerNote(task({ state: 'published' })), 'ドラフト PR を作成済みです');
+  });
+
+  it('提案の承認では、差分の承認先が別にあることを、PR で承認する依頼だけに伝える', () => {
+    const unused = () => assert.fail('描画だけで呼ばれた');
+    const approval = (overrides: Partial<Task>) => {
+      const session = {
+        api: fakeApi(async () => ({})).api,
+        detail: detail({ state: 'proposal', stage: 'plan', github: 'example/shop', ...overrides }),
+        busy: false,
+        run: unused,
+        settle: unused,
+        refresh: unused,
+        close: unused,
+        leave: unused,
+      };
+      return renderToStaticMarkup(createElement(Dialog, null, createElement(ApproveDialog, { session })));
+    };
+    assert.match(approval({ pr_first: true }), /承認するのは提案だけです。.*example\/shop.*ドラフト PR で確認/);
+    assert.doesNotMatch(approval({}), /ドラフト PR|example\/shop/);
   });
 
   it('フッターに、示された操作だけをボタンとして出し、取り消しを判断の操作と別の組にする', () => {

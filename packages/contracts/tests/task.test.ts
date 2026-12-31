@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { ContextVersion, Environment } from '../src/config.js';
+import type { ContextVersion, DefaultsInput, Environment, Project } from '../src/config.js';
 import type { Choice, Manifest, Source } from '../src/job.js';
 import { parseJson } from '../src/json.js';
+import type { ProjectDefinition, TargetDefinition } from '../src/project.js';
 import {
   ActionKind,
   BehaviorStatus,
@@ -15,12 +16,15 @@ import {
   State,
   TaskMode,
   TrialStatus,
+  type Action,
   type ContextMaterial,
   type NewInput,
+  type Pinned,
   type PinnedProject,
   type Preparation,
   type ProjectPreview,
   type PublicLayer,
+  type PullRequestStatus,
   type RegisteredProject,
   type Task,
 } from '../src/task.js';
@@ -143,6 +147,33 @@ type Has<T, Name extends string> = Name extends keyof T ? true : false;
 test('stored settings and responses exclude the private fields', () => {
   const excluded: [Excluded<PinnedProject['pages']>, Excluded<PublicLayer['path']>] = [true, true];
   assert.deepEqual(excluded, [true, true]);
+});
+
+// The type check rejects these values if a status is renamed or a field becomes required.
+test('a task can state what has become of its pull request', () => {
+  const statuses: PullRequestStatus[] = ['open', 'closed', 'changed', 'merged'];
+  const records: Pick<Task, 'pr_first' | 'pr_head' | 'pr_previous' | 'pr_status'>[] = [
+    {},
+    { pr_first: true },
+    // A revision has a commit to continue, but none of its own yet.
+    { pr_first: true, pr_previous: 'b'.repeat(40) },
+    ...statuses.map((pr_status) => ({ pr_first: true as const, pr_head: 'c'.repeat(40), pr_status })),
+  ];
+  assert.deepEqual(parseJson(JSON.stringify(records)), records);
+});
+
+// Only the settings of the operator permit it. The type check rejects a second place.
+test('nothing that a project or a person supplies can permit a pull request before an approval', () => {
+  const stated: [
+    Has<Project, 'pr_first'>,
+    Has<DefaultsInput, 'pr_first'>,
+    Has<ProjectDefinition, 'pr_first'>,
+    Has<TargetDefinition, 'pr_first'>,
+    Has<NewInput, 'pr_first'>,
+    Has<Action, 'pr_first'>,
+    Has<Pinned, 'pr_first'>,
+  ] = [false, false, false, false, false, false, false];
+  assert.ok(stated.every((field) => !field));
 });
 
 // The origins can name a directory of the host. Only the stored settings have them.

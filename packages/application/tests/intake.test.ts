@@ -256,6 +256,36 @@ test('an accepted request is fixed with its creator, version, rules and settings
   assert.doesNotMatch(JSON.stringify(task), /SYNTHETIC_KEY|\/synthetic/);
 });
 
+test('only the exact repositories of the operator are fixed to an approval on GitHub', async () => {
+  const world = createWorld();
+  const { config, intake, store } = world;
+  const before = await intake.create(question, 'before', requester);
+  assert.equal('pr_first' in before, false);
+
+  config.pr_first = ['example/stock'];
+  const first = await intake.create({ ...question, mode: 'quick', criteria }, 'first', requester);
+  assert.equal(first.pr_first, true);
+  assert.match(store.events.at(-1)?.detail ?? '', /example\/stock へドラフト PR.*GitHub でのマージ/);
+  await confirmFixed(world, first);
+
+  // Another spelling, a project without a repository and work that changes nothing stay as they were.
+  const others: NewInput[] = [
+    { ...question, project: 'alias' },
+    { ...question, project: 'remote' },
+    change,
+    { ...question, mode: 'inspect' },
+  ];
+  for (const [i, input] of others.entries()) {
+    const task = await intake.create(input, `other-${i}`, requester);
+    assert.equal('pr_first' in task, false, JSON.stringify(input));
+  }
+
+  // Neither a later withdrawal nor a repetition changes what was accepted.
+  delete config.pr_first;
+  assert.deepEqual(await intake.create({ ...question, mode: 'quick', criteria }, 'first', requester), first);
+  assert.deepEqual(await intake.create(question, 'before', requester), before);
+});
+
 test('later settings do not change what a repeated request returns', async () => {
   const world = createWorld();
   const { intake, config, repository, store } = world;

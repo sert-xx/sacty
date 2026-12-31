@@ -21,6 +21,12 @@ export const ACTION_LABELS: Record<ActionName, string> = {
   revise: '修正を依頼',
 };
 
+/** 発行した PR に対する reconcile の名前。公開の結果が不明なときの照合とは、目的が違う。 */
+export const SYNC_LABEL = 'マージ状態を確認';
+
+/** 発行済みの PR に修正を反映するときの publish の名前。別の PR を作るように見せない。 */
+export const UPDATE_LABEL = 'ドラフト PR を更新';
+
 const RESULTS: Partial<Record<ActionKind, string>> = {
   accept: '差分を承認しました',
   amend: '新しい条件で確認を再開しました',

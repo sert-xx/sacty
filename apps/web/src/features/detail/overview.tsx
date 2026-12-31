@@ -14,6 +14,7 @@ import {
   fixedFacts,
   followUpFacts,
   list,
+  pullNotice,
   running,
   selectionFacts,
   selectionMethod,
@@ -41,6 +42,7 @@ function Notices({ view }: { view: DetailView }) {
   const { task: t } = view;
   const notice = attention(view);
   const label = notice?.evidence;
+  const pull = pullNotice(view);
   const login = authNotice(view);
   return (
     <>
@@ -48,6 +50,13 @@ function Notices({ view }: { view: DetailView }) {
         <Callout tone="attention" title={notice.title}>
           <Prose>{notice.body}</Prose>
           {label && <TextButton onClick={() => openTab('evidence')}>{label}</TextButton>}
+        </Callout>
+      )}
+      {pull && (
+        <Callout tone={pull.tone} title={pull.title}>
+          <Prose>{pull.body}</Prose>
+          <Facts rows={pull.facts} />
+          {t.published_url && <GitHubLink url={t.published_url} label="PR を開く" />}
         </Callout>
       )}
       {login && (
@@ -64,7 +73,7 @@ function Notices({ view }: { view: DetailView }) {
       )}
       <Reconsideration view={view} />
       <Withdrawals view={view} />
-      {t.published_url && (
+      {!pull && t.published_url && (
         <Callout tone="good" title="ドラフト PR を作成しました">
           <Prose>変更の確認とマージは GitHub で行えます。</Prose>
           <GitHubLink url={t.published_url} label="PR を開く" />

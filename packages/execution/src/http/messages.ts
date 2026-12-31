@@ -1,5 +1,10 @@
 import { maxManagerRequest, PublicationError, PublicationRejection } from '@sacty/contracts/backend';
-import type { ManagerErrorCode, ManagerReply, Publication } from '@sacty/contracts/backend';
+import type {
+  ManagerErrorCode,
+  ManagerReply,
+  PreviousPublication,
+  Publication,
+} from '@sacty/contracts/backend';
 import type { Request, Source, Spec } from '@sacty/contracts/job';
 import { canonicalJson } from '@sacty/contracts/json';
 import {
@@ -150,22 +155,34 @@ function boundSpec(value: unknown): RuntimeSpec {
 }
 
 function approvedPublication(value: unknown): Publication {
-  const raw = fields(value, ['id', 'github', 'branch', 'base', 'issue', 'title', 'message', 'patch', 'body']);
-  const { issue } = raw;
-  if (typeof issue !== 'number' || !Number.isSafeInteger(issue) || issue < 0) {
-    throw new ExecutionError('invalid');
-  }
+  if (!isObject(value)) throw new ExecutionError('invalid');
+  const { previous, ...content } = value;
+  const raw = fields(content, ['id', 'github', 'branch', 'base', 'issue', 'title', 'message', 'patch', 'body']);
   return {
     id: text(raw.id, validId),
     github: text(raw.github, filled),
     branch: text(raw.branch, filled),
     base: text(raw.base, validCommit),
-    issue,
+    issue: integer(raw.issue, 0),
     title: text(raw.title, filled),
     message: text(raw.message, filled),
     patch: text(raw.patch, filled, maxPatch),
     body: text(raw.body, () => true, maxDescription),
+    // Without it a new draft is requested, so a malformed one must never be dropped.
+    ...(previous !== undefined && { previous: previousPublication(previous) }),
   };
+}
+
+function previousPublication(value: unknown): PreviousPublication {
+  const { head, number } = fields(value, ['head', 'number']);
+  return { head: text(head, validCommit), number: integer(number, 1) };
+}
+
+function integer(value: unknown, minimum: number): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) {
+    throw new ExecutionError('invalid');
+  }
+  return value;
 }
 
 function filled(value: string): boolean {

@@ -1,4 +1,5 @@
 import { lookup } from '@/lib/lookup';
+import type { PullPhase } from '@/lib/publication';
 import type {
   BehaviorRun,
   CatalogBackend,
@@ -40,6 +41,23 @@ export const STATES: Labels<TaskState> = {
   publishing: { label: 'PR 作成中', tone: 'active' },
   published: { label: 'PR 作成済み', tone: 'good' },
   canceled: { label: '取り消し済み', tone: 'idle' },
+};
+
+/**
+ * 差分の承認を GitHub の PR で行う依頼の段階。マージを確かめるまで、済んだように見せない。
+ * 一覧の行では PR の作成と更新を見分けられないので、発行までの名前はどちらにも合うものにする。
+ */
+export const PULL_STATES: Labels<PullPhase> = {
+  waiting: { label: 'PR への反映待ち', tone: 'active' },
+  failed: { label: 'PR に反映できず', tone: 'attention' },
+  overtaken: { label: '修正前の版がマージ済み', tone: 'attention' },
+  publishing: { label: 'PR に反映中', tone: 'active' },
+  unconfirmed: { label: '公開の結果が未確認', tone: 'attention' },
+  open: { label: 'PR の確認待ち', tone: 'active' },
+  changed: { label: 'PR の変更を確認', tone: 'attention' },
+  closed: { label: 'PR は未マージで終了', tone: 'hold' },
+  merged: { label: 'マージ済み', tone: 'good' },
+  unknown: { label: 'PR の状態を確認', tone: 'attention' },
 };
 
 /**
@@ -242,9 +260,12 @@ export const EVENTS: Names = {
   answer: '回答を受領',
   accept: '差分を承認',
   publishing: '公開先を確認',
-  published: 'PR を作成',
+  // 最初の作成でも、修正した版での更新でも残る。
+  published: 'PR に反映',
   publish_failed: '公開を保留',
   publish_unconfirmed: '公開の結果が未確認',
+  pr_checked: 'PR の状態を照合',
+  merged: 'PR のマージを確認',
   page_pending: 'ページの反映を開始',
   page_unconfirmed: 'ページの反映結果が未確認',
   page_not_applied: 'ページは未反映',

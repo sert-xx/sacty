@@ -150,6 +150,10 @@ test('each task tells what to compare, the most urgent ones first', () => {
     [`  ${id}`, 'r5', 'approved', 'app', '出庫'],
   ]);
   includes(lines.join('\n'), ['reconcile ID -rev N', 'page-reconcile', 'cleanup ID', '読めない 1']);
+  // One that waits for nobody would write to GitHub after the next start.
+  includes(lines.join('\n'), ['ready で PR 方式の依頼は、serve か work を起動すると']);
+  // A revision keeps its pull request, and the two methods go back to different states.
+  includes(lines.join('\n'), ['approved（PR 方式では ready）へ戻っても', '別の PR は作らず、版を show ID で']);
   // Neither state can be paused, and the publisher has none of the names that a task records.
   includes(lines.join('\n'), ['cleaning と stopping には pause を使えません', '--filter volume=/auth']);
   assert.ok(lines.at(-1)?.startsWith(`${unconfirmed} 1 件`), 'also while other tasks are open');

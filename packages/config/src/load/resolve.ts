@@ -8,7 +8,7 @@ import { resolveContexts } from './context.js';
 import { each } from './decode.js';
 import { validateEnvironment } from './environment.js';
 import { resolveGitAccess } from './git-access.js';
-import { resolvePath } from './location.js';
+import { resolvePath, validRepository } from './location.js';
 import { destination } from './page.js';
 import { resolveProject, validateProject } from './project.js';
 import type { DatabaseFields, ProviderFields, Settings } from './settings.js';
@@ -74,11 +74,38 @@ export function resolveSettings(settings: Partial<Settings>, baseDir: string): C
     config.database = database;
   }
   if (access !== undefined) config.git_access = resolveGitAccess(access, baseDir);
+  if (settings.pr_first !== undefined) config.pr_first = resolvePrFirst(settings.pr_first);
   validateDefaults(config);
   each('environments', environments ?? {}, (item) => validateEnvironment(item, config));
   each('projects', config.projects, (project) => validateProject(project, config));
   validateDestinations(config);
   return config;
+}
+
+/**
+ * Every entry permits writing to one repository, so none is repaired or widened.
+ * An error only gives the position, because the text can be a URL with a token.
+ */
+function resolvePrFirst(names: readonly string[]): string[] {
+  const seen = new Set<string>();
+  for (const [index, name] of names.entries()) {
+    const place = `pr_first の ${index + 1} 件目`;
+    // The name that a URL leads to never has the suffix, so such an entry would have no effect.
+    if (!validRepository(name) || /\.git$/i.test(name)) {
+      throw new Error(
+        `${place}: GitHub のリポジトリを owner/repo で1件ずつ指定してください。URL、末尾の .git、* は使えません`,
+      );
+    }
+    // GitHub ignores the case. With a second spelling, removing one entry would not withdraw the permission.
+    const key = name.toLowerCase();
+    if (seen.has(key)) {
+      throw new Error(
+        `${place}: 同じリポジトリが複数あります。大文字と小文字の違いも確認し、1件にまとめてください`,
+      );
+    }
+    seen.add(key);
+  }
+  return [...names];
 }
 
 function resolveProvider({ auth: fields }: ProviderFields, name: string, baseDir: string): Provider {

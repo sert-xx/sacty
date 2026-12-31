@@ -1,6 +1,7 @@
 import { isStoreError, type OpenedStore } from '@sacty/contracts/store';
 import { State, type DamagedTask, type PendingPage, type Task } from '@sacty/contracts/task';
 import { name } from '@sacty/domain/job';
+import { publishesItself } from '@sacty/domain/task';
 
 import { ApplicationError } from './errors.js';
 import { readEntry } from './tasks.js';
@@ -163,13 +164,15 @@ function describe(task: Task): OutstandingTask {
   return entry;
 }
 
-function concernsOf({ action_at, page_pending, state }: Task, hosted: boolean): Concern[] {
+function concernsOf(task: Task, hosted: boolean): Concern[] {
+  const { action_at, page_pending, state } = task;
   const concerns: Concern[] = [];
   if (state === 'publishing') concerns.push('pull');
   if (page_pending !== undefined) concerns.push('page');
   // A task that waits can keep the environment of an attempt whose removal has failed.
   if (hosted || occupied.has(state)) concerns.push('environment');
-  if (state === 'queued') concerns.push('queued');
+  // The next start also publishes a verified change that waits for nobody.
+  if (state === 'queued' || publishesItself(task)) concerns.push('queued');
   // The start of a publication stays on record, also after a later revision or a cancellation.
   if (action_at !== undefined && state !== 'publishing' && state !== 'published') concerns.push('earlier');
   if (concerns.length === 0 && waiting.has(state)) concerns.push('waiting');

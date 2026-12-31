@@ -179,7 +179,13 @@ test('資料が使うコマンドと、目印にする名前が製品と一致�
   for (const [text, file, definition] of [
     [
       "'feat/issue-*-sacty-*'",
-      'packages/integrations/src/github/publish.ts',
+      'packages/integrations/src/github/pull.ts',
+      /`feat\/issue-\S+-sacty-\S+slice\(0, 16\)/,
+    ],
+    // PR を作るコンテナの中でも、同じ名前を組み立てる。
+    [
+      "'feat/issue-*-sacty-*'",
+      'apps/runtime/src/github/publish.ts',
       /`feat\/issue-\S+-sacty-\S+slice\(0, 16\)/,
     ],
     ["'sacty-v2/*'", 'packages/integrations/src/definitions/proposals.ts', /'sacty-v2\/settings-'/],

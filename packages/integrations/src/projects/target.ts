@@ -27,18 +27,24 @@ export function judgeTargets({
   config,
   definition,
   policy,
-}: OpenedProject): Required<Pick<ProjectReading, 'faults' | 'read_only' | 'environments'>> {
+}: OpenedProject): Required<Pick<ProjectReading, 'faults' | 'read_only' | 'environments' | 'github'>> {
   const faults = { ...definition.faults };
   const read_only: Record<string, ProjectFault> = {};
   const environments: Record<string, string[]> = {};
+  const github: Record<string, string> = {};
   for (const [name, target] of Object.entries(definition.targets)) {
     const { fault } = permitTarget(target, policy);
     const matched = matchEnvironments(target, config.environments);
     if (fault !== undefined) faults[name] = fault;
     else if (matched.fault !== undefined) read_only[name] = matched.fault;
-    else environments[name] = matched.environments;
+    else {
+      environments[name] = matched.environments;
+      // The same name as in `resolveTarget`, because the permission compares it exactly.
+      const repository = parseGitUrl(target.repository).github;
+      if (repository !== undefined) github[name] = repository;
+    }
   }
-  return { faults, read_only, environments };
+  return { faults, read_only, environments, github };
 }
 
 /** Decides what a request works on, in the form of a project in the settings. */

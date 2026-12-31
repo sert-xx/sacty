@@ -109,6 +109,21 @@ test('publishing needs the permission of the operator and the registered branch'
   await assert.rejects(manager.execute(publish, connected), failure('invalid'));
 });
 
+test('a revision reaches the publisher unchanged and needs the same permission', async () => {
+  const head = 'e'.repeat(40);
+  const revision = { ...publication, previous: { head: 'd'.repeat(40), number: 7 } };
+  const call: ManagerCall = { operation: 'publish', body: { publication: revision } };
+  const received: unknown[] = [];
+  const publisher = async (sent: typeof publication): Promise<string> => {
+    received.push(sent);
+    return head;
+  };
+  const permitted = service({ access: { projects: [project], images: [] }, publisher });
+  assert.deepEqual(await permitted.execute(call, connected), { head });
+  await assert.rejects(service({ publisher }).execute(call, connected), { code: 'unwritten' });
+  assert.deepEqual(received, [revision]);
+});
+
 test('a removal waits for a creation whose caller is gone', async () => {
   const events: string[] = [];
   const created = Promise.withResolvers<void>();

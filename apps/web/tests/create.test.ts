@@ -11,6 +11,7 @@ import {
   continuedMode,
   describeRef,
   type Draft,
+  draftNote,
   isOutdated,
   keepLost,
   type LostChoice,
@@ -1164,6 +1165,34 @@ test('範囲が長くて省くときは、加わった指定と残りの件数�
   assert.equal(changed({ source_paths, allowed_paths }, { repository, source_paths, allowed_paths }), moved);
 });
 
+test('承認の前に PR を自動で作る依頼では、作成先と承認の場所を送る前に示す', () => {
+  const stock = project({ github: 'example/stock', pr_first: true });
+  const permitted = { ...catalog, projects: { ...catalog.projects, stock } };
+  const note = (change: Partial<Draft>, settings: Catalog = permitted) =>
+    draftNote(settings, settle(settings, draft(change)));
+  for (const mode of ['ask', 'plan', 'quick', 'auto']) {
+    assert.match(note({ mode }), /承認を待たずに example\/stock にドラフト PR を自動で作成.*GitHub.*マージ/);
+  }
+  // コードを変えない種類と、許可のないプロジェクトでは、書き込むように見せない。
+  assert.equal(note({ mode: 'research' }), '');
+  assert.equal(note({ mode: 'inspect' }), '');
+  assert.equal(note({ mode: 'plan' }, catalog), '');
+  assert.equal(note({ project: 'removed', mode: 'plan' }), '');
+});
+
+test('作業対象が決まらない間は許可された場合に限ると示し、決まればその対象の扱いだけを示す', () => {
+  const preview = shop(['api', 'web'], { pr_first: { web: 'Example/shop-web' } });
+  const note = (change: Partial<Draft>, shown: ProjectPreview | undefined = preview) =>
+    draftNote(registered, settleShop({ request: '直す', mode: 'plan', ...change }, shown).plan);
+  assert.match(note({}), /^作業対象が決まっていません。.*リポジトリに決まった場合に限り.*PR を自動で作成/);
+  assert.match(note({ target: 'web' }), /承認を待たずに Example\/shop-web にドラフト PR を自動で作成/);
+  assert.doesNotMatch(note({ target: 'web' }), /決まっていません|限り/);
+  assert.equal(note({ target: 'api' }), '');
+  // 登録したプロジェクトの相談は提案までで終わる。許可された対象がなければ、何も示さない。
+  assert.equal(note({ mode: 'ask', target: 'web' }), '');
+  assert.equal(note({}, shop(['api', 'web'])), '');
+});
+
 test('最初の画面に入力欄・送信・デモを出し、インラインのスタイルを使わない', () => {
   const unused = () => Promise.reject(new Error('描画だけでは通信しない'));
   const api: Api = { get: unused, post: unused, text: unused };
@@ -1194,6 +1223,11 @@ test('最初の画面に入力欄・送信・デモを出し、インライン�
   const told = render([], { ...catalog, projects: { stock: project() }, recipients: [codex, claude] });
   const [, note = ''] = /<p id="([^"]+)"[^>]*>AI の送信先は、まず Codex/.exec(told) ?? [];
   assert.ok(note && told.includes(`aria-describedby="${note}"`), told);
+  assert.doesNotMatch(told, /ドラフト PR/);
+  const drafting = project({ github: 'example/stock', pr_first: true });
+  const warned = render([], { ...catalog, projects: { stock: drafting } });
+  const [, warning = ''] = /<p id="([^"]+)"[^>]*>[^<]*example\/stock にドラフト PR/.exec(warned) ?? [];
+  assert.ok(warning && warned.includes(`aria-describedby="${warning}"`), warned);
   const child = render(['a@1']);
   assert.match(child, /この成果から依頼/);
   assert.match(child, /<select[^>]*name="project"[^>]* disabled=""/);

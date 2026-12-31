@@ -132,11 +132,12 @@ export interface Service {
   /** Ends the hold of a write that never arrived. Another write needs a new preview. */
   releasePage(id: string, release: PageReleaseRequest, by: Creator, signal?: AbortSignal): Promise<Task>;
 
-  /** Performs at most one stored transition of a task. */
+  /** Performs at most one stored transition of a task. It never publishes. */
   step(id: string, signal?: AbortSignal): Promise<void>;
   /**
    * Runs the only scheduler of the store, until it is aborted or, on request,
-   * idle. A damaged task does not stop the others, but it is not idle either:
+   * idle. It also publishes each verified change of a task with `pr_first`, once
+   * and only while the settings permit it. A damaged task does not stop the others, but it is not idle either:
    * once nothing else is left to do, the call rejects with its error.
    */
   work(untilIdle: boolean, signal?: AbortSignal): Promise<void>;

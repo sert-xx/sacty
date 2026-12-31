@@ -64,6 +64,14 @@ export function pullRequestBody(task: Task, candidate: Candidate, ruling: Ruling
       '> 動作確認用の合成サンプルです。実装とレビューはデモ応答を使い、テストと差分検査は実際に実行しました。',
     );
   }
+  // Both stay true after a revision and after the merge. People can add to the text of a
+  // pull request, so no publisher edits it later, and it has to say which version it means.
+  if (task.pr_first === true) {
+    parts.push(
+      '> この PR は、人が差分を承認する前に作成しました。内容を確認し、承認する場合だけマージしてください。レビューの Approve やクローズは、納品の承認になりません。この依頼の修正以外でブランチの内容を変えると別の版になり、マージしても納品済みになりません。',
+      `> **この説明は、最初のコミットの版（差分 ${code(candidate.digest.slice(0, 12))}）だけのものです。** 修正した版は同じ PR にコミットとして加わりますが、この説明は書き換えません。2 件目以降のコミットがある場合は、下の条件、検証、判断を今の版の根拠にしないでください。今の版は画面か CLI の ${code(`show ${task.id}`)} で確認できます。`,
+    );
+  }
   parts.push('## 変更内容', plain(input.title));
   if (input.issue) parts.push(`関連 Issue #${input.issue}`);
   parts.push('## 受け入れ条件');

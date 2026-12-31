@@ -23,7 +23,7 @@ import type { OpenedStore } from '@sacty/contracts/store';
 
 import { openStore } from '../src/index.js';
 import { checkJournal } from './journal-behavior.js';
-import { privateDirectory, sampleDraft, sampleProposal, temporaryDirectory } from './support.js';
+import { privateDirectory, sampleDraft, sampleProposal, sampleTask, temporaryDirectory } from './support.js';
 
 const databaseFile = 'sacty-v2.db';
 const created = { kind: 'created', detail: '' };
@@ -216,6 +216,33 @@ test('files that were added later do not stop a restart', async (t) => {
   t.after(() => again.close());
   assert.equal((await again.get('task')).id, 'task');
   assert.equal(readFileSync(join(directory, 'notes'), 'utf8'), 'メモ');
+});
+
+test('a restart keeps what is known about a pull request', async (t) => {
+  const directory = privateDirectory(t);
+  const store = await open(directory);
+  const body = sampleTask({ id: 'draft', github: 'example/stock', pr_first: true });
+  const accepted = await store.save(sampleDraft('draft', { body }), created);
+  await store.save(sampleDraft('earlier'), created);
+  const published = sampleTask({
+    ...accepted.body,
+    state: 'published',
+    published_url: 'https://github.com/example/stock/pull/7',
+    pr_head: 'c'.repeat(40),
+    pr_status: 'open',
+  });
+  await store.save({ ...accepted, state: 'published', body: published }, created);
+  await store.close();
+
+  const again = await open(directory);
+  t.after(() => again.close());
+  const record = await again.get('draft');
+  assert.deepEqual(record.body, published);
+  const merged = sampleTask({ ...record.body, state: 'delivered', pr_status: 'merged' });
+  await again.save({ ...record, state: 'delivered', body: merged }, created);
+  assert.deepEqual((await again.get('draft')).body, merged);
+  // A task without these fields stays without them.
+  assert.deepEqual((await again.get('earlier')).body, sampleTask({ id: 'earlier' }));
 });
 
 test('an interrupted creation is completed or started again', async (t) => {

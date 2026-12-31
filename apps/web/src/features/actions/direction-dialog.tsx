@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { lookup } from '@/lib/lookup';
+import { approvesOnPull } from '@/lib/publication';
 import type { Detail } from '@/lib/types';
 import { type ActionDialogProps, ActionForm, dialogFrame, useOpened } from './action-form';
 import { actionLabel, awaitsUnmet, isManaged, openQuestion, questionFor } from './available';
@@ -193,6 +194,12 @@ export function DirectionGuide({ kind, detail }: { kind: DirectionKind; detail: 
             差分 <code>{short(task.candidate.digest)}</code>{' '}
             の修正を依頼します。元の依頼と条件は引き継ぎ、差分が変われば検証からやり直します。
             {task.state === 'approved' && '今の承認は取り消されます。'}
+          </p>
+        )}
+        {approvesOnPull(task) && task.published_url && (
+          <p>
+            合格すると、同じドラフト PR を更新します。終わるまで、PR
+            にある前の版をマージしないでください。下書きを解除した PR は更新できません。
           </p>
         )}
         <DirectionNotes detail={detail} />

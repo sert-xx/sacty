@@ -18,8 +18,11 @@ type ScheduleDependencies = Pick<Dependencies, 'settings'> & {
   store: Pick<Store, 'shared' | 'workset' | 'withLease'>;
 };
 
-/** Advances one task by at most one transition. */
+/** Advances one task by at most one transition, and publishes it if that comes next. */
 type Step = (id: string, slots: number, signal: AbortSignal) => Promise<Progress>;
+
+/** Finds the tasks that need a step although the workset leaves them out, once per lease. */
+type FindLeft = (signal: AbortSignal) => Promise<readonly string[]>;
 
 interface Running {
   /** The attempts that the step may add. */
@@ -51,11 +54,12 @@ export async function work(
   step: Step,
   untilIdle: boolean,
   signal: AbortSignal,
+  findLeft: FindLeft = async () => [],
 ): Promise<void> {
   const { store } = deps;
   for (;;) {
     try {
-      return await store.withLease(signal, (active) => schedule(deps, step, untilIdle, active));
+      return await store.withLease(signal, (active) => schedule(deps, step, untilIdle, active, findLeft));
     } catch (error) {
       signal.throwIfAborted();
       const passing = isStoreError(error, 'lease') || isStoreError(error, 'database');
@@ -75,6 +79,7 @@ async function schedule(
   step: Step,
   untilIdle: boolean,
   signal: AbortSignal,
+  findLeft: FindLeft,
 ): Promise<void> {
   const stop = new AbortController();
   const active = AbortSignal.any([signal, stop.signal]);
@@ -98,8 +103,17 @@ async function schedule(
   };
 
   try {
+    const left = [...(await findLeft(active))];
+    /** The latest one of them that was started. */
+    let resumed: string | undefined;
     for (;;) {
       signal.throwIfAborted();
+      // One after the other. They occupy no attempt, so no limit applies to them,
+      // and any number of them can have been left. The others go on meanwhile.
+      if (resumed === undefined || !running.has(resumed)) {
+        resumed = left.shift();
+        if (resumed !== undefined && !running.has(resumed)) launch(resumed, 0);
+      }
       const limit = concurrency(await callPort(() => settings(active), active));
       const { active: started, queued, used } = await store.workset(limit, [...damaged.keys()]);
       if (untilIdle && started.length + queued.length + running.size === 0) {

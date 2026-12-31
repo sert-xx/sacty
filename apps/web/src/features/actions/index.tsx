@@ -28,6 +28,7 @@ import {
   footerNote,
   isPlanningQuestion,
   opensDialog,
+  syncsPull,
 } from './available';
 import { AmendDialog, RedirectDialog } from './change-dialogs';
 import { CancelDialog, PublishDialog, RetryDialog } from './confirm-dialogs';
@@ -93,7 +94,7 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
   const settle = (kind: ActionKind, updated: Target) => {
     setSettled(updated.revision);
     setVisible(false);
-    report(resultMessage(kind));
+    report(syncsPull(kind, task) ? 'PR の状態を照合しました' : resultMessage(kind));
     refresh();
   };
   const act = (kind: ActionKind) =>

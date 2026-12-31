@@ -14,6 +14,7 @@ import {
   changeProject,
   check,
   type Draft,
+  draftNote,
   type FieldName,
   isOutdated,
   keepLost,
@@ -101,6 +102,7 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
   const place = targetPlace(look.preview, plan.registered?.target ?? '');
   const unfit = plan.registered?.unfit ?? '';
   const recipients = sendNote(catalog, plan);
+  const drafting = draftNote(catalog, plan);
   const manual = !plan.issue && !plan.preparing;
   const demo = child ? null : sample(catalog);
   const trying = demo !== null && draft.title === demo.title;
@@ -124,6 +126,7 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
 
   const fieldId = (name: string) => `${id}-${name}`;
   const errorId = fieldId('error');
+  const told = [recipients && 'recipients', drafting && 'drafting'].filter(Boolean).map(fieldId).join(' ');
   const describe = (name: FieldName, hint: boolean) => ({
     'aria-invalid': problem?.field === name || undefined,
     'aria-describedby':
@@ -346,6 +349,11 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
             {recipients}
           </p>
         ) : null}
+        {drafting ? (
+          <p id={fieldId('drafting')} className="text-sm wrap-anywhere">
+            {drafting}
+          </p>
+        ) : null}
       </fieldset>
 
       {problem ? (
@@ -363,7 +371,7 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
           type="submit"
           size="lg"
           aria-disabled={held}
-          aria-describedby={recipients ? fieldId('recipients') : undefined}
+          aria-describedby={told || undefined}
           className={held ? 'opacity-60' : undefined}
         >
           {busy ? '登録しています…' : '依頼する'}

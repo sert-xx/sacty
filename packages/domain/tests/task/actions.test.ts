@@ -5,7 +5,7 @@ import type { Unmet } from '@sacty/contracts/job';
 import type { Stage } from '@sacty/contracts/policy';
 import type { ActionKind, Attempt, Output, Preparation, State, Task, UnmetRecord } from '@sacty/contracts/task';
 
-import { actions, unmetProblem, unmetQuestion } from '../../src/task.js';
+import { actions, overtaken, publishesItself, unmetProblem, unmetQuestion } from '../../src/task.js';
 import { newTask } from './support.js';
 
 const attempt: Attempt = {
@@ -169,6 +169,81 @@ test('a stopped trial can neither be accepted nor published', () => {
   check('approved', approved, rest);
   // Only the last result belongs to the current version.
   check('resumed', { ...approved, outputs: [...stopped, trial] }, ['publish', ...rest]);
+});
+
+test('a change that is approved on GitHub can never be approved here as well', () => {
+  const first: Partial<Task> = { pr_first: true, github: 'owner/stock', stage: 'decide' };
+  const rest: ActionKind[] = ['revise', 'cancel', 'amend', 'replan'];
+  check('ready', newTask({ ...first, state: 'ready' }), ['publish', ...rest]);
+  const stopped = [{ ...trial, withdrawn: true }];
+  check('stopped', newTask({ ...first, state: 'ready', outputs: stopped }), rest);
+  // The approval of a proposal is another one, and it stays here.
+  check('proposal', newTask({ ...first, state: 'proposal', stage: 'plan' }), ['approve', 'revise', 'cancel']);
+  check('publishing', newTask({ ...first, state: 'publishing' }), ['reconcile']);
+  for (const pr_status of [undefined, 'open', 'closed', 'changed'] as const) {
+    check(`published ${pr_status}`, newTask({ ...first, state: 'published', pr_status }), ['reconcile']);
+  }
+  check('merged', newTask({ ...first, state: 'published', pr_status: 'merged' }), []);
+});
+
+test('only a verified change without a failed publication is published by itself', () => {
+  const ready = newTask({ pr_first: true, github: 'owner/stock', state: 'ready', stage: 'decide' });
+  assert.equal(publishesItself(ready), true);
+  // A new version can follow an earlier publication.
+  assert.equal(publishesItself({ ...ready, action_at: 1 }), true);
+  const others: Partial<Task>[] = [
+    { pr_first: undefined },
+    { problem: { code: 'publish', message: '公開できませんでした' } },
+    { outputs: [{ ...trial, withdrawn: true }] },
+    { unmet: { id: 'attempt', stage: 'decide', items: [item] } },
+    { state: 'approved' },
+    { state: 'publishing' },
+    { state: 'published' },
+    { state: 'canceled' },
+  ];
+  for (const changes of others) {
+    assert.equal(publishesItself({ ...ready, ...changes }), false, JSON.stringify(changes));
+  }
+});
+
+test('a published version is only revised while its pull request is known to be open', () => {
+  const published = newTask({
+    state: 'published',
+    stage: 'decide',
+    github: 'owner/stock',
+    pr_first: true,
+    pr_head: 'e1',
+    pr_status: 'open',
+  });
+  check('open', published, ['reconcile', 'revise']);
+  check('closed', { ...published, pr_status: 'closed' }, ['reconcile']);
+  check('changed', { ...published, pr_status: 'changed' }, ['reconcile']);
+  check('merged', { ...published, pr_status: 'merged' }, []);
+  check('unknown status', { ...published, pr_status: undefined }, ['reconcile']);
+  check('unknown commit', { ...published, pr_head: undefined }, ['reconcile']);
+  check('stopped', { ...published, outputs: [{ ...trial, withdrawn: true }] }, ['reconcile']);
+  check('approved here', { ...published, pr_first: undefined }, []);
+});
+
+test('after the merge of the version before, a revision can only be given up', () => {
+  const problem = { code: 'previous_merged', message: '前に発行した版の PR がマージ済みです' };
+  const first: Partial<Task> = { pr_first: true, github: 'owner/stock', state: 'ready', stage: 'decide' };
+  const held = newTask({ ...first, pr_previous: 'e1', problem });
+  check('held', held, ['cancel']);
+  check('stopped', { ...held, outputs: [{ ...trial, withdrawn: true }] }, ['cancel']);
+  assert.deepEqual([overtaken(held), publishesItself(held)], [true, false]);
+
+  // Neither another problem, another method nor a first version says that anything was merged.
+  const others: Partial<Task>[] = [
+    { problem: { code: 'publish', message: '公開できませんでした' } },
+    { problem: undefined },
+    { pr_first: undefined },
+    { pr_previous: undefined },
+    { state: 'canceled' },
+  ];
+  for (const changes of others) {
+    assert.equal(overtaken({ ...held, ...changes }), false, JSON.stringify(changes));
+  }
 });
 
 test('an unconfirmed page write stops every other action', () => {

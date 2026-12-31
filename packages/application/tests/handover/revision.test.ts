@@ -6,7 +6,7 @@ import type { Correction } from '@sacty/contracts/policy';
 import { orderedAnswers } from '@sacty/domain/job';
 import { lastExchange, target } from '@sacty/domain/task';
 
-import { stock } from '../decisions/support.js';
+import { draftHead, draftUrl, stock } from '../decisions/support.js';
 import { file } from '../engine/author-support.js';
 import { base, change, createHandover, criterion, edit, only, pass, responses } from './support.js';
 
@@ -86,6 +86,31 @@ test('a report can leave the version as it is, and a later wish still changes it
   await reply(await present(repairing, '0\n'), pass());
   const done = await current();
   assert.deepEqual([done.state, done.reworks], ['ready', 1]);
+});
+
+test('a published version that a revision leaves as it is stays in its pull request', async () => {
+  const { act, config, current, observe, present, reply, start } = createHandover();
+  config.pr_first = ['example/stock'];
+  await reply(await present(only(await start({ pr_first: true }), 'implement'), '0\n'), pass());
+  await act({ kind: 'publish' });
+  const { candidate, ...first } = await current();
+  assert.deepEqual([first.state, first.published_url, first.pr_head], ['published', draftUrl, draftHead]);
+  assert.equal(first.pr_previous, undefined);
+
+  // The author goes on from the whole published change.
+  const author = only(await act({ kind: 'revise', note: '単位も表示する' }), 'implement');
+  assert.deepEqual(author.files, { ...base, 'src/stock.ts': file('0\n') });
+  await reply(author, edit({}, '単位は一覧の見出しにあります'));
+  await reply(only(await observe(), 'decide'), pass());
+  const kept = await current();
+  assert.deepEqual([kept.state, kept.candidate?.digest], ['ready', candidate?.digest]);
+  assert.deepEqual([kept.pr_previous, kept.pr_head], [draftHead, undefined]);
+
+  // GitHub needs no other commit for the same content, so its commit stays the published one.
+  await act({ kind: 'publish' });
+  const again = await current();
+  assert.deepEqual([again.state, again.published_url], ['published', draftUrl]);
+  assert.deepEqual([again.pr_previous, again.pr_head, again.pr_status], [draftHead, draftHead, 'open']);
 });
 
 test('a correction outlasts a failed check until a decision answers it', async () => {

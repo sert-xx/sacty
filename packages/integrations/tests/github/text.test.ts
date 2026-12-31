@@ -44,6 +44,23 @@ test('executed checks are separate from opinions and from the note of the author
   }
 });
 
+test('only a pull request that awaits its approval says that the merge gives it', () => {
+  const notice = /^> この PR は、人が差分を承認する前に作成しました。.*承認する場合だけマージしてください。/;
+  const text = render({ pr_first: true });
+  assert.match(text, notice);
+  // Apart from the notice, the text is the same.
+  assert.equal(text.slice(text.indexOf('## 変更内容')), render({}));
+  assert.doesNotMatch(render({}), /承認/);
+});
+
+test('a pull request that can be revised says first which version its text describes', () => {
+  const task = createTask(createVersion(), { pr_first: true });
+  const [notice = ''] = render({ pr_first: true }).split('## 変更内容');
+  assert.ok(notice.includes(`最初のコミットの版（差分 \`${task.candidate?.digest.slice(0, 12)}\`）だけ`));
+  assert.match(notice, /この説明は書き換えません。2 件目以降のコミットがある場合は、/);
+  assert.ok(notice.includes(`\`show ${taskId}\``));
+});
+
 test('the current criteria are listed and programs in arguments are left out', () => {
   const check = { exit: 0, output: '', truncated: false, duration_ms: 1 };
   const input = { ...createTask(createVersion()).input, criteria: ['初出順', '重複をまとめる'] };

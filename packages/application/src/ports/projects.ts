@@ -26,6 +26,8 @@ export interface ProjectReading {
   read_only?: Record<string, ProjectFault>;
   /** The permitted environments of every target that is in neither list, preferred ones first. */
   environments?: Record<string, string[]>;
+  /** The repository of each of these targets that is on GitHub, as owner/name. */
+  github?: Record<string, string>;
   /** A project whose guidance has an error can still be shown. */
   guidance: ProjectGuidance | ProjectRefusal;
   fault?: never;

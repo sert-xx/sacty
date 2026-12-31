@@ -1,18 +1,58 @@
+import { publishesItself } from '@sacty/domain/task';
+
+import { publishUnattended } from './decisions/publication.js';
 import { work } from './engine/schedule.js';
-import { step } from './engine/step.js';
+import { type Progress, step } from './engine/step.js';
 import type { EngineDependencies } from './engine/turn.js';
-import type { Engine } from './service.js';
+import type { Dependencies, Engine } from './service.js';
+import { readEntry } from './tasks.js';
+
+type Dependent = EngineDependencies & Pick<Dependencies, 'github'>;
+
+/** The body of a task can be large, so only a few are held at a time. */
+const batch = 50;
 
 /**
  * Moves the tasks forward. Both methods need the lease of the store, so that
- * no two processes ever advance the same attempt.
+ * no two processes ever advance the same attempt. Only `work` publishes.
  */
-export function createEngine(deps: EngineDependencies): Engine {
+export function createEngine(deps: Dependent): Engine {
   return {
     async step(id, signal = new AbortController().signal) {
       await deps.store.withLease(signal, (active) => step(deps, id, undefined, active));
     },
-    work: (untilIdle, signal = new AbortController().signal) =>
-      work(deps, (id, slots, active) => step(deps, id, slots, active), untilIdle, signal),
+    async work(untilIdle, signal = new AbortController().signal) {
+      const next = (id: string, slots: number, active: AbortSignal): Promise<Progress> =>
+        advance(deps, id, slots, active);
+      await work(deps, next, untilIdle, signal, (active) => findUnpublished(deps, active));
+    },
   };
+}
+
+/** One step, and the pull request that follows it if the task does not wait for a person. */
+async function advance(deps: Dependent, id: string, slots: number, signal: AbortSignal): Promise<Progress> {
+  const progress = await step(deps, id, slots, signal);
+  if (progress !== 'publish') return progress;
+  await publishUnattended(deps, id, signal);
+  return 'stored';
+}
+
+/**
+ * The verified tasks whose publication an earlier scheduler has not begun, however
+ * long ago that was. Only the tasks in the one state that permits it are read. One
+ * that has begun, or has failed, is never among them. If the permission is gone by
+ * now, the attempt leaves the reason with the task.
+ */
+async function findUnpublished({ store }: Pick<Dependent, 'store'>, signal: AbortSignal): Promise<string[]> {
+  const found: string[] = [];
+  for (let after = ''; ;) {
+    signal.throwIfAborted();
+    const records = await store.scan(after, batch, 'ready');
+    const last = records.at(-1);
+    if (last === undefined) return found;
+    for (const task of records.map(readEntry)) {
+      if (!('damaged' in task) && publishesItself(task)) found.push(task.id);
+    }
+    after = last.id;
+  }
 }

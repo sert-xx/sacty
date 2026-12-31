@@ -1,8 +1,9 @@
 import { describeFailure } from '@sacty/application/errors';
 import { namePattern } from '@sacty/contracts/config';
 import type { Check } from '@sacty/contracts/job';
-import type { HistoryEvent, Task } from '@sacty/contracts/task';
+import { type HistoryEvent, State, type Task } from '@sacty/contracts/task';
 import { completeSelection, knownSelection } from '@sacty/domain/job';
+import { publishesItself } from '@sacty/domain/task';
 
 import type { Command } from './command.js';
 import { invalid, splitTask } from './extra/arguments.js';
@@ -10,6 +11,7 @@ import { printJson, printLines, row, terminalText } from './extra/output.js';
 import { CommandOptions, stated } from './options.js';
 import { comparisonLines } from './show/comparison.js';
 import { baselineRecord, creatorName, localTime, operatorName, taskStatus } from './show/labels.js';
+import { updatesPull } from './show/pull.js';
 import { table } from './table.js';
 
 const maxTasks = 200;
@@ -31,7 +33,7 @@ export const list: Command = {
     const rows = tasks.map((task) =>
       'damaged' in task
         ? [task.id, `${task.state}（破損）`, '-', creatorName(task), task.damaged]
-        : [task.id, taskStatus(task), task.stage, creatorName(task), task.input.title.replace(/\s+/g, ' ')],
+        : [task.id, listedStatus(task), task.stage, creatorName(task), task.input.title.replace(/\s+/g, ' ')],
     );
     printLines(context, rows.length === 0 ? ['依頼はまだありません。'] : table(rows));
   },
@@ -124,6 +126,14 @@ function patchCommand(name: string, deliver: boolean): Command {
       context.write(context.interactive ? terminalText(text) : text);
     },
   };
+}
+
+/** In a list, `ready` alone would read like a wait for an approval here, even if that belongs to GitHub. */
+function listedStatus(task: Task): string {
+  const status = taskStatus(task);
+  if (task.pr_first !== true || status !== State.ready) return status;
+  const step = updatesPull(task) ? '更新' : '作成';
+  return `${status}（${publishesItself(task) ? `PR の${step}待ち` : `PR を${step}できず`}）`;
 }
 
 /**

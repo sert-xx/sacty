@@ -178,6 +178,16 @@ test('a preview explains the project and leads to a request for exactly this con
   assert.ok(!text.includes('private') && !text.includes('本文') && !text.includes('要対応'));
 });
 
+test('a target whose change becomes a draft by itself is named before the request', async () => {
+  const drafting = preview({ pr_first: { web: 'example/warehouse' } });
+  const text = await output(['projects', 'stock'], showing(drafting));
+  includes(text, [
+    `${row('PR 方式の作業対象', '検証後、差分の承認を待たずにドラフト PR を自動で作成')}\n${row('  web', 'example/warehouse')}\n`,
+  ]);
+  assert.ok(text.indexOf('PR 方式') < text.indexOf(row('依頼', 'create')));
+  assert.ok(!(await output(['projects', 'stock'], showing(preview()))).includes('PR 方式'));
+});
+
 test('what stops a request is shown beside it, with the action before the reasons', async () => {
   const message = '実装を始められません。規約の Git で禁止を見直してください';
   const stops = [{ message, reasons: ['a.rules: 理由 1。', 'ほか 2 件。'] }];

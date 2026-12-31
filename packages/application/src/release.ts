@@ -51,8 +51,8 @@ export async function confirmedVersion(
 }
 
 /**
- * Call it before a change is handed over as a patch, and use the returned
- * settings for that. It rejects with a `WithdrawnError` once the operator no
+ * Call it before a change is handed over as a patch or looked up on GitHub, and
+ * use the returned settings for that. It rejects with a `WithdrawnError` once the operator no
  * longer permits what the change was read from. Nothing runs, so another
  * environment or agent does not take back what is already verified.
  */

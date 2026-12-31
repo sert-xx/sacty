@@ -3,24 +3,27 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { PublicationError, type PublicationRejection } from '@sacty/contracts/backend';
+import type { PublicationRejection } from '@sacty/contracts/backend';
 
 import { publish } from '../../src/github/publish.js';
-import { branches, commit, creations, fixture, git, head, publication, type Row, token } from './support.js';
+import {
+  branches,
+  commit,
+  creations,
+  fixture,
+  git,
+  head,
+  proves,
+  publication,
+  type Row,
+  token,
+} from './support.js';
 
 const files: readonly Row[] = [
   ['100644', 'src/a', 'one\n'],
   ['100755', 'src/tool', '#!/bin/sh\n'],
   ['100644', '.env', 'synthetic'],
 ];
-
-/** Without a code, the failure must leave the outcome open. */
-function proves(code?: PublicationRejection): (error: unknown) => boolean {
-  return (error) => {
-    assert.ok(error instanceof Error);
-    return code === (error instanceof PublicationError ? error.code : undefined);
-  };
-}
 
 test('an approved change becomes a draft on its own branch', async (t) => {
   const { remote, temporary, state, calls, leftovers } = await fixture(t);

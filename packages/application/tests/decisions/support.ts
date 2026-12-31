@@ -26,6 +26,8 @@ export const stock: PinnedProject = {
 };
 export const version: Version = { delta: { 'src/stock.ts': { data: 'MA==' } }, patch: '+0\n' };
 export const draftUrl = 'https://github.com/example/stock/pull/1';
+/** The commit of that draft as it was published. */
+export const draftHead = 'c'.repeat(40);
 
 export const attempt: Attempt = {
   spec: { id: 'verify', image: 'worker', stage: 'verify', ttl_seconds: 60 },
@@ -42,6 +44,8 @@ interface Outside {
   time: number;
   settings: ReadSettings;
   publish: GitHub['publish'];
+  /** Only a task whose change is approved on GitHub asks for it. */
+  inspect: NonNullable<GitHub['inspectPullRequest']>;
   publisher: Execution['publisher'];
 }
 
@@ -79,6 +83,7 @@ export function createWorld(project: PinnedProject = stock) {
     time: 1_000_000,
     settings: async () => ({ config, revision: 0 }),
     publish: async () => draftUrl,
+    inspect: async () => ({ head: draftHead, status: 'open', draft: true }),
     publisher: () => {
       throw new Error('この実行先からは公開できません');
     },
@@ -86,7 +91,7 @@ export function createWorld(project: PinnedProject = stock) {
   const unused = async (): Promise<never> => {
     throw new Error('この試験では使いません');
   };
-  const decisions = createDecisions({
+  const deps: Parameters<typeof createDecisions>[0] = {
     tasks,
     settings: (signal) => outside.settings(signal),
     now: () => outside.time,
@@ -97,8 +102,10 @@ export function createWorld(project: PinnedProject = stock) {
         releases.push(release);
         return outside.publish(release, signal);
       },
+      inspectPullRequest: (release, url, signal) => outside.inspect(release, url, signal),
     },
-  });
+  };
+  const decisions = createDecisions(deps);
 
   function draft(changes: Partial<Task>): Task {
     return {
@@ -125,6 +132,7 @@ export function createWorld(project: PinnedProject = stock) {
 
   return {
     config,
+    deps,
     memory,
     tasks,
     outside,

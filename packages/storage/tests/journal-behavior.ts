@@ -3,6 +3,7 @@ import type { TestContext } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 
 import type { OpenedStore, PageSlot, ProposalRecord, Store, TaskRecord } from '@sacty/contracts/store';
+import type { State } from '@sacty/contracts/task';
 
 import { sampleAttempt, sampleDraft, sampleProposal, sampleTask } from './support.js';
 
@@ -106,17 +107,26 @@ export async function checkJournal(t: TestContext, open: () => Promise<OpenedSto
 
     await t.test('a scan in small parts reaches every task once', async () => {
       const all = await a.list(99);
-      const found: string[] = [];
-      for (let after = ''; ;) {
-        const part = await b.scan(after, 2);
-        const last = part.at(-1);
-        if (last === undefined) break;
-        assert.ok(part.length <= 2);
-        found.push(...part.map(({ id }) => id));
-        after = last.id;
-      }
+      const collect = async (state?: State): Promise<string[]> => {
+        const found: string[] = [];
+        for (let after = ''; ;) {
+          const part = await b.scan(after, 2, state);
+          const last = part.at(-1);
+          if (last === undefined) return found;
+          assert.ok(part.length <= 2);
+          found.push(...part.map(({ id }) => id));
+          after = last.id;
+        }
+      };
       assert.ok(all.length > 2);
-      assert.deepEqual(found.toSorted(), all.map(({ id }) => id).sort());
+      assert.deepEqual((await collect()).sort(), all.map(({ id }) => id).sort());
+
+      // With a state, the parts are filled with its tasks only, so none of them is an early end.
+      const queued = all.filter(({ state }) => state === 'queued').map(({ id }) => id);
+      assert.ok(queued.length > 2 && queued.length < all.length);
+      assert.deepEqual((await collect('queued')).sort(), queued.sort());
+      assert.deepEqual(await b.scan('', 99, 'ready'), [first]);
+      assert.deepEqual(await b.scan('', 99, 'publishing'), []);
       assert.deepEqual(
         (await b.scan('', 99)).find(({ id }) => id === first.id),
         first,

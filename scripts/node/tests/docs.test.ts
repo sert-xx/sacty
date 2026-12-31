@@ -53,6 +53,29 @@ test('資料が案内する名称が画面にある', () => {
   assert.ok(checked > 0);
 });
 
+// 承認の前に GitHub へ書き込む方式なので、「選ぶまで書き込まない」とだけ読める入口を残さない。
+test('PR 方式の例外と許可の場所を、入口の資料が示す', () => {
+  const setting = '`pr_first`';
+  for (const name of ['README.md', 'README.en.md', 'SECURITY.md', guide]) {
+    const text = read(name);
+    assert.ok(text.includes(setting), name);
+    assert.ok(text.includes('settings.md#pr-方式を許可する'), name);
+  }
+});
+
+test('PR 方式の資料が案内する CLI の表示がある', () => {
+  const manual = read(guide);
+  const settings = read(path.join('docs', 'settings.md'));
+  const cli = globSync('apps/cli/src/**/*.ts', { cwd: root }).map(read).join('\n');
+  for (const label of ['PR 方式の公開先', 'PR 方式の作業対象']) {
+    assert.ok(settings.includes(`「${label}」`) && cli.includes(`'${label}'`), label);
+  }
+  assert.ok(manual.includes('「納品方式」') && cli.includes("'納品方式'"));
+  for (const status of ['マージ待ち', 'マージ済み', 'マージされずに終了', '発行した版と不一致']) {
+    assert.ok(manual.includes(`| ${status} |`) && cli.includes(`'${status}'`), status);
+  }
+});
+
 test('Cloud Run の雛形は、設定、環境変数、Secret の名前がそろっている', () => {
   const service = read('examples/cloud/service.yaml');
   const settings = read('examples/cloud/sacty-v2.yaml');

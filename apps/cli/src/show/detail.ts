@@ -30,6 +30,7 @@ import {
   taskStatus,
 } from './labels.js';
 import { pageLines } from './page.js';
+import { methodLines, pullLines, updatesPull } from './pull.js';
 import { sourceLines } from './sources.js';
 
 const methodNames: Readonly<Record<SelectionMethod, string>> = {
@@ -71,7 +72,7 @@ function headingLines(task: Task): string[] {
   // The author of an issue is often not the person who made the request.
   if (task.issue_author !== undefined) lines.push(row('Issue の著者', task.issue_author.name));
   if (task.issue_url) lines.push(row('Issue', task.issue_url));
-  return [...lines, ...definitionLines(task)];
+  return [...lines, ...definitionLines(task), ...methodLines(task)];
 }
 
 function environmentLines(task: Task): string[] {
@@ -265,8 +266,11 @@ function nextLines(detail: Detail): string[] {
     const reason = history.at(-1)?.detail;
     lines.push('未処理の片付けがあります。', ...(reason ? [reason] : []));
   }
-  if (actions.includes(ActionKind.reconcile)) lines.push(...reconciliationLines(task));
-  return lines;
+  // A published draft can be compared as well, but nothing about it is uncertain.
+  if (task.state === State.publishing && actions.includes(ActionKind.reconcile)) {
+    lines.push(...reconciliationLines(task));
+  }
+  return [...lines, ...pullLines(detail)];
 }
 
 /**
@@ -295,11 +299,20 @@ function reconciliationLines(task: Task): string[] {
   if (!publishUnconfirmed(task)) {
     return ['GitHub に照会しています。開始から3分たっても終わらない場合だけ照合してください。'];
   }
-  const { id, revision, candidate, github = '' } = task;
+  const { id, revision, candidate, github = '', pr_first: first } = task;
+  const version = first === true ? '検証済みの差分' : '承認済みの差分';
+  const advice = updatesPull(task)
+    ? [
+        '修正が届いている可能性があるため、別の PR は作らずに照合します。先に GitHub で PR の状態を確かめます。',
+        '反映済みなら確認だけを行い、前の版のまま開いた下書きなら同じ差分で更新します。',
+      ]
+    : [
+        '公開が届いている可能性があるため、作り直さずに照合します。',
+        '一致するドラフト PR があればそれを使い、なければ同じ差分から作成します。',
+      ];
   return [
-    '公開が届いている可能性があるため、作り直さずに照合します。',
-    '一致するドラフト PR があればそれを使い、なければ同じ差分から作成します。',
-    row('対象', `承認済みの差分 ${shortDigest(candidate?.digest ?? '')}`, github),
+    ...advice,
+    row('対象', `${version} ${shortDigest(candidate?.digest ?? '')}`, github),
     row('照合', `reconcile ${id} -rev ${revision}`),
   ];
 }

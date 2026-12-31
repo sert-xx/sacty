@@ -90,7 +90,7 @@ The demo keeps its own repository and history in `.local/demo` below the directo
 
 - **List only providers that may receive your code under `providers`.** If you list both Codex CLI and Claude Code, the second one can receive it too.
 - **担当と費用** (agents and cost) in the **履歴** (history) tab shows which AI ran and an estimate at standard API prices. It is not your bill.
-- Start with a small research request and take results as patches. No result is written to GitHub until you choose **ドラフト PR を作成** (create a draft pull request).
+- Start with a small research request and take results as patches. By default, no result is written to GitHub until you choose **ドラフト PR を作成** (create a draft pull request). The only exception is a repository that the operator lists under [`pr_first`](#approve-on-github-instead).
 - Anyone who can connect to the console can approve every request. A login identifies people, but does not separate their permissions.
 - Use it for repositories that a trusted operator manages. The AI container receives the code and short-lived credentials. See the [trust boundaries](SECURITY.md) (Japanese).
 
@@ -169,6 +169,22 @@ bin/sacty-v2 serve
 4. As in the demo, read the diff, request changes if needed, approve it and save the patch.
 
 The default kind is **依頼文から自動で選ぶ** (choose from the text). For a project registered by URL, a proposal that comes from it cannot be approved, and development needs a new request.
+
+### Approve on GitHub instead
+
+By default you approve the diff in Sacty v2 before a draft pull request is created. To approve it only once, on GitHub, the operator can list repositories in `sacty-v2.yaml`:
+
+```yaml
+pr_first:
+  - example/warehouse   # owner/repo, one by one, in the same upper and lower case
+```
+
+- New development requests for these repositories get a draft pull request as soon as the checks and the review pass. **CI can run on the change before anyone has read it.** You still approve proposals in Sacty v2, but a direct implementation has none.
+- Only the merge of the published version counts as the approval. An approving review does not. After the merge, press **マージ状態を確認** (check the merge status) or run `reconcile ID -rev N`, because nothing checks it for you.
+- **修正を依頼** (request changes) updates the same pull request while it is an open draft that nobody else has changed. Otherwise nothing is written, and the request stops with the reason.
+- To withdraw the permission, first reconcile requests in the state `publishing`. Then remove the entry, stop every `serve` and `work`, and only then start them again. Existing pull requests stay on GitHub.
+
+Read the [conditions and limits](docs/settings.md#pr-方式を許可する) (Japanese) before you add a repository.
 
 More in Japanese: [Git projects and rules](docs/git-project.md) · [a repository on your machine](docs/local-project.md) · [operation and recovery](docs/guide.md) · [settings](docs/configuration.md) · [login with OIDC](docs/oidc.md)
 

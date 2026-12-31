@@ -114,6 +114,42 @@ test('a slot stays taken until its step has ended, even if the store does not sh
   assert.equal(peak, 2);
 });
 
+test('what the workset leaves out is resumed one after the other, beside the rest', async () => {
+  const queue = createQueue(1, ['a'], []);
+  const left = ['x', 'y', 'z'];
+  const launched: [string, number][] = [];
+  const ended: string[] = [];
+  let current = 0;
+  let peak = 0;
+  await work(
+    queue,
+    async (id, slots) => {
+      launched.push([id, slots]);
+      if (!left.includes(id)) {
+        queue.remove(id);
+        return 'stored';
+      }
+      current += 1;
+      peak = Math.max(peak, current);
+      await pause(5);
+      current -= 1;
+      ended.push(id);
+      return 'stored';
+    },
+    true,
+    never(),
+    async () => left,
+  );
+  // The attempt does not wait for them, and the work is not idle before the last one has ended.
+  assert.deepEqual(launched, [
+    ['x', 0],
+    ['a', 0],
+    ['y', 0],
+    ['z', 0],
+  ]);
+  assert.deepEqual([ended, peak], [left, 1]);
+});
+
 test('a conflict with a person is left to the next round', async () => {
   const queue = createQueue(1, ['a'], []);
   let rounds = 0;

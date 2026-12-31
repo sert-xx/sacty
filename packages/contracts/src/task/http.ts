@@ -1,10 +1,11 @@
 import type { Auth, Backend, Project, ProviderName } from '../config.js';
+import type { Problem } from '../job.js';
 import type { Stage } from '../policy.js';
 import type { FixedDefinition, ProjectFault } from '../project.js';
 import type { OutputKind } from './artifact.js';
 import type { Creator, TaskMode } from './input.js';
 import type { ContextMaterial } from './knowledge.js';
-import type { State } from './task.js';
+import type { PullRequestStatus, State } from './task.js';
 
 /** The body of every response that reports a failure. */
 export interface ErrorResponse {
@@ -37,6 +38,12 @@ export interface TaskRow {
   reworks: number;
   /** Absent if the task has no recorded creator. */
   created_by?: Creator;
+  /** A person decides about the change on GitHub, and not here. The two fields below need it. */
+  pr_first?: true;
+  /** What the last look at the pull request has shown. Absent until then. */
+  pr_status?: PullRequestStatus;
+  /** Tells a draft that is still to come from one that needs a person. Never the message. */
+  problem?: Pick<Problem, 'code'>;
 }
 
 /**
@@ -66,6 +73,11 @@ export interface CatalogProject {
   branch: string;
   /** Empty without a connection to GitHub. */
   github: string;
+  /**
+   * A verified change becomes a draft on this repository before anybody approves
+   * it. Only the answer for this project, never the list of the operator.
+   */
+  pr_first?: true;
   contexts: string[];
   backends: string[];
   source_paths: string[];
@@ -136,6 +148,12 @@ export interface ProjectPreview extends FixedDefinition {
    * backend is only decided by a survey or a request.
    */
   environments?: Record<string, string[]>;
+  /**
+   * The targets whose verified change becomes a draft before anybody approves it,
+   * and the repository that receives it, as owner/name. Like the environments,
+   * the operator decides it, so `preview` does not cover it. Absent without any.
+   */
+  pr_first?: Record<string, string>;
   /** Either the guidance that a new request would use, or why there is none. */
   context?: ContextMaterial;
   context_fault?: ProjectFault;

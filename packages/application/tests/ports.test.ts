@@ -23,6 +23,7 @@ test('only the stated cause of a backend counts as one', () => {
 test('a draft may exist unless the adapter rules it out', () => {
   assert.equal(publicationFailure(failure({ code: 'collision' })), 'blocked');
   assert.equal(publicationFailure(failure({ code: 'changed' })), 'blocked');
+  assert.equal(publicationFailure(failure({ code: 'previous_merged' })), 'overtaken');
   assert.equal(publicationFailure(failure({ code: 'refused' })), 'refused');
   assert.equal(publicationFailure(failure({ code: 'base_moved' })), 'refused');
   assert.equal(publicationFailure(failure({ code: 'settings' })), 'refused');

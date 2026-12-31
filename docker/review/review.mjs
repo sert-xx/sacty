@@ -1,3 +1,4 @@
+import { checkLines, countChecks } from './ci.mjs';
 import { codex, digest, failureCode, hash, pool } from './runner.mjs';
 import { collect, lensJob } from './viewpoints.mjs';
 import { decide, filterJob } from './filter.mjs';
@@ -24,7 +25,15 @@ export function validateSnapshot(data) {
 }
 
 // Advisory only. A failed lens cannot be replaced by a silent vote from another lens.
-export async function review({ snapshot, pack, parallel = 2, independent = false, invoke = codex, signal }) {
+export async function review({
+  snapshot,
+  pack,
+  parallel = 2,
+  independent = false,
+  invoke = codex,
+  checks,
+  signal,
+}) {
   validateSnapshot(snapshot);
   const run = async (job) => {
     try {
@@ -60,8 +69,14 @@ export async function review({ snapshot, pack, parallel = 2, independent = false
     errors: [],
   };
   if (missing.length) result.errors.push('missing_viewpoint');
+  if (checks) {
+    // Read as late as possible. The viewpoints have judged the change without it.
+    result.ci = await checks();
+    if (signal?.aborted) throw new Error('interrupted');
+  }
   if (issues.length) {
-    result.selection = await run(filterJob(pack, snapshot, issues));
+    const known = result.ci ? { ...snapshot, ci: countChecks(result.ci) } : snapshot;
+    result.selection = await run(filterJob(pack, known, issues));
     if (signal?.aborted) throw new Error('interrupted');
     try {
       result.groups = decide(snapshot, issues, result.selection.answer);
@@ -108,6 +123,7 @@ export function render(r, { saved = false } = {}) {
   if (r.errors.includes('stale') || r.errors.includes('unconfirmed')) {
     lines.push('対象の版を再確認してください。以前の指摘は表示しません。');
   } else {
+    if (r.ci) lines.push(...checkLines(r.ci));
     for (const [action, label] of [
       ['fix', '修正候補'],
       ['check', '要確認'],
@@ -155,6 +171,12 @@ export function render(r, { saved = false } = {}) {
         if (['separate', 'dismiss'].includes(g.action))
           lines.push((g.action === 'separate' ? '別件' : '見送り') + ' [' + g.ids.join(', ') + '] ' + g.reason);
       }
+    // Only a person adopts a finding. Nothing here starts the revision.
+    if (r.pr?.task)
+      lines.push(
+        '採否は人が決めます。直す場合は、PR をドラフトのままにして、採用した内容だけを依頼します。検証後に同じ PR が更新されます。',
+        '  sacty-v2 revise ' + r.pr.task.id + ' -rev ' + r.pr.task.revision + " -note '直す内容'",
+      );
   }
   const notes = r.reports.filter(
     (x, i) => !r.limited.includes(r.viewpoints[i]) && x.answer?.limitations?.some((s) => s.trim()),

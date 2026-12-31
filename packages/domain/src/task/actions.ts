@@ -12,15 +12,35 @@ import { criteria, orchestrated } from './version.js';
 export function actions(task: Task): ActionKind[] {
   // Nobody knows yet what an interrupted write to a page has changed.
   if (task.page_pending !== undefined) return [];
+  if (overtaken(task)) return ['cancel'];
   if (task.unmet !== undefined && waiting.has(task.state)) return actionsWhenUnmet(task);
   if (isRefused(task)) return task.active === undefined ? ['retry', 'cancel'] : ['cleanup'];
   const output = latest(task);
   const stopped = output?.kind === 'trial' && output.withdrawn === true;
-  const possible = actionsByState(task).filter((kind) => !stopped || (kind !== 'accept' && kind !== 'publish'));
+  const possible = actionsByState(task).filter((kind) => !stopped || !reliesOnVersion(task, kind));
   if (canRedirect(task)) possible.push('redirect');
   if (canAmend(task)) possible.push('amend');
   if (canReplan(task)) possible.push('replan');
   return possible;
+}
+
+/**
+ * Whether the scheduler has to publish the task, without waiting for a person. A
+ * publication that has failed leaves its problem, and from then on only a person
+ * repeats it. It is no permission: the settings in force still decide.
+ */
+export function publishesItself(task: Task): boolean {
+  const { pr_first: first, problem, state } = task;
+  return first === true && state === 'ready' && problem === undefined && actions(task).includes('publish');
+}
+
+/**
+ * Whether GitHub has shown that people merged the version before this revision. The
+ * pull request can never take the revision, so neither another attempt nor another
+ * revision leads on. The version stays available as a patch, and nobody has approved it.
+ */
+export function overtaken({ pr_first: first, pr_previous: previous, problem, state }: Task): boolean {
+  return first === true && previous !== undefined && state === 'ready' && problem?.code === 'previous_merged';
 }
 
 /** The states in which a task waits for a person. */
@@ -63,20 +83,41 @@ function actionsByState(task: Task): ActionKind[] {
       if (task.stage !== 'respond') return ['approve', 'revise', 'cancel'];
       return canImplement(task) ? ['approve', 'cancel'] : ['cancel'];
     case 'ready':
-      return ['accept', 'revise', 'cancel'];
+      // The merge on GitHub is the approval, so there must not be another one here.
+      return task.pr_first === true ? ['publish', 'revise', 'cancel'] : ['accept', 'revise', 'cancel'];
     case 'approved':
       return task.github ? ['publish', 'revise', 'cancel'] : ['revise', 'cancel'];
     case 'publishing':
       return ['reconcile'];
+    case 'published':
+      return actionsWhenPublished(task);
     case 'blocked':
       return actionsWhenBlocked(task);
     case 'stopping':
     case 'cleaning':
-    case 'published':
     case 'delivered':
     case 'canceled':
       return [];
   }
+}
+
+/**
+ * Nothing takes back a merge. A closed or changed pull request can still be
+ * restored. Only an open one with a known commit can be revised, because the
+ * revision continues exactly that commit.
+ */
+function actionsWhenPublished({ pr_first: first, pr_head: head, pr_status: status }: Task): ActionKind[] {
+  if (first !== true || status === 'merged') return [];
+  return status === 'open' && head !== undefined ? ['reconcile', 'revise'] : ['reconcile'];
+}
+
+/**
+ * Whether an action hands the current version on, which a person can have
+ * stopped. A revision only does so once the version is in a pull request, because
+ * it goes on from there.
+ */
+function reliesOnVersion({ state }: Task, kind: ActionKind): boolean {
+  return kind === 'accept' || kind === 'publish' || (kind === 'revise' && state === 'published');
 }
 
 function actionsWhenBlocked(task: Task): ActionKind[] {

@@ -2,9 +2,10 @@
 
 import { useState } from 'react';
 import { lookup } from '@/lib/lookup';
+import { previousMerged, updatesPull } from '@/lib/publication';
 import type { Detail } from '@/lib/types';
 import { type ActionDialogProps, ActionForm, sendFrom, useOpened } from './action-form';
-import { publishNote } from './available';
+import { actionLabel, publishNote, versionName } from './available';
 import { ACTION_LABELS, LENSES, STAGES, short } from './labels';
 import { Facts, NOTE_LIMIT, TextField } from './parts';
 
@@ -17,7 +18,7 @@ export function PublishDialog({ kind, session }: ActionDialogProps & { kind: 'pu
       session={session}
       opened={opened}
       kind={kind}
-      title={ACTION_LABELS[kind]}
+      title={actionLabel(kind, task)}
       send={() => sendFrom(session, opened, kind)}
     >
       <p>{publishNote(kind, task)}</p>
@@ -30,9 +31,10 @@ export function PublishDialog({ kind, session }: ActionDialogProps & { kind: 'pu
       <Facts
         rows={[
           ['対象', task.github],
+          ['更新する PR', updatesPull(task) ? task.published_url : undefined],
           ['マージ先', task.branch],
           ['基準', short(task.base)],
-          ['承認済みの差分', short(task.candidate?.digest)],
+          [versionName(task), short(task.candidate?.digest)],
         ]}
       />
     </ActionForm>
@@ -51,6 +53,12 @@ export function CancelDialog({ session }: ActionDialogProps) {
       send={() => sendFrom(session, opened, 'cancel')}
     >
       <p>実行中の処理を終了します。取り消した依頼は再開できません。</p>
+      {updatesPull(opened.task) && (
+        <p>前に発行した PR は閉じずに残ります。不要なら GitHub で閉じてください。</p>
+      )}
+      {previousMerged(opened.task) && (
+        <p>{`今回の修正版は、マージ済みの PR に含まれていません。取り消すと「${ACTION_LABELS.download}」を使えなくなるので、必要なら先に保存してください。`}</p>
+      )}
     </ActionForm>
   );
 }

@@ -82,6 +82,8 @@ export interface RegisteredPlan extends Targets {
   scope: string[];
   /** Issue を読み込める GitHub のリポジトリ。対象の名前で引く。 */
   repositories: Record<string, string>;
+  /** 差分を承認する前にドラフト PR を自動で作る対象と、その作成先。運用者の許可はサーバーが照らす。 */
+  drafts: Record<string, string>;
   /** 確認した内容の識別値。空なら、まだ確認できていない。 */
   preview: string;
   /** 識別値が含む AI の送信先。設定の一覧とは読んだ時が違うので、こちらを見せる。 */
@@ -326,6 +328,7 @@ function settleRegistered(
       sources: defined?.source_paths ?? [],
       scope: defined?.allowed_paths ?? defined?.source_paths ?? [],
       repositories,
+      drafts: preview?.pr_first ?? {},
       preview: preview?.preview ?? '',
       recipients: preview?.recipients,
       unready: preview?.context_fault?.message ?? '',
@@ -414,6 +417,31 @@ export function sendNote({ recipients }: Pick<Catalog, 'recipients'>, plan: Plan
   if (!note || !plan.demo) return note;
   // 作業環境のイメージは実行先のものに代わる。デモ用でなければ、実際の AI に送る。
   return plan.registered || plan.environments.length ? `デモ用でない作業環境では、${note}` : '';
+}
+
+/** 受付後にコードを変え得る種類か。登録したプロジェクトの相談は提案までで終わるので、含めない。 */
+const changesCode = (plan: Plan): boolean =>
+  development.includes(plan.mode) || (plan.mode === 'ask' && !plan.registered && !plan.notes);
+
+/**
+ * 差分を承認する前に GitHub へ書き込む依頼なら、送る前に作成先と承認の場所を示す。
+ * 作業対象が決まらない間も、許可された対象があれば条件を付けて知らせる。
+ */
+export function draftNote(catalog: Pick<Catalog, 'projects'>, plan: Plan): string {
+  if (!changesCode(plan)) return '';
+  const steps = (place: string) =>
+    `検証と内部の判断に合格すると、差分の承認を待たずに${place}ドラフト PR を自動で作成します。差分の承認は、GitHub でその PR をマージして行います。`;
+  if (!plan.registered) {
+    const p: CatalogProject | undefined = catalog.projects[plan.project];
+    return p?.pr_first ? `コードを変更した場合は、${steps(` ${p.github} に`)}` : '';
+  }
+  const { drafts, target } = plan.registered;
+  if (target) {
+    const repository = lookup(drafts, target);
+    return repository ? steps(` ${repository} に`) : '';
+  }
+  if (!Object.keys(drafts).length) return '';
+  return `作業対象が決まっていません。運用者が PR の自動作成を許可したリポジトリに決まった場合に限り、${steps('')}`;
 }
 
 export function backendLabel(catalog: Catalog, name: string): string {

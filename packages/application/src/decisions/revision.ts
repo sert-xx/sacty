@@ -46,6 +46,7 @@ function continueStage(task: Task, next: Task, note: string): Outcome {
 /**
  * Orders another version, or another proposal before there is one. This is the
  * only way to go on after the automatic repairs are used up. It does not add any.
+ * For a published version, call `confirmRevisable` first.
  */
 export function revise({ task, next, action }: Operation): Outcome {
   const { note = '', revision_paths: paths } = action;
@@ -65,6 +66,11 @@ export function revise({ task, next, action }: Operation): Outcome {
       digest: currentDigest(task),
     };
     next.sent_back = [...(task.sent_back ?? []), request];
+  }
+  if (task.state === 'published') {
+    // The same pull request is updated later, and only if it still ends with this commit.
+    next.pr_previous = task.pr_head;
+    clear(next, 'pr_head', 'pr_status');
   }
   clear(next, 'work_order', 'parts', 'amend_request', 'direct_amendment', 'revision_paths');
   if (paths !== undefined) {

@@ -136,6 +136,13 @@ export interface Store {
    * out as if they did not exist, so they take neither a place nor an attempt.
    */
   workset(limit: number, except?: readonly string[]): Promise<Workset>;
+  /**
+   * The tasks whose ID follows the given one, in the order of their IDs. Begin
+   * with '' and go on after the last ID until nothing is left. Unlike `list`,
+   * this reaches every task, and never holds more than `limit` of them. With
+   * `state`, the others are left out by the database and cost nothing here.
+   */
+  scan(after: string, limit: number, state?: Task['state']): Promise<(TaskRecord | DamagedTask)[]>;
 
   /**
    * Creates a task from revision zero, or replaces exactly the given revision.
@@ -194,15 +201,9 @@ export interface ProposalRecords {
   find(references: readonly string[]): Promise<ProposalRecord[]>;
 }
 
-/** Also keeps what belongs to no task, and can be read from one end to the other. */
+/** Also keeps what belongs to no task, and tells whether any task has changed. */
 export interface OpenedStore extends Store {
   readonly proposalRecords: ProposalRecords;
-  /**
-   * The tasks whose ID follows the given one, in the order of their IDs. Begin
-   * with '' and go on after the last ID until nothing is left. Unlike `list`,
-   * this reaches every task, and never holds more than `limit` of them.
-   */
-  scan(after: string, limit: number): Promise<(TaskRecord | DamagedTask)[]>;
   /** How often tasks have been saved so far. The same number twice means that none has changed in between. */
   saves(): Promise<number>;
 }

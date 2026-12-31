@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 
 import {
   connectionSummary,
@@ -25,6 +27,7 @@ import {
   type Session,
 } from '../src/features/shell/session';
 import { createConsoleStore, type StoreOptions } from '../src/features/shell/store';
+import { TaskList } from '../src/features/shell/task-list';
 import { ApiError, type Api, type RequestOptions } from '../src/lib/api';
 import type { Creator, Detail, TaskRow } from '../src/lib/types';
 
@@ -251,6 +254,68 @@ test('未知の状態と工程を、知っている状態に見せない', () =>
   });
   for (const stage of ['audit', 'constructor'])
     assert.equal(rowStatus(row('a', { stage: stage as TaskRow['stage'] })).label, '進行中');
+});
+
+test('PR で承認する依頼は、マージだけを完了とし、人の確認が要る段階を確認待ちに並べる', () => {
+  const pull = (patch: Partial<TaskRow>) => row('a', { pr_first: true, stage: 'decide', ...patch });
+  const lost = { code: 'publish_unconfirmed' };
+  const future = 'reopened' as TaskRow['pr_status'];
+  const trial = [{ ref: 'a@1', kind: 'trial', withdrawn: true }] as const;
+  const cases: [Partial<TaskRow>, string, 'action' | 'active' | 'done'][] = [
+    // 行では PR の作成と更新を見分けられないので、どちらとも書かない。
+    [{ state: 'ready' }, 'PR への反映待ち', 'active'],
+    [{ state: 'ready', problem: { code: 'publish' } }, 'PR に反映できず', 'action'],
+    [{ state: 'ready', problem: { code: 'previous_merged' } }, '修正前の版がマージ済み', 'action'],
+    [{ state: 'ready', outputs: [...trial] }, '納品停止中', 'action'],
+    [{ state: 'publishing' }, 'PR に反映中', 'active'],
+    [{ state: 'publishing', problem: lost }, '公開の結果が未確認', 'action'],
+    [{ state: 'published' }, 'PR の確認待ち', 'action'],
+    [{ state: 'published', pr_status: 'open' }, 'PR の確認待ち', 'action'],
+    [{ state: 'published', pr_status: 'changed' }, 'PR の変更を確認', 'action'],
+    [{ state: 'published', pr_status: 'closed' }, 'PR は未マージで終了', 'action'],
+    [{ state: 'published', pr_status: future }, 'PR の状態を確認', 'action'],
+    [{ state: 'published', pr_status: 'merged' }, 'マージ済み', 'done'],
+  ];
+  for (const [patch, label, tone] of cases) {
+    const shown = pull(patch);
+    assert.deepEqual(rowStatus(shown), { label, tone });
+    const counts = { all: 1, action: tone === 'action' ? 1 : 0, active: tone === 'active' ? 1 : 0 };
+    assert.deepEqual(countRows([shown]), counts, label);
+  }
+
+  // 従来の方式と、PR の項目を返さない前の版のサーバーでは、表示も数え方も変えない。
+  const ordinary = [row('a', { state: 'ready' }), row('b', { state: 'published' })];
+  assert.deepEqual(
+    ordinary.map((item) => rowStatus(item).label),
+    ['差分を確認', 'PR 作成済み'],
+  );
+  assert.deepEqual(countRows(ordinary), { all: 2, action: 1, active: 0 });
+});
+
+test('PR 方式の印は、差分を作る工程から付け、調査で終わり得る依頼と従来の方式には付けない', () => {
+  const list = (item: TaskRow) =>
+    renderToStaticMarkup(
+      createElement(TaskList, {
+        rows: [item],
+        damaged: [],
+        me,
+        loaded: true,
+        selected: null,
+        concurrency: 2,
+        query: initialQuery,
+        now: 1,
+        searchRef: null,
+        onQuery: () => {},
+        onSelect: () => {},
+        onRefresh: () => {},
+      }),
+    );
+  const marked = (patch: Partial<TaskRow>) => list(row('a', patch)).includes('PR 方式');
+  assert.equal(marked({ pr_first: true }), true);
+  assert.equal(marked({ pr_first: true, stage: 'plan', state: 'proposal' }), true);
+  assert.equal(marked({ pr_first: true, stage: 'respond' }), false);
+  assert.equal(marked({ pr_first: true, state: 'canceled' }), false);
+  assert.equal(marked({}), false);
 });
 
 test('参照元の成果が変わったときだけ、詳細を古いとみなす', () => {

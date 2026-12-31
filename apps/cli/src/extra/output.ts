@@ -1,5 +1,6 @@
-import type { Creator, Task } from '@sacty/contracts/task';
+import type { Creator, PullRequestStatus, Task } from '@sacty/contracts/task';
 import { State } from '@sacty/contracts/task';
+import { overtaken } from '@sacty/domain/task';
 
 import type { ExtraContext } from './command.js';
 
@@ -7,6 +8,13 @@ import type { ExtraContext } from './command.js';
 const unsafe = /[^\P{Cc}\n\t]|\p{Bidi_Control}/gu;
 
 const deliverable: ReadonlySet<State> = new Set<State>([State.ready, State.approved, State.published]);
+
+const pullNames: Readonly<Record<PullRequestStatus, string>> = {
+  open: 'マージ待ち',
+  closed: 'マージされずに終了',
+  changed: '発行した版と不一致',
+  merged: 'マージ済み',
+};
 
 export function terminalText(text: string): string {
   return text.replace(unsafe, '\ufffd');
@@ -55,7 +63,22 @@ export async function printTask(
   printLines(context, [...lines, ...notes]);
 }
 
-function taskStatus({ state, outputs }: Task): string {
+/**
+ * What has become of the pull request, because a draft alone completes nothing if
+ * a person decides on GitHub. Undefined for every other task.
+ */
+export function pullStatus(task: Task): string | undefined {
+  // The merge does not have this version, so it must not look like a finished delivery.
+  if (overtaken(task)) return '前の版がマージ済み・修正版は未反映';
+  const { pr_first: first, pr_status: status, state } = task;
+  if (first !== true || state !== State.published) return undefined;
+  return status === undefined ? 'PR の状態は未照合' : pullNames[status];
+}
+
+function taskStatus(task: Task): string {
+  const { state, outputs } = task;
+  const pull = pullStatus(task);
+  if (pull !== undefined) return `${state}（${pull}）`;
   const latest = outputs?.at(-1);
   const held =
     (state === State.ready || state === State.approved) &&

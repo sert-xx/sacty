@@ -1,11 +1,28 @@
 // Read an existing PR only. Never run its checkout, its tests, or any Git hook.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { readChecks } from './ci.mjs';
 import { humanFeedback, unselectedFeedback } from './feedback.mjs';
 import { digest } from './runner.mjs';
 import { review } from './review.mjs';
 
 const oid = /^[0-9a-f]{40}$/;
+
+const unsent = 'まだ何も Codex に送信していません。';
+const reconcile = 'reconcile で PR を照合してから、新しい -json show の出力を渡してください。';
+const notices = {
+  pr_unverified: ['発行した先端が記録されていないため、PR と照合できません。' + unsent, reconcile],
+  pr_changed: [
+    'PR の先端、基準ブランチ、所在のどれかが、発行した版の記録と異なります。' + unsent,
+    reconcile + '一致しない版を見直す場合は、--pr で対象を直接指定できます。',
+  ],
+  pr_not_open: [
+    'PR が開いていないため、指摘を同じ PR に反映できません。' + unsent,
+    '閉じた PR を見直す場合は、--pr で対象を直接指定できます。',
+  ],
+};
+const stop = (code) => Object.assign(new Error(code), { notice: notices[code] });
+
 const runGH = promisify(execFile);
 async function gh(args, signal) {
   const { stdout } = await runGH('gh', args, {
@@ -91,6 +108,12 @@ export function published(input, { feedback: selected = false } = {}) {
     !task.candidate.paths.length
   )
     throw new Error('not_published');
+  // Only with pr_first does the task know which commit was published.
+  const issued =
+    task.pr_first === true
+      ? { head: task.pr_head, branch: task.branch, task: { id: task.id, revision: task.revision } }
+      : undefined;
+  if (issued && !oid.test(issued.head)) throw stop('pr_unverified');
   const { title, request, criteria } = task.input;
   const { goal, criteria: accepted, excludes } = task.brief ?? {};
   if (
@@ -114,6 +137,7 @@ export function published(input, { feedback: selected = false } = {}) {
       paths: task.candidate.paths,
       request: { title, request: request || title, criteria: active, goal, excludes },
       feedback,
+      issued,
     },
   };
 }
@@ -182,10 +206,11 @@ export async function reviewPR({
     JSON.parse(
       await read(['issue', 'view', String(id), '--repo', 'github.com/' + repo, '--json', 'title,body']),
     );
+  const issued = publication?.issued;
+  const fields =
+    'headRefOid,baseRefOid,title,body,changedFiles,files' + (issued ? ',url,state,baseRefName' : '');
   const metadata = async () => {
-    const p = JSON.parse(
-      await read(['pr', 'view', url, '--json', 'headRefOid,baseRefOid,title,body,changedFiles,files']),
-    );
+    const p = JSON.parse(await read(['pr', 'view', url, '--json', fields]));
     if (
       !oid.test(p.headRefOid) ||
       !oid.test(p.baseRefOid) ||
@@ -205,12 +230,21 @@ export async function reviewPR({
     }
     return {
       head: p.headRefOid,
-      base: p.baseRefOid,
+      // The base branch may move on. The published change still starts at its own base.
+      base: issued ? publication.base : p.baseRefOid,
       files: p.files,
       request: related.length ? { ...request, alsoIssues: related } : request,
+      ...(issued ? { pull: { url: p.url, state: p.state, branch: p.baseRefName } } : {}),
     };
   };
   const pinned = await metadata();
+  if (issued) {
+    const { pull, head } = pinned;
+    // GitHub leads a former name to the renamed or transferred repository.
+    const same = String(pull.url).toLowerCase() === url.toLowerCase();
+    if (!same || head !== issued.head || pull.branch !== issued.branch) throw stop('pr_changed');
+    if (pull.state !== 'OPEN') throw stop('pr_not_open');
+  }
   if (
     publication &&
     (publication.base !== pinned.base ||
@@ -245,7 +279,8 @@ export async function reviewPR({
   if (!(await matches())) throw new Error('stale');
   const feedback = publication?.feedback;
   const snapshot = { kind, request, ...(feedback ? { human_feedback: feedback } : {}), diff, sources };
-  const result = await review({ ...options, snapshot });
+  const checks = issued && (() => readChecks(api, issued.head));
+  const result = await review({ ...options, snapshot, checks });
   result.pr = {
     url,
     issue,
@@ -256,6 +291,7 @@ export async function reviewPR({
     include,
     rule,
     requestSource: publication ? 'task' : issue ? 'issue' : 'pr',
+    ...(issued ? { task: issued.task } : {}),
   };
   try {
     if (!(await matches())) result.errors.push('stale');

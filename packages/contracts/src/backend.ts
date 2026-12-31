@@ -19,7 +19,15 @@ export interface WorkspaceBackend extends Backend {
 
 export type Factory = (config: BackendConfig) => Promise<Backend>;
 
-/** An approved change to be published as a draft pull request. */
+/** The draft that a revised version continues, as it was last published. */
+export interface PreviousPublication {
+  /** The branch must still hold exactly this commit. The revision becomes its child. */
+  head: string;
+  /** The number of the pull request in the repository of the publication. */
+  number: number;
+}
+
+/** A confirmed change to be published as a draft pull request. */
 export interface Publication {
   id: string;
   github: string;
@@ -30,8 +38,15 @@ export interface Publication {
   issue: number;
   title: string;
   message: string;
+  /** The whole change since the base, also if it revises an earlier version. */
   patch: string;
+  /** Only used for a new draft. A revision leaves the text of its pull request alone. */
   body: string;
+  /**
+   * Absent for a new draft. If given, only this pull request is updated. Neither a
+   * branch nor another pull request is ever created in its place.
+   */
+  previous?: PreviousPublication;
 }
 
 /** Sensitive. Only for the standard input of the isolated publishing process. */
@@ -42,7 +57,8 @@ export interface PublicationInput extends Publication {
 /**
  * Returns the head commit of the published branch. It rejects with a
  * PublicationError only for a proven outcome. After any other error, a draft may
- * exist or can still appear.
+ * exist or can still appear, or the revision may be in the previous one. Repeat
+ * the same publication to find out.
  */
 export type Publisher = (publication: Publication, signal?: AbortSignal) => Promise<string>;
 
@@ -52,6 +68,7 @@ export type Publisher = (publication: Publication, signal?: AbortSignal) => Prom
  *
  * - `unwritten`: it has ended before it wrote anything that other people can see.
  * - `refused`: GitHub has refused the branch or the draft, which then did not exist.
+ *   With a previous publication, the branch still held only that one.
  * - `collision`: the branch of the task holds another change. It was left alone.
  */
 export const PublicationRejection = {
@@ -63,7 +80,7 @@ export type PublicationRejection = (typeof PublicationRejection)[keyof typeof Pu
 
 const rejections: Record<PublicationRejection, string> = {
   unwritten: '公開を始められませんでした',
-  refused: 'GitHub がブランチまたは PR の作成を拒否しました',
+  refused: 'GitHub がブランチへの書き込みまたは PR の作成を拒否しました',
   collision: '同じ名前のブランチに別の内容があります',
 };
 

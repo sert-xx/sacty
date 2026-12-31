@@ -1,14 +1,14 @@
 import { lookup } from '@/lib/lookup';
-import { publishUnconfirmed } from '@/lib/publication';
+import { approvesOnPull, publishUnconfirmed, type PullPhase, pullPhase, updatesPull } from '@/lib/publication';
 import type { ActionKind, Detail, Task } from '@/lib/types';
 import type { ActionName, DirectionKind } from './contract';
-import { ACTION_LABELS, type Intent, INTENTS, STAGES } from './labels';
+import { ACTION_LABELS, type Intent, INTENTS, STAGES, SYNC_LABEL, UPDATE_LABEL } from './labels';
 
 const intents = Object.keys(INTENTS) as Intent[];
 
 const latestOutput = (task: Task) => task.outputs?.at(-1);
 
-const trialWithdrawn = (task: Task): boolean => {
+export const trialWithdrawn = (task: Task): boolean => {
   const latest = latestOutput(task);
   return latest?.kind === 'trial' && Boolean(latest.withdrawn);
 };
@@ -29,11 +29,15 @@ export const continuesAnew = ({ actions, task }: Pick<Detail, 'actions' | 'task'
 // この画面が知らない操作は、確認の内容を示せないので出さない。
 export function availableActions(detail: Detail, orchestrator: boolean): ActionName[] {
   const { task } = detail;
-  const names: ActionName[] = detail.actions.filter((name) => Object.hasOwn(ACTION_LABELS, name));
+  // PR で承認する依頼では、同じ差分をこの画面でも承認できるように見せない。
+  const names: ActionName[] = detail.actions.filter(
+    (name) => Object.hasOwn(ACTION_LABELS, name) && !(name === 'accept' && approvesOnPull(task)),
+  );
   if (task.candidate && ['ready', 'approved', 'publishing', 'published'].includes(task.state))
     names.push('download');
   const latest = latestOutput(task);
-  const finished = task.state === 'delivered' || continuesAnew(detail);
+  // 前の版がマージされた PR には修正を反映できないので、続きは新しい依頼になる。
+  const finished = task.state === 'delivered' || continuesAnew(detail) || pullPhase(task) === 'overtaken';
   if (finished && latest && !latest.withdrawn && orchestrator && !detail.source_warning)
     names.unshift('follow');
   if (!detail.source_warning && !trialWithdrawn(task)) return names;
@@ -54,15 +58,43 @@ export function arrangeActions(names: ActionName[]): ActionLayout {
   return { primary, secondary: main.filter((name) => name !== primary), minor };
 }
 
+/** 発行した PR の今の状態を読むだけの照合。何も作らないので、送る前の確認を挟まない。 */
+export const syncsPull = (name: ActionName, task: Task): boolean =>
+  name === 'reconcile' && task.state === 'published' && approvesOnPull(task);
+
 export function actionLabel(name: ActionName, task: Task): string {
+  if (syncsPull(name, task)) return SYNC_LABEL;
+  if (name === 'publish' && updatesPull(task)) return UPDATE_LABEL;
   return ACTION_LABELS[name === 'revise' && isPlanningQuestion(task) ? 'answer' : name];
 }
+
+// 公開の処理中と結果が不明なときの説明は、ほかの方式と同じなので footerNote に任せる。
+const PULL_NOTES: Readonly<Record<Exclude<PullPhase, 'publishing' | 'unconfirmed'>, string>> = {
+  waiting: '検証を終えました。ドラフト PR を自動で作成します',
+  failed: 'ドラフト PR を作成できていません',
+  overtaken: '前に発行した版がマージ済みです。今回の修正版は反映されていません',
+  open: '差分の承認は GitHub の PR で行います。マージ待ちです',
+  changed: 'PR が、発行した版と違います',
+  closed: 'PR はマージされずに閉じられました',
+  merged: '対象の PR のマージを確認しました',
+  unknown: 'PR の状態を GitHub で確認してください',
+};
+const UPDATE_NOTES: typeof PULL_NOTES = {
+  ...PULL_NOTES,
+  waiting: '検証を終えました。同じドラフト PR を自動で更新します',
+  failed: 'ドラフト PR を更新できていません。前に発行した PR は残っています',
+};
 
 export function footerNote(task: Task): string {
   if (task.page_pending) return '反映後の照合が必要です';
   if (['ready', 'approved'].includes(task.state) && trialWithdrawn(task))
     return '納品停止中です。引き継ぎの設定を確認してください';
   if (awaitsUnmet(task)) return '未実施の作業への回答が必要です';
+  const pull = lookup(updatesPull(task) ? UPDATE_NOTES : PULL_NOTES, pullPhase(task) ?? undefined);
+  if (pull) {
+    const stopped = task.state === 'published' && latestOutput(task)?.withdrawn;
+    return stopped ? `${pull}。引き継ぎは停止中です` : pull;
+  }
   switch (task.state) {
     case 'delivered':
       return '成果を保存しました';
@@ -99,13 +131,22 @@ export function footerNote(task: Task): string {
   }
 }
 
-// 照合でも、該当する PR がなければ作成に進む。対象と、行わないことを送る前に示す。
+/** 公開する差分の呼び名。PR で承認する依頼では、公開の時点でまだ誰も承認していない。 */
+export const versionName = (task: Task): string => (approvesOnPull(task) ? '検証済みの差分' : '承認済みの差分');
+
+// 照合でも、該当する PR がなければ作成に、修正が届いていなければ更新に進む。
+// 対象と、行わないことを送る前に示す。
 export function publishNote(kind: 'publish' | 'reconcile', task: Task): string {
+  const updating = updatesPull(task);
   if (kind === 'publish') {
-    return '次のリポジトリに専用ブランチとドラフト PR を作成します。マージは行いません。';
+    if (updating)
+      return '前に発行したドラフト PR に、修正した版を加えます。別の PR の作成とマージは行いません。閉じた PR と、下書きを解除した PR は更新できません。';
+    const note = '次のリポジトリに専用ブランチとドラフト PR を作成します。マージは行いません。';
+    return approvesOnPull(task) ? `${note}差分の承認は、作成した PR で行います。` : note;
   }
-  const scope =
-    '承認済みの差分だけを、次のリポジトリと照合します。一致する専用ブランチとドラフト PR があればそれを使い、なければ同じ差分から作成します。既存の内容の上書きとマージは行いません。';
+  const scope = updating
+    ? `${versionName(task)}だけを、前に発行した PR と照合します。反映済みなら確認だけを行い、前の版のまま開いた下書きなら同じ差分で更新します。別の PR の作成、ほかの人の変更の上書き、マージは行いません。`
+    : `${versionName(task)}だけを、次のリポジトリと照合します。一致する専用ブランチとドラフト PR があればそれを使い、なければ同じ差分から作成します。既存の内容の上書きとマージは行いません。`;
   return publishUnconfirmed(task)
     ? scope
     : `公開処理がまだ続いている場合があります。開始から 3 分たっても終わらないときに照合してください。${scope}`;
@@ -121,6 +162,7 @@ export function canGuideRetry(task: Task): boolean {
 
 export function opensDialog(name: ActionKind, task: Task): boolean {
   if (name === 'retry') return canGuideRetry(task);
+  if (syncsPull(name, task)) return false;
   return !['pause', 'resume', 'cleanup', 'recheck'].includes(name);
 }
 

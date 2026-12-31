@@ -36,12 +36,20 @@ export async function checkSettings(
   const recipients = recipientsOf(config);
   if (json) {
     const contexts = Object.fromEntries(Object.entries(loaded).map(([name, { digest }]) => [name, digest]));
-    write(formatJson({ projects, registrations, contexts, backends, agents, recipients, problems, notices }));
+    const counts = { projects, registrations, contexts, backends, agents };
+    // Absent as in the settings, so that the output stays the same without the permission.
+    write(formatJson({ ...counts, recipients, pr_first: config.pr_first, problems, notices }));
   } else {
     const counts = `対象 ${projects} / 規約 ${names.length} / 実行先 ${backends} / 担当 ${agents}`;
     const lines = [`設定を確認しました。${counts}`, ...recipientLines(recipients)];
     if (agents > 0 && recipients.length === 0) {
       lines.push(row('AI の送信先', 'なし', 'デモ応答だけを使う設定です'));
+    }
+    if (config.pr_first?.length) {
+      lines.push(
+        row('PR 方式の公開先', config.pr_first.join('、')),
+        '  新しい実装の依頼は、検証と内部の判断を通過すると、差分の承認を待たずにドラフト PR を作成します。',
+      );
     }
     // Nothing here has read the repositories, so it must not look as if they were fine.
     if (registrations > 0) {

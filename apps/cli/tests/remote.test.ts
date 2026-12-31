@@ -160,6 +160,35 @@ test('a person who can approve from afar is told what the fetched paths leave op
   for (const other of others) assert.equal(await remarks(other), '');
 });
 
+test('a change that is decided on GitHub is not approved from afar either', async (t) => {
+  const published_url = 'https://github.com/example/app/pull/7';
+  const stored = task({
+    state: 'published',
+    stage: 'decide',
+    github: 'example/app',
+    pr_first: true,
+    pr_status: 'open',
+    published_url,
+  });
+  const shown = detail({ task: stored, actions: ['reconcile'] });
+  const { calls, env } = await remote(t, () => ({ body: shown }));
+  await refused(start(['accept', id, '-rev', '5'], {}, { env }).done, /^PR 方式の依頼のため、.*pull\/7$/);
+  assert.deepEqual(
+    calls.map(({ method, url }) => `${method} ${url}`),
+    [`GET /api/tasks/${id}`],
+  );
+
+  const started = start(['show', id], {}, { env });
+  await started.done;
+  assert.deepEqual(parseJson(started.output), shown);
+  includes(started.remarks, [
+    row('納品方式', 'PR 方式', 'example/app'),
+    row('差分の承認先', 'GitHub の PR'),
+    row('PR の照合結果', 'マージ待ち'),
+    row('照合', `reconcile ${id} -rev 5`),
+  ]);
+});
+
 test('a remote request keeps what selects the work, and is repeated unchanged', async (t) => {
   const { calls, env } = await remote(t, () => ({ body: task() }));
   const issue_url = 'https://github.com/example/warehouse/issues/42';

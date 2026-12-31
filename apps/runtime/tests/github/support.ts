@@ -1,10 +1,11 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 
-import type { Publication } from '@sacty/contracts/backend';
+import { type Publication, PublicationError, type PublicationRejection } from '@sacty/contracts/backend';
 import { createFile, diffFor } from '@sacty/system/worktree';
 
 const systemPath = process.env.PATH ?? '';
@@ -14,6 +15,17 @@ export const github = 'test/example';
 export const token = 'synthetic-token';
 export const head = 'feat/issue-1-sacty-aaaaaaaaaaaaaaaa';
 const creation = `api --hostname github.com repos/${github}/pulls `;
+
+/** The published draft as gh describes it. `@head` stands for the commit of its branch. */
+export const pull = {
+  number: 7,
+  state: 'OPEN',
+  isDraft: true,
+  baseRefName: 'main',
+  headRefName: head,
+  headRefOid: '@head',
+  isCrossRepository: false,
+};
 
 export type Row = readonly [mode: '100644' | '100755', path: string, content: string];
 
@@ -25,7 +37,9 @@ export interface Fixture {
   /**
    * The files that control the substitute commands. `lose-push` and
    * `lose-create` fail after the write. `deny-push` and `refuse-create` hold the
-   * output of a failure that has written nothing.
+   * output of a failure that has written nothing. `race` is a script that runs
+   * right before a push. `pull` describes the draft. Each line of `lag` is the
+   * commit that one look at the draft shows instead of the present one.
    */
   state: string;
   /** The commands that ran, one per line. Making a publication runs some as well. */
@@ -65,6 +79,7 @@ function gitScript(root: string, state: string): string {
   return `#!/bin/sh
 printf 'git %s\\n' "$*" >>'${state}/calls'
 if test -e '${state}/deny-push'; then case "$*" in *' push '*) cat '${state}/deny-push' >&2; exit 128 ;; esac; fi
+if test -e '${state}/race'; then case "$*" in *' push '*) sh '${state}/race' ;; esac; fi
 '${systemGit}' -c 'url.file://${root}/.insteadOf=https://github.com/' -c protocol.file.allow=always "$@"
 status=$?
 if test -e '${state}/lose-push'; then case "$*" in *' push '*) exit 1 ;; esac; fi
@@ -72,13 +87,19 @@ exit $status
 `;
 }
 
-function ghScript(state: string): string {
+function ghScript(remote: string, state: string): string {
   return `#!/bin/sh
 cd '${state}' || exit 1
 printf 'gh %s\\n' "$*" >>calls
 printf '%s|%s' "$GH_TOKEN" "$GH_CONFIG_DIR" >login
 case "$*" in
   'pr list '*) cat pulls ;;
+  'pr view ${pull.number} --repo ${github} '*)
+    shown=$(head -n 1 lag)
+    tail -n +2 lag >rest
+    mv rest lag
+    test -n "$shown" || shown=$('${systemGit}' -C '${remote}' rev-parse --verify --quiet 'refs/heads/${head}')
+    sed "s/@head/$shown/" pull ;;
   '${creation}'*)
     cat >request
     if test -e refuse-create; then cat refuse-create; exit 1; fi
@@ -88,6 +109,14 @@ case "$*" in
   *) exit 1 ;;
 esac
 `;
+}
+
+/** Checks what a failure states. Without a code, it must leave the outcome open. */
+export function proves(code?: PublicationRejection): (error: unknown) => boolean {
+  return (error) => {
+    assert.ok(error instanceof Error);
+    return code === (error instanceof PublicationError ? error.code : undefined);
+  };
 }
 
 /** The requests for a draft among the commands that ran. */
@@ -118,10 +147,12 @@ export async function fixture(t: TestContext): Promise<Fixture> {
   git(remote, ['config', 'uploadpack.allowFilter', 'true']);
   git(remote, ['config', 'receive.autogc', 'false']);
   await writeFile(join(bin, 'git'), gitScript(remotes, state), { mode: 0o755 });
-  await writeFile(join(bin, 'gh'), ghScript(state), { mode: 0o755 });
+  await writeFile(join(bin, 'gh'), ghScript(remote, state), { mode: 0o755 });
   await writeFile(join(state, 'calls'), '');
   await writeFile(join(state, 'name'), `${github}\n`);
   await writeFile(join(state, 'pulls'), '[]');
+  await writeFile(join(state, 'pull'), JSON.stringify(pull));
+  await writeFile(join(state, 'lag'), '');
   await writeFile(join(state, 'created'), JSON.stringify([{ headRefName: head, isCrossRepository: false }]));
 
   process.env.PATH = `${bin}:${systemPath}`;

@@ -196,6 +196,10 @@ test('a file for another purpose is explained and stays unchanged', async (t) =>
       `projects: {a: "${url}"}\ngit_access: {credentials: {github.com: synthetic}}\n`,
       /git_access は運用設定の項目.*運用設定は -config.*SACTY_CONFIG/,
     ],
+    [
+      `projects: {a: "${url}"}\npr_first: [synthetic/app]\n`,
+      /pr_first は運用設定の項目.*運用設定は -config.*SACTY_CONFIG/,
+    ],
     ['version: 1\ngateway: {token: synthetic}\n', /gateway は.*旧版.*変更せずに残し.*SACTY_CONFIG/],
     // A file of the earlier version stays one, even if somebody has added a setting to it.
     ['git_access: {}\ngateway: {token: synthetic}\n', /gateway は登録ファイル.*旧版.*変更せずに残し/],

@@ -88,6 +88,26 @@ export function confirmWithoutAgents(
   return confirm(deps, (current) => releaseWithdrawal(task, pinned, current), signal);
 }
 
+/**
+ * Whether the operator permits a draft on this repository before a person has
+ * approved the change. Each entry is one repository, exactly as written.
+ */
+export function permitsDrafts({ config }: Pick<Settings, 'config'>, github: string | undefined): boolean {
+  return github !== undefined && config.pr_first?.includes(github) === true;
+}
+
+/**
+ * Call it with the settings in force before a step that can create the draft. The
+ * method of a task is fixed at intake, but its permission is not.
+ */
+export function requireDrafts(settings: Pick<Settings, 'config'>, { github, pr_first: first }: Task): void {
+  if (first !== true || permitsDrafts(settings, github)) return;
+  throw new ApplicationError(
+    'scope',
+    'この公開先への PR の自動作成は、現在の運用設定では許可されていません。運用者が pr_first に公開先を戻してから、もう一度操作してください。戻さない場合は、検証済みの差分をパッチとして受け取れます',
+  );
+}
+
 async function confirm(
   { settings }: Pick<Dependencies, 'settings'>,
   judge: (current: Settings) => Withdrawal | undefined,

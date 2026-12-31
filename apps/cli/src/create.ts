@@ -11,6 +11,7 @@ import { invalid } from './extra/arguments.js';
 import { creatorLabel, printTask, row } from './extra/output.js';
 import { CommandOptions, stated } from './options.js';
 import { definitionLines } from './show/labels.js';
+import { methodLines } from './show/pull.js';
 
 export const create: Command = {
   usage: [
@@ -98,6 +99,7 @@ async function submit(
   await printTask(context, task, [
     // What was selected without a question is named at once.
     ...definitionLines(task),
+    ...methodLines(task),
     ...(task.created_by ? [row('作成者', creatorLabel(task.created_by))] : []),
   ]);
 }

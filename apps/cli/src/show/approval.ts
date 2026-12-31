@@ -3,18 +3,21 @@ import { ActionKind, type Candidate, type Detail } from '@sacty/contracts/task';
 import { row, shortDigest } from '../extra/output.js';
 import { exchangeName } from './exchange.js';
 import { splitAnswers } from './labels.js';
+import { awaitsMerge } from './pull.js';
 
 /**
  * What an approval decides, next to the command for it. The overview explains
- * every caution further up, so this only counts them.
+ * every caution further up, so this only counts them. An approval on GitHub
+ * leaves the same open, but has no command here.
  */
 export function approvalLines(detail: Detail): string[] {
   const candidate = approvable(detail);
   if (candidate === undefined) return [];
-  const { id, revision } = detail.task;
+  const { id, pr_first: first, revision } = detail.task;
   const found = cautions(detail);
   const lines = found.length === 0 ? [] : [row('承認の前に確認', `${found.join(' / ')}（内容は上）`)];
   lines.push(...scopeLines(detail, '範囲は上'));
+  if (first === true) return lines;
   // Without the revision, the command would approve whatever version is the latest by then.
   const scope = `差分 ${shortDigest(candidate.digest)} だけを承認し、PR は作成しません`;
   return [...lines, row('承認', `accept ${id} -rev ${revision}`, scope)];
@@ -26,9 +29,10 @@ export function scopeLines(detail: Detail, place: string): string[] {
   return [row('取得範囲の外', `利用や影響は未確認です（${place}）`)];
 }
 
-/** The version that a person can approve now. */
+/** The version that a person can approve now, either here or on GitHub. */
 function approvable({ actions, source_warning: warning, task }: Detail): Candidate | undefined {
-  return actions.includes(ActionKind.accept) && !warning ? task.candidate : undefined;
+  const open = task.pr_first === true ? awaitsMerge(task) : actions.includes(ActionKind.accept);
+  return open && !warning ? task.candidate : undefined;
 }
 
 function cautions(detail: Detail): string[] {

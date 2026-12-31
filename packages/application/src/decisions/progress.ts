@@ -1,5 +1,5 @@
 import type { Task } from '@sacty/contracts/task';
-import { orchestrated } from '@sacty/domain/task';
+import { orchestrated, overtaken } from '@sacty/domain/task';
 
 import { ApplicationError } from '../errors.js';
 import { clearObservations, discardEarly, retainOwner } from '../transitions.js';
@@ -7,19 +7,27 @@ import { direct, rememberDirection } from './answers.js';
 import { clear, enqueue, type Operation, type Outcome } from './operation.js';
 
 /** Pauses or cancels a task. A running attempt is removed first, and only the scheduler does that. */
-export function stop({ next, action }: Operation): Outcome {
+export function stop({ task, next, action }: Operation): Outcome {
   const pausing = action.kind === 'pause';
   const state = pausing ? 'paused' : 'canceled';
+  const left = pausing ? '' : remainder(task);
   discardEarly(next);
   retainOwner(next);
   if (next.active === undefined) {
     next.state = state;
-    return { detail: pausing ? '処理を一時停止しました' : '依頼を取り消しました' };
+    return { detail: pausing ? '処理を一時停止しました' : `依頼を取り消しました${left}` };
   }
   next.state = 'stopping';
   next.after = state;
   retryNow(next);
-  return { detail: '実行中の処理の停止を要求しました' };
+  return { detail: `実行中の処理の停止を要求しました${left}` };
+}
+
+/** Only a revision can be canceled after its pull request exists. Nothing here closes that one. */
+function remainder(task: Task): string {
+  if (task.published_url === undefined) return '';
+  if (overtaken(task)) return '。PR は前に発行した版でマージ済みです。今回の修正版は反映されていません';
+  return '。作成済みの PR はそのまま残ります。不要なら GitHub で閉じてください';
 }
 
 /** Removes the environment of an attempt whose removal has failed. It never repeats the attempt. */

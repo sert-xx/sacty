@@ -4,12 +4,13 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
-import { type Publication, PublicationError } from '@sacty/contracts/backend';
+import { type PreviousPublication, type Publication, PublicationError } from '@sacty/contracts/backend';
 import type { Backend as BackendConfig } from '@sacty/contracts/config';
 import type { Spec } from '@sacty/contracts/job';
 import { index } from '@sacty/domain/job';
 
 import { HttpBackend } from '../../src/http.js';
+import { decodeCall } from '../../src/http/messages.js';
 import {
   bound,
   commit,
@@ -229,6 +230,43 @@ test('a rejection is only passed on from a publication and in its published form
     const backend = await reply(t, status, body);
     await assert.rejects(backend.publish(publication), failure(code), JSON.stringify(body));
   }
+});
+
+test('a revision is sent with the draft that it continues, or not at all', async (t) => {
+  const received: Received[] = [];
+  const url = await serve(
+    t,
+    recorder(received, (response) => json(response, 200, { head: 'c'.repeat(40) })),
+  );
+  const backend = connect({ base_url: url });
+  const previous = { head: 'b'.repeat(40), number: 7 };
+  const revision: Publication = { ...publication, previous };
+  assert.equal(await backend.publish(revision), 'c'.repeat(40));
+  const { body } = received[0];
+  assert.deepEqual(JSON.parse(body), { publication: revision });
+  assert.deepEqual(decodeCall('publish', Buffer.from(body)).body, { publication: revision });
+
+  const { head, number } = previous;
+  const malformed: unknown[] = [
+    null,
+    [],
+    {},
+    { head },
+    { number },
+    { head: 'main', number },
+    { head, number: 0 },
+    { head, number: 1.5 },
+    { head, number: '7' },
+    { ...previous, force: true },
+  ];
+  for (const wrong of malformed) {
+    const changed: Publication = { ...publication, previous: wrong as PreviousPublication };
+    const label = JSON.stringify(wrong);
+    await assert.rejects(backend.publish(changed), failure('invalid'), label);
+    const data = Buffer.from(JSON.stringify({ publication: changed }));
+    assert.throws(() => decodeCall('publish', data), failure('invalid'), label);
+  }
+  assert.equal(received.length, 1);
 });
 
 test('ambiguous, redirected and oversized replies are refused', async (t) => {

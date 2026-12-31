@@ -48,6 +48,12 @@ export const State = {
 } as const;
 export type State = (typeof State)[keyof typeof State];
 
+/**
+ * Adds to the state `published` what has become of the pull request. With
+ * `changed`, it no longer has the published version. Only `merged` completes it.
+ */
+export type PullRequestStatus = 'open' | 'closed' | 'changed' | 'merged';
+
 /** Who stored one revision of a task with an operation of their own. */
 export interface Act {
   revision: number;
@@ -106,6 +112,12 @@ export interface Task {
   /** Digests of the fetched base files, by the attempt that first changed them. */
   originals?: Record<string, string>;
   github?: string;
+  /**
+   * A person decides about the change on GitHub, and not here. Fixed at intake and
+   * never added later. It is no permission: the settings still have to list the
+   * repository when the draft is published.
+   */
+  pr_first?: true;
   branch: string;
   issue_url?: string;
   demo: boolean;
@@ -208,6 +220,18 @@ export interface Task {
   // Results.
   outputs?: Output[];
   published_url?: string;
+  /** The commit at the head of the draft as it was published. Only with `pr_first`, like the status below. */
+  pr_head?: string;
+  /** What the last look at the pull request has shown. Absent until then. */
+  pr_status?: PullRequestStatus;
+  /**
+   * The published commit that a revision continues, in the pull request that
+   * `published_url` still names. Set when a person asks for the revision, which
+   * removes `pr_head` and `pr_status` until it is published as the child of this
+   * commit. A revision that brings back the published content needs no commit, so
+   * `pr_head` is then this one again. Absent until the first revision.
+   */
+  pr_previous?: string;
   page_pending?: PendingPage;
   page_results?: PageResult[];
   study?: Study;

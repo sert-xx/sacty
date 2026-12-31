@@ -1,7 +1,7 @@
 import { isStoreError, type StoreError } from '@sacty/contracts/store';
 import type { Pinned, Task } from '@sacty/contracts/task';
 import { runningSettings } from '@sacty/domain/project';
-import { earlyObserver, target } from '@sacty/domain/task';
+import { earlyObserver, publishesItself, target } from '@sacty/domain/task';
 
 import { isApplicationError } from '../errors.js';
 import { confirmPermission, WithdrawnError } from '../permission.js';
@@ -15,8 +15,11 @@ import { prepare } from './prepare.js';
 import { canOverlap, reserve } from './reserve.js';
 import type { EngineDependencies, Outcome, Turn } from './turn.js';
 
-/** How a step ended. An `idle` task needs a person before it can continue. */
-export type Progress = 'stored' | 'waiting' | 'spare' | 'idle';
+/**
+ * How a step ended. An `idle` task needs a person before it can continue. With
+ * `publish`, its pull request comes next, which is no transition of a step.
+ */
+export type Progress = 'stored' | 'waiting' | 'spare' | 'idle' | 'publish';
 
 /** Follows the message of the store, which names the limit. */
 const tooLarge =
@@ -42,12 +45,14 @@ export async function step(
   signal?: AbortSignal,
 ): Promise<Progress> {
   const stored = await deps.tasks.get(id);
+  if (publishesItself(stored.task)) return 'publish';
   const outcome = await transition(deps, stored.task, slots, signal);
   if (typeof outcome === 'string') return outcome;
   // A call that was interrupted says nothing about the attempt.
   signal?.throwIfAborted();
   try {
-    await deps.tasks.save(stored, outcome.next, outcome.change);
+    const { task } = await deps.tasks.save(stored, outcome.next, outcome.change);
+    if (publishesItself(task)) return 'publish';
   } catch (error) {
     // A removal adds no more than short records, and what follows it is already decided.
     if (!isStoreError(error, 'too_large') || stored.task.after !== undefined) throw error;

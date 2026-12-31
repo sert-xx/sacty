@@ -16,7 +16,7 @@ import { ApplicationError, callPort, checkInput } from '../errors.js';
 import { evidence } from '../evidence.js';
 import { requireInspections, resolveReferences } from '../outputs.js';
 import { packObjects, packOf } from '../pack.js';
-import { WithdrawnError } from '../permission.js';
+import { permitsDrafts, WithdrawnError } from '../permission.js';
 import type { ResolvedProject, Settings } from '../ports.js';
 import { layerNotices } from '../projects.js';
 import type { Dependencies } from '../service.js';
@@ -96,6 +96,9 @@ export async function prepareTask(
   const { image } = pinned.backend;
   // An inspection only runs commands. No CLI has to keep a prohibition there.
   if (mode !== 'inspect') confirmStart(pinned, stage);
+  // Only the operator selects the method, and only for work that can lead to a change.
+  const changing = source !== 'notes' && mode !== 'inspect' && mode !== 'prepare';
+  const drafted = changing && permitsDrafts(settings, project.github);
 
   const accepted = compact<NewTask>({
     id: newId(),
@@ -133,6 +136,7 @@ export async function prepareTask(
     remote_source: source === 'github' || undefined,
     notes_only: source === 'notes' || undefined,
     github: project.github,
+    pr_first: drafted || undefined,
     branch: project.branch,
     demo: demoImage(image),
     agent_names,
@@ -306,6 +310,11 @@ function describeStart(task: NewTask, pinned: Pinned): string {
   const proposing = task.input.mode === 'plan' || (pinned.selection?.then ?? task.stage) === 'plan';
   const notice = proposing ? implementationNotice(pinned) : undefined;
   if (notice !== undefined) notices.push(notice);
+  if (task.pr_first === true) {
+    notices.push(
+      `変更を実装した場合は、検証後に ${task.github} へドラフト PR を自動で作成し、差分の承認は GitHub でのマージで行います`,
+    );
+  }
   return [firstStep(task), ...notices].join('。');
 }
 

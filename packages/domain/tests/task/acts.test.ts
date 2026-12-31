@@ -35,6 +35,13 @@ test('an operation without a record stays unknown instead of being credited to a
   const earlier = newTask({ created_by: creator, issue_author: author });
   for (const { kind, by } of attribute(events, earlier)) assert.equal(by, null, kind);
 
+  // The scheduler publishes such a task on its own, and only a person looks at its pull request.
+  const own = ['publishing', 'published', 'pr_checked'].map((kind, i) => event(i + 2, kind));
+  assert.deepEqual(
+    attribute(own, newTask({ pr_first: true })).map(({ by }) => by),
+    [undefined, undefined, null],
+  );
+
   // The first recorded operation says nothing about those before it.
   const [first, second] = attribute(events, { acts: [{ revision: 3, by: reviewer }] });
   assert.deepEqual([first.by, second.by], [null, reviewer]);

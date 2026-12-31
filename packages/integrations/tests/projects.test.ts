@@ -382,6 +382,22 @@ test('the preview names exactly the environments that a request can select', asy
   }
 });
 
+test('the preview names the same repository on GitHub as a request, only for what can be changed', async (t) => {
+  const host = await serveHttps(t);
+  const elsewhere = 'https://git.example.org/team/app.git';
+  const checks = 'branch: main, checks: [[node, --test]]';
+  const rows =
+    `  web: {repository: "https://github.com/Example/Warehouse.git", ${checks}}\n` +
+    `  app: {repository: "${elsewhere}", ${checks}}\n` +
+    `  docs: {repository: "https://github.com/example/docs.git", branch: main}\n`;
+  await host.create('stock-context', [definition('{format: sacty-v1}'), targets(rows), rules]);
+  const config = settings(listed);
+  const { github } = accepted<ProjectReading>(await read(config));
+  assert.deepEqual(github, { web: 'Example/Warehouse' });
+  const { project } = accepted<ResolvedProject>(await resolve(config, { mode: 'plan', target: 'web' }));
+  assert.equal(project.github, github?.web);
+});
+
 test('a login only goes to what the operator permits', async (t) => {
   const host = await serveHttps(t);
   const shared = 'https://github.com/example/shared-rules.git';

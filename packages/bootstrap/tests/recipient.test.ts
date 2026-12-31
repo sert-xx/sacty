@@ -142,6 +142,21 @@ test('a change from this host is published by the chosen image', async () => {
   assert.deepEqual(used, [chosen, undefined]);
 });
 
+test('a look at a pull request stays connected and never receives the login', async () => {
+  const { ports, opened, used } = publication();
+  const url = 'https://github.com/example/shop/pull/1';
+  const look = { head: 'b'.repeat(40), status: 'open', draft: true } as const;
+  const asked: unknown[][] = [];
+  ports.github.inspectPullRequest = async (...args) => {
+    asked.push(args);
+    return look;
+  };
+  const { github } = publishTo({ image, publisher: chosen }, ports);
+  assert.deepEqual(await github.inspectPullRequest?.(release, url), look);
+  assert.deepEqual([asked, opened, used], [[[release, url]], [], []]);
+  assert.equal(release.publisher, undefined);
+});
+
 test('a source from GitHub is only published by the image that its task fixed', async () => {
   const { ports, opened, used } = publication();
   const { execution, github } = publishTo({ image, publisher: chosen }, ports);

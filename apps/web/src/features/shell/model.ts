@@ -1,4 +1,6 @@
+import { PULL_STATES } from '@/features/detail/labels';
 import { lookup } from '@/lib/lookup';
+import { approvesOnPull, type PullPhase, pullPhase } from '@/lib/publication';
 import type { Creator, Detail, Stage, TaskRow, TaskState } from '@/lib/types';
 
 export type Tone = 'action' | 'active' | 'done' | 'published' | 'quiet';
@@ -41,19 +43,51 @@ const stages: Record<Exclude<Stage, 'choose'>, string> = {
 const waiting: readonly TaskState[] = ['proposal', 'blocked', 'ready', 'paused'];
 const moving: readonly TaskState[] = ['queued', 'running', 'cleaning', 'stopping', 'publishing'];
 
+/** 差分の承認を PR で行う依頼の扱い。人がマージするまでは確認待ちで、マージだけが完了になる。 */
+const pullTones: Record<PullPhase, Tone> = {
+  waiting: 'active',
+  failed: 'action',
+  overtaken: 'action',
+  publishing: 'active',
+  unconfirmed: 'action',
+  open: 'action',
+  changed: 'action',
+  closed: 'action',
+  merged: 'done',
+  unknown: 'action',
+};
+
+function isHeld({ outputs, state }: TaskRow): boolean {
+  const latest = outputs?.at(-1);
+  return ['ready', 'approved'].includes(state) && latest?.kind === 'trial' && Boolean(latest.withdrawn);
+}
+
+/** 納品を止めている間は PR を作らないので、作成を待つ段階とは扱わない。 */
+const phaseOf = (row: TaskRow): PullPhase | null => (isHeld(row) ? null : pullPhase(row));
+
 export function needsAction(row: TaskRow): boolean {
-  return waiting.includes(row.state);
+  const phase = phaseOf(row);
+  return phase ? pullTones[phase] === 'action' : waiting.includes(row.state);
 }
 
 export function isRunning(row: TaskRow): boolean {
-  return moving.includes(row.state);
+  const phase = phaseOf(row);
+  return phase ? pullTones[phase] === 'active' : moving.includes(row.state);
+}
+
+/**
+ * 検証後に PR を自動で作る依頼だと、差分ができる前から示すか。
+ * 調査や相談だけで終わり得る工程と、終わった依頼には付けない。
+ */
+export function showsPullMethod(row: TaskRow): boolean {
+  const ended = ['canceled', 'delivered'].includes(row.state);
+  return approvesOnPull(row) && !ended && !['choose', 'respond'].includes(row.stage);
 }
 
 export function rowStatus(row: TaskRow): Status {
-  const latest = row.outputs?.at(-1);
-  if (['ready', 'approved'].includes(row.state) && latest?.kind === 'trial' && latest.withdrawn) {
-    return { label: '納品停止中', tone: 'action' };
-  }
+  if (isHeld(row)) return { label: '納品停止中', tone: 'action' };
+  const phase = phaseOf(row);
+  if (phase) return { label: PULL_STATES[phase].label, tone: pullTones[phase] };
   const stage = lookup(stages, row.stage);
   if (row.state === 'running' && stage) return { label: `${stage}中`, tone: 'active' };
   return lookup(states, row.state) ?? { label: row.state, tone: 'quiet' };

@@ -69,6 +69,21 @@ test('the check tells who can receive the code, without the reference to a secre
   assert.ok(!demo.includes('OpenAI') && !demo.includes('引き継ぐ'));
 });
 
+test('the check names every repository that receives a draft without an approval', async (t) => {
+  const file = await fixture(t);
+  const read = async () =>
+    JSON.parse(await output(['-json', '-config', file, 'check'])) as { pr_first?: string[] };
+  assert.ok(!('pr_first' in (await read())));
+  assert.ok(!(await output(['-config', file, 'check'])).includes('PR 方式'));
+
+  await writeFile(file, `${settings}pr_first: [example/shop, example/web]\n`);
+  includes(await output(['-config', file, 'check']), [
+    row('PR 方式の公開先', 'example/shop、example/web'),
+    '差分の承認を待たずにドラフト PR を作成します',
+  ]);
+  assert.deepEqual((await read()).pr_first, ['example/shop', 'example/web']);
+});
+
 test('registered projects are checked before an AI is connected', async (t) => {
   const file = join(await directory(t), 'operation.yaml');
   await writeFile(file, 'version: 1\n');

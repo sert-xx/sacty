@@ -53,6 +53,11 @@ function rowOf(task: Task): TaskRow {
     reworks: task.reworks,
   };
   if (created_by !== undefined) row.created_by = created_by;
+  if (task.pr_first === true) {
+    row.pr_first = true;
+    if (task.pr_status !== undefined) row.pr_status = task.pr_status;
+    if (task.problem !== undefined) row.problem = { code: task.problem.code };
+  }
   if (outputs.length > 0) {
     // The title of an output can quote its content.
     row.outputs = outputs.map(({ ref, kind, withdrawn }) =>

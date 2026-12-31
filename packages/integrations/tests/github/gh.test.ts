@@ -91,6 +91,26 @@ test('a visible write is only refused if GitHub answers so', async (t) => {
   await create();
 });
 
+test('a rejected mutation is told from one whose outcome is open', async (t) => {
+  const failure = (...types: (string | undefined)[]): string =>
+    JSON.stringify({ data: null, errors: types.map((type) => ({ type, message: 'synthetic' })) });
+  const cases = [
+    [failure('UNPROCESSABLE'), 'refused'],
+    [failure('FORBIDDEN'), 'refused'],
+    // GitHub reports a timeout or an internal error without a type.
+    [failure(undefined), 'unavailable'],
+    [failure('UNPROCESSABLE', undefined), 'unavailable'],
+    [failure('OTHER'), 'unavailable'],
+    [failure(), 'unavailable'],
+    ['{}', 'unavailable'],
+    ['{', 'unavailable'],
+  ] as const;
+  for (const [body, code] of cases) {
+    await fakeGh(t, `printf 'HTTP/2.0 200 OK\\nX-Synthetic: value\\r\\n\\r\\n${body}'\nexit 1`);
+    await assert.rejects(createVisible(systemGh, 'graphql', {}, undefined), failsWith(code), body);
+  }
+});
+
 test('only an answer of GitHub proves that a name leads nowhere', async (t) => {
   const dir = await fakeGh(
     t,

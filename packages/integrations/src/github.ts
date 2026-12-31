@@ -3,13 +3,16 @@ import type { Entry } from '@sacty/contracts/worktree';
 
 import { callApi, systemGh } from './github/gh.js';
 import type { Gh } from './github/gh.js';
-import { publishDraft } from './github/publish.js';
+import { inspectPull } from './github/inspect.js';
+import type { PullRequest } from './github/inspect.js';
+import { findPublished, publishDraft } from './github/publish.js';
 import type { Release } from './github/publish.js';
 import { listFiles, readFile, readIssue, resolveBranch } from './github/repository.js';
 
 export { GitHubError } from './github/error.js';
 export type { GitHubFailure } from './github/error.js';
 export type { Gh, GhOptions } from './github/gh.js';
+export type { PullRequest } from './github/inspect.js';
 export { headBranch } from './github/publish.js';
 export type { Release } from './github/publish.js';
 export type { Ruling } from './github/text.js';
@@ -30,8 +33,15 @@ export interface GitHub {
     signal?: AbortSignal,
   ): Promise<Entry[]>;
   manifestFile(repo: string, entry: Entry, signal?: AbortSignal): Promise<Buffer>;
-  /** Returns the address of the draft. Repeat it to reconcile an uncertain outcome. */
+  /**
+   * Returns the address of the draft. Repeat it to reconcile an uncertain outcome.
+   * With `pr_previous`, it adds the version to the draft in `published_url` instead.
+   */
   publish(release: Release, signal?: AbortSignal): Promise<string>;
+  /** Finds what an earlier `publish` with `pr_first` has left, without writing anything. */
+  findPullRequest(release: Release, signal?: AbortSignal): Promise<string | undefined>;
+  /** Reads whether a published pull request still has its version, and what has become of it. */
+  inspectPullRequest(release: Release, url: string, signal?: AbortSignal): Promise<PullRequest>;
 }
 
 export function createGitHub(gh: Gh = systemGh): GitHub {
@@ -45,5 +55,7 @@ export function createGitHub(gh: Gh = systemGh): GitHub {
     inventory: (repo, commit, paths, signal) => listFiles(gh, repo, commit, paths, signal),
     manifestFile: (repo, entry, signal) => readFile(gh, repo, entry, signal),
     publish: (release, signal) => publishDraft(gh, release, signal),
+    findPullRequest: (release, signal) => findPublished(gh, release, signal),
+    inspectPullRequest: (release, url, signal) => inspectPull(gh, release, url, signal),
   };
 }

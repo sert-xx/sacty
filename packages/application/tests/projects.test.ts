@@ -117,6 +117,19 @@ test('a preview names the environments to select from, which the confirmed conte
   assert.equal(some.preview, none.preview);
 });
 
+test('a preview names its targets that become drafts by themselves, and no other permission', async () => {
+  const github = { web: 'example/web', api: 'example/api' };
+  const look = async (pr_first?: string[]) =>
+    (await previewProject(projects({ reading: { github } }), settings({ pr_first }), 'stock')).preview;
+  const some = await look(['example/web', 'example/unrelated']);
+  assert.deepEqual(some.pr_first, { web: 'example/web' });
+  assert.ok(!JSON.stringify(some).includes('unrelated'));
+  // Only exactly the same name is permitted, as for the request itself.
+  for (const list of [undefined, [], ['example/we', 'Example/web', 'example/unrelated']]) {
+    assert.ok(!('pr_first' in (await look(list))), String(list));
+  }
+});
+
 test('a preview repeats a warning about a whole layer, but not those about its files', async () => {
   const name = 'https://git.example.invalid/team/stock.git';
   const snapshot: ContextSnapshot = {

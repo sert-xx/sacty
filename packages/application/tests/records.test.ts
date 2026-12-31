@@ -101,6 +101,7 @@ function createWorld() {
       [...memory.contents.keys()].filter((key) => key.endsWith(`/${name}`)).map((key) => key.split('/', 1)[0]),
     objectOwner: unused,
     workset: unused,
+    scan: unused,
     page: unused,
     withLease: unused,
     close: unused,

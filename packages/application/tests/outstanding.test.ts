@@ -88,6 +88,9 @@ test('what may exist elsewhere is told apart from what only waits', async () => 
     [{ state: 'blocked' }, ['waiting']],
     [{ state: 'proposal' }, ['waiting']],
     [{ state: 'ready' }, ['waiting']],
+    // The next start publishes it, unless that has failed before.
+    [{ state: 'ready', pr_first: true }, ['queued']],
+    [{ state: 'ready', pr_first: true, problem: { code: 'publish', message: '' } }, ['waiting']],
     [{ state: 'approved' }, ['waiting']],
     [{ state: 'published', action_at: 1, published_url: 'https://github.com/example/app/pull/1' }, []],
     [{ state: 'delivered' }, []],

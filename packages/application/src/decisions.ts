@@ -5,7 +5,7 @@ import { amend } from './decisions/amendment.js';
 import { accept, approve } from './decisions/approval.js';
 import type { Operation, Outcome } from './decisions/operation.js';
 import { cleanUp, resume, stop } from './decisions/progress.js';
-import { publish } from './decisions/publication.js';
+import { confirmRevisable, followUp, publish } from './decisions/publication.js';
 import { recheck } from './decisions/recheck.js';
 import { redirect } from './decisions/redirect.js';
 import { replan } from './decisions/replan.js';
@@ -29,7 +29,11 @@ export function createDecisions(deps: DecisionDependencies): Decisions {
       const { task } = stored;
       if (action.revision !== task.revision) throw new ApplicationError('conflict');
       if (!actions(task).includes(action.kind)) throw new ApplicationError('action');
-      if (action.kind === 'publish' || action.kind === 'reconcile') return publish(deps, stored, by, signal);
+      if (action.kind === 'publish' || action.kind === 'reconcile') {
+        return task.state === 'published'
+          ? followUp(deps, stored, by, signal)
+          : publish(deps, stored, by, signal);
+      }
 
       const next = structuredClone(task);
       const { kind = action.kind, detail, objects } = await perform(deps, { task, next, action }, signal);
@@ -61,17 +65,17 @@ async function perform(
 
 /** Everything that leads to another step requires that the current settings still permit the task. */
 async function proceed(
-  { tasks, settings: read }: DecisionDependencies,
+  current: DecisionDependencies,
   operation: Operation,
   signal: AbortSignal | undefined,
 ): Promise<Outcome> {
   const { task, action } = operation;
-  const pinned = await tasks.pinned(task);
+  const pinned = await current.tasks.pinned(task);
   // Only the approval of a verified version does not lead to an agent.
   const confirm = action.kind === 'accept' ? confirmWithoutAgents : confirmPermission;
-  const settings = await confirm({ settings: read }, task, pinned, signal);
+  const settings = await confirm(current, task, pinned, signal);
   // The whole action uses the settings that were confirmed here.
-  const deps = { tasks, settings: async () => settings };
+  const deps = { ...current, settings: async () => settings };
   switch (action.kind) {
     case 'resume':
     case 'retry':
@@ -79,6 +83,8 @@ async function proceed(
     case 'answer':
       return answer(operation);
     case 'revise':
+      // People may have changed, closed or merged the pull request since the last look at it.
+      if (task.state === 'published') await confirmRevisable(deps, task, signal);
       return revise(operation);
     case 'amend':
       return amend(operation);

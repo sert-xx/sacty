@@ -87,9 +87,11 @@ export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を
   recheck ID -rev N               管理者が設定に追加した検証も含め、同じ差分を再検証
   answer ID -note 回答       判断を保留した質問に回答
   pause | resume | retry | cleanup | cancel ID
-  accept ID                 検証済みの差分を承認
+  accept ID                 検証済みの差分を承認（PR 方式の依頼は GitHub の PR で承認）
   publish ID [-docker-gh IMAGE]    承認済みの差分からドラフト PR を作成
-  reconcile ID [-docker-gh IMAGE]  中断した公開を照合
+  reconcile ID [-docker-gh IMAGE]  中断した公開を照合（PR 方式の依頼では PR のマージも確認）
+    PR 方式は、運用設定の pr_first にあるリポジトリへの新しい実装の依頼です。差分の承認を待たずにドラフト PR を作ります。
+    PR を直すときは、マージや下書きの解除の前に revise を使います。同じ PR を更新し、終わるまで前の版をマージしません。
     -docker-gh は、この端末の gh の認証を渡してよいローカル Docker のイメージです。Git 操作だけをそのコンテナで行います。
 
 各操作で -rev N を指定すると、その版のときだけ処理します。

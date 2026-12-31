@@ -138,6 +138,9 @@ test('the ports are connected to the adapters of this host', async (t) => {
   const source = { config: shared, name: 'sacty', url: registered };
   const texts = await createPorts(shared, store).definitions?.read(source);
   assert.equal(texts?.fault?.code, 'forbidden');
+  // It is optional in the port, so the types would not notice that it is missing.
+  assert.equal(typeof ports.github.inspectPullRequest, 'function');
+  assert.equal(typeof ports.github.findPullRequest, 'function');
   assert.deepEqual(ports.contexts.layers(config, 'default'), []);
   assert.deepEqual(ports.compareDecisions({}, {}, 'shop'), { added: [], changed: [], removed: [] });
   await assert.rejects(ports.secrets.resolve('not a reference'), /認証情報を取得できません/);

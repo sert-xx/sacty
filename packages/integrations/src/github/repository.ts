@@ -150,7 +150,7 @@ export async function listFiles(
 
 type Fields = ReturnType<typeof fields>;
 
-async function readTree(
+export async function readTree(
   gh: Gh,
   repo: string,
   tree: string,

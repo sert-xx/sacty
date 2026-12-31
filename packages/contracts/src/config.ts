@@ -30,6 +30,14 @@ export interface Config {
   /** Names that cannot be used, such as one that is registered twice. They are in neither list. */
   registration_faults?: Record<string, ProjectFault>;
   git_access?: GitAccess;
+  /**
+   * Repositories on GitHub, as owner/name, for which a new change is published as
+   * a draft before a person has approved it. None if omitted. Each entry is one
+   * repository, as written. Only the operator can state it: neither a project, its
+   * definition in Git nor a request has such a field. Publishing reads it again,
+   * so that removing an entry also withdraws the permission from accepted tasks.
+   */
+  pr_first?: string[];
   contexts?: Record<string, Context>;
   environments?: Record<string, Environment>;
   providers: Record<string, Provider>;

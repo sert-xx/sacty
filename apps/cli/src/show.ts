@@ -8,6 +8,7 @@ import { scopeLines } from './show/approval.js';
 import { costLines } from './show/costs.js';
 import { detailLines } from './show/detail.js';
 import { changeLines, guidanceLines } from './show/guidance.js';
+import { methodLines, pullLines } from './show/pull.js';
 
 export const show: Command = {
   usage: [
@@ -51,8 +52,12 @@ export const show: Command = {
     }
     printJson(context, detail);
     if (context.json) return;
-    // The JSON alone does not tell a person what an approval leaves open.
-    const notes = scopeLines(detail, '範囲は JSON の task.source_paths');
+    // The JSON alone does not tell a person where to approve, or what an approval leaves open.
+    const notes = [
+      ...methodLines(detail.task),
+      ...scopeLines(detail, '範囲は JSON の task.source_paths'),
+      ...pullLines(detail),
+    ];
     if (notes.length > 0) printLines({ ...context, write: context.remark }, notes);
   },
 };

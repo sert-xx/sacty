@@ -9,6 +9,7 @@ const help = [
   '  --skills DIR  同梱の資料の代わりに使う、review-dispatch と review-execution があるディレクトリ',
   '  --pr URL [--issue NUMBER] [--include PATH ...] [--kind code|user-doc]',
   '  --published  Sacty v2 の -json publish または -json show の出力を標準入力から読みます。',
+  '    PR 方式の依頼では、発行した先端と PR を照合し、同じ先端の CI の状態も示します。',
   '  --feedback  --published の依頼で、公開前の人の指摘・回答も送ります。省略時に指摘があれば、送信前に止まります。',
   '    内容は端末だけに表示します。CI や標準エラーの転送先には、件数と次の操作だけを出します。',
   '    過去の成果を参照した依頼は、点検に由来するか判別できないことがあります。先に省略して確かめてください。',

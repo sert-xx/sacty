@@ -1,15 +1,17 @@
-import { checkInput } from '@sacty/application/errors';
+import { ApplicationError, checkInput } from '@sacty/application/errors';
 import type { Service } from '@sacty/application/service';
 import { parseJson } from '@sacty/contracts/json';
 import type { Brief } from '@sacty/contracts/policy';
 import { type Action, ActionKind, TaskMode } from '@sacty/contracts/task';
 import { validateBrief } from '@sacty/domain/policy';
+import { overtaken } from '@sacty/domain/task';
 
 import type { Command, CommandContext } from './command.js';
 import { selectMode } from './create.js';
 import { invalid, splitTask } from './extra/arguments.js';
 import { printTask } from './extra/output.js';
 import { CommandOptions } from './options.js';
+import { keptLines, updatesPull } from './show/pull.js';
 
 /** Reads what only one kind of action accepts, once its options have been parsed. */
 type Details = (context: CommandContext, revision: number) => Partial<Action> | Promise<Partial<Action>>;
@@ -28,7 +30,11 @@ const maxBrief = 16 * 1024;
 
 const operations: Readonly<Record<ActionKind, Operation>> = {
   approve: { usage: 'approve ID [-rev N] [-note 回答]\napprove ID -rev N -brief -', define: editedBrief },
-  revise: { usage: 'revise ID [-rev N] -note 指示 [-path FILE ...]', define: revisionPaths },
+  revise: {
+    usage:
+      'revise ID [-rev N] -note 指示 [-path FILE ...]\nPR 方式で発行した後は、同じドラフト PR を更新します。終わるまで前の版をマージしないでください。\n下書きを解除した PR は更新できません。',
+    define: revisionPaths,
+  },
   replan: { usage: 'replan ID -rev N -note 理由', observed: '分担の見直し' },
   amend: {
     usage: 'amend ID -rev N -criterion 条件 [-replace 番号] [-implement-if-needed|-implement-now]',
@@ -48,9 +54,13 @@ const operations: Readonly<Record<ActionKind, Operation>> = {
   retry: { usage: 'retry ID [-rev N]' },
   cleanup: { usage: 'cleanup ID [-rev N]' },
   cancel: { usage: 'cancel ID [-rev N]' },
-  accept: { usage: 'accept ID [-rev N]' },
+  accept: { usage: 'accept ID [-rev N]\nPR 方式の依頼には使えません。差分は GitHub の PR で承認します。' },
   publish: { usage: 'publish ID [-rev N] [-docker-gh IMAGE]', publishes: true },
-  reconcile: { usage: 'reconcile ID [-rev N] [-docker-gh IMAGE]', publishes: true },
+  reconcile: {
+    usage:
+      'reconcile ID [-rev N] [-docker-gh IMAGE]\nPR 方式の依頼では、作成済みの PR がマージされたかも確かめます。',
+    publishes: true,
+  },
 };
 
 export const actions: ReadonlyMap<string, Command> = new Map(
@@ -79,6 +89,7 @@ async function act(kind: ActionKind, args: readonly string[], context: CommandCo
   }
   const details = await read?.(context, revision.value);
   const { creator, signal } = context;
+  if (kind === ActionKind.accept) await confirmApproval(id, context);
   const service = await selectService(context, images?.value ?? []);
   const action: Action = {
     kind,
@@ -86,7 +97,30 @@ async function act(kind: ActionKind, args: readonly string[], context: CommandCo
     note: note.value || undefined,
     ...details,
   };
-  await printTask(context, await service.act(id, action, creator, signal));
+  const task = await service.act(id, action, creator, signal);
+  // The address alone would lead to the version that is being replaced.
+  await printTask(context, task, keptLines(task));
+}
+
+/**
+ * Names the only place where a person can approve the change, which the refusal of
+ * the service does not. The method is fixed at intake, so any revision tells it.
+ */
+async function confirmApproval(id: string, { remote, service, signal }: CommandContext): Promise<void> {
+  const task = remote ? (await service.detail(id, signal)).task : await service.get(id, signal);
+  if (task.pr_first !== true) return;
+  let place = `検証と内部の判断を通過した後に ${task.github ?? 'GitHub'} に作られる PR で確認してください`;
+  if (task.published_url) {
+    // Until the update, the pull request only shows the version that is being replaced.
+    let advice = 'GitHub の PR で確認してください。';
+    if (updatesPull(task)) {
+      advice = 'GitHub の PR には前の版が残っています。修正した版で更新された後に確認してください。';
+    } else if (overtaken(task)) {
+      advice = 'PR は前の版でマージ済みで、今回の修正版は含まれません。続きは新しい依頼にしてください。';
+    }
+    place = `${advice}${task.published_url}`;
+  }
+  throw new ApplicationError('action', `PR 方式の依頼のため、差分は画面と CLI では承認できません。${place}`);
 }
 
 /**

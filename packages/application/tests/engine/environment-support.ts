@@ -119,6 +119,7 @@ export function createWorld(adjust: (pinned: Pinned) => void = () => {}) {
     revisions: unused,
     events: unused,
     workset: unused,
+    scan: unused,
     page: unused,
     withLease: unused,
     close: unused,

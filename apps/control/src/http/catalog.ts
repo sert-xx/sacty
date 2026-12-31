@@ -1,3 +1,4 @@
+import { permitsDrafts } from '@sacty/application/permission';
 import { profile } from '@sacty/config/load';
 import type { Backend, Config, Project } from '@sacty/contracts/config';
 import type {
@@ -56,16 +57,20 @@ function describeRegistrations(
   return { ...Object.fromEntries(usable), ...mapValues(faults, (fault) => ({ fault })) };
 }
 
-function describeProject(project: Project, { backends = {}, contexts = {} }: Config): CatalogProject {
+function describeProject(project: Project, config: Config): CatalogProject {
+  const { backends = {}, contexts = {} } = config;
   const { source = 'local' } = project;
   // Only a shared environment can fetch the source by itself.
   const usable = names(backends).filter((name) => source !== 'github' || backends[name].workspace === 'task');
+  // Documents never lead to a change, so intake does not select the method for them either.
+  const drafts = source !== 'notes' && permitsDrafts({ config }, project.github);
   return {
     environments: project.environments ?? [],
     pages: names(project.pages ?? {}),
     source: source === 'local' ? '' : source,
     branch: project.branch,
     github: project.github ?? '',
+    ...(drafts && { pr_first: true as const }),
     contexts: project.contexts?.length ? project.contexts : names(contexts),
     backends: project.backends?.length ? project.backends : usable,
     source_paths: project.source_paths ?? [],

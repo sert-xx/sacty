@@ -1,6 +1,6 @@
-import type { Publication, PublicationInput } from '@sacty/contracts/backend';
+import type { PreviousPublication, Publication, PublicationInput } from '@sacty/contracts/backend';
 import { parseJson } from '@sacty/contracts/json';
-import { validateSource, validId } from '@sacty/domain/job';
+import { validateSource, validCommit, validId } from '@sacty/domain/job';
 import { maxPatch } from '@sacty/system/worktree/limits';
 
 import { loginDirectory, validToken } from './repository.js';
@@ -21,14 +21,15 @@ const known: ReadonlySet<string> = new Set<keyof PublicationInput>([
   'message',
   'patch',
   'body',
+  'previous',
   'bootstrap',
 ]);
 
-/** Checks an approved change again. No error repeats a value, as it can be private. */
+/** Checks a confirmed change again. No error repeats a value, as it can be private. */
 export function parseInput(data: Uint8Array): PublishInput {
   const value = parseJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data));
   if (!isRecord(value) || !Object.keys(value).every((name) => known.has(name))) throw invalid();
-  const { issue, bootstrap } = value;
+  const { issue, previous, bootstrap } = value;
   if (typeof issue !== 'number' || !Number.isSafeInteger(issue) || issue < 0) throw invalid();
   if (bootstrap !== undefined && (typeof bootstrap !== 'string' || !validToken(bootstrap))) throw invalid();
   const publication: Publication = {
@@ -41,11 +42,21 @@ export function parseInput(data: Uint8Array): PublishInput {
     message: text(value.message),
     patch: text(value.patch),
     body: value.body === '' ? '' : text(value.body),
+    // Without it a new draft is requested, so a malformed one must never be dropped.
+    ...(previous !== undefined && { previous: parsePrevious(previous) }),
   };
   const { id, github, base, patch } = publication;
   if (!validId(id) || Buffer.byteLength(patch) > maxPatch) throw invalid();
   validateSource({ github, commit: base, files: null }, true);
   return { publication, token: bootstrap ?? '' };
+}
+
+function parsePrevious(value: unknown): PreviousPublication {
+  if (!isRecord(value) || Object.keys(value).length !== 2) throw invalid();
+  const { head, number } = value;
+  if (typeof head !== 'string' || !validCommit(head)) throw invalid();
+  if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1) throw invalid();
+  return { head, number };
 }
 
 /**

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Sacty v2 Agent Manager
-  version: 2.1.0
+  version: 2.2.0
   description: |
     同一運用者の非公開ソケット、または同一 Pod の専用ループバックで使う HTTP API。実行の判断と成果の採否は統括が管理する。
     要求と応答の Content-Type は application/json だけで、charset などの引数を付けない。未知の項目と重複キーは不正とする。
@@ -105,7 +105,7 @@ paths:
   /v2/publish:
     post:
       operationId: publish
-      summary: 承認済み差分の公開（任意）
+      summary: 確認済み差分の公開と、公開済みドラフト PR の更新（任意）
       parameters:
         - { $ref: '#/components/parameters/Protocol' }
       requestBody:
@@ -464,8 +464,20 @@ components:
             issue: { type: integer, minimum: 0 }
             title: { type: string, minLength: 1 }
             message: { type: string, minLength: 1 }
-            patch: { type: string, minLength: 1, description: UTF-8 で 2 MiB 以下 }
-            body: { type: string, description: UTF-8 で 128 KiB 以下 }
+            patch: { type: string, minLength: 1, description: base からの累積の差分。UTF-8 で 2 MiB 以下 }
+            body: { type: string, description: 新しい PR の本文。UTF-8 で 128 KiB 以下。更新では使わない }
+            previous:
+              type: object
+              description: >-
+                任意。公開済みのドラフト PR に修正版を足す場合だけ付ける。base に patch を適用した内容を、head の子のコミットとして足す。
+                github の number 番の PR が開いたドラフトで、基準ブランチが branch、専用ブランチと PR の先端が head の場合だけ書き込む。
+                強制の上書き、消えたブランチの再作成、別の PR の作成はしない。同じ内容が反映済みなら、書き込まずに照合する。
+                対応していない実装は、この項目を落とさず 400 invalid を返す
+              required: [head, number]
+              additionalProperties: false
+              properties:
+                head: { $ref: '#/components/schemas/Sha' }
+                number: { type: integer, minimum: 1 }
     Ack: { type: object, maxProperties: 0 }
     Published:
       type: object

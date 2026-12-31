@@ -48,6 +48,24 @@ function environment(): NodeJS.ProcessEnv {
 // not carried out such a request. A timeout (408) does not prove that.
 const refusal = /^HTTP\/[0-9.]+ (4(?!08)[0-9]{2}) /;
 
+// GitHub answers a failed GraphQL mutation with 200. Only these types prove that
+// it has not carried it out. An internal error or a timeout has none of them.
+const rejections: ReadonlySet<unknown> = new Set([
+  'FORBIDDEN',
+  'INSUFFICIENT_SCOPES',
+  'NOT_FOUND',
+  'STALE_DATA',
+  'UNPROCESSABLE',
+]);
+
+function rejectsMutation(answer: string): boolean {
+  const body = /^HTTP\/[0-9.]+ 200 .*?\r?\n\r?\n(.*)$/s.exec(answer)?.[1];
+  if (body === undefined) return false;
+  const { errors = [] } = fields(decode(body));
+  const found = items(errors);
+  return found.length > 0 && found.every(({ type }) => rejections.has(type));
+}
+
 /** Uses the login of the gh command, so the token is never read by this process. */
 export const systemGh: Gh = async (args, { input, signal } = {}) => {
   let refused: string | undefined;
@@ -61,6 +79,7 @@ export const systemGh: Gh = async (args, { input, signal } = {}) => {
     });
     if (code === 0) return new TextDecoder('utf-8', { fatal: true }).decode(stdout);
     refused = refusal.exec(stdout.toString('latin1', 0, 32))?.[1];
+    if (refused === undefined && rejectsMutation(stdout.toString())) refused = '200';
   } catch {
     // Reported below, without the cause.
   }
@@ -82,7 +101,7 @@ export async function callApi(
 }
 
 /**
- * Creates something that other people can see. It rejects with `refused` only if
+ * Writes something that other people can see. It rejects with `refused` only if
  * GitHub itself answered that it did not. After any other outcome, read the
  * result, because the answer to a successful request can be lost.
  */

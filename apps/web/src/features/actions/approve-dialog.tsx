@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { approvesOnPull } from '@/lib/publication';
 import type { Brief, Task } from '@/lib/types';
 import { type ActionDialogProps, ActionForm, sendFrom, useOpened } from './action-form';
 import { isManaged, questionFor } from './available';
@@ -30,6 +31,9 @@ export function ApproveDialog({ session }: ActionDialogProps) {
       }}
     >
       <p>この提案を確定し、実装を開始します。</p>
+      {approvesOnPull(task) && (
+        <p>ここで承認するのは提案だけです。できた差分は {task.github} のドラフト PR で確認します。</p>
+      )}
       {question && (
         <TextField label={question} value={note} onChange={setNote} rows={4} limit={NOTE_LIMIT} required />
       )}

@@ -155,6 +155,17 @@ test('a permission for a proposal that nobody can make is reported and stops not
   assert.match(unused[1], /missing\.git: .*登録した Git にない/);
 });
 
+test('only the settings of the operator permit a draft before the approval', async (t) => {
+  const { env, options, select } = await place(t);
+  const registered = { ...env, ...json({ sacty: url }) };
+  const listed = await loadSettings(await select(`${connected}pr_first: [example/shop]\n`), registered);
+  assert.deepEqual([names(listed), listed.config.pr_first], [[[], ['sacty'], []], ['example/shop']]);
+  // A registration alone permits nothing, with or without a settings file.
+  for (const start of [await select(connected), options]) {
+    assert.equal('pr_first' in (await loadSettings(start, registered)).config, false);
+  }
+});
+
 test('settings with projects stay as they were and never open the default file', async (t) => {
   const { env, register, select } = await place(t);
   await register('projects: [');

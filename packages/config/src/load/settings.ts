@@ -33,6 +33,7 @@ export interface Settings {
   defaults: DefaultsInput;
   projects: Record<string, Partial<Project>>;
   git_access: GitAccess;
+  pr_first: string[];
   contexts: Record<string, Context>;
   environments: Record<string, Environment>;
   providers: Record<string, ProviderFields>;
@@ -238,7 +239,10 @@ const backend = complete(
   { kind: '', image: '' },
 );
 
-/** Reads every setting by its name and type. Unknown names are errors. */
+/**
+ * Reads every setting by its name and type. Unknown names are errors. So is a
+ * blank `pr_first`: it permits writing to GitHub, and no entry is written as [].
+ */
 export const settings = explicit(
   fields<Settings>({
     version: integer,
@@ -246,10 +250,12 @@ export const settings = explicit(
     defaults,
     projects: named(project),
     git_access: gitAccess,
+    pr_first: texts,
     contexts: named(context),
     environments: named(environment),
     providers: named(provider),
     backends: named(backend),
   }),
   'git_access',
+  'pr_first',
 );

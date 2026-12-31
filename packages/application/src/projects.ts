@@ -14,6 +14,7 @@ import { chooseMode } from '@sacty/domain/intake';
 import { recipientsOf } from '@sacty/domain/recipients';
 
 import { ApplicationError, callPort } from './errors.js';
+import { permitsDrafts } from './permission.js';
 import type { Projects, ResolvedProject } from './ports.js';
 
 interface ProjectsPort {
@@ -45,7 +46,8 @@ export async function previewProject(
 ): Promise<{ preview: ProjectPreview; warnings: string[] }> {
   const reading = await callPort(() => projects.read(config, name, signal), signal);
   if (reading.fault !== undefined) throw refusal(reading.fault);
-  const { definition, environments = {}, faults, guidance, read_only = {}, warnings } = reading;
+  const { definition, environments = {}, faults, github = {}, guidance, read_only = {}, warnings } = reading;
+  const drafts = Object.entries(github).filter(([, repository]) => permitsDrafts({ config }, repository));
   const snapshot = guidance.fault === undefined ? guidance.snapshot : undefined;
   const recipients = recipientsOf(config);
   const preview = compact<ProjectPreview>({
@@ -55,6 +57,7 @@ export async function previewProject(
     faults: Object.keys(faults).length === 0 ? undefined : faults,
     read_only: Object.keys(read_only).length === 0 ? undefined : read_only,
     environments: Object.keys(environments).length === 0 ? undefined : environments,
+    pr_first: drafts.length === 0 ? undefined : Object.fromEntries(drafts),
     context: snapshot && describe(snapshot),
     context_fault: guidance.fault,
   });

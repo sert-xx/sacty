@@ -27,8 +27,8 @@ const sections: readonly Section[] = [
     concern: 'pull',
     heading: 'PR を作れたか分からない',
     advice: [
-      'GitHub で次のブランチとドラフト PR の有無を見てから、reconcile ID -rev N で照合します。PR がなければ作ることがあるので、切り戻す前に済ませます',
-      '照合が終わるまで、PR のマージ、クローズ、下書きの解除、ブランチの変更をしません。approved に戻っても、PR が残っていることがあります',
+      'GitHub で次のブランチとドラフト PR の有無を見てから、reconcile ID -rev N で照合します。PR がなければ作り、修正中なら同じ PR を更新することがあるので、切り戻す前に済ませます',
+      '照合が終わるまで、PR のマージ、クローズ、下書きの解除、ブランチの変更をしません。照合の後に approved（PR 方式では ready）へ戻っても、PR が残っていることがあります',
     ],
     traces: branchTraces,
   },
@@ -74,6 +74,7 @@ const sections: readonly Section[] = [
     heading: 'PR の作成を始めたが、確定せずに終わった',
     advice: [
       'ブランチや PR が残っていることがあります。公開し直さずに、最後の公開か照合から 10 分以上あけて、閉じた PR も含めて GitHub で確かめます',
+      'PR 方式で修正を依頼した後も、ここに出ます。前に発行した PR は残っているので、別の PR は作らず、版を show ID で確かめます',
       '確かめた後も、この一覧には残ります。PR をどう扱ったかは人が控えます',
     ],
     traces: branchTraces,
@@ -83,6 +84,7 @@ const sections: readonly Section[] = [
     heading: '人の判断待ち',
     advice: [
       'この依頼の PR の作成は始めていません。ほかでやり直す依頼は cancel ID、後で続ける依頼はそのまま残します',
+      'ready で PR 方式の依頼は、serve か work を起動するとドラフト PR を自動で作成します。方式は show ID で確かめ、作成しないものは起動する前に cancel ID で止めます',
     ],
     traces: () => [],
   },

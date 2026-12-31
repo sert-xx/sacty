@@ -3,7 +3,7 @@ import { type HistoryEvent, OutputKind, State, type Task, type TaskMode } from '
 import { orderedAnswers } from '@sacty/domain/job';
 import { latest, orchestrated } from '@sacty/domain/task';
 
-import { creatorLabel, row, shortDigest } from '../extra/output.js';
+import { creatorLabel, pullStatus, row, shortDigest } from '../extra/output.js';
 
 const maxBrief = 140;
 const maxExcerpt = 360;
@@ -19,6 +19,8 @@ export function publishUnconfirmed({ state, problem }: Task): boolean {
 /** The state, together with what keeps a person from relying on it. */
 export function taskStatus(task: Task): string {
   if (publishUnconfirmed(task)) return `${task.state}（公開の結果が未確認）`;
+  const pull = pullStatus(task);
+  if (pull !== undefined) return `${task.state}（${pull}）`;
   const output = latest(task);
   const deliverable = task.state === State.ready || task.state === State.approved;
   const held = deliverable && output?.kind === OutputKind.trial && output.withdrawn === true;

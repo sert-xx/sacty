@@ -160,6 +160,15 @@ test('a change becomes one draft, also when it is published again', async () => 
   assert.deepEqual(remote.writes, [...allWrites, 'trees']);
 });
 
+test('where the merge approves, the draft is created in the same way and says so', async () => {
+  const remote = new Remote();
+  const version = createVersion();
+  const task = createTask(version, { pr_first: true });
+  assert.equal(await remote.publish(createRelease({ version, task })), link);
+  assert.deepEqual(remote.writes, allWrites);
+  assert.match(remote.body, /人が差分を承認する前に作成しました/);
+});
+
 test('a lost response does not repeat a write', async () => {
   const remote = new Remote();
   remote.afterWrite = (kind) => {
@@ -312,6 +321,7 @@ test('the application learns from the code what a failure proves', () => {
     publisher: 'blocked',
     collision: 'blocked',
     changed: 'blocked',
+    previous_merged: 'overtaken',
     base_moved: 'refused',
     settings: 'refused',
     renamed: 'refused',

@@ -72,6 +72,7 @@ export function createWorld() {
     shared: false,
     revisions: unused,
     workset: unused,
+    scan: unused,
     events: unused,
     objectOwner: unused,
     objectOwners: unused,

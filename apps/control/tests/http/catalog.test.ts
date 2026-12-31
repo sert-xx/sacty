@@ -115,6 +115,23 @@ test('a project on GitHub offers only the backends that can fetch it', () => {
   });
 });
 
+test('a project tells whether its changes become drafts by themselves, but not what else is permitted', () => {
+  const { projects } = config;
+  const notes = { ...projects.notes, github: 'example/remote' };
+  const permitted: Config = {
+    ...config,
+    projects: { ...projects, notes },
+    pr_first: ['example/remote', 'example/unrelated'],
+  };
+  const catalog = createCatalog(permitted, true);
+  const drafting = Object.keys(catalog.projects).filter((name) => catalog.projects[name].pr_first);
+  assert.deepEqual(drafting, ['remote']);
+  assert.doesNotMatch(JSON.stringify(catalog), /unrelated/);
+  // Only exactly the same name is permitted, as for the request itself.
+  const other = createCatalog({ ...config, pr_first: ['example/remote-tools', 'Example/remote'] }, true);
+  assert.deepEqual(other, createCatalog(config, true));
+});
+
 test('nothing private is part of the catalog', () => {
   assert.doesNotMatch(JSON.stringify(createCatalog(config, true)), /private/i);
 });

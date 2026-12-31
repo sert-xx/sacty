@@ -26,6 +26,7 @@ import {
   pastDecisions,
   pipeline,
   preparationNote,
+  pullNotice,
   reportGroups,
   sampleText,
   selectionFacts,
@@ -414,6 +415,157 @@ test('公開の結果が不明なときだけ、作り直さず照合する理�
   assert.equal(taskStatus(running).label, 'PR 作成中');
 });
 
+const pullUrl = 'https://github.com/example/shop/pull/7';
+const pullTask = (overrides: Partial<Task> = {}): Task =>
+  task({ pr_first: true, github: 'example/shop', candidate, ...overrides });
+
+test('PR で承認する依頼では、差分ができる前から承認先を示し、提案の承認と分ける', () => {
+  const running = render(detail({ task: pullTask({ state: 'running', candidate: undefined }) }));
+  assert.match(running, /差分の承認は GitHub の PR で行います.*example\/shop.*この画面では承認しません.*main/);
+  assert.doesNotMatch(running, /実装を始めるための承認/);
+  const proposal = pullTask({ state: 'proposal', stage: 'plan', candidate: undefined });
+  const proposed = pullNotice(detail({ task: proposal, actions: ['approve', 'revise', 'cancel'] }));
+  assert.match(proposed?.body ?? '', /「提案を承認」は実装を始めるための承認で、差分の承認とは別です/);
+
+  // PR ができない依頼と、ほかの方式の依頼には示さない。
+  const { input } = task();
+  for (const other of [
+    task({ github: 'example/shop', candidate }),
+    pullTask({ state: 'canceled' }),
+    pullTask({ state: 'delivered', stage: 'respond' }),
+    pullTask({ state: 'running', stage: 'respond' }),
+    pullTask({ state: 'running', input: { ...input, mode: 'prepare' } }),
+    pullTask({ state: 'proposal', stage: 'respond', definition }),
+  ])
+    assert.equal(pullNotice(detail({ task: other })), null);
+});
+
+test('PR の自動作成では、待つ間、止めている間、失敗、結果の不明を分け、使える操作だけを案内する', () => {
+  const body = (overrides: Partial<Task>, rest: Partial<Detail> = {}) => {
+    const view = detail({ task: pullTask(overrides), ...rest });
+    // 同じ問題を、承認先のない別の欄に重ねて示さない。
+    assert.equal(attention(view), null);
+    return pullNotice(view)?.body ?? '';
+  };
+  assert.match(body({}, { actions: ['publish'] }), /承認する必要はありません。.*「ドラフト PR を作成」/);
+  assert.doesNotMatch(body({}), /選んでください/);
+  assert.match(body({}, { actions: ['publish'], source_warning: '停止中' }), /解消するまで PR は作成しません/);
+
+  const refused = { code: 'publish', message: '公開先の許可がありません' };
+  assert.equal(
+    body({ problem: refused }, { actions: ['publish'] }),
+    '公開先の許可がありません。「ドラフト PR を作成」で再試行できます。',
+  );
+  assert.equal(body({ problem: refused }), '公開先の許可がありません。');
+
+  const problem = { code: 'publish_unconfirmed', message: '確認できません' };
+  const unsure = body({ state: 'publishing', problem }, { actions: ['reconcile'] });
+  assert.match(unsure, /検証済みの差分 digest-1 だけ.*「公開の結果を照合」/);
+  assert.doesNotMatch(unsure, /承認済み/);
+});
+
+test('PR を作っただけでは完了とせず、発行した版のマージを確かめたときだけ完了にする', () => {
+  const published = (pr_status?: Task['pr_status']) =>
+    pullTask({ state: 'published', published_url: pullUrl, pr_head: 'feedc0de'.repeat(5), pr_status });
+  const unknown = 'draft' as Task['pr_status'];
+  const labels = [undefined, 'open', 'changed', 'closed', unknown, 'merged'] as const;
+  assert.deepEqual(
+    labels.map((status) => taskStatus(published(status)).label),
+    [
+      'PR の確認待ち',
+      'PR の確認待ち',
+      'PR の変更を確認',
+      'PR は未マージで終了',
+      'PR の状態を確認',
+      'マージ済み',
+    ],
+  );
+  for (const status of labels) {
+    const last = pipeline(published(status)).at(-1);
+    assert.deepEqual([last?.label, last?.status], ['PR で承認', status === 'merged' ? 'done' : 'current']);
+    const html = render(detail({ task: published(status), actions: status === 'merged' ? [] : ['reconcile'] }));
+    assert.ok(html.includes(`href="${pullUrl}"`) && html.includes('>feedc0de<'), status);
+    assert.equal(html.includes('この依頼は完了です'), status === 'merged', status);
+    assert.equal(html.includes('「マージ状態を確認」'), status !== 'merged', status);
+    assert.doesNotMatch(html, /ドラフト PR を作成しました/);
+  }
+  assert.match(pullNotice(detail({ task: published('changed') }))?.body ?? '', /完了とは扱いません/);
+
+  // ほかの方式では、PR の作成で完了とする今までの表示を変えない。
+  const former = task({ state: 'published', published_url: pullUrl, candidate });
+  assert.ok(pipeline(former).every(({ status }) => status === 'done'));
+  assert.deepEqual([pipeline(former).at(-1)?.label, taskStatus(former).label], ['受け取り', 'PR 作成済み']);
+  assert.match(render(detail({ task: former })), /ドラフト PR を作成しました.*変更の確認とマージは GitHub/);
+});
+
+test('開いた PR は、サーバーが示すときだけ、同じ PR への修正の依頼と、その間の注意を示す', () => {
+  const open = pullTask({ state: 'published', published_url: pullUrl, pr_head: 'feed', pr_status: 'open' });
+  const offered = pullNotice(detail({ task: open, actions: ['reconcile', 'revise'] }))?.body ?? '';
+  assert.match(offered, /「修正を依頼」を選ぶと、同じドラフト PR を更新.*今の版をマージしないで/);
+  assert.match(offered, /下書きを解除した PR は更新できません/);
+  assert.doesNotMatch(pullNotice(detail({ task: open, actions: ['reconcile'] }))?.body ?? '', /修正を依頼/);
+});
+
+test('PR の更新中は、どの段階でも前の PR が残ることを示し、別の PR を作るように見せない', () => {
+  const previous = 'beadfeed'.repeat(5);
+  const revised = (overrides: Partial<Task> = {}) =>
+    pullTask({ published_url: pullUrl, pr_previous: previous, ...overrides });
+  const refused = { code: 'publish', message: 'PR を更新できませんでした。' };
+  const lost = { code: 'publish_unconfirmed', message: '確認できません' };
+  const cases: [Partial<Task>, Detail['actions'], RegExp][] = [
+    [{ state: 'running', stage: 'verify' }, ['pause'], /合格すると、自動で更新します/],
+    [{}, ['publish'], /「ドラフト PR を更新」を選んで/],
+    [{ problem: refused }, ['publish'], /^PR を更新できませんでした。前に.*確かめ.*「ドラフト PR を更新」/],
+    [{ state: 'publishing' }, [], /検証済みの差分 digest-1 を反映しています/],
+    [{ state: 'publishing', problem: lost }, ['reconcile'], /別の PR は作らずに照合.*「公開の結果を照合」/],
+  ];
+  for (const [overrides, actions, expected] of cases) {
+    const view = detail({ task: revised(overrides), actions });
+    const notice = pullNotice(view);
+    assert.match(notice?.body ?? '', expected);
+    assert.match(notice?.body ?? '', /前に発行した PR は残っています/);
+    assert.ok(notice?.facts.some(([name, value]) => name === '前に発行した版' && value === 'beadfeed'));
+    const html = render(view);
+    assert.ok(html.includes(`href="${pullUrl}"`));
+    assert.doesNotMatch(html, /ドラフト PR を(自動で)?作成/);
+  }
+  const held = pullNotice(detail({ task: revised(), source_warning: '停止中' }));
+  assert.equal(held?.title, 'PR の更新を止めています');
+
+  // 更新を終えたら、通常の確認待ちに戻る。
+  const done = pullNotice(detail({ task: revised({ state: 'published', pr_head: 'feedc0de'.repeat(5) }) }));
+  assert.equal(done?.title, 'GitHub の PR で差分を確認してください');
+  assert.ok(!done?.facts.some(([name]) => name === '前に発行した版'));
+
+  const canceled = render(detail({ task: revised({ state: 'canceled' }) }));
+  assert.match(canceled, /前に発行した PR は残っています.*PR は閉じていません/);
+  assert.doesNotMatch(canceled, /ドラフト PR を作成しました/);
+});
+
+test('修正前の版がマージされたら、修正版の未反映を示し、完了にも再公開にも見せない', () => {
+  const problem = { code: 'previous_merged', message: '前に発行した版の PR がマージ済みです' };
+  const held = (overrides: Partial<Task> = {}) =>
+    pullTask({ published_url: pullUrl, pr_previous: 'beadfeed'.repeat(5), problem, ...overrides });
+  const view = detail({ task: held(), actions: ['cancel'] });
+  assert.equal(attention(view), null);
+  const notice = pullNotice(view);
+  assert.equal(notice?.title, '修正を反映する前に、前の版がマージされました');
+  assert.match(notice?.body ?? '', /検証済みの差分 digest-1.*含まれず、承認も納品もされていません/);
+  assert.match(notice?.body ?? '', /「パッチを保存」.*そのまま適用せず.*新しい依頼.*Issue は指定せず/);
+  assert.ok(notice?.facts.some(([name, value]) => name === '前に発行した版' && value === 'beadfeed'));
+  assert.deepEqual(taskStatus(held()), { label: '修正前の版がマージ済み', tone: 'attention' });
+  assert.equal(pipeline(held()).at(-1)?.status, 'current');
+  const html = render(view);
+  assert.ok(html.includes(`href="${pullUrl}"`));
+  assert.doesNotMatch(html, /この依頼は完了です|ドラフト PR を(自動で)?(作成|更新)/);
+
+  // 受け取れないときは、保存へ案内しない。
+  const warned = pullNotice({ ...view, source_warning: '停止中' });
+  assert.doesNotMatch(warned?.body ?? '', /パッチを保存/);
+  const canceled = pullNotice(detail({ task: held({ state: 'canceled' }) }));
+  assert.match(`${canceled?.title}${canceled?.body}`, /マージ済みです.*修正版は PR に反映されていません/);
+});
+
 test('工程と状態は、納品の停止や見直し中の段階も反映する', () => {
   const steps = (overrides: Partial<Task>) => pipeline(task(overrides)).map((step) => step.status);
   assert.deepEqual(steps({ state: 'running', stage: 'verify' }), ['done', 'current', 'todo', 'todo', 'todo']);
@@ -595,6 +747,9 @@ test('主な出来事は定型の内部処理だけを省き、判断、指摘�
     ['unsure', '下限を確認してください', '判断を保留'],
     ['revise', '修正を依頼しました。残数が空欄です', '修正を依頼'],
     ['revise_unchanged', unchangedReply('元から 0 と表示します'), '指摘に返答（差分は変更なし）'],
+    ['published', 'PR は発行した版のままです', 'PR に反映'],
+    ['pr_checked', 'PR はマージされずに閉じられています', 'PR の状態を照合'],
+    ['merged', '発行した版のマージを確認しました', 'PR のマージを確認'],
     // 後の版で増えた種類は、重要かどうか分からないので隠さない。
     ['archived', '保管しました', 'archived'],
   ];
@@ -606,7 +761,7 @@ test('主な出来事は定型の内部処理だけを省き、判断、指摘�
     ...(kind === 'revise' && { by: person }),
   }));
   const html = renderHistory(detail({ history }));
-  const [main, records] = html.slice(html.indexOf('主な出来事')).split('技術情報 · すべての実行記録 11 件');
+  const [main, records] = html.slice(html.indexOf('主な出来事')).split('技術情報 · すべての実行記録 14 件');
 
   for (const [, , title] of kept) assert.ok(main.includes(`>${title}</h3>`), title);
   for (const [kind, text] of routine) {

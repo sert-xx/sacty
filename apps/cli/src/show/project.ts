@@ -60,6 +60,7 @@ export function previewLines(name: string, preview: ProjectPreview): string[] {
     '',
     ...targetLines(targets),
     ...(shortened ? [row('範囲の全件', `-json projects ${name} の definition.targets`)] : []),
+    ...draftLines(preview),
     row('コードを変えない依頼の作業環境', definition.base_environment),
     '',
     ...guidance,
@@ -68,6 +69,13 @@ export function previewLines(name: string, preview: ProjectPreview): string[] {
     ...stopLines(preview),
     ...requestLines(name, preview, targets),
   ];
+}
+
+/** Named before the request, because nobody is asked again before the draft is written. */
+function draftLines({ pr_first: drafts = {} }: ProjectPreview): string[] {
+  const places = Object.entries(drafts).map(([name, github]) => row(`  ${name}`, github));
+  if (places.length === 0) return [];
+  return [row('PR 方式の作業対象', '検証後、差分の承認を待たずにドラフト PR を自動で作成'), ...places];
 }
 
 /** Beside the request, because the end of a long output is what a person sees first. */

@@ -24,10 +24,23 @@ test('an input carries the change and optionally the login', () => {
   assert.deepEqual(parseInput(encode(publication)), { publication, token: '' });
   const input = { ...publication, bootstrap: 'synthetic-token' };
   assert.deepEqual(parseInput(encode(input)), { publication, token: 'synthetic-token' });
+  const revision = { ...publication, previous: { head: 'c'.repeat(40), number: 1 } };
+  assert.deepEqual(parseInput(encode(revision)), { publication: revision, token: '' });
 });
 
 test('an unexpected input is rejected without repeating it', () => {
+  const previous = { head: 'c'.repeat(40), number: 1 };
   const changes: Record<string, unknown>[] = [
+    // Dropping any of these would ask for a new draft instead.
+    { previous: null },
+    { previous: {} },
+    { previous: [previous] },
+    { previous: { head: previous.head } },
+    { previous: { ...previous, head: 'main' } },
+    { previous: { ...previous, number: 0 } },
+    { previous: { ...previous, number: 1.5 } },
+    { previous: { ...previous, number: '1' } },
+    { previous: { ...previous, force: true } },
     { id: 'A'.repeat(32) },
     { id: undefined },
     { github: 'example' },

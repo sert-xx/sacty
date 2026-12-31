@@ -83,8 +83,8 @@ export class SqlStore implements OpenedStore {
     return this.#db.read(listRevisions(limit));
   }
 
-  scan(after: string, limit: number): Promise<(TaskRecord | DamagedTask)[]> {
-    return this.#db.read(scanTasks(after, limit));
+  scan(after: string, limit: number, state?: Task['state']): Promise<(TaskRecord | DamagedTask)[]> {
+    return this.#db.read(scanTasks(after, limit, state));
   }
 
   saves(): Promise<number> {
@@ -251,8 +251,16 @@ function* listRevisions(limit: number): Script<Revision[]> {
 }
 
 // By ID, because a save changes the order of the times while somebody goes through it.
-function* scanTasks(after: string, limit: number): Script<(TaskRecord | DamagedTask)[]> {
-  const { rows } = yield* run(`${selectTasks} WHERE id>? ORDER BY id ${limited(limit)}`, after);
+function* scanTasks(
+  after: string,
+  limit: number,
+  state: Task['state'] | undefined,
+): Script<(TaskRecord | DamagedTask)[]> {
+  const only = state === undefined ? '' : ' AND state=?';
+  const { rows } = yield* run(
+    `${selectTasks} WHERE id>?${only} ORDER BY id ${limited(limit)}`,
+    ...[after, ...(state === undefined ? [] : [state])],
+  );
   return rows.map(readEntry);
 }
 

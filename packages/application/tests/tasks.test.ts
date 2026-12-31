@@ -111,6 +111,7 @@ test('no change replaces the origin of a task', async () => {
     (task) => (task.input.issue = 1),
     (task) => (task.input.target = 'web'),
     (task) => (task.definition = { url: 'https://git.example/team/context', commit: 'c', digest: 'd' }),
+    (task) => (task.pr_first = true),
   ];
   for (const change of changes) {
     const next = structuredClone(stored.task);

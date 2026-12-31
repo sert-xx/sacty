@@ -14,6 +14,7 @@ import {
   isMine,
   relativeTime,
   rowStatus,
+  showsPullMethod,
   stamp,
   visibleRows,
   type Filter,
@@ -244,6 +245,14 @@ function Row({ row, mine, current, now, onSelect }: RowProps) {
         <span className="row-status flex items-center gap-1.5">
           <span aria-hidden="true" className={classes('size-2 shrink-0 rounded-full', dots[status.tone])} />
           {status.label}
+          {showsPullMethod(row) && (
+            <span
+              title="差分の承認は、自動で作成する GitHub の PR で行います"
+              className="rounded border px-1 whitespace-nowrap text-muted-foreground"
+            >
+              PR 方式
+            </span>
+          )}
         </span>
         <time
           dateTime={new Date(row.updated).toISOString()}
