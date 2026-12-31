@@ -73,6 +73,12 @@ export interface Journal {
   settings_revision?: number;
   backend: string;
   environment?: string;
+  /**
+   * The fields that only hold the value of the first candidate, because no environment has been
+   * chosen yet. `context` stands for its digest and versions as well. Absent once everything is
+   * settled, and from an earlier service.
+   */
+  provisional?: ('environment' | 'context')[];
   entries: Recollection[];
   /** References to records that do not match their stored originals. */
   unavailable?: string[];

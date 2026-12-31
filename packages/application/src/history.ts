@@ -161,8 +161,19 @@ function heading(task: Task): Journal {
     settings_revision,
     backend,
     environment,
+    provisional: provisionalFields(task),
     entries: [],
   };
+}
+
+/**
+ * Until an agent has chosen, the task holds the values of the first candidate.
+ * They are no result, also if the choice has failed.
+ */
+function provisionalFields({ definition, environment, stage }: Task): Journal['provisional'] {
+  if (environment === undefined || stage !== 'choose') return undefined;
+  // The rules of a registered project never depend on the choice.
+  return definition === undefined ? ['environment', 'context'] : ['environment'];
 }
 
 /** Adds what people noted later. A note that differs from its original makes the record unavailable. */

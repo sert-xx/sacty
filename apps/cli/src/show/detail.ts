@@ -65,9 +65,10 @@ export function detailLines(detail: Detail, config: Config | undefined): string[
 
 function headingLines(task: Task): string[] {
   const { input } = task;
+  const provisional = undecidedRules(task) ? '（仮）' : '';
   const lines = [
     `${input.title}  ·  ${taskStatus(task)} / ${task.stage}  ·  r${task.revision}`,
-    `${task.id}  ·  ${input.project}@${shortDigest(task.base)}  ·  ${input.context} / ${input.backend}`,
+    `${task.id}  ·  ${input.project}@${shortDigest(task.base)}  ·  ${input.context}${provisional} / ${input.backend}`,
     row('作成者', creatorName(task)),
   ];
   // The author of an issue is often not the person who made the request.
@@ -76,10 +77,36 @@ function headingLines(task: Task): string[] {
   return [...lines, ...definitionLines(task), ...methodLines(task)];
 }
 
+/**
+ * Until an agent has chosen, the record holds the first candidate and the image
+ * that the choice itself runs in. Neither is a result, also if the choice failed.
+ */
+function undecided({ environment, stage }: Task): boolean {
+  return environment !== undefined && stage === Stage.choose;
+}
+
+/** The rules are chosen together with the environment, unless the definition has selected them. */
+function undecidedRules(task: Task): boolean {
+  return undecided(task) && task.definition === undefined;
+}
+
+/** For a person who reads the JSON, where the first candidate looks the same as a choice. */
+export function undecidedLines(task: Task): string[] {
+  if (!undecided(task)) return [];
+  const rules = undecidedRules(task) ? '、task.input.context' : '';
+  const fields = `task.input.environment、task.environment の name と image${rules}`;
+  return [row('作業環境', '未選択', `JSON の ${fields} は仮の値です`)];
+}
+
 function environmentLines(task: Task): string[] {
   const { base_image: base, environment, input, runs } = task;
   const lines: string[] = [];
-  if (environment === undefined) {
+  if (environment === undefined || undecided(task)) {
+    if (environment !== undefined) {
+      const { candidates = [] } = environment.survey;
+      lines.push(row('作業環境', '未選択', environment.reason));
+      if (candidates.length > 0) lines.push(row('  候補', candidates.join('、')));
+    }
     if (base !== undefined) lines.push(row('基本の作業環境', base.reference, `固定した実体 ${base.id}`));
     // Earlier records only have the reference, which can stand for another content by now.
     else if (runs > 0) lines.push(row('基本の作業環境', 'イメージの実体は記録されていません'));

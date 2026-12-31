@@ -156,12 +156,17 @@ function heading({ ref, title, past, excerpt, truncated }: Recollection): string
   return row(ref, title) + marks.join('');
 }
 
-/** The settings that were fixed for the whole task. */
+/** The settings of the whole task. They are fixed, except for those that still wait for a choice. */
 function conditions(journal: Journal): string[] {
+  const { environment = '', provisional = [] } = journal;
+  const chosen = provisional.includes('environment')
+    ? `未選択（仮の候補 ${environment}）`
+    : environment || '指定なし';
+  const mark = provisional.includes('context') ? '（仮）' : '';
   return [
-    row('実行先', journal.backend, '作業環境', journal.environment || '指定なし'),
-    row('規約', journal.context, journal.context_digest),
-    ...(journal.context_versions ?? []).map(({ name, commit }) => row(name, commit)),
+    row('実行先', journal.backend, '作業環境', chosen),
+    row('規約', `${journal.context}${mark}`, journal.context_digest),
+    ...(journal.context_versions ?? []).map(({ name, commit }) => row(`${name}${mark}`, commit)),
   ];
 }
 

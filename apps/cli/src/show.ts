@@ -6,8 +6,8 @@ import { printJson, printLines } from './extra/output.js';
 import { CommandOptions } from './options.js';
 import { scopeLines } from './show/approval.js';
 import { costLines } from './show/costs.js';
-import { detailLines } from './show/detail.js';
-import { changeLines, guidanceLines } from './show/guidance.js';
+import { detailLines, undecidedLines } from './show/detail.js';
+import { changeLines, taskGuidanceLines } from './show/guidance.js';
 import { methodLines, pullLines } from './show/pull.js';
 import { pullReviewLines } from './show/pull-review.js';
 
@@ -43,7 +43,7 @@ export const show: Command = {
     if (guidance.value) {
       const material = await service.snapshotContext(id, signal);
       if (context.json) printJson(context, material);
-      else printLines(context, guidanceLines(material));
+      else printLines(context, taskGuidanceLines(id, material));
       return;
     }
     const detail = await service.detail(id, signal);
@@ -55,6 +55,7 @@ export const show: Command = {
     if (context.json) return;
     // The JSON alone does not tell a person where to approve, or what an approval leaves open.
     const notes = [
+      ...undecidedLines(detail.task),
       ...methodLines(detail.task),
       ...scopeLines(detail, '範囲は JSON の task.source_paths'),
       ...pullLines(detail),

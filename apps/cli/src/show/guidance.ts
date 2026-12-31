@@ -91,10 +91,27 @@ export function overviewLines(material: ContextMaterial): string[] {
   return [...layers, ...compositionLines(summarize(material), countLines)];
 }
 
+/**
+ * The guidance that a task holds. Until its environment is chosen, that can be the one of the
+ * first candidate, and the material does not tell the stage. Only the layers of a registered
+ * project name their origin, and its guidance never depends on the choice.
+ */
+export function taskGuidanceLines(id: string, material: ContextMaterial): string[] {
+  if (material.versions.some(({ origin }) => origin !== undefined)) {
+    return guidanceLines(material, '依頼に固定した規約');
+  }
+  const note = `作業環境が未選択の依頼では、先頭の候補の仮の規約です。未選択かどうかは show ${id} で確認できます。`;
+  return guidanceLines(material, '依頼の規約', [note]);
+}
+
 /** The versions, the composition and the decisions of a task or of a new request. */
-export function guidanceLines(material: ContextMaterial, title = '依頼に固定した規約'): string[] {
+export function guidanceLines(
+  material: ContextMaterial,
+  title: string,
+  notes: readonly string[] = [],
+): string[] {
   const { digest, record, stages, versions } = material;
-  const lines = [row(title, digest), ...versions.flatMap(versionLines)];
+  const lines = [row(title, digest), ...notes, ...versions.flatMap(versionLines)];
   if (record !== undefined) lines.push(...compositionLines(summarize(material), entryLines));
   // The same decision can apply to several stages.
   const decisions = new Map<string, string>();
