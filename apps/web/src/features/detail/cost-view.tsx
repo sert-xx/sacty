@@ -1,8 +1,10 @@
 'use client';
 
 import { ExternalLink } from 'lucide-react';
+import { say } from '@/lib/locale';
 import { providerName } from '@/lib/recipients';
 import { agentNotice, type AttemptRow, type CostOverview, costOverview, sourceLink } from './cost';
+import { joined } from './model';
 import { Callout, Code, Facts, Fold, Hint, linkStyle, Prose, Section, StatusText, Subheading } from './parts';
 import type { DetailView } from './types';
 
@@ -25,7 +27,10 @@ function Attempt({ row }: { row: AttemptRow }) {
       <Facts rows={row.facts} />
       {row.models.map((facts, index) => (
         <div key={index}>
-          <Subheading>使用量の明細{row.models.length > 1 ? ` ${index + 1}` : ''}</Subheading>
+          <Subheading>
+            {say('使用量の明細', 'Usage details')}
+            {row.models.length > 1 ? ` ${index + 1}` : ''}
+          </Subheading>
           <Facts rows={facts} />
         </div>
       ))}
@@ -35,25 +40,35 @@ function Attempt({ row }: { row: AttemptRow }) {
 
 function PriceSources({ editions }: { editions: CostOverview['editions'] }) {
   if (!editions.length) return null;
+  const names = joined(editions.map(({ name }) => name));
   return (
-    <Fold summary={`単価の出典 · 料金版 ${editions.map(({ name }) => name).join('、')}`}>
+    <Fold summary={say(`単価の出典 · 料金版 ${names}`, `Price sources · edition ${names}`)}>
       {editions.map(({ name, sources }) => (
         <div key={name}>
-          <Subheading>料金版 {name}</Subheading>
-          {!sources?.length && <Hint>この版の出典を読み取れません。計算済みの金額は変わりません。</Hint>}
+          <Subheading>{say(`料金版 ${name}`, `Price edition ${name}`)}</Subheading>
+          {!sources?.length && (
+            <Hint>
+              {say(
+                'この版の出典を読み取れません。計算済みの金額は変わりません。',
+                'The sources for this edition cannot be read. Amounts that are already calculated do not change.',
+              )}
+            </Hint>
+          )}
           <ul className="space-y-3">
             {sources?.map(({ confirmed, provider, terms, url }) => {
               const href = sourceLink(url);
               return (
                 <li key={url} className="text-sm leading-6">
                   <p>
-                    {providerName(provider)} · {confirmed} に確認
+                    {providerName(provider)} · {say(`${confirmed} に確認`, `Checked on ${confirmed}`)}
                   </p>
                   {href ? (
                     <a href={href} target="_blank" rel="noopener noreferrer" className={linkStyle}>
                       {url}
                       <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span className="sr-only">（新しいタブで開きます）</span>
+                      <span className="sr-only">
+                        {say('（新しいタブで開きます）', ' (opens in a new tab)')}
+                      </span>
                     </a>
                   ) : (
                     <Code>{url}</Code>
@@ -74,20 +89,25 @@ export function Costs({ view }: { view: DetailView }) {
   const { facts, notes, rows, editions } = costOverview(view);
   const notice = agentNotice(view);
   return (
-    <Section title="担当と費用">
+    <Section title={say('担当と費用', 'Agents and costs')}>
       {notice && (
         <Callout tone="attention" title={notice.title}>
           <Prose>{notice.body}</Prose>
         </Callout>
       )}
       {facts.length > 0 && <Facts rows={facts} />}
-      {notes.map((note) => (
-        <Hint key={note}>{note}</Hint>
+      {notes.map((note, index) => (
+        <Hint key={index}>{note}</Hint>
       ))}
       {rows.length > 0 && (
         <div className="mt-3 border-t border-border">
-          <Fold summary={`試行ごとの明細 · ${rows.length} 件`}>
-            <Hint>新しい順です。検証コマンドの実行は、AI を使わないため含みません。</Hint>
+          <Fold summary={say(`試行ごとの明細 · ${rows.length} 件`, `Details by attempt · ${rows.length}`)}>
+            <Hint>
+              {say(
+                '新しい順です。検証コマンドの実行は、AI を使わないため含みません。',
+                'Newest first. Runs of verification commands are not included because they do not use AI.',
+              )}
+            </Hint>
             {rows.map((row) => (
               <Attempt key={row.id} row={row} />
             ))}

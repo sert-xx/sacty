@@ -1,13 +1,14 @@
 import type { RefObject } from 'react';
 import type { Navigation } from '@/features/detail/parts';
 import type { Api } from '@/lib/api';
+import type { Text } from '@/lib/locale';
 import type { ActionKind, Catalog, Detail } from '@/lib/types';
 
 export interface TaskActionsProps {
   api: Api;
   detail: Detail;
   catalog: Catalog;
-  notify: (message: string) => void;
+  notify: (message: Text | string) => void;
   refresh: () => void;
   select: (id: string) => void;
   // 'plan' は、成果を引き継いで開発の提案から始めるときに渡す。

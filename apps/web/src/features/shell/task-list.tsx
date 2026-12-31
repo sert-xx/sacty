@@ -25,6 +25,8 @@ import {
 } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { read, say, text, type Text } from '@/lib/locale';
+import { shownName } from '@/lib/people';
 import type { Creator, DamagedTask, TaskRow } from '@/lib/types';
 import {
   classes,
@@ -42,6 +44,7 @@ import {
   rangeNote,
   relativeTime,
   type RowGroup,
+  shownNote,
   type Sort,
   sortNames,
   visibleRows,
@@ -49,8 +52,8 @@ import {
 import { searchOf } from './route';
 import { closedNote, groupNames, groupOf, groups, guideOf, type Mark, showsPullMethod } from './standing';
 
-const filters: { value: Filter; label: string }[] = [
-  { value: 'all', label: 'すべて' },
+const filters: { value: Filter; label: Text }[] = [
+  { value: 'all', label: text('すべて', 'All') },
   ...groups.map((group) => ({ value: group, label: groupNames[group] })),
 ];
 
@@ -133,17 +136,22 @@ export function TaskList(props: Props) {
 
   return (
     <>
-      <h1 className="sr-only">依頼の一覧</h1>
+      <h1 className="sr-only">{say('依頼の一覧', 'Tasks')}</h1>
       <Toolbar {...props} />
       <p role="status" className="sr-only">
-        {visible.length} 件を表示しています
+        {shownNote(visible.length)}
       </p>
       {early && <Range {...props} kept={kept} />}
 
       {/* 絞り込みの結果にかかわらず出す。題名がないので、開ける依頼としては並べない。 */}
       {damaged.length > 0 && (
         <section id="damaged-tasks" className="mb-6 border-l-2 border-warning bg-warning-subtle px-4 py-3">
-          <h2 className="text-sm">保存内容が壊れたタスク {damaged.length} 件</h2>
+          <h2 className="text-sm">
+            {say(
+              `保存内容が壊れたタスク ${damaged.length} 件`,
+              `Tasks with damaged saved data: ${damaged.length}`,
+            )}
+          </h2>
           <ul className="mt-1 grid gap-1.5">
             {damaged.map((task) => (
               <li key={task.id}>{task.damaged}</li>
@@ -160,11 +168,11 @@ export function TaskList(props: Props) {
             <Group key={section.group} section={section}>
               {section.group === 'active' && concurrency !== undefined && (
                 <span className="ml-auto text-xs text-muted-foreground">
-                  同時に実行するのは {concurrency} 件まで
+                  {say(`同時に実行するのは ${concurrency} 件まで`, `Runs up to ${concurrency} at a time`)}
                 </span>
               )}
               {section.group === 'closed' && (
-                <span className="text-xs text-muted-foreground">{closedNote}</span>
+                <span className="text-xs text-muted-foreground">{read(closedNote)}</span>
               )}
               {section.rows.length === 0 ? (
                 <Empty>{emptyNote(query, section.group, complete)}</Empty>
@@ -192,7 +200,7 @@ export function TaskList(props: Props) {
             className="mt-3"
             onClick={() => props.onQuery({ ...initialQuery, project: query.project, sort: query.sort })}
           >
-            絞り込みを解除
+            {say('絞り込みを解除', 'Clear filters')}
           </Button>
         )}
       </div>
@@ -204,9 +212,9 @@ export function TaskList(props: Props) {
           {...kept}
           className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground"
         >
-          <p>まだ読み込んでいない古い依頼があります。</p>
+          <p>{say('まだ読み込んでいない古い依頼があります。', 'Some older tasks have not been loaded yet.')}</p>
           <Button variant="outline" size="sm" onClick={() => focusOn('older')}>
-            読み込む操作へ戻る
+            {say('読み込む操作へ戻る', 'Back to loading options')}
           </Button>
         </div>
       )}
@@ -233,16 +241,16 @@ function Range({ rows, damaged, until, older, kept, onOlder, onCancelOlder }: Pr
           className={older.loading ? 'opacity-60' : undefined}
           onClick={onOlder}
         >
-          さらに古い依頼を読み込む
+          {say('さらに古い依頼を読み込む', 'Load older tasks')}
         </Button>
       )}
       {older.loading && (
         <Button variant="ghost" size="sm" onClick={onCancelOlder}>
-          中断
+          {say('中断', 'Stop')}
         </Button>
       )}
       <p id="older-status" role="status" tabIndex={-1}>
-        {older.loading ? '読み込んでいます…' : older.message}
+        {older.loading ? say('読み込んでいます…', 'Loading…') : older.message}
       </p>
     </div>
   );
@@ -269,10 +277,13 @@ function Toolbar({ rows, me, query, searchRef, onQuery, onRefresh }: Props) {
             id="search"
             type="search"
             autoComplete="off"
-            aria-label="依頼を検索"
+            aria-label={say('依頼を検索', 'Search tasks')}
             aria-keyshortcuts="/"
-            title="題名、プロジェクト、作成者、Issue 番号などで探します"
-            placeholder="依頼を検索"
+            title={say(
+              '題名、プロジェクト、作成者、Issue 番号などで探します',
+              'Search by title, project, creator, Issue number, and more',
+            )}
+            placeholder={say('依頼を検索', 'Search tasks')}
             value={query.term}
             onChange={(event) => onQuery({ ...query, term: event.target.value })}
             className="pl-8"
@@ -288,17 +299,23 @@ function Toolbar({ rows, me, query, searchRef, onQuery, onRefresh }: Props) {
           onClick={() => setOpen(!open)}
         >
           <SlidersHorizontal aria-hidden="true" />
-          条件
-          <span className="sr-only">（作成者と並び順）</span>
+          {say('条件', 'Options')}
+          <span className="sr-only">{say('（作成者と並び順）', ' (creator and sort order)')}</span>
         </Button>
-        <Button id="refresh" variant="ghost" size="icon" title="再読み込み" onClick={onRefresh}>
+        <Button
+          id="refresh"
+          variant="ghost"
+          size="icon"
+          title={say('再読み込み', 'Refresh')}
+          onClick={onRefresh}
+        >
           <RefreshCw aria-hidden="true" />
-          <span className="sr-only">再読み込み</span>
+          <span className="sr-only">{say('再読み込み', 'Refresh')}</span>
         </Button>
       </div>
-      {/* 320px でも 1 行に収める。文字を大きくしたときは、隠さずに折り返す。 */}
+      {/* 日本語なら 320px でも 1 行に収める。長い英語や、文字を大きくしたときは、隠さずに折り返す。 */}
       <fieldset id="filters" className="flex min-w-0 basis-full flex-wrap gap-0.5 sm:gap-1 md:basis-auto">
-        <legend className="sr-only">状態で絞り込む</legend>
+        <legend className="sr-only">{say('状態で絞り込む', 'Filter by status')}</legend>
         {filters.map(({ value, label }) => (
           <button
             key={value}
@@ -313,7 +330,7 @@ function Toolbar({ rows, me, query, searchRef, onQuery, onRefresh }: Props) {
                 : 'text-muted-foreground hover:bg-muted hover:text-foreground',
             )}
           >
-            {label}
+            {read(label)}
           </button>
         ))}
       </fieldset>
@@ -326,10 +343,10 @@ function Toolbar({ rows, me, query, searchRef, onQuery, onRefresh }: Props) {
       >
         {creators.length > 1 && (
           <label className={conditionStyle}>
-            作成者
+            {say('作成者', 'Creator')}
             <select
               name="creator"
-              aria-label="作成者で絞り込む"
+              aria-label={say('作成者で絞り込む', 'Filter by creator')}
               value={query.creator}
               onChange={(event) => onQuery({ ...query, creator: event.target.value })}
               className={`${selectStyle} lg:max-w-38`}
@@ -343,10 +360,10 @@ function Toolbar({ rows, me, query, searchRef, onQuery, onRefresh }: Props) {
           </label>
         )}
         <label className={conditionStyle}>
-          並び順
+          {say('並び順', 'Sort')}
           <select
             name="sort"
-            aria-label="並び順"
+            aria-label={say('並び順', 'Sort order')}
             value={query.sort}
             onChange={(event) => {
               const sort = sorts.find((value) => value === event.target.value);
@@ -356,7 +373,7 @@ function Toolbar({ rows, me, query, searchRef, onQuery, onRefresh }: Props) {
           >
             {sorts.map((value) => (
               <option key={value} value={value}>
-                {sortNames[value]}
+                {read(sortNames[value])}
               </option>
             ))}
           </select>
@@ -365,9 +382,9 @@ function Toolbar({ rows, me, query, searchRef, onQuery, onRefresh }: Props) {
       {/* 広い画面では、選んだ値が選択欄に見えている。 */}
       {note && (
         <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-2 text-[0.8125rem] lg:hidden">
-          <p className="min-w-0">{note}で表示中</p>
+          <p className="min-w-0">{say(`${note}で表示中`, note)}</p>
           <Button variant="link" size="sm" onClick={reset}>
-            条件を解除
+            {say('条件を解除', 'Reset options')}
           </Button>
         </div>
       )}
@@ -391,7 +408,7 @@ function Group({ section: { group, rows }, children }: GroupProps) {
       className="mb-7 flex flex-wrap items-baseline gap-x-2.5 gap-y-2"
     >
       <h2 id={id} className={main ? 'text-xl' : 'text-sm'}>
-        {groupNames[group]}
+        {read(groupNames[group])}
       </h2>
       <p
         className={classes(
@@ -400,7 +417,7 @@ function Group({ section: { group, rows }, children }: GroupProps) {
         )}
       >
         {rows.length}
-        <span className="sr-only"> 件</span>
+        <span className="sr-only">{say(' 件', rows.length === 1 ? ' task' : ' tasks')}</span>
       </p>
       {children}
     </section>
@@ -433,8 +450,14 @@ function Row({ row, mine, now, onOpen }: RowProps) {
         <span className="row-status block text-muted-foreground">
           {status}
           {showsPullMethod(row) && (
-            <span title="差分の承認は、自動で作成する GitHub の PR で行います" className={`ml-2 ${tagStyle}`}>
-              PR 方式
+            <span
+              title={say(
+                '差分の承認は、自動で作成する GitHub の PR で行います',
+                'Changes are approved in a GitHub PR that Sacty creates automatically',
+              )}
+              className={`ml-2 ${tagStyle}`}
+            >
+              {say('PR 方式', 'Via PR')}
             </span>
           )}
         </span>
@@ -451,21 +474,23 @@ function Row({ row, mine, now, onOpen }: RowProps) {
       </span>
       <span className="col-start-2 flex min-w-0 flex-wrap gap-x-3 text-[0.8125rem] text-muted-foreground lg:col-start-3 lg:row-start-1">
         <span className="lg:basis-full">
-          <span className="sr-only">プロジェクト　</span>
+          <span className="sr-only">{say('プロジェクト　', 'Project ')}</span>
           {row.project}
           {row.issue > 0 && ` #${row.issue}`}
         </span>
         {row.created_by ? (
           <span title={creatorTitle(row.created_by)}>
-            作成 {row.created_by.name}
-            {mine && '（自分）'}
+            {say('作成', 'Created by')} {shownName(row.created_by)}
+            {mine && say('（自分）', ' (me)')}
           </span>
         ) : (
           // 名前のある行に紛れないよう、枠で囲む。
-          <span className={`${tagStyle} border-dashed border-input`}>作成者の記録なし</span>
+          <span className={`${tagStyle} border-dashed border-input`}>
+            {say('作成者の記録なし', 'Creator not recorded')}
+          </span>
         )}
         <time dateTime={new Date(row.updated).toISOString()} title={fullStamp(row.updated)}>
-          更新 {relativeTime(row.updated, now)}
+          {say('更新', 'Updated')} {relativeTime(row.updated, now)}
         </time>
       </span>
     </a>

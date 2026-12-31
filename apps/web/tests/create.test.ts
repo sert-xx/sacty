@@ -1050,7 +1050,13 @@ test('プロジェクトの状態は、止める理由と次の操作を示し�
     { preview: shop(['api']), changes: ['作業対象 api の設定が変わりました'] },
     { field: 'environment', label: '作業環境', name: 'node' },
   );
-  assert.match(refitted, /作業環境 node の代わり.*「実行の設定・変更範囲」の「作業環境」で選び直して/);
+  // 作業環境はいつも見える所で選ぶ。閉じた欄の中にある規約だけは、欄の名前も添える。
+  assert.match(refitted, /作業環境 node の代わりに使うものを「作業環境」で選び直して/);
+  const ruled = update(
+    { preview: shop(['api']), changes: ['選べる規約が shared に変わりました'] },
+    { field: 'context', label: '規約', name: 'base' },
+  );
+  assert.match(ruled, /規約 base の代わり.*「実行の設定・変更範囲」の「規約」で選び直して/);
   assert.equal(update({ preview: shop(['api']) }), '');
   // 問題がなければ、閉じた 1 行だけを出す。読みたい人は、どの Git から読んだかも確かめられる。
   const calm = brief({ preview: shop(['api']) });

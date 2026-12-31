@@ -6,6 +6,7 @@ import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/co
 import type { Navigation } from '@/features/detail/parts';
 import type { Api } from '@/lib/api';
 import { useFormFocus } from '@/lib/form-focus';
+import { say } from '@/lib/locale';
 import type { ActionKind, Detail } from '@/lib/types';
 import { canReuseText } from './available';
 import type { Target } from './contract';
@@ -125,14 +126,14 @@ export function ActionForm({
           role="alert"
           className="grid gap-1.5 text-sm leading-relaxed text-destructive wrap-anywhere"
         >
-          {notes.map((note) => (
-            <p key={note}>{note}</p>
+          {notes.map((note, index) => (
+            <p key={index}>{note}</p>
           ))}
         </div>
       )}
       <DialogFooter>
         <Button type="button" variant="ghost" disabled={busy} onClick={session.close}>
-          戻る
+          {say('戻る', 'Back')}
         </Button>
         {/* 版違いは操作の途中で届く。フォーカスを失わず理由を読めるよう、disabled ではなく aria-disabled にする。 */}
         <Button
@@ -144,7 +145,7 @@ export function ActionForm({
           aria-describedby={stale ? notesId : undefined}
           aria-busy={busy}
         >
-          {busy ? '処理中…' : submitLabel}
+          {busy ? say('処理中…', 'Working…') : submitLabel}
         </Button>
       </DialogFooter>
     </form>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { Api } from '@/lib/api';
+import { say } from '@/lib/locale';
 import type { ProjectPreview } from '@/lib/types';
 import { messageOf, type Problem } from './draft';
 import { changesBetween } from './registered';
@@ -10,10 +11,13 @@ interface Settled {
   key: string;
   project: string;
   preview?: ProjectPreview;
-  error?: string;
+  /** 読めなかった原因。描画のたびに文にして、言語の切り替えに追従する。 */
+  error?: unknown;
   /** 最後に見せた内容。読み直しに失敗しても、次に読めたときに比べられるよう残す。 */
   seen?: ProjectPreview;
   changes: string[];
+  /** 変更点があったときに比べたもの。言語を切り替えたら、同じ変更点を今の言語で示す。 */
+  compared?: Parameters<typeof changesBetween>;
 }
 
 export interface ProjectLook {
@@ -31,12 +35,11 @@ export function follow(
   last: Settled | null,
   next: Pick<Settled, 'key' | 'project' | 'preview' | 'error'>,
 ): Settled {
+  const { preview } = next;
   const seen = last?.project === next.project ? last.seen : undefined;
-  return {
-    ...next,
-    seen: next.preview ?? seen,
-    changes: seen && next.preview ? changesBetween(seen, next.preview) : [],
-  };
+  const changes = seen && preview ? changesBetween(seen, preview) : [];
+  const compared: Settled['compared'] = seen && preview && changes.length ? [seen, preview] : undefined;
+  return { ...next, seen: preview ?? seen, changes, compared };
 }
 
 /**
@@ -45,12 +48,18 @@ export function follow(
  */
 export function checkNote({ changes, loading, preview }: ProjectLook): string | null {
   if (loading)
-    return 'プロジェクトの今の内容を確認しています。終わるまで依頼できません。入力した内容は残っています。';
+    return say(
+      'プロジェクトの今の内容を確認しています。終わるまで依頼できません。入力した内容は残っています。',
+      'Checking the current state of the project. You cannot submit until this is done. What you entered is kept.',
+    );
   if (preview?.context_fault) return null;
   // 確認を待つ間に、設定に直接書いたものへ替わると、preview がないまま変更点だけがある。
   if (changes.length) return '';
   if (!preview) return null;
-  return '今の内容を確認できました。もう一度「依頼する」を押してください。入力した内容は残っています。';
+  return say(
+    '今の内容を確認できました。もう一度「依頼する」を押してください。入力した内容は残っています。',
+    'The current state has been checked. Select “Submit task” again. What you entered is kept.',
+  );
 }
 
 /**
@@ -82,7 +91,7 @@ export function useProject(api: Api, project: string, kept: Pick<Settled, 'proje
     const path = `/api/projects/${encodeURIComponent(project)}/preview`;
     api.get<ProjectPreview>(path, { signal: request.signal }).then(
       (preview) => finish({ preview }),
-      (error: unknown) => finish({ error: messageOf(error) }),
+      (error: unknown) => finish({ error }),
     );
     return () => request.abort();
   }, [api, key, project]);
@@ -91,9 +100,9 @@ export function useProject(api: Api, project: string, kept: Pick<Settled, 'proje
   const current = settled.key === key ? settled : null;
   return {
     preview: current?.preview,
-    error: current?.error,
+    error: current && 'error' in current ? messageOf(current.error) : undefined,
     loading: project !== '' && !current,
-    changes: current?.changes ?? [],
+    changes: current?.compared ? changesBetween(...current.compared) : [],
     seen: settled.project === project ? settled.seen : undefined,
     reload: () => setAttempt((count) => count + 1),
   };

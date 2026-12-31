@@ -40,14 +40,15 @@ export function Quote({ label, children }: { label: string; children: ReactNode 
 export function Facts({ rows }: { rows: readonly (readonly [name: string, value: string | undefined])[] }) {
   return (
     <dl className="grid grid-cols-1 gap-x-4 gap-y-2.5 text-sm sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-y-1.5">
-      {rows
-        .filter(([, value]) => value)
-        .map(([name, value]) => (
-          <div key={name} className="grid min-w-0 sm:col-span-2 sm:grid-cols-subgrid">
+      {/* 名前は言語で変わるので、行の並びで見分ける。 */}
+      {rows.map(([name, value], index) =>
+        value ? (
+          <div key={index} className="grid min-w-0 sm:col-span-2 sm:grid-cols-subgrid">
             <dt className="text-muted-foreground">{name}</dt>
             <dd className="whitespace-pre-wrap wrap-anywhere">{value}</dd>
           </div>
-        ))}
+        ) : null,
+      )}
     </dl>
   );
 }

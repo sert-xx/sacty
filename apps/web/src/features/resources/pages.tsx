@@ -4,11 +4,22 @@ import { Check, Eye, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { Api } from '@/lib/api';
+import { type Api, ApiError } from '@/lib/api';
+import { read, say, type Text, text } from '@/lib/locale';
 import { lookup } from '@/lib/lookup';
 import type { Catalog, Detail, PagePreview, PageResult, PendingPage, Task } from '@/lib/types';
 import { PageBody } from './artifact';
-import { isConflict, isUnauthorized, isUncertain, messageOf, pageLink, pageState, splitRef } from './model';
+import {
+  type Failure,
+  isConflict,
+  isUnauthorized,
+  isUncertain,
+  messageOf,
+  NoticeError,
+  pageLink,
+  pageState,
+  splitRef,
+} from './model';
 import {
   ErrorText,
   Facts,
@@ -25,23 +36,28 @@ import {
 } from './parts';
 import { previewPage, publishPage, reconcilePage, releasePage } from './requests';
 
+/** ページに載る版の表記は、画面の言語によらず日本語。英語の案内でも、探せるようにその表記を示す。 */
+const editionMark = (edition: string): string => `document version ${edition} (shown as “資料版 ${edition}”)`;
+
 function Receipt({ result }: { result: PageResult }) {
-  const name = `${result.target} · 成果 r${splitRef(result.ref).revision}`;
+  const name = `${result.target} · ${say('成果', 'Result')} r${splitRef(result.ref).revision}`;
   const link = pageLink(result.url);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
       <span className="inline-flex items-center gap-1.5">
         <Check aria-hidden="true" className="size-4 text-success" />
-        照合済み
+        {say('照合済み', 'Verified')}
       </span>
       {link ? (
         <OuterLink href={link}>{name}</OuterLink>
       ) : (
         <span className="wrap-anywhere">
-          模擬 API · {name} · <code className="font-mono text-xs">{result.url}</code>
+          {say('模擬 API', 'Mock API')} · {name} · <code className="font-mono text-xs">{result.url}</code>
         </span>
       )}
-      <span className="text-muted-foreground">資料版 {result.edition}</span>
+      <span className="text-muted-foreground">
+        {say('資料版', 'Document version')} {result.edition}
+      </span>
     </div>
   );
 }
@@ -92,10 +108,10 @@ export function PagesSection({
     });
 
   return (
-    <Section title="利用者向けページ">
+    <Section title={say('利用者向けページ', 'User-facing pages')}>
       {latest && <Receipt result={latest} />}
       {older.length > 0 && (
-        <Fold summary={`以前の照合 · ${older.length} 件`}>
+        <Fold summary={say(`以前の照合 · ${older.length} 件`, `Earlier verifications · ${older.length}`)}>
           {older.map((result, index) => (
             <Receipt key={`${index} ${result.ref}`} result={result} />
           ))}
@@ -105,26 +121,34 @@ export function PagesSection({
       {state.kind === 'blocked' && <Hint>{state.reason}</Hint>}
       {state.kind === 'pending' && task.page_pending && (
         <>
-          <Notice title="反映結果が未確認です">
-            {`「${task.page_pending.target}」で資料版 ${task.page_pending.edition} を確認してください。再送はしません。`}
+          <Notice title={say('反映結果が未確認です', 'The publishing outcome is not confirmed')}>
+            {say(
+              `「${task.page_pending.target}」で資料版 ${task.page_pending.edition} を確認してください。再送はしません。`,
+              `Check “${task.page_pending.target}” for ${editionMark(task.page_pending.edition)}. Nothing is sent again.`,
+            )}
           </Notice>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={onReconcile}>
               <RefreshCw aria-hidden="true" />
-              結果を照合
+              {say('結果を照合', 'Verify outcome')}
             </Button>
             <Button variant="ghost" onClick={onRelease}>
-              未反映の保留を解除
+              {say('未反映の保留を解除', 'Release unpublished hold')}
             </Button>
           </div>
         </>
       )}
       {state.kind === 'ready' && (
         <>
-          <Hint>公開先と本文を確認してから反映します。根拠や内部向けの補足は送信しません。</Hint>
+          <Hint>
+            {say(
+              '公開先と本文を確認してから反映します。根拠や内部向けの補足は送信しません。',
+              'You review the destination and the text before publishing. Evidence and internal notes are not sent.',
+            )}
+          </Hint>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <div className="min-w-0 sm:w-64">
-              <Field label="公開先">
+              <Field label={say('公開先', 'Destination')}>
                 {(props) => (
                   <select
                     {...props}
@@ -142,7 +166,9 @@ export function PagesSection({
             </div>
             <Button variant="outline" disabled={operation.busy} onClick={preview}>
               <Eye aria-hidden="true" />
-              {operation.busy ? '確認しています…' : '反映内容を確認'}
+              {operation.busy
+                ? say('確認しています…', 'Checking…')
+                : say('反映内容を確認', 'Review before publishing')}
             </Button>
           </div>
           <ErrorText>{operation.error}</ErrorText>
@@ -152,16 +178,31 @@ export function PagesSection({
   );
 }
 
-const actionNames: Record<PagePreview['action'], string> = {
-  create: '子ページを作成する',
-  update: 'ページを更新する',
-  verify: '本文を照合する',
+const actionNames: Record<PagePreview['action'], Text> = {
+  create: text('子ページを作成する', 'Create child page'),
+  update: text('ページを更新する', 'Update page'),
+  verify: text('本文を照合する', 'Verify text'),
 };
 
 const providerNames: Record<PagePreview['provider'], string> = {
   confluence: 'Confluence',
   notion: 'Notion',
 };
+
+const confirmedPublish = text('反映済みの本文を確認しました', 'Confirmed the published text');
+const unconfirmedPublish = text(
+  '反映結果を確認できません。再送せず、最新の状態と履歴を確認してください。',
+  'The publishing outcome could not be confirmed. Do not send it again; check the latest status and history.',
+);
+
+/** 反映の失敗。cause は画面に残す案内、notice は短い知らせに使う。どちらも、出した後の言語の切り替えに従う。 */
+export function publishFailure(error: unknown): { cause: unknown; notice: Text | string } {
+  if (isUncertain(error)) {
+    const cause = new NoticeError(() => read(unconfirmedPublish), { cause: error });
+    return { cause, notice: unconfirmedPublish };
+  }
+  return { cause: error, notice: (error instanceof ApiError && error.text) || messageOf(error) };
+}
 
 export function PublishDialog({
   api,
@@ -175,26 +216,24 @@ export function PublishDialog({
   api: Api;
   task: Task;
   preview: PagePreview;
-  notify: (message: string) => void;
+  notify: (message: Text | string) => void;
   refresh: () => void;
-  onFailure: (message: string) => void;
+  onFailure: (failure: Failure | null) => void;
   onClose: () => void;
 }) {
   const operation = useOperation();
   const submit = () =>
     void operation.run(async () => {
-      onFailure('');
+      onFailure(null);
       try {
         await publishPage(api, task.id, preview);
-        notify('反映済みの本文を確認しました');
+        notify(confirmedPublish);
       } catch (error) {
         if (isUnauthorized(error)) throw error;
         // 成否が分からない書き込みを押し直せないよう、確認画面ごと閉じて状態を取り直す。
-        const message = isUncertain(error)
-          ? '反映結果を確認できません。再送せず、最新の状態と履歴を確認してください。'
-          : messageOf(error);
-        onFailure(message);
-        notify(message);
+        const { cause, notice } = publishFailure(error);
+        onFailure({ cause });
+        notify(notice);
       }
       onClose();
       refresh();
@@ -202,38 +241,57 @@ export function PublishDialog({
   // 知らない公開先を、知っている名前で示さない。
   const provider = lookup(providerNames, preview.provider) ?? preview.provider;
   const rows: [string, string][] = [
-    ['公開先', `${preview.target} · ${provider}${preview.mock ? '（模擬 API）' : ''}`],
-    ['接続先', preview.origin],
+    [
+      say('公開先', 'Destination'),
+      `${preview.target} · ${provider}${preview.mock ? say('（模擬 API）', ' (mock API)') : ''}`,
+    ],
+    [say('接続先', 'Connection'), preview.origin],
   ];
-  if (preview.space) rows.push(['スペース', preview.space]);
-  rows.push(['親ページ', preview.parent]);
+  if (preview.space) rows.push([say('スペース', 'Space'), preview.space]);
+  rows.push([say('親ページ', 'Parent page'), preview.parent]);
   if (preview.previous) {
-    rows.push(['反映先', `${preview.previous.id} · 前回の版 ${preview.previous.version}`]);
+    const { id, version } = preview.previous;
+    rows.push([
+      say('反映先', 'Page to update'),
+      say(`${id} · 前回の版 ${version}`, `${id} · Previous version ${version}`),
+    ]);
   }
   return (
     <FormDialog
       wide
-      title="公開先と本文の確認"
-      submit={lookup(actionNames, preview.action) ?? '反映する'}
+      title={say('公開先と本文の確認', 'Review destination and text')}
+      submit={read(lookup(actionNames, preview.action) ?? text('反映する', 'Publish'))}
       operation={operation}
       blocked={
         preview.revision === task.revision
           ? ''
-          : '成果が変わりました。閉じて、もう一度反映内容を確認してください。'
+          : say(
+              '成果が変わりました。閉じて、もう一度反映内容を確認してください。',
+              'The result has changed. Close this and review it again before publishing.',
+            )
       }
       onSubmit={submit}
       onClose={onClose}
     >
       <Facts rows={rows} />
       {preview.internal && (
-        <Notice title="点検資料は伏せています。">
-          依頼文やリポジトリの内部情報が本文に含まれていないか確認してください。
+        <Notice title={say('点検資料は伏せています。', 'Inspection material is withheld.')}>
+          {say(
+            '依頼文やリポジトリの内部情報が本文に含まれていないか確認してください。',
+            'Check that the text contains no internal information from the request or the repository.',
+          )}
         </Notice>
       )}
       <Prose>
         {preview.action === 'verify'
-          ? '前回と同じ本文です。ページは変更しません。'
-          : 'この題名と本文を送信します。根拠と内部向けの補足は含みません。'}
+          ? say(
+              '前回と同じ本文です。ページは変更しません。',
+              'The text is the same as last time. The page is not changed.',
+            )
+          : say(
+              'この題名と本文を送信します。根拠と内部向けの補足は含みません。',
+              'This title and text will be sent. Evidence and internal notes are not included.',
+            )}
       </Prose>
       <PageBody page={preview.document} edition={preview.edition} />
     </FormDialog>
@@ -251,7 +309,7 @@ export function ReconcileDialog({
 }: {
   api: Api;
   task: Task;
-  notify: (message: string) => void;
+  notify: (message: Text | string) => void;
   refresh: () => void;
   onDone: () => void;
   onClose: () => void;
@@ -268,29 +326,42 @@ export function ReconcileDialog({
         if (isConflict(error)) refresh();
         throw error;
       }
-      notify('反映済みの本文を確認しました');
+      notify(confirmedPublish);
       onDone();
       onClose();
       refresh();
     });
   return (
     <FormDialog
-      title="反映結果の照合"
-      submit="読み取って照合"
+      title={say('反映結果の照合', 'Verify publishing outcome')}
+      submit={say('読み取って照合', 'Read and verify')}
       operation={operation}
-      blocked={pending ? '' : '照合の状態が変わりました。閉じて、最新の内容を確認してください。'}
+      blocked={
+        pending
+          ? ''
+          : say(
+              '照合の状態が変わりました。閉じて、最新の内容を確認してください。',
+              'The verification status has changed. Close this and check the latest information.',
+            )
+      }
       onSubmit={submit}
       onClose={onClose}
     >
       {opened && (
         <Prose>
-          {`「${opened.target}」で資料版 ${opened.edition} と本文を照合します。ページは変更しません。`}
+          {say(
+            `「${opened.target}」で資料版 ${opened.edition} と本文を照合します。ページは変更しません。`,
+            `Checks “${opened.target}” for ${editionMark(opened.edition)} and compares the text. The page is not changed.`,
+          )}
         </Prose>
       )}
       {pending?.id ? (
-        <Hint>ページ ID：{pending.id}</Hint>
+        <Hint>
+          {say('ページ ID：', 'Page ID: ')}
+          {pending.id}
+        </Hint>
       ) : (
-        <Field label="新しく作成されたページの ID">
+        <Field label={say('新しく作成されたページの ID', 'ID of the newly created page')}>
           {(props) => (
             <Input
               {...props}
@@ -347,19 +418,34 @@ export function ReleaseChecks({
   return (
     <>
       <Prose>
-        {`「${pending.target}」への資料版 ${pending.edition} が未反映のときだけ解除します。反映済みなら「結果を照合」を使ってください。`}
+        {say(
+          `「${pending.target}」への資料版 ${pending.edition} が未反映のときだけ解除します。反映済みなら「結果を照合」を使ってください。`,
+          `Release the hold only if ${editionMark(pending.edition)} has not been published to “${pending.target}”. If it has been published, use “Verify outcome”.`,
+        )}
       </Prose>
       <Confirmation checked={stopped} onChange={onStopped}>
-        反映を始めた画面・CLI・サービスで、この反映の処理が動いていないことを確認しました
+        {say(
+          '反映を始めた画面・CLI・サービスで、この反映の処理が動いていないことを確認しました',
+          'I confirmed that this publishing operation is not running in the screen, CLI, or service that started it',
+        )}
       </Confirmation>
       <Confirmation checked={absent} onChange={onAbsent}>
-        閲覧を制限されたページも見られる人が、公開先、改名・移動先、変更履歴、ゴミ箱を資料版で探し、どこにもないことを確認しました
+        {say(
+          '閲覧を制限されたページも見られる人が、公開先、改名・移動先、変更履歴、ゴミ箱を資料版で探し、どこにもないことを確認しました',
+          `Someone who can also see restricted pages searched the destination, renamed or moved pages, the change history, and the trash for “資料版 ${pending.edition}” and confirmed that it is nowhere`,
+        )}
       </Confirmation>
       <Hint>
-        自動の確認では、改名・移動・編集されたページや、閲覧を制限されたページを見落とすことがあります。分からないことがあれば解除せず、保留を続けてください。
+        {say(
+          '自動の確認では、改名・移動・編集されたページや、閲覧を制限されたページを見落とすことがあります。分からないことがあれば解除せず、保留を続けてください。',
+          'The automatic check can miss pages that were renamed, moved, or edited, and pages with restricted access. If anything is unclear, do not release the hold.',
+        )}
       </Hint>
       <Hint>
-        確認のために公開先の権限を広げず、見られる人に依頼してください。解除しても再送はしません。確認したことは履歴に残ります。
+        {say(
+          '確認のために公開先の権限を広げず、見られる人に依頼してください。解除しても再送はしません。確認したことは履歴に残ります。',
+          'Do not widen access to the destination for this check; ask someone who can already see it. Releasing the hold does not send anything again. Your confirmations are kept in the history.',
+        )}
       </Hint>
     </>
   );
@@ -376,7 +462,7 @@ export function ReleaseDialog({
 }: {
   api: Api;
   task: Task;
-  notify: (message: string) => void;
+  notify: (message: Text | string) => void;
   refresh: () => void;
   onDone: () => void;
   onClose: () => void;
@@ -401,17 +487,24 @@ export function ReleaseDialog({
         refresh();
         throw error;
       }
-      notify('保留を解除しました。再送はしていません');
+      notify(text('保留を解除しました。再送はしていません', 'The hold was released. Nothing was sent again'));
       onDone();
       onClose();
       refresh();
     });
   return (
     <FormDialog
-      title="未反映の保留を解除"
-      submit="保留を解除"
+      title={say('未反映の保留を解除', 'Release unpublished hold')}
+      submit={say('保留を解除', 'Release hold')}
       operation={operation}
-      blocked={pending ? '' : '保留の状態が変わりました。閉じて、最新の内容を確認してください。'}
+      blocked={
+        pending
+          ? ''
+          : say(
+              '保留の状態が変わりました。閉じて、最新の内容を確認してください。',
+              'The hold has changed. Close this and check the latest information.',
+            )
+      }
       onSubmit={submit}
       onClose={onClose}
     >

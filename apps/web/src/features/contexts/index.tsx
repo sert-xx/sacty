@@ -2,6 +2,7 @@
 
 import { FolderIcon } from 'lucide-react';
 import { useCallback, useId, useRef, useState } from 'react';
+import { LanguageSelect } from '@/components/language-select';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -14,6 +15,7 @@ import {
 import { ProjectSettingsEditor } from '@/features/settings';
 import { HowToRegister } from '@/features/settings/parts';
 import type { Api } from '@/lib/api';
+import { read, say, text, type Text } from '@/lib/locale';
 import { projectLabel, projectNames, registration } from '@/lib/projects';
 import type { Catalog } from '@/lib/types';
 import { ContextEditor } from './editor';
@@ -27,7 +29,7 @@ import { ContextViewer } from './viewer';
 export interface ProjectContextsProps {
   api: Api;
   catalog: Catalog;
-  notify: (message: string) => void;
+  notify: (message: Text | string) => void;
   refresh: () => void;
   /** アプリ全体で選んでいるプロジェクト。開いた時の初期値だけに使い、この中の選択は外へ伝えない。 */
   initialProject?: string;
@@ -38,7 +40,9 @@ const unguarded: Guards = { rules: 'idle', settings: 'idle' };
 export function ProjectContexts({ api, catalog, notify, refresh, initialProject = '' }: ProjectContextsProps) {
   const [owner, setOwner] = useState(() => api);
   const [open, setOpen] = useState(false);
-  const [warning, setWarning] = useState('');
+  // 閉じるのを止めたときの状態。警告の文は、表示のたびに今の言語で作る。
+  const [held, setHeld] = useState<Guards | null>(null);
+  const warning = held ? closeWarning(held) : '';
   const guards = useRef<Guards>(unguarded);
   const place = useRef<Element | null>(null);
 
@@ -46,21 +50,20 @@ export function ProjectContexts({ api, catalog, notify, refresh, initialProject 
   if (owner !== api) {
     setOwner(() => api);
     setOpen(false);
-    setWarning('');
+    setHeld(null);
   }
 
   const onGuard = useCallback((kind: keyof Guards, next: Guard) => {
     guards.current = { ...guards.current, [kind]: next };
-    if (isSaving(guards.current) || !closeWarning(guards.current)) setWarning('');
+    if (isSaving(guards.current) || !closeWarning(guards.current)) setHeld(null);
   }, []);
 
   function change(next: boolean) {
     if (next) return setOpen(true);
     if (isSaving(guards.current)) return;
-    const lost = closeWarning(guards.current);
-    if (lost) {
-      if (!warning) place.current = document.activeElement;
-      return setWarning(lost);
+    if (closeWarning(guards.current)) {
+      if (!held) place.current = document.activeElement;
+      return setHeld(guards.current);
     }
     setOpen(false);
   }
@@ -68,25 +71,36 @@ export function ProjectContexts({ api, catalog, notify, refresh, initialProject 
   // 押したボタンが消えるため、編集していた位置へ先にフォーカスを戻す。
   function resume() {
     if (place.current instanceof HTMLElement) place.current.focus();
-    setWarning('');
+    setHeld(null);
   }
 
   function discard() {
-    setWarning('');
+    setHeld(null);
     setOpen(false);
   }
 
   return (
     <Dialog open={open} onOpenChange={change}>
-      <DialogTrigger render={<Button variant="ghost" size="sm" title="プロジェクトの作業対象、送信先と規約" />}>
+      <DialogTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            title={say('プロジェクトの作業対象、送信先と規約', 'Project repositories, recipients, and rules')}
+          />
+        }
+      >
         <FolderIcon aria-hidden="true" />
-        <span className="max-sm:sr-only">プロジェクト</span>
+        <span className="max-sm:sr-only">{say('プロジェクト', 'Projects')}</span>
       </DialogTrigger>
       <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] sm:max-w-4xl">
         <DialogHeader className="pr-10">
-          <DialogTitle>プロジェクト</DialogTitle>
+          <DialogTitle>{say('プロジェクト', 'Projects')}</DialogTitle>
           <DialogDescription>
-            新しい依頼で使う内容です。受付済みの依頼は、受付時の内容で進みます。
+            {say(
+              '新しい依頼で使う内容です。受付済みの依頼は、受付時の内容で進みます。',
+              'This is what new tasks will use. Tasks that have already been accepted continue with what was in place at that time.',
+            )}
           </DialogDescription>
           {warning ? (
             <div
@@ -95,10 +109,10 @@ export function ProjectContexts({ api, catalog, notify, refresh, initialProject 
             >
               <p className="mr-auto">{warning}</p>
               <Button variant="outline" size="sm" autoFocus onClick={resume}>
-                編集を続ける
+                {say('編集を続ける', 'Keep editing')}
               </Button>
               <Button variant="destructive" size="sm" onClick={discard}>
-                破棄して閉じる
+                {say('破棄して閉じる', 'Discard and close')}
               </Button>
             </div>
           ) : null}
@@ -114,6 +128,7 @@ export function ProjectContexts({ api, catalog, notify, refresh, initialProject 
             onGuard={onGuard}
           />
         ) : null}
+        <LanguageSelect inDialog />
       </DialogContent>
     </Dialog>
   );
@@ -121,11 +136,11 @@ export function ProjectContexts({ api, catalog, notify, refresh, initialProject 
 
 type View = 'overview' | 'rules' | 'edit' | 'settings';
 
-const viewLabels: Record<View, string> = {
-  overview: '概要',
-  rules: '現在の規約',
-  edit: 'Git の規約を編集',
-  settings: 'プロジェクトの設定',
+const viewLabels = {
+  overview: text('概要', 'Overview'),
+  rules: text('現在の規約', 'Current rules'),
+  edit: text('Git の規約を編集', 'Edit Git rules'),
+  settings: text('プロジェクトの設定', 'Project settings'),
 };
 
 /** 誰でも確かめられる表示。ほかは管理用の認証が要り、選ぶまで入力欄も出さない。 */
@@ -164,24 +179,26 @@ export function ProjectPanel({
   return (
     <div className="-mx-4 min-w-0 overflow-y-auto border-t border-border px-4 pt-4 pb-1">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-        <Views label="確かめる内容" names={readingViews} view={view} onShow={show} />
-        <Views label="運用者向け" labeled names={managing} view={view} onShow={show} />
+        <Views label={say('確かめる内容', 'What to view')} names={readingViews} view={view} onShow={show} />
+        <Views label={say('運用者向け', 'For operators')} labeled names={managing} view={view} onShow={show} />
       </div>
       {!readingViews.includes(view) ? null : !projects.length ? (
         <div className="grid min-w-0 gap-5">
-          <p className="text-sm leading-6">使えるプロジェクトがありません。</p>
+          <p className="text-sm leading-6">
+            {say('使えるプロジェクトがありません。', 'No projects are available.')}
+          </p>
           <HowToRegister open />
         </div>
       ) : (
         <div className="grid min-w-0 gap-6">
-          <Field id={`${id}-project`} label="プロジェクト">
+          <Field id={`${id}-project`} label={say('プロジェクト', 'Project')}>
             <select
               id={`${id}-project`}
               className={selectClass}
               value={project}
               onChange={(event) => setPicked(event.target.value)}
             >
-              {project ? null : <option value="">選んでください</option>}
+              {project ? null : <option value="">{say('選んでください', 'Select a project')}</option>}
               {projects.map((name) => (
                 <option key={name} value={name}>
                   {projectLabel(catalog, name)}
@@ -192,8 +209,14 @@ export function ProjectPanel({
           {!project ? (
             <p className="text-sm leading-6 wrap-anywhere text-muted-foreground">
               {missing
-                ? `${missing} は、今の設定にありません。ほかのプロジェクトを選べます。`
-                : '選ぶと、登録した Git から今の内容を読み込みます。'}
+                ? say(
+                    `${missing} は、今の設定にありません。ほかのプロジェクトを選べます。`,
+                    `${missing} is not in the current settings. You can select another project.`,
+                  )
+                : say(
+                    '選ぶと、登録した Git から今の内容を読み込みます。',
+                    'Select a project to load its current contents from the registered Git repository.',
+                  )}
             </p>
           ) : view === 'overview' ? (
             <ProjectOverview catalog={catalog} project={project} look={look} />
@@ -258,7 +281,7 @@ function Views({ label, labeled = false, names, view, onShow }: ViewsProps) {
           aria-pressed={view === name}
           onClick={() => onShow(name)}
         >
-          {viewLabels[name]}
+          {read(viewLabels[name])}
         </Button>
       ))}
     </fieldset>

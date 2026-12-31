@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { RequestOptions } from '@/lib/api';
+import { read } from '@/lib/locale';
 import type { ProjectChange, ProjectSettings, SettingsProposal } from '@/lib/types';
 import { closeWarning, isSaving } from '../src/features/contexts/guard';
 import { earlierPull } from '../src/features/contexts/model';
@@ -166,7 +167,7 @@ test('読み直しで設定が変わっていたら伝え、読み取りの失�
     { type: 'reread', settings },
   );
   assert.equal(restoring.restore, earlier);
-  assert.match(restoring.notice, /その変更も元に戻ります/);
+  assert.match(read(restoring.notice), /その変更も元に戻ります/);
   assert.equal(play(restoring, { type: 'reread', settings: settingsWith({ history: [] }) }).restore, '');
 
   assert.equal(play(initialSettings, { type: 'conflict' }), initialSettings);
@@ -196,7 +197,7 @@ test('結果が不明なら同じ内容で照合でき、読み直しても作�
   const others = [proposalWith({ reference: '' }), proposalWith({ reference: 'd'.repeat(24) })];
   const missing = play(back, { type: 'reread', settings: settingsWith({ proposals: others }) });
   assert.deepEqual([missing.step, missing.sent, missing.stale], ['edit', null, false]);
-  assert.match(missing.notice, /一覧にありません/);
+  assert.match(read(missing.notice), /一覧にありません/);
   assert.equal(missing.texts.project, 'version: 2\n');
 
   const made = proposalWith({ state: 'applied' });
@@ -211,8 +212,8 @@ test('PR の一覧を読めない間は、送った提案を未確認のまま�
   const settings = settingsWith({ digest: '3'.repeat(64), unwritable });
   const unknown = play(back, { type: 'reread', settings }, { type: 'reread', settings });
   assert.deepEqual([unknown.sent, unknown.stale, unknown.step], [back.sent, true, 'edit']);
-  assert.match(unknown.notice, /まだ確認できていません/);
-  assert.doesNotMatch(unknown.notice, /一覧にありません/);
+  assert.match(read(unknown.notice), /まだ確認できていません/);
+  assert.doesNotMatch(read(unknown.notice), /一覧にありません/);
   assert.equal(unknown.texts.project, 'version: 2\n');
 
   const made = proposalWith();
@@ -223,7 +224,7 @@ test('PR の一覧を読めない間は、送った提案を未確認のまま�
 
   const other = settingsWith({ url: 'https://github.com/example/other.git' });
   const moved = play(back, { type: 'reread', settings: other });
-  assert.match(moved.notice, /結果は、まだ確認できていません。前の Git（.*project-context\.git）/);
+  assert.match(read(moved.notice), /結果は、まだ確認できていません。前の Git（.*project-context\.git）/);
 });
 
 test('送った後に内容が変わった PR も見つけ、確認した内容とは伝えない', () => {

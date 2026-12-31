@@ -2,10 +2,11 @@
 
 import { useRef, useState } from 'react';
 import type { Api } from '@/lib/api';
+import { say, type Text, text } from '@/lib/locale';
 import type { Catalog, Detail, Output, PagePreview } from '@/lib/types';
 import { ArtifactDialog } from './artifact';
 import { KnowledgeSection, ProposalDialog } from './knowledge';
-import { draftKey, emptyDraft, hasRelations } from './model';
+import { draftKey, emptyDraft, type Failure, failureText, hasRelations } from './model';
 import { PagesSection, PublishDialog, ReconcileDialog, ReleaseDialog } from './pages';
 import { Hint } from './parts';
 import { RecordsSection, useRecords } from './records';
@@ -16,7 +17,7 @@ export interface TaskResourcesProps {
   api: Api;
   detail: Detail;
   catalog: Catalog;
-  notify: (message: string) => void;
+  notify: (message: Text | string) => void;
   refresh: () => void;
   select: (id: string) => void;
   onNew: (refs?: string[], mode?: 'plan') => void;
@@ -34,7 +35,7 @@ type Open =
 export function TaskResources({ api, detail, catalog, notify, refresh, select, onNew }: TaskResourcesProps) {
   const { task } = detail;
   const [open, setOpen] = useState<Open | null>(null);
-  const [pageFailure, setPageFailure] = useState('');
+  const [pageFailure, setPageFailure] = useState<Failure | null>(null);
   const records = useRecords(api, task.id);
   const anchor = useRef<HTMLDivElement>(null);
   const drafts = useRef(new Map<string, ProposalDraft>());
@@ -51,7 +52,12 @@ export function TaskResources({ api, detail, catalog, notify, refresh, select, o
     <div className="min-w-0">
       {!hasRelations(detail) && (
         <div className="pb-6">
-          <Hint>参照した資料や、ほかの依頼に渡せる成果はまだありません。</Hint>
+          <Hint>
+            {say(
+              '参照した資料や、ほかの依頼に渡せる成果はまだありません。',
+              'There are no sources or results to share with other tasks yet.',
+            )}
+          </Hint>
         </div>
       )}
       <SourcesSection detail={detail} catalog={catalog} onOpen={openArtifact} onNew={onNew} />
@@ -67,10 +73,10 @@ export function TaskResources({ api, detail, catalog, notify, refresh, select, o
         api={api}
         detail={detail}
         catalog={catalog}
-        failure={pageFailure}
+        failure={failureText(pageFailure)}
         refresh={refresh}
         onPreview={(preview) => {
-          setPageFailure('');
+          setPageFailure(null);
           // 応答を待つ間に開いた別の確認を、後から届いた内容で置き換えない。
           setOpen((current) => current ?? { kind: 'publish', preview });
         }}
@@ -122,7 +128,7 @@ export function TaskResources({ api, detail, catalog, notify, refresh, select, o
           task={task}
           notify={notify}
           refresh={refresh}
-          onDone={() => setPageFailure('')}
+          onDone={() => setPageFailure(null)}
           onClose={close}
         />
       )}
@@ -132,7 +138,7 @@ export function TaskResources({ api, detail, catalog, notify, refresh, select, o
           task={task}
           notify={notify}
           refresh={refresh}
-          onDone={() => setPageFailure('')}
+          onDone={() => setPageFailure(null)}
           onClose={close}
         />
       )}
@@ -150,7 +156,7 @@ export function TaskResources({ api, detail, catalog, notify, refresh, select, o
           }}
           onClose={(created) => {
             close();
-            if (created) notify('提案先を記録しました。');
+            if (created) notify(text('提案先を記録しました。', 'The proposal location has been recorded.'));
           }}
         />
       )}

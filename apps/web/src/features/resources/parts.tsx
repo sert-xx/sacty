@@ -15,7 +15,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { useFormFocus } from '@/lib/form-focus';
-import { messageOf, refLabel } from './model';
+import { say } from '@/lib/locale';
+import { type Failure, failureText, refLabel } from './model';
 
 export interface Operation {
   busy: boolean;
@@ -29,7 +30,8 @@ export function useOperation(): Operation {
   const running = useRef(false);
   const alive = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const error = failureText(failure);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -41,11 +43,11 @@ export function useOperation(): Operation {
     if (running.current) return;
     running.current = true;
     setBusy(true);
-    setError('');
+    setFailure(null);
     try {
       await work();
-    } catch (failure) {
-      setError(messageOf(failure));
+    } catch (cause) {
+      setFailure({ cause });
     } finally {
       running.current = false;
       setBusy(false);
@@ -124,8 +126,9 @@ export function Bullets({ items, ordered = false }: { items: string[]; ordered?:
 export function Facts({ rows }: { rows: [string, string][] }) {
   return (
     <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[9rem_minmax(0,1fr)]">
-      {rows.map(([name, value]) => (
-        <div key={name} className="contents">
+      {/* 項目名は言語で変わるので、並びの位置で見分ける。 */}
+      {rows.map(([name, value], index) => (
+        <div key={index} className="contents">
           <dt className="text-muted-foreground">{name}</dt>
           <dd className="mb-1 wrap-anywhere sm:mb-0">{value}</dd>
         </div>
@@ -193,7 +196,7 @@ export function OuterLink({ href, children }: { href: string; children: ReactNod
     >
       {children}
       <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className="sr-only">（新しいタブで開きます）</span>
+      <span className="sr-only">{say('（新しいタブで開きます）', ' (opens in a new tab)')}</span>
     </a>
   );
 }
@@ -251,8 +254,9 @@ export function ReadDialog({
 /** 送信中は閉じる操作と入力を止める。外側の押し間違いでは入力を失わない。 */
 export function FormDialog({
   title,
+  step = '',
   submit,
-  cancel = '戻る',
+  cancel = say('戻る', 'Back'),
   operation,
   blocked = '',
   danger = false,
@@ -263,6 +267,8 @@ export function FormDialog({
   children,
 }: {
   title: string;
+  /** 段階が進む画面での、今の段階。題名は言語でも変わるため、見出しへの移動はこの値で決める。 */
+  step?: string;
   submit: string;
   cancel?: string | null;
   operation: Operation;
@@ -276,7 +282,7 @@ export function FormDialog({
   children: ReactNode;
 }) {
   const { busy, error } = operation;
-  const heading = useFormFocus(busy, title);
+  const heading = useFormFocus(busy, step);
   const handle = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!busy && !blocked) onSubmit(event.currentTarget);
@@ -304,7 +310,7 @@ export function FormDialog({
               variant={danger ? 'destructive' : 'default'}
               disabled={busy || Boolean(blocked)}
             >
-              {busy ? '処理中…' : submit}
+              {busy ? say('処理中…', 'Working…') : submit}
             </Button>
           </DialogFooter>
         </form>

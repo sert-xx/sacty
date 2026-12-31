@@ -1,3 +1,4 @@
+import { read, text, type Text } from '@/lib/locale';
 import type {
   DefinitionFile,
   DefinitionTexts,
@@ -6,7 +7,7 @@ import type {
   ProjectSettings,
   SettingsProposal,
 } from '@/lib/types';
-import { definitionFiles, fileNames, keepLineEnds, originalText } from './model';
+import { definitionFiles, fileNames, joinedText, keepLineEnds, originalText } from './model';
 
 /** 原文の編集か、以前の版に戻すか。1 回の提案ではどちらか一方だけを送る。 */
 export type Mode = 'files' | 'restore';
@@ -29,7 +30,8 @@ export interface SettingsState {
   stale: boolean;
   /** 登録先の Git が替わった。前の Git の入力を、新しい Git への提案にしない。 */
   moved: boolean;
-  notice: string;
+  /** 画面の案内。言語を替えても読めるよう、対訳のまま持つ。 */
+  notice: Text | '';
   /** 自分とほかの人の両方が変えたファイル。最新の原文と見比べてもらう。 */
   conflicts: DefinitionFile[];
   proposal: SettingsProposal | null;
@@ -56,7 +58,7 @@ const settled = {
   sent: null,
   stale: false,
   moved: false,
-  notice: '',
+  notice: '' as const,
   conflicts: [],
   proposal: null,
 };
@@ -80,19 +82,32 @@ export function isDirty(state: SettingsState): boolean {
   return changedFiles(state).length > 0 || state.restore !== '' || state.reason.trim() !== '';
 }
 
-/** 詳しい検証はサーバーが行う。ここでは送る前に分かる誤りだけを返す。 */
-export function draftProblem(state: SettingsState): string {
+/**
+ * 詳しい検証はサーバーが行う。ここでは送る前に分かる誤りだけを返す。
+ * 案内を出したまま言語を替えても読めるよう、対訳のまま返す。
+ */
+export function draftFault(state: SettingsState): Text | '' {
   const { mode, reason, restore, texts } = state;
   const changed = changedFiles(state);
-  if (mode === 'restore' && !restore) return '戻す版を選んでください。';
-  if (mode === 'files' && !changed.length) return '原文に変更がありません。';
+  if (mode === 'restore' && !restore) return text('戻す版を選んでください。', 'Select the version to restore.');
+  if (mode === 'files' && !changed.length)
+    return text('原文に変更がありません。', 'The files have no changes.');
   const blank = mode === 'files' ? changed.find((file) => !texts[file].trim()) : undefined;
   if (blank)
-    return `${fileNames[blank]} は空にできません。ファイルをなくすには、そのファイルがなかった版に戻すか、Git で直接削除してください。`;
-  if (!reason.trim()) return '変更の理由を入力してください。';
-  if (reason.trim().length > 240) return '変更の理由は 240 文字以内にしてください。';
+    return text(
+      `${fileNames[blank]} は空にできません。ファイルをなくすには、そのファイルがなかった版に戻すか、Git で直接削除してください。`,
+      `${fileNames[blank]} cannot be empty. To remove the file, restore a version that did not have it, or delete it directly in Git.`,
+    );
+  if (!reason.trim()) return text('変更の理由を入力してください。', 'Enter a reason for the change.');
+  if (reason.trim().length > 240)
+    return text(
+      '変更の理由は 240 文字以内にしてください。',
+      'Keep the reason for the change within 240 characters.',
+    );
   return '';
 }
+
+export const draftProblem = (state: SettingsState): string => read(draftFault(state));
 
 /** 変えたファイルだけを送る。送り先と操作した人は、サーバーが登録と認証から決める。 */
 export function editOf(state: SettingsState): ProjectEdit | null {
@@ -132,8 +147,10 @@ export function reduceSettings(state: SettingsState, action: SettingsAction): Se
       return {
         ...next,
         stale: true,
-        notice:
+        notice: text(
           '前に送った提案の結果は、まだ確認できていません。最新の設定を読み直すと、PR ができているかを確かめられます。',
+          'The result of the proposal you sent earlier is still unconfirmed. Reload the latest settings to check whether a PR was created.',
+        ),
       };
     }
     case 'conflict': {
@@ -177,8 +194,10 @@ function checked(state: SettingsState, edit: ProjectEdit, change: ProjectChange)
   return {
     ...state,
     stale: true,
-    notice:
+    notice: text(
       '提案先が、開いた設定の Git かブランチと違います。最新の設定を読み直して、提案先を確かめてください。',
+      'The proposal would go to a different Git repository or branch from the settings you opened. Reload the latest settings and check the destination.',
+    ),
   };
 }
 
@@ -190,16 +209,24 @@ function reread(state: SettingsState, settings: ProjectSettings): SettingsState 
     // 前の Git の PR は、新しい Git の一覧では探せない。
     const lost =
       sent && before
-        ? `前に送った提案の結果は、まだ確認できていません。前の Git（${before.url}）の PR を GitHub で確かめてください。`
+        ? text(
+            `前に送った提案の結果は、まだ確認できていません。前の Git（${before.url}）の PR を GitHub で確かめてください。`,
+            `The result of the proposal you sent earlier is still unconfirmed. Check the PRs of the previous Git repository (${before.url}) on GitHub.`,
+          )
         : '';
-    const notice = `${lost}登録先の Git が、開いたときと違います。`;
-    if (!isDirty(state))
-      return { ...opened(state.project, settings), notice: `${notice}今の設定を表示しています。` };
-    return {
-      ...next,
-      moved: true,
-      notice: `${notice}入力は前の Git の内容なので、このままでは提案できません。必要な内容を控えてから、変更を取り消してください。`,
-    };
+    const changed = text(
+      '登録先の Git が、開いたときと違います。',
+      'The registered Git repository has changed since you opened these settings.',
+    );
+    if (!isDirty(state)) {
+      const shown = text('今の設定を表示しています。', 'The current settings are shown.');
+      return { ...opened(state.project, settings), notice: joinedText(lost, changed, shown) };
+    }
+    const blocked = text(
+      '入力は前の Git の内容なので、このままでは提案できません。必要な内容を控えてから、変更を取り消してください。',
+      'Your input is based on the previous repository, so it cannot be proposed as is. Copy anything you need, then discard the changes.',
+    );
+    return { ...next, moved: true, notice: joinedText(lost, changed, blocked) };
   }
 
   const made = sent ? settings.proposals.find((proposal) => isSent(sent, proposal)) : undefined;
@@ -228,29 +255,51 @@ function reread(state: SettingsState, settings: ProjectSettings): SettingsState 
 }
 
 /** updated は、開いた後に今の設定が変わったか。戻す版を選んだままだと、その変更も元に戻る。 */
-function noticeOf(state: SettingsState, missing: boolean, updated: boolean): string {
-  const notes: string[] = [];
+function noticeOf(state: SettingsState, missing: boolean, updated: boolean): Text {
+  const notes: Text[] = [];
   if (state.sent)
     notes.push(
-      '前に送った提案の結果は、まだ確認できていません。PR ができている場合があります。下の「ここから PR は作れません」の理由が解消してから、もう一度読み直してください。',
+      text(
+        '前に送った提案の結果は、まだ確認できていません。PR ができている場合があります。下の「ここから PR は作れません」の理由が解消してから、もう一度読み直してください。',
+        'The result of the proposal you sent earlier is still unconfirmed. A PR may already exist. Reload again after the reason under “PRs cannot be created from here” below is resolved.',
+      ),
     );
   else if (missing)
-    notes.push('前に送った変更は、今の提案の一覧にありません。提案するには、差分を確認し直してください。');
+    notes.push(
+      text(
+        '前に送った変更は、今の提案の一覧にありません。提案するには、差分を確認し直してください。',
+        'The change you sent earlier is not in the current list of proposals. To propose it, review the diff again.',
+      ),
+    );
   if (state.conflicts.length)
     notes.push(
-      'ほかの変更が入っています。最新の原文と見比べて、必要な内容を編集中の原文に取り込んでください。',
+      text(
+        'ほかの変更が入っています。最新の原文と見比べて、必要な内容を編集中の原文に取り込んでください。',
+        'Other changes have been made. Compare your text with the latest files and bring in what you need.',
+      ),
     );
   else if (updated)
     notes.push(
       state.mode === 'restore' && state.restore
-        ? '開いた後に、今の設定が変わりました。選んだ版に戻すと、その変更も元に戻ります。'
-        : '開いた後に、今の設定が変わりました。自分が変えていないファイルは、最新の内容にしました。',
+        ? text(
+            '開いた後に、今の設定が変わりました。選んだ版に戻すと、その変更も元に戻ります。',
+            'The current settings changed after you opened them. Restoring the selected version also undoes that change.',
+          )
+        : text(
+            '開いた後に、今の設定が変わりました。自分が変えていないファイルは、最新の内容にしました。',
+            'The current settings changed after you opened them. Files you have not edited now show the latest content.',
+          ),
     );
   if (!notes.length)
     notes.push(
-      isDirty(state) ? '最新の設定を読み直しました。入力は残しています。' : '最新の設定を表示しています。',
+      isDirty(state)
+        ? text(
+            '最新の設定を読み直しました。入力は残しています。',
+            'The latest settings were reloaded. Your input was kept.',
+          )
+        : text('最新の設定を表示しています。', 'The latest settings are shown.'),
     );
-  return notes.join('');
+  return joinedText(...notes);
 }
 
 /** 自分が送った提案か。枝の名前に使う値は、確認値の先頭から作られる。内容は後から変えられるので比べない。 */

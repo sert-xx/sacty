@@ -14,6 +14,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { createContext, type ReactNode, useContext } from 'react';
+import { say } from '@/lib/locale';
 import type { Tone } from './labels';
 import { type Fact, githubLink, list, refLabel, type TabId } from './model';
 import type { List } from './types';
@@ -70,7 +71,9 @@ export function Section({
         <h2 className="text-base font-semibold text-foreground">
           {title}
           {count !== undefined && (
-            <span className="ml-2 text-sm font-normal text-muted-foreground">{count} 件</span>
+            <span className="ml-2 text-sm font-normal text-muted-foreground">
+              {say(`${count} 件`, String(count))}
+            </span>
           )}
         </h2>
         {aside}
@@ -129,8 +132,9 @@ export function Bullets({ items, ordered }: { items: List<string>; ordered?: boo
 export function Facts({ rows }: { rows: readonly Fact[] }) {
   return (
     <dl className="grid gap-x-6 gap-y-2 text-sm leading-6 sm:grid-cols-[9rem_minmax(0,1fr)]">
-      {rows.map(([name, value]) => (
-        <div key={name} className="contents">
+      {/* 名前は言語で変わるので、行の識別に使わない。 */}
+      {rows.map(([name, value], index) => (
+        <div key={index} className="contents">
           <dt className="text-muted-foreground">{name}</dt>
           <dd className="mb-1 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere] sm:mb-0">{value}</dd>
         </div>
@@ -216,18 +220,19 @@ export function GitHubLink({ url, label }: { url: string | undefined; label: str
     return (
       <span className="text-sm text-muted-foreground">
         {label}
-        {url ? '（リンク先を確認できません）' : ''}
+        {url ? say('（リンク先を確認できません）', ' (the link could not be verified)') : ''}
       </span>
     );
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className={linkStyle}>
       {label}
       <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className="sr-only">（新しいタブで開きます）</span>
+      <span className="sr-only">{say('（新しいタブで開きます）', ' (opens in a new tab)')}</span>
     </a>
   );
 }
 
+/** label は読み込むものの名前。英語では文の途中に入るので、小文字で始める。 */
 export function LoadStatus({
   loading,
   error,
@@ -242,14 +247,14 @@ export function LoadStatus({
   if (loading)
     return (
       <p role="status" className="py-6 text-sm text-muted-foreground">
-        {label}を読み込んでいます…
+        {say(`${label}を読み込んでいます…`, `Loading ${label}…`)}
       </p>
     );
   if (!error) return null;
   return (
     <div role="alert" className="space-y-2 py-4 text-sm">
       <p className="text-destructive [overflow-wrap:anywhere]">{error}</p>
-      <TextButton onClick={retry}>もう一度読み込む</TextButton>
+      <TextButton onClick={retry}>{say('もう一度読み込む', 'Load again')}</TextButton>
     </div>
   );
 }

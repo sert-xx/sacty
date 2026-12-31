@@ -2,7 +2,9 @@
 
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { amount } from '@/features/actions/labels';
 import { canReuse, pageState } from '@/features/resources/model';
+import { say } from '@/lib/locale';
 import type { Catalog, OutputKind } from '@/lib/types';
 import { editionOf, list, outputRows } from './model';
 import { ArtifactButton, Callout, Hint, Prose, Section, StatusText, TextButton, useNavigation } from './parts';
@@ -14,16 +16,28 @@ export function SourceNotice({ view }: { view: DetailView }) {
   const changes = list(view.source_changes).length;
   if (view.source_warning)
     return (
-      <Callout tone="attention" title="参照元を要確認">
+      <Callout tone="attention" title={say('参照元を要確認', 'Sources need checking')}>
         <Prose>{view.source_warning}</Prose>
-        <TextButton onClick={() => openTab('resources')}>関連情報で参照元を確認する</TextButton>
+        <TextButton onClick={() => openTab('resources')}>
+          {say('関連情報で参照元を確認する', 'Check the sources under “Related information”')}
+        </TextButton>
       </Callout>
     );
   if (!changes) return null;
   return (
-    <Callout tone="active" title={`参照資料に新版があります · ${changes} 件`}>
-      <Prose>使用した版と判断はそのままです。</Prose>
-      <TextButton onClick={() => openTab('resources')}>関連情報で使用した版と見比べる</TextButton>
+    <Callout
+      tone="active"
+      title={say(
+        `参照資料に新版があります · ${changes} 件`,
+        `Newer versions available · ${amount(changes, 'source')}`,
+      )}
+    >
+      <Prose>
+        {say('使用した版と判断はそのままです。', 'The version used and the decisions are unchanged.')}
+      </Prose>
+      <TextButton onClick={() => openTab('resources')}>
+        {say('関連情報で使用した版と見比べる', 'Compare with the version used under “Related information”')}
+      </TextButton>
     </Callout>
   );
 }
@@ -34,6 +48,12 @@ const DEVELOPABLE: readonly OutputKind[] = ['research', 'epic', 'research-epic',
 export function canDevelop(output: OutputView, view: DetailView, catalog: Catalog): boolean {
   const { notes_only: notes, study } = view.task;
   return !notes && !study && DEVELOPABLE.includes(output.kind) && canReuse(output, view, catalog);
+}
+
+const sharingSettings = (): string => say('引き継ぎの設定', 'Sharing settings');
+
+function SharingStopped() {
+  return <StatusText tone="hold">{say('引き継ぎ停止中', 'Sharing stopped')}</StatusText>;
 }
 
 /** 届いた成果の種類と版、次の使い道。本文を押し下げないよう、1 行に収める。 */
@@ -59,8 +79,8 @@ export function ResultBar({
         <span className="font-medium">
           {kind} · r{editionOf(output.ref)}
         </span>
-        {output.withdrawn && <StatusText tone="hold">引き継ぎ停止中</StatusText>}
-        <TextButton onClick={() => openTab('resources')}>引き継ぎの設定</TextButton>
+        {output.withdrawn && <SharingStopped />}
+        <TextButton onClick={() => openTab('resources')}>{sharingSettings()}</TextButton>
         {develops && (
           <Button
             variant="outline"
@@ -69,13 +89,16 @@ export function ResultBar({
             onClick={() => onNew([output.ref], 'plan')}
           >
             <Plus aria-hidden="true" />
-            開発の依頼を用意
+            {say('開発の依頼を用意', 'Prepare development task')}
           </Button>
         )}
       </div>
       {develops && (
         <Hint>
-          「開発の依頼を用意」は、この版を参照した新しい依頼を開きます。送信するまで何も始まりません。
+          {say(
+            '「開発の依頼を用意」は、この版を参照した新しい依頼を開きます。送信するまで何も始まりません。',
+            '“Prepare development task” opens a new task that references this version. Nothing starts until you submit it.',
+          )}
         </Hint>
       )}
     </div>
@@ -87,9 +110,14 @@ export function PageRoute({ view, catalog }: { view: DetailView; catalog: Catalo
   const { openTab } = useNavigation();
   const state = pageState(view, catalog);
   return (
-    <Section title="ページへの反映">
+    <Section title={say('ページへの反映', 'Page publication')}>
       {state.kind === 'blocked' && <Prose>{state.reason}</Prose>}
-      <TextButton onClick={() => openTab('resources')}>関連情報で公開先と反映結果を確認する</TextButton>
+      <TextButton onClick={() => openTab('resources')}>
+        {say(
+          '関連情報で公開先と反映結果を確認する',
+          'Check the destination and publication result under “Related information”',
+        )}
+      </TextButton>
     </Section>
   );
 }
@@ -102,9 +130,9 @@ export function Outputs({ view }: { view: DetailView }) {
   if (!rows.length) return null;
   return (
     <Section
-      title={artifact ? 'ほかの版の成果' : '成果物'}
+      title={artifact ? say('ほかの版の成果', 'Results from other versions') : say('成果物', 'Results')}
       count={rows.length}
-      aside={!artifact && <TextButton onClick={() => openTab('resources')}>引き継ぎの設定</TextButton>}
+      aside={!artifact && <TextButton onClick={() => openTab('resources')}>{sharingSettings()}</TextButton>}
     >
       <ul>
         {rows.map(({ output, kind, latest }) => (
@@ -113,12 +141,12 @@ export function Outputs({ view }: { view: DetailView }) {
             className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-border py-2.5 text-sm last:border-b-0"
           >
             <span className="w-28 shrink-0 text-muted-foreground">
-              r{editionOf(output.ref)} · {latest ? '最新' : '以前の版'}
+              r{editionOf(output.ref)} · {latest ? say('最新', 'Latest') : say('以前の版', 'Earlier')}
             </span>
             <span className="min-w-0 flex-1 basis-56">
-              <ArtifactButton target={output.ref} label={`${kind}　${output.title}`} />
+              <ArtifactButton target={output.ref} label={`${kind}${say('　', ': ')}${output.title}`} />
             </span>
-            {output.withdrawn && <StatusText tone="hold">引き継ぎ停止中</StatusText>}
+            {output.withdrawn && <SharingStopped />}
           </li>
         ))}
       </ul>

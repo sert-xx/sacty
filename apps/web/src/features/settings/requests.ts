@@ -1,5 +1,6 @@
-import { sentence, statusOf } from '@/features/contexts/requests';
+import { causeOf, sentence, statusOf } from '@/features/contexts/requests';
 import type { Api } from '@/lib/api';
+import { read, say } from '@/lib/locale';
 import type {
   ProjectChange,
   ProjectEdit,
@@ -7,6 +8,7 @@ import type {
   ProjectSettings,
   SettingsProposal,
 } from '@/lib/types';
+import { sentences } from './model';
 
 export type SettingsApi = Pick<Api, 'get' | 'post'>;
 
@@ -31,7 +33,7 @@ export async function checkChange(
   signal?: AbortSignal,
 ): Promise<ProjectChange> {
   const { change } = await api.post<ProjectEditResult>(settingsPath(project), edit, { admin, signal });
-  if (!change) throw new TypeError('差分のない応答です。');
+  if (!change) throw new TypeError(say('差分のない応答です。', 'The response has no change.'));
   return change;
 }
 
@@ -51,12 +53,13 @@ export async function proposeChange(
     { ...edit, preview },
     { admin },
   );
-  if (!proposal) throw new TypeError('提案のない応答です。');
+  if (!proposal) throw new TypeError(say('提案のない応答です。', 'The response has no proposal.'));
   return proposal;
 }
 
 export interface SettingsFailure {
-  message: string;
+  /** 読むたびに今の言語の文になる。状態には、この文ではなく SettingsFailure ごと持つ。 */
+  readonly message: string;
   /**
    * denied: 管理トークンの入力からやり直す。stale: 最新の設定を読み直す。
    * unknown: 提案の結果が分からない。unsent: 送っていないので、同じ操作をやり直せる。
@@ -68,23 +71,43 @@ export interface SettingsFailure {
 /** check は書き込みのない操作、send は PR の作成と照合。 */
 export function describeSettingsFailure(error: unknown, phase: 'check' | 'send'): SettingsFailure {
   const status = statusOf(error);
-  // 応答を確認できない例外は、内部の文面を画面に出さない。
-  const message = status && error instanceof Error ? sentence(error.message) : '';
-  if (status === 403) return { kind: 'denied', message: `${message}管理トークンを入力し直してください。` };
-  if (status === 409) return { kind: 'stale', message };
-  if (status === 412) return { kind: 'unsent', message };
-  if (status && status < 500) return { kind: 'refused', message };
+  const cause = causeOf(error);
+  const message = () => sentence(read(cause));
+  if (status === 403)
+    return failure('denied', () =>
+      sentences(message(), say('管理トークンを入力し直してください。', 'Enter the admin token again.')),
+    );
+  if (status === 409) return failure('stale', message);
+  if (status === 412) return failure('unsent', message);
+  if (status && status < 500) return failure('refused', message);
   // 503 だけは、直す所をサーバーが説明する。ほかの文面は依頼の履歴を案内するので、ここでは使わない。
-  const reason = status === 503 ? message : '';
+  const reason = () => (status === 503 ? message() : '');
   if (phase === 'send')
-    return {
-      kind: 'unknown',
-      message: `${reason}提案の結果を確認できませんでした。PR ができている場合があります。「提案の結果を確認する」で、同じ内容を照合してください。`,
-    };
+    return failure('unknown', () =>
+      sentences(
+        reason(),
+        say(
+          '提案の結果を確認できませんでした。PR ができている場合があります。「提案の結果を確認する」で、同じ内容を照合してください。',
+          'The result of the proposal could not be confirmed. A PR may already exist. Select “Check proposal result” to check with the same content.',
+        ),
+      ),
+    );
+  return failure(
+    'refused',
+    () =>
+      reason() ||
+      say(
+        '応答を確認できませんでした。Git には書き込んでいません。接続を確認して、もう一度お試しください。',
+        'The response could not be confirmed. Nothing was written to Git. Check your connection and try again.',
+      ),
+  );
+}
+
+function failure(kind: SettingsFailure['kind'], message: () => string): SettingsFailure {
   return {
-    kind: 'refused',
-    message:
-      reason ||
-      '応答を確認できませんでした。Git には書き込んでいません。接続を確認して、もう一度お試しください。',
+    kind,
+    get message() {
+      return message();
+    },
   };
 }

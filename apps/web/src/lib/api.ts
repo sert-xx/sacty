@@ -1,5 +1,6 @@
 // 画面からサーバーへの唯一の通信路。応答の型は types.ts の先頭の一覧を参照。
 
+import { read, text, type Text } from './locale';
 import type { Creator } from './types';
 
 export interface RequestOptions {
@@ -17,16 +18,19 @@ export interface Api {
 }
 
 /**
- * message はそのまま利用者に表示できる。
+ * message は、失敗した時点の言語で、そのまま利用者に表示できる。
  * status が 0 なら有効な応答を確認できていない。POST は処理済みの可能性がある。
  */
 export class ApiError extends Error {
   readonly status: number;
+  /** 画面に残す案内に使う。描画のたびに read で解決すれば、言語の切り替えに追従する。 */
+  readonly text: Text | string;
 
-  constructor(status: number, message: string) {
-    super(message);
+  constructor(status: number, message: Text | string) {
+    super(read(message));
     this.name = 'ApiError';
     this.status = status;
+    this.text = message;
   }
 }
 
@@ -62,7 +66,13 @@ export async function fetchLogin(signal?: AbortSignal): Promise<Creator> {
  */
 export function loginCreator(value: unknown): Creator {
   if (isCreator(value) && value.source === 'oidc' && isHeaderValue(value.id)) return value;
-  throw new ApiError(401, 'ログイン中の利用者を確認できません。画面を再読み込みしてください。');
+  throw new ApiError(
+    401,
+    text(
+      'ログイン中の利用者を確認できません。画面を再読み込みしてください。',
+      'Sacty could not confirm who is signed in. Reload the page.',
+    ),
+  );
 }
 
 function isCreator(value: unknown): value is Creator {
@@ -78,16 +88,31 @@ async function confirmUser(user: Creator, signal: AbortSignal | undefined): Prom
   } catch (error) {
     if (!(error instanceof ApiError) || error.status === 401 || error.status === 403) throw error;
     // 本体は送っていないので、処理済みの可能性がある失敗と区別できる状態にする。
-    throw new ApiError(412, '利用者を確認できないため、送信していません。もう一度操作してください。');
+    throw new ApiError(
+      412,
+      text(
+        '利用者を確認できないため、送信していません。もう一度操作してください。',
+        'Nothing was sent, because Sacty could not confirm who is signed in. Try again.',
+      ),
+    );
   }
-  if (current.id !== user.id) throw new ApiError(401, userChanged);
+  if (current.id !== user.id) throw new ApiError(401, userChangedText);
 }
 
 // ほかの操作を送っている途中のこともあるので、「送信していない」とは言い切らない。
 export const userChanged =
   'ログイン中の利用者が替わったため、前の画面を閉じました。書きかけの内容は残していません。直前の操作は処理済みの場合があります。送り直す前に、依頼の一覧で確認してください。';
 
-const loginExpired = 'ログインの有効期限が切れています。画面を再読み込みしてログインし直してください。';
+/** userChanged の対訳。画面に出すときはこちらを使う。 */
+export const userChangedText = text(
+  userChanged,
+  'The signed-in user changed, so the previous screen was closed. Unsent input was not kept. Your last action may already have been processed. Check the task list before sending it again.',
+);
+
+const loginExpired = text(
+  'ログインの有効期限が切れています。画面を再読み込みしてログインし直してください。',
+  'Your sign-in has expired. Reload the page and sign in again.',
+);
 
 /** actor は、POST を送ってよい利用者の id。ログインした接続でだけ渡す。 */
 function connect(token: string | null, actor?: string): Api {
@@ -141,7 +166,7 @@ async function send(
     const response = await fetch(url.href, init);
     if (response.type === 'opaqueredirect') throw new ApiError(401, loginExpired);
     // 付けた前提条件は利用者の照合だけなので、412 は利用者が替わったことを表す。
-    if (response.status === 412 && payload?.actor !== undefined) throw new ApiError(401, userChanged);
+    if (response.status === 412 && payload?.actor !== undefined) throw new ApiError(401, userChangedText);
     if (!response.ok) throw await failure(response, token, admin);
     // 認証の入口が返すログイン画面などを、成果や差分として扱わない。
     if (mediaType(response) !== expected) throw new ApiError(0, unconfirmed(payload));
@@ -157,30 +182,52 @@ async function send(
 function endpoint(path: string): URL {
   const { origin, protocol, hostname } = globalThis.location;
   if (protocol !== 'https:' && !(protocol === 'http:' && isLoopback(hostname))) {
-    throw new ApiError(0, '起動時に表示された URL または HTTPS の接続先から開いてください。');
+    throw new ApiError(
+      0,
+      text(
+        '起動時に表示された URL または HTTPS の接続先から開いてください。',
+        'Open Sacty from the URL shown at startup or from its HTTPS address.',
+      ),
+    );
   }
   if (path.startsWith('/api/')) {
     const url = new URL(path, origin);
     if (url.origin === origin && url.pathname === path.split('?')[0] && !url.hash) return url;
   }
-  throw new ApiError(0, '要求先を確認できません。画面を更新してください。');
+  throw new ApiError(
+    0,
+    text(
+      '要求先を確認できません。画面を更新してください。',
+      'The request address could not be verified. Reload the page.',
+    ),
+  );
 }
 
 function isLoopback(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(hostname);
 }
 
+const tokenRequired = text(
+  '起動時の URL または接続トークンが必要です。',
+  'The URL shown at startup or a connection token is required.',
+);
+const tokenMalformed = text(
+  '接続トークンの形式を確認してください。',
+  'Check the format of the connection token.',
+);
+const adminMalformed = text('管理トークンの形式を確認してください。', 'Check the format of the admin token.');
+
 function credentials(url: URL, token: string | null, admin: string | undefined): Record<string, string> {
   const headers: Record<string, string> = {};
   if (token !== null) {
-    if (!token) throw new ApiError(401, '起動時の URL または接続トークンが必要です。');
-    if (!isHeaderValue(token)) throw new ApiError(401, '接続トークンの形式を確認してください。');
+    if (!token) throw new ApiError(401, tokenRequired);
+    if (!isHeaderValue(token)) throw new ApiError(401, tokenMalformed);
     // HTTPS では認証の入口が Authorization を使うため、専用のヘッダーで送る。
     if (url.protocol === 'https:') headers['X-Kouba-Token'] = token;
     else headers.Authorization = `Bearer ${token}`;
   }
   if (admin) {
-    if (!isHeaderValue(admin)) throw new ApiError(403, '管理トークンの形式を確認してください。');
+    if (!isHeaderValue(admin)) throw new ApiError(403, adminMalformed);
     headers['X-Kouba-Admin'] = admin;
   }
   return headers;
@@ -188,7 +235,13 @@ function credentials(url: URL, token: string | null, admin: string | undefined):
 
 function requestKey(key: string): string {
   if (key.length > 160 || !isHeaderValue(key)) {
-    throw new ApiError(0, '依頼を識別できません。入力を控えて画面を開き直してください。');
+    throw new ApiError(
+      0,
+      text(
+        '依頼を識別できません。入力を控えて画面を開き直してください。',
+        'This task could not be identified. Copy your input, then reopen the page.',
+      ),
+    );
   }
   return key;
 }
@@ -215,7 +268,7 @@ async function failure(response: Response, token: string | null, admin: string |
     const message = errorMessage(await response.json().catch(() => null));
     if (message) {
       const leaked = [token, admin].some((secret) => secret && message.includes(secret));
-      return new ApiError(status, leaked ? fallbackMessage(status) : message);
+      return new ApiError(status, leaked ? fallbackMessage(status) : explanation(status, message));
     }
   }
   // サーバーは拒否の理由を必ず返す。理由がなければ、手前の入口がログインを求めている。
@@ -228,17 +281,64 @@ function errorMessage(body: unknown): string {
   return typeof body.error === 'string' ? body.error.trim() : '';
 }
 
-function fallbackMessage(status: number): string {
-  if (status === 401) return '接続の有効期限または接続トークンを確認してください。';
-  if (status === 409) return '内容が更新されています。最新の状態を確認してください。';
-  if (status >= 500) return 'サーバーから応答を得られませんでした。履歴を確認してください。';
-  return '操作に失敗しました。状態を確認してください。';
+/**
+ * サーバーの説明は日本語なので、英語では状態から確かに言えることと次の行動を先に示し、原文を変えずに添える。
+ * 原文の内容は推測しない。後に案内を続けられるように、英語の文として終える。
+ */
+function explanation(status: number, original: string): Text {
+  return text(original, `${refusalLead(status)} Message from Sacty: “${original}”.`);
 }
 
-function unconfirmed(payload: object | undefined): string {
+function refusalLead(status: number): string {
+  switch (status) {
+    case 400:
+      return 'Sacty could not accept this request. Check what you entered or selected.';
+    case 401:
+      return 'Sacty could not verify your connection. Reconnect or sign in again.';
+    case 403:
+      return 'Sacty did not allow this request. Check your permissions and how you are connected.';
+    case 404:
+      return 'Sacty could not find what you requested. Refresh to see what is available.';
+    case 409:
+      return 'This request conflicts with the current state. Check the latest state before trying again.';
+    case 413:
+      return 'The content is too large. Split it or make it shorter.';
+    case 503:
+      // 連携先や保存先の問題のほか、対象の指定を直せば済む場合もある。原因を決めつけない。
+      return 'Sacty could not confirm or use something this request needs. Check the message and the current state before trying again.';
+    case 504:
+      return 'The request timed out or was interrupted. Check the history before trying again.';
+    default:
+      return 'The request failed. Check the current state.';
+  }
+}
+
+function fallbackMessage(status: number): Text {
+  if (status === 401)
+    return text(
+      '接続の有効期限または接続トークンを確認してください。',
+      'Check whether your connection has expired, or check the connection token.',
+    );
+  if (status === 409)
+    return text(
+      '内容が更新されています。最新の状態を確認してください。',
+      'The content has been updated. Check the latest state.',
+    );
+  if (status >= 500)
+    return text(
+      'サーバーから応答を得られませんでした。履歴を確認してください。',
+      'The server did not return a usable response. Check the history.',
+    );
+  return text('操作に失敗しました。状態を確認してください。', 'The operation failed. Check the current state.');
+}
+
+function unconfirmed(payload: object | undefined): Text {
   return payload
-    ? '応答を確認できませんでした。処理済みの場合があります。再送する前に履歴を確認してください。'
-    : '読み込めませんでした。接続を確認してください。';
+    ? text(
+        '応答を確認できませんでした。処理済みの場合があります。再送する前に履歴を確認してください。',
+        'The response could not be confirmed. Your request may already have been processed. Check the history before sending it again.',
+      )
+    : text('読み込めませんでした。接続を確認してください。', 'Could not load. Check your connection.');
 }
 
 function mediaType(response: Response): string | undefined {

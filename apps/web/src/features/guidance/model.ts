@@ -1,4 +1,5 @@
 // 規約の採用結果の表示で使う、画面に依存しない処理。依頼前の確認と、受付時に固定した内容の両方で使う。
+import { read, say, text, type Text } from '@/lib/locale';
 import { lookup } from '@/lib/lookup';
 import { providerName } from '@/lib/recipients';
 import type {
@@ -15,17 +16,24 @@ import type {
 type LayerItem = ContextRecord['items'][number];
 type Denial = NonNullable<StageMaterial['denials']>[number];
 
-const exclusions: Record<Exclude<ItemUse, 'adopted'>, string> = {
-  replaced: '後の層にある同じ名前の定義を使います',
-  removed: '後の層が取り除いています',
-  refused: '前の層が保護している名前なので、置き換えません',
-  shadowed: '同じ層にある別の定義を優先します',
+const exclusions: Record<Exclude<ItemUse, 'adopted'>, Text> = {
+  replaced: text(
+    '後の層にある同じ名前の定義を使います',
+    'A definition with the same name in a later layer is used',
+  ),
+  removed: text('後の層が取り除いています', 'Removed by a later layer'),
+  refused: text(
+    '前の層が保護している名前なので、置き換えません',
+    'Not replaced, because an earlier layer protects this name',
+  ),
+  shadowed: text('同じ層にある別の定義を優先します', 'Another definition in the same layer takes precedence'),
 };
+const notUsed = text('使いません', 'Not used');
 
-const features: Record<UnavailableFeature['kind'], string> = {
-  mcp: '外部ツールの接続',
-  platform: '外部環境の接続',
-  image: 'イメージの定義',
+const features: Record<UnavailableFeature['kind'], Text> = {
+  mcp: text('外部ツールの接続', 'external tool connection'),
+  platform: text('外部環境の接続', 'external environment connection'),
+  image: text('イメージの定義', 'image definition'),
 };
 
 export interface Guidance {
@@ -48,7 +56,10 @@ export interface Guidance {
 /** 保護に当たって使わない定義も refused になるが、それ自体は保護されていない。 */
 const reserves = ({ locked, use }: LayerItem): boolean => use === 'refused' && locked === true;
 
-/** 採用の記録がない形式では null を返す。記録がないことから、除外がないとは言えない。 */
+/**
+ * 採用の記録がない形式では null を返す。記録がないことから、除外がないとは言えない。
+ * 文は呼んだときの言語になるので、結果を覚えておかずに描画のたびに呼ぶ。
+ */
 export function describeGuidance({ record, stages }: ContextMaterial): Guidance | null {
   if (!record) return null;
   const materials = Object.values(stages ?? {});
@@ -60,14 +71,11 @@ export function describeGuidance({ record, stages }: ContextMaterial): Guidance 
     adopted,
     excluded: record.items
       .filter((item) => item.use !== 'adopted' && !reserves(item))
-      .map((item) => ({ item, reason: lookup(exclusions, item.use) ?? '使いません' })),
+      .map((item) => ({ item, reason: read(lookup(exclusions, item.use) ?? notUsed) })),
     reserved: record.items.filter(reserves),
     warnings: record.warnings,
     unavailable: distinct(materials.flatMap((material) => material.unavailable ?? [])).map(
-      ({ kind, name, source }) => ({
-        label: `${name ?? '名前を読めない定義'}（${lookup(features, kind) ?? kind}）`,
-        source,
-      }),
+      ({ kind, name, source }) => ({ label: featureLabel(kind, name), source }),
     ),
     blocked: denials.flatMap((denial) =>
       'unenforceable' in denial
@@ -78,6 +86,14 @@ export function describeGuidance({ record, stages }: ContextMaterial): Guidance 
     files: Object.keys(record.files ?? {}).length,
     scripts: record.scripts?.length ?? 0,
   };
+}
+
+function featureLabel(kind: UnavailableFeature['kind'], name: string | undefined): string {
+  const feature = read(lookup(features, kind) ?? kind);
+  return say(
+    `${name ?? '名前を読めない定義'}（${feature}）`,
+    `${name ?? 'Definition with an unreadable name'} (${feature})`,
+  );
 }
 
 function countDenials(denials: Denial[]): Guidance['denials'] {
@@ -118,31 +134,51 @@ export function groupStages({ stages }: ContextMaterial, names: [Stage, string][
 }
 
 export function itemLabel({ kind, name, source }: LayerItem): string {
-  return kind === 'skill' ? `スキル ${name ?? source}` : '規約';
+  if (kind !== 'skill') return say('規約', 'Rule');
+  return say(`スキル ${name ?? source}`, `Skill ${name ?? source}`);
 }
+
+/** 英語の件数。日本語は「件」で足りるので、英語の文の中でだけ使う。 */
+export const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 type Place = Pick<ContextVersion, 'origin' | 'url' | 'github' | 'ref' | 'directory'>;
 
 /** 層の取得元。手元のフォルダーは、場所を示さずに種類だけを伝える。 */
 export function layerPlace(layer: Place): string {
-  if (layer.origin === 'builtin') return 'Sacty に同梱';
+  if (layer.origin === 'builtin') return say('Sacty に同梱', 'Included with Sacty');
   const source =
-    layer.origin === 'local' ? '運用者が許可したフォルダー' : layer.url || layer.github || 'ローカル Git';
+    layer.origin === 'local'
+      ? say('運用者が許可したフォルダー', 'Folder allowed by the operator')
+      : layer.url || layer.github || say('ローカル Git', 'Local Git');
   return [source, layer.ref, layer.directory || '/'].filter(Boolean).join(' · ');
 }
 
 /** 登録したプロジェクトの規約がどこで決まるか。規約を読めないときは、どちらとも断定しない。 */
 export function guidanceOrigin(material: Pick<ContextMaterial, 'versions'> | undefined): string {
-  if (!material) return 'プロジェクトの定義は、登録した Git から読みます';
+  if (!material) {
+    return say(
+      'プロジェクトの定義は、登録した Git から読みます',
+      'The project definition is read from the registered Git repository',
+    );
+  }
   // Git の規約は手元を継承できないので、手元の層が 1 つでもあれば、起点も手元にある。
   return material.versions?.some(({ origin }) => origin === 'local')
-    ? '規約は、運用者が指定した制御側のフォルダーから読みます。ほかの定義は、登録した Git で決まります'
-    : '規約は、登録した Git の定義で決まります';
+    ? say(
+        '規約は、運用者が指定した制御側のフォルダーから読みます。ほかの定義は、登録した Git で決まります',
+        'Rules are read from a folder on the control host chosen by the operator. Other definitions come from the registered Git repository',
+      )
+    : say(
+        '規約は、登録した Git の定義で決まります',
+        'Rules are set by the definition in the registered Git repository',
+      );
 }
 
 /** 補助ファイルと一緒に渡すスキルは、応答に本文がない。空の本文として見せない。 */
 export function skillText({ description, packed, text }: ContextItem): string {
   if (!packed) return text;
-  const note = '補助ファイルと一緒に作業環境へ渡します。本文は取得元の Git かフォルダーで確認できます。';
+  const note = say(
+    '補助ファイルと一緒に作業環境へ渡します。本文は取得元の Git かフォルダーで確認できます。',
+    'Passed to the environment together with its supporting files. You can read the full text in the source Git repository or folder.',
+  );
   return description ? `${description}\n${note}` : note;
 }

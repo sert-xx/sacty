@@ -1,4 +1,5 @@
 // 種類の選択。よく使うものを先に並べ、ほかは指定したい人だけが選ぶ。
+import { read, say, text, type Text } from '@/lib/locale';
 import { lookup } from '@/lib/lookup';
 import type { TaskMode } from '@/lib/types';
 import { type Draft, modeLabels, modeNote, modeNotes, type Plan, type Problem } from './draft';
@@ -20,19 +21,25 @@ export function kindsOf({ modes }: Pick<Plan, 'modes'>): Kinds {
 export function kindNote(plan: Plan, mode: TaskMode): string {
   if (mode === plan.mode || !plan.registered) return modeNote({ ...plan, mode });
   if (mode !== 'ask') return modeNotes[mode];
-  return '調査・企画・下書き・点検は成果を返して終了します。開発は提案までで終わり、始めるには新しい依頼が必要です。';
+  return say(
+    '調査・企画・下書き・点検は成果を返して終了します。開発は提案までで終わり、始めるには新しい依頼が必要です。',
+    'Research, planning, drafts, and checks end when the result arrives. Development ends with a plan, and starting the work requires a new task.',
+  );
 }
 
-const examples: [TaskMode, string][] = [
-  ['research', '調査だけ'],
-  ['epic', '企画の下書き'],
-  ['quick', '直接実装'],
-  ['prepare', '作業環境の確認'],
+const examples: [TaskMode, Text][] = [
+  ['research', text('調査だけ', 'research only')],
+  ['epic', text('企画の下書き', 'epic draft')],
+  ['quick', text('直接実装', 'direct implementation')],
+  ['prepare', text('作業環境の確認', 'environment check')],
 ];
 
 export function othersNote({ others }: Kinds): string {
-  const names = examples.filter(([mode]) => others.includes(mode)).map(([, name]) => name);
-  return `${names.join('、')}などを指定します。`;
+  const names = examples.filter(([mode]) => others.includes(mode)).map(([, name]) => read(name));
+  return say(
+    `${names.join('、')}などを指定します。`,
+    `Specify another kind of task, for example: ${names.join(', ')}.`,
+  );
 }
 
 /** 選んでいたが今は選べない種類の名前。別の種類へ黙って替えず、選び直してもらう。 */
@@ -42,10 +49,16 @@ export function lostMode(draft: Pick<Draft, 'mode'>, plan: Plan): string {
 }
 
 export function checkMode(draft: Pick<Draft, 'mode'>, plan: Plan): Problem | null {
-  const label = lostMode(draft, plan);
-  if (!label) return null;
+  if (!lostMode(draft, plan)) return null;
   return {
     field: 'mode',
-    message: `選んでいた「${label}」は、このプロジェクトでは今は使えません。種類を選び直してください。`,
+    // 案内を出したまま言語を切り替えても追従するよう、文は読むたびに作る。
+    get message() {
+      const label = lostMode(draft, plan);
+      return say(
+        `選んでいた「${label}」は、このプロジェクトでは今は使えません。種類を選び直してください。`,
+        `The kind you chose, “${label}”, cannot be used with this project right now. Choose another kind of task.`,
+      );
+    },
   };
 }

@@ -5,6 +5,7 @@ import { type FormEvent, type RefObject, useEffect, useRef, useState } from 'rea
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { Api } from '@/lib/api';
+import { say, type Text, text } from '@/lib/locale';
 import { type CorrectionPath, correctionPath } from '@/lib/publication';
 import { recipientNote } from '@/lib/recipients';
 import type { Catalog, FeedbackMode, Journal, RecallQuery, Recollection, Task } from '@/lib/types';
@@ -12,10 +13,11 @@ import {
   type CarriedScope,
   carriedScope,
   decisionSource,
+  type Failure,
+  failureText,
   feedbackHelp,
   feedbackName,
   isConflict,
-  messageOf,
   recordFacts,
   recordLabels,
 } from './model';
@@ -62,7 +64,7 @@ export function useRecords(api: Api, task: string): Records {
   const [results, setResults] = useState<Results | null>(null);
   const [record, setRecord] = useState<Journal | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [failure, setFailure] = useState<Failure | null>(null);
   const ticket = useRef(0);
   const shown = useRef<{ task: string; lookup: RecallQuery } | null>(null);
   const keys = useRef(new Map<string, string>());
@@ -71,12 +73,12 @@ export function useRecords(api: Api, task: string): Records {
   const load = async (owner: string, lookup: RecallQuery, apply: (journal: Journal) => void) => {
     const current = ++ticket.current;
     setBusy(true);
-    setError('');
+    setFailure(null);
     try {
       const journal = await lookUp(api, owner, lookup);
       if (ticket.current === current) apply(journal);
-    } catch (failure) {
-      if (ticket.current === current) setError(messageOf(failure));
+    } catch (cause) {
+      if (ticket.current === current) setFailure({ cause });
     } finally {
       if (ticket.current === current) setBusy(false);
     }
@@ -97,7 +99,7 @@ export function useRecords(api: Api, task: string): Records {
     results,
     record,
     busy,
-    error,
+    error: failureText(failure),
     search,
     open(owner, ref, diff = false) {
       const lookup: RecallQuery = diff ? { ref, diff } : { ref };
@@ -113,7 +115,7 @@ export function useRecords(api: Api, task: string): Records {
     back() {
       ticket.current++;
       setBusy(false);
-      setError('');
+      setFailure(null);
       leave();
       if (!results) return;
       // 追記した直後の一覧にも、最新の状態を出す。
@@ -134,7 +136,7 @@ interface Shared {
   records: Records;
   /** 新しい依頼を受け取り得る AI。 */
   recipients: Catalog['recipients'];
-  notify: (message: string) => void;
+  notify: (message: Text | string) => void;
   refresh: () => void;
   select: (id: string) => void;
 }
@@ -176,7 +178,7 @@ function FeedbackForm({
         throw error;
       }
       setReason('');
-      notify('記録に追記しました');
+      notify(text('記録に追記しました', 'Note added to the record'));
       refresh();
       if (operation.mounted()) await records.reload();
     });
@@ -188,10 +190,10 @@ function FeedbackForm({
       await records.reload();
     });
   return (
-    <Fold summary="この記録に追記">
+    <Fold summary={say('この記録に追記', 'Add a note to this record')}>
       <form autoComplete="off" onSubmit={submit} className="space-y-3">
         <fieldset disabled={operation.busy} className="min-w-0 space-y-3">
-          <Field label="操作" hint={feedbackHelp(mode, carries, path)}>
+          <Field label={say('操作', 'Action')} hint={feedbackHelp(mode, carries, path)}>
             {(props) => (
               <select
                 {...props}
@@ -207,7 +209,7 @@ function FeedbackForm({
               </select>
             )}
           </Field>
-          <Field label="理由">
+          <Field label={say('理由', 'Reason')}>
             {(props) => (
               <Input
                 {...props}
@@ -223,11 +225,11 @@ function FeedbackForm({
         <ErrorText>{operation.error}</ErrorText>
         <div className="flex flex-wrap gap-2">
           <Button type="submit" variant="outline" disabled={operation.busy}>
-            {operation.busy ? '処理中…' : '追記を保存'}
+            {operation.busy ? say('処理中…', 'Working…') : say('追記を保存', 'Save note')}
           </Button>
           {conflict && (
             <Button variant="ghost" disabled={operation.busy} onClick={reread}>
-              入力を残して読み直す
+              {say('入力を残して読み直す', 'Reload and keep my input')}
             </Button>
           )}
         </div>
@@ -247,7 +249,7 @@ function StudyForm({ api, records, recipients, notify, refresh, select, journal,
       const key = records.studyKey(journal.id, entry.ref);
       try {
         const created = await requestStudy(api, journal, entry.ref, note, key, recipients);
-        notify('知識案を依頼しました');
+        notify(text('知識案を依頼しました', 'Knowledge proposal requested'));
         if (operation.mounted()) select(created.id);
         refresh();
       } catch (error) {
@@ -261,22 +263,25 @@ function StudyForm({ api, records, recipients, notify, refresh, select, journal,
     });
   };
   return (
-    <Fold summary="再発防止の知識案を依頼">
+    <Fold summary={say('再発防止の知識案を依頼', 'Request a knowledge proposal to prevent recurrence')}>
       <Prose>
-        {`下の抜粋、当時の条件、試作 ${journal.study_trial} を使って調査します。試作はこの記録より後に作られた場合があります。Git への提案は別の操作です。`}
+        {say(
+          `下の抜粋、当時の条件、試作 ${journal.study_trial} を使って調査します。試作はこの記録より後に作られた場合があります。Git への提案は別の操作です。`,
+          `The research uses the excerpt below, the conditions at that time, and prototype ${journal.study_trial}. The prototype may have been made after this record. Proposing to Git is a separate step.`,
+        )}
       </Prose>
       <blockquote className="border-l-2 pl-3 whitespace-pre-wrap wrap-anywhere">
         {journal.study_quote}
       </blockquote>
       <form autoComplete="off" onSubmit={submit} className="space-y-3">
         <fieldset disabled={operation.busy} className="min-w-0">
-          <Field label="後日確認したこと（任意）">
+          <Field label={say('後日確認したこと（任意）', 'What you found later (optional)')}>
             {(props) => (
               <Input
                 {...props}
                 maxLength={480}
                 autoComplete="off"
-                placeholder="テストで見落としたことなど"
+                placeholder={say('テストで見落としたことなど', 'For example, something the tests missed')}
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
               />
@@ -286,7 +291,7 @@ function StudyForm({ api, records, recipients, notify, refresh, select, journal,
         {receiving ? <Hint>{receiving}</Hint> : null}
         <ErrorText>{operation.error}</ErrorText>
         <Button type="submit" disabled={operation.busy}>
-          {operation.busy ? '処理中…' : '知識案を依頼'}
+          {operation.busy ? say('処理中…', 'Working…') : say('知識案を依頼', 'Request knowledge proposal')}
         </Button>
       </form>
     </Fold>
@@ -318,42 +323,59 @@ function RecordView({
   const [first, ...rest] = entry.actions ?? [];
   const proposal = manage ? decisionSource(journal, entry.ref) : null;
   const { match } = entry;
+  const body = entry.text || say('（本文なし）', '(no text)');
   return (
     <article className="space-y-4">
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" onClick={onBack}>
-          {records.results ? '検索結果に戻る' : '記録の検索に戻る'}
+          {records.results
+            ? say('検索結果に戻る', 'Back to search results')
+            : say('記録の検索に戻る', 'Back to record search')}
         </Button>
         {!own && (
           <Button size="sm" variant="outline" onClick={() => select(journal.id)}>
-            元の依頼を開く
+            {say('元の依頼を開く', 'Open original task')}
           </Button>
         )}
       </div>
-      {!own && <Hint>別の依頼 {journal.id.slice(0, 8)} の記録です。</Hint>}
+      {!own && (
+        <Hint>
+          {say(
+            `別の依頼 ${journal.id.slice(0, 8)} の記録です。`,
+            `This record belongs to another task, ${journal.id.slice(0, 8)}.`,
+          )}
+        </Hint>
+      )}
       <div>
         <Hint>{recordLabels(entry)}</Hint>
         <h3 ref={heading} tabIndex={-1} className="scroll-mt-4 text-base wrap-anywhere">
           {entry.title}
         </h3>
-        {entry.command && <Hint>終了コード {entry.exit ?? '不明'}</Hint>}
+        {entry.command && (
+          <Hint>
+            {say('終了コード', 'Exit code')} {entry.exit ?? say('不明', 'unknown')}
+          </Hint>
+        )}
       </div>
-      {entry.command ? (
-        <Code label="検証の出力">{entry.text || '（本文なし）'}</Code>
-      ) : (
-        <Prose>{entry.text || '（本文なし）'}</Prose>
-      )}
+      {entry.command ? <Code label={say('検証の出力', 'Check output')}>{body}</Code> : <Prose>{body}</Prose>}
       {match && (
         <div className="space-y-1">
-          <Hint>検証時に一致した記録があります。原因は未確認です。</Hint>
+          <Hint>
+            {say(
+              '検証時に一致した記録があります。原因は未確認です。',
+              'A matching record was found during the check. The cause is not confirmed.',
+            )}
+          </Hint>
           <TextButton onClick={() => void records.open(match.task, match.ref)}>
-            以前の依頼の原文を開く
+            {say('以前の依頼の原文を開く', 'Open the original record from the earlier task')}
           </TextButton>
         </div>
       )}
       {entry.notes?.length ? (
         <div className="space-y-2">
-          <h4 className="text-sm font-semibold">当時の判定に対する追記</h4>
+          <h4 className="text-sm font-semibold">
+            {say('当時の判定に対する追記', 'Notes on the original decision')}
+          </h4>
           <Facts
             rows={entry.notes.map((note) => [`r${note.revision} · ${feedbackName(note.mode)}`, note.reason])}
           />
@@ -372,27 +394,29 @@ function RecordView({
       {journal.study_trial && <StudyForm {...shared} journal={journal} entry={entry} />}
       {proposal && (
         <Button variant="outline" onClick={() => onPropose(proposal)}>
-          この決定を Git で共有する案を作る
+          {say('この決定を Git で共有する案を作る', 'Draft a proposal to share this decision in Git')}
         </Button>
       )}
       {entry.criteria?.length ? (
         <div className="space-y-2">
-          <h4 className="text-sm font-semibold">記録時の条件</h4>
+          <h4 className="text-sm font-semibold">{say('記録時の条件', 'Conditions when recorded')}</h4>
           <Bullets ordered items={entry.criteria} />
         </div>
       ) : null}
-      <Fold summary="記録時の環境と版">
+      <Fold summary={say('記録時の環境と版', 'Environment and versions when recorded')}>
         <Facts rows={recordFacts(journal, entry)} />
       </Fold>
       {entry.candidate_id &&
         (journal.diff ? (
           <div className="space-y-2">
-            <h4 className="text-sm font-semibold">当時の差分（確認用）</h4>
-            <Code label="当時の差分">{journal.diff}</Code>
+            <h4 className="text-sm font-semibold">
+              {say('当時の差分（確認用）', 'Diff at that time (for review)')}
+            </h4>
+            <Code label={say('当時の差分', 'Diff at that time')}>{journal.diff}</Code>
           </div>
         ) : (
           <TextButton disabled={records.busy} onClick={() => void records.open(journal.id, entry.ref, true)}>
-            当時の差分を確認
+            {say('当時の差分を確認', 'View diff at that time')}
           </TextButton>
         ))}
     </article>
@@ -405,7 +429,10 @@ function ResultList({ records, results, task }: { records: Records; results: Res
   return (
     <div className="space-y-3">
       {journal.unavailable?.length ? (
-        <Hint>照合できなかった記録があります。{journal.unavailable.join('、')}</Hint>
+        <Hint>
+          {say('照合できなかった記録があります。', 'Some records could not be verified: ')}
+          {journal.unavailable.join(say('、', ', '))}
+        </Hint>
       ) : null}
       {journal.entries.length ? (
         <ul className="divide-y">
@@ -424,12 +451,12 @@ function ResultList({ records, results, task }: { records: Records; results: Res
           ))}
         </ul>
       ) : (
-        <Hint>一致する記録はありません。</Hint>
+        <Hint>{say('一致する記録はありません。', 'No matching records.')}</Hint>
       )}
       <div className="flex flex-wrap gap-2 empty:hidden">
         {offset > 0 && (
           <Button size="sm" variant="ghost" disabled={records.busy} onClick={() => void records.search(query)}>
-            先頭へ
+            {say('先頭へ', 'Back to first')}
           </Button>
         )}
         {next ? (
@@ -439,7 +466,7 @@ function ResultList({ records, results, task }: { records: Records; results: Res
             disabled={records.busy}
             onClick={() => void records.search(query, next)}
           >
-            続きを表示
+            {say('続きを表示', 'Show more')}
           </Button>
         ) : null}
       </div>
@@ -471,11 +498,14 @@ export function RecordsSection({
     records.back();
   };
   return (
-    <Section title="過去の判断と根拠を検索">
+    <Section title={say('過去の判断と根拠を検索', 'Search past decisions and evidence')}>
       <form role="search" autoComplete="off" onSubmit={submit}>
         <Field
-          label="この依頼の記録"
-          hint="要求、回答、条件の訂正、判断、検証の原文を探します。空欄なら全件を表示します。"
+          label={say('この依頼の記録', 'Records of this task')}
+          hint={say(
+            '要求、回答、条件の訂正、判断、検証の原文を探します。空欄なら全件を表示します。',
+            'Searches the original text of requests, answers, corrected conditions, decisions, and checks. Leave it empty to show everything.',
+          )}
         >
           {(props) => (
             <div className="flex gap-2">
@@ -483,13 +513,13 @@ export function RecordsSection({
                 {...props}
                 type="search"
                 maxLength={300}
-                placeholder="条件、判断の理由、エラーなど"
+                placeholder={say('条件、判断の理由、エラーなど', 'Condition, reason for a decision, error…')}
                 value={records.query}
                 onChange={(event) => records.setQuery(event.target.value)}
               />
               <Button type="submit" variant="outline">
                 <Search aria-hidden="true" />
-                検索
+                {say('検索', 'Search')}
               </Button>
             </div>
           )}
@@ -497,7 +527,7 @@ export function RecordsSection({
       </form>
       <div ref={anchor} tabIndex={-1} aria-busy={records.busy} className="scroll-mt-32 space-y-3">
         <p role="status" className="text-sm text-muted-foreground empty:hidden">
-          {records.busy ? '記録を読み込んでいます…' : ''}
+          {records.busy ? say('記録を読み込んでいます…', 'Loading records…') : ''}
         </p>
         <ErrorText>{records.error}</ErrorText>
         {record && entry ? (

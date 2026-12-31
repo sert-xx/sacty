@@ -1,5 +1,6 @@
 'use client';
 
+import { say } from '@/lib/locale';
 import { Costs } from './cost-view';
 import { EVENTS, nameOf, TECHNICAL_EVENTS } from './labels';
 import { eventText, list, operatorLabel, stamp } from './model';
@@ -25,7 +26,11 @@ function Occurrence({ event }: { event: EventView }) {
         <Operator event={event} />
       </div>
       {text && <Prose>{text}</Prose>}
-      {report && <Prose>{`実装担当の説明「${report}」`}</Prose>}
+      {report && (
+        <Prose>
+          {say(`実装担当の説明「${report}」`, `Explanation from the implementing agent: “${report}”`)}
+        </Prose>
+      )}
     </div>
   );
 }
@@ -39,8 +44,12 @@ export function History({ view }: { view: DetailView }) {
     <>
       <Costs view={view} />
       <Section
-        title="主な出来事"
-        aside={<TextButton onClick={() => openTab('resources')}>関連情報で原文を検索</TextButton>}
+        title={say('主な出来事', 'Main events')}
+        aside={
+          <TextButton onClick={() => openTab('resources')}>
+            {say('関連情報で原文を検索', 'Search the original text in Related information')}
+          </TextButton>
+        }
       >
         {important.length ? (
           <ol>
@@ -60,13 +69,23 @@ export function History({ view }: { view: DetailView }) {
             ))}
           </ol>
         ) : (
-          <Hint>表示できる出来事はまだありません。</Hint>
+          <Hint>{say('表示できる出来事はまだありません。', 'There are no events to show yet.')}</Hint>
         )}
         {routine > 0 && (
-          <Hint>{`実行環境の準備や引き継ぎなど、定型の処理 ${routine} 件は省いています。下の「技術情報」で読めます。`}</Hint>
+          <Hint>
+            {say(
+              `実行環境の準備や引き継ぎなど、定型の処理 ${routine} 件は省いています。下の「技術情報」で読めます。`,
+              `Routine steps, such as preparing and handing over the runtime environment, are not listed here (${routine}). You can read them under “Technical details” below.`,
+            )}
+          </Hint>
         )}
       </Section>
-      <Fold summary={`技術情報 · すべての実行記録 ${events.length} 件`}>
+      <Fold
+        summary={say(
+          `技術情報 · すべての実行記録 ${events.length} 件`,
+          `Technical details · All execution records (${events.length})`,
+        )}
+      >
         <ol className="space-y-1.5">
           {events.map((event) => (
             <li

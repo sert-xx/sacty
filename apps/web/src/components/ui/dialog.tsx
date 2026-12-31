@@ -5,8 +5,9 @@ import { cn } from 'cn';
 import { XIcon } from 'lucide-react';
 import type * as React from 'react';
 import { Button } from '@/components/ui/button';
+import { say } from '@/lib/locale';
 
-const CLOSE = '閉じる';
+const closeLabel = (): string => say('閉じる', 'Close');
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
@@ -63,7 +64,7 @@ function DialogContent({
             render={<Button variant="ghost" className="absolute top-2 right-2" size="icon-sm" />}
           >
             <XIcon aria-hidden="true" />
-            <span className="sr-only">{CLOSE}</span>
+            <span className="sr-only">{closeLabel()}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Popup>
@@ -94,7 +95,7 @@ function DialogFooter({
     >
       {children}
       {showCloseButton && (
-        <DialogPrimitive.Close render={<Button variant="outline" />}>{CLOSE}</DialogPrimitive.Close>
+        <DialogPrimitive.Close render={<Button variant="outline" />}>{closeLabel()}</DialogPrimitive.Close>
       )}
     </div>
   );

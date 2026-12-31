@@ -1,5 +1,9 @@
 // Git で登録したプロジェクトへの依頼を、確認した定義に照らす処理。通信はしない。
 // 対象の決め方はサーバーが改めて判断する。ここでは、送る前に人へ示せることだけを扱う。
+// 案内と変更点は、呼んだ時の言語の文になる。覚えておくなら、文ではなく比べた内容を持つ。
+import { joined } from '@/features/contexts/model';
+import { localPlace } from '@/features/contexts/overview-model';
+import { say } from '@/lib/locale';
 import { lookup } from '@/lib/lookup';
 import { recipientNames } from '@/lib/recipients';
 import type { ProjectFault, ProjectPreview, TargetDefinition, TaskMode } from '@/lib/types';
@@ -53,44 +57,57 @@ export const isLocal = ({ local = [] }: Pick<ProjectPreview, 'local'>, target: s
 export function targetPlace(preview: ProjectPreview | undefined, target: string): string {
   const found = lookup(preview?.definition.targets ?? {}, target);
   if (!preview || !found) return '';
-  const { branch = '既定のブランチ', repository, source_paths: sources } = found;
+  const { branch = say('既定のブランチ', 'default branch'), repository, source_paths: sources } = found;
   const local = isLocal(preview, target);
-  const range = sources ? [`取得範囲 ${shortPaths(sources)}`] : [];
-  const place = [local ? 'サービス側のローカル Git' : repository, branch, ...range].join(' · ');
-  return local ? `${place}（対象の URL ${repository} から直接は取得しません）` : place;
+  const paths = sources && shortPaths(sources);
+  const range = paths === undefined ? [] : [say(`取得範囲 ${paths}`, `readable paths: ${paths}`)];
+  const place = [local ? localPlace() : repository, branch, ...range].join(' · ');
+  if (!local) return place;
+  return say(
+    `${place}（対象の URL ${repository} から直接は取得しません）`,
+    `${place} (not fetched directly from the repository URL ${repository})`,
+  );
 }
 
 /** 取得範囲の要点。全件は「実行の設定・変更範囲」に出る。 */
 export function shortPaths(paths: string[], shown = shownPaths): string {
   const rest = paths.length - shown;
-  return `${paths.slice(0, shown).join('、')}${rest > 0 ? ` ほか ${rest} 件` : ''}`;
+  return `${joined(paths.slice(0, shown))}${rest > 0 ? say(` ほか ${rest} 件`, `, and ${rest} more`) : ''}`;
 }
 
 type Ranges = Pick<TargetDefinition, 'repository' | 'source_paths' | 'allowed_paths'>;
 
 /** 前に見せた対象から変わった範囲。取得と変更は別の許可なので、分けて示す。 */
 export function rangeChanges(before: Ranges, after: Ranges): string[] {
+  const [readable, writable] = [say('取得範囲', 'readable paths'), say('変更範囲', 'editable paths')];
   // 変更範囲が同じでも、AI に渡る範囲は変わる。
-  const fetched = rangeChange('取得範囲', before.source_paths, after.source_paths);
+  const fetched = rangeChange(readable, before.source_paths, after.source_paths);
   // 省かれた変更範囲は取得範囲に従う。同じパスを 2 度は並べない。
   if (fetched.length && !before.allowed_paths && !after.allowed_paths)
-    return [...fetched, '変更範囲も同じように変わりました'];
+    return [...fetched, say('変更範囲も同じように変わりました', 'The editable paths changed in the same way')];
   const editable = ({ allowed_paths: allowed, source_paths: sources }: Ranges) => allowed ?? sources;
-  const edited = rangeChange('変更範囲', editable(before), editable(after));
+  const edited = rangeChange(writable, editable(before), editable(after));
   const same = !fetched.length && !edited.length;
   if (before.repository === after.repository || same) return [...fetched, ...edited];
   // 移動と一緒に範囲も変わったら、変わらない側も添え、移動先で取得と変更がどうなるかを揃えて示す。
   return [
-    ...(fetched.length ? fetched : [currentRange('取得範囲', after.source_paths)]),
-    ...(edited.length ? edited : [currentRange('変更範囲', editable(after))]),
+    ...(fetched.length ? fetched : [currentRange(readable, after.source_paths)]),
+    ...(edited.length ? edited : [currentRange(writable, editable(after))]),
   ];
 }
 
-/** 今の範囲の要点。省くときは、全件を読める場所も示す。 */
+/** 今の範囲の要点。省くときは、全件を読める場所も示す。label は、範囲を指す、今の言語の名前。 */
 function currentRange(label: string, paths: string[] | undefined): string {
-  if (!paths) return `今の${label}はリポジトリ全体です`;
-  const place = paths.length > shownPaths ? '（全件は、この対象の「実行の設定・変更範囲」）' : '';
-  return `今の${label}は ${shortPaths(paths)} です${place}`;
+  if (!paths) return say(`今の${label}はリポジトリ全体です`, `The ${label} now cover the entire repository`);
+  const place =
+    paths.length > shownPaths
+      ? say(
+          '（全件は、この対象の「実行の設定・変更範囲」）',
+          ' (all of them are listed in “Run settings and editable paths” for this repository)',
+        )
+      : '';
+  const current = shortPaths(paths);
+  return say(`今の${label}は ${current} です${place}`, `The ${label} are now ${current}${place}`);
 }
 
 /** 範囲の変更点。今の範囲を省くときは、省いた所の変更を見落とさないよう、違いを先に示す。 */
@@ -103,14 +120,30 @@ function rangeChange(label: string, before: string[] | undefined, after: string[
 
 /** 書かれた指定の違いだけを示す。親子のパスが重なることもあるので、許可が増えたか減ったかは述べない。 */
 function pathChanges(label: string, before: string[] | undefined, after: string[]): string[] {
-  if (!before) return [`前の${label}はリポジトリ全体でした`];
+  if (!before)
+    return [say(`前の${label}はリポジトリ全体でした`, `The ${label} used to cover the entire repository`)];
   const added = after.filter((path) => !before.includes(path));
   const removed = before.filter((path) => !after.includes(path));
-  if (!added.length && !removed.length) return [`${label}は並び順だけが変わりました`];
-  return [
-    ...(added.length ? [`${label}に加わった指定は ${shortPaths(added, shownAdded)} です`] : []),
-    ...(removed.length ? [`${label}からなくなった指定は ${shortPaths(removed)} です`] : []),
-  ];
+  if (!added.length && !removed.length)
+    return [say(`${label}は並び順だけが変わりました`, `Only the order of the ${label} changed`)];
+  const changes: string[] = [];
+  if (added.length) {
+    const paths = shortPaths(added, shownAdded);
+    changes.push(say(`${label}に加わった指定は ${paths} です`, `Added to the ${label}: ${paths}`));
+  }
+  if (removed.length) {
+    const paths = shortPaths(removed);
+    changes.push(say(`${label}からなくなった指定は ${paths} です`, `Removed from the ${label}: ${paths}`));
+  }
+  return changes;
+}
+
+/** AI の送信先の変更点。設定に直接書いたプロジェクトでも同じ文にする。 */
+export function recipientChange(recipients: ProjectPreview['recipients']): string {
+  const names = recipientNames(recipients);
+  return names
+    ? say(`AI の送信先が ${names}に変わりました`, `The AI recipients changed to ${names}`)
+    : say('AI の送信先がなくなりました', 'There are no AI recipients any more');
 }
 
 /** 使うスキルの補助ファイルを渡せる実行先か。渡せない実行先では、相談も含めて受け付けられない。 */
@@ -179,61 +212,92 @@ export function changesBetween(before: ProjectPreview, after: ProjectPreview): s
     const earlier = before.definition.targets[name];
     const { repository } = target;
     const moved = repository !== earlier.repository;
-    const change = `作業対象 ${name} の${moved ? `リポジトリが ${repository} に` : '設定が'}変わりました`;
-    return [change, ...rangeChanges(earlier, target)].join('。');
+    const change = moved
+      ? say(
+          `作業対象 ${name} のリポジトリが ${repository} に変わりました`,
+          `Repository ${name} now points to ${repository}`,
+        )
+      : say(`作業対象 ${name} の設定が変わりました`, `The settings of repository ${name} changed`);
+    return [change, ...rangeChanges(earlier, target)].join(say('。', '. '));
   };
   // どこから読み、どこへ書き込むかは、定義が同じでも運用者の設定で変わる。
   const moves = (name: string): string[] => {
     const local = isLocal(after, name);
     const pull = lookup(after.pr_first ?? {}, name);
     const { repository } = after.definition.targets[name];
-    const place = local ? 'サービス側のローカル Git' : `対象の URL ${repository}`;
+    const place = local
+      ? say('サービス側のローカル Git', 'local Git on the server')
+      : say(`対象の URL ${repository}`, `its repository URL ${repository}`);
     return [
       ...(local === isLocal(before, name)
         ? []
-        : [`作業対象 ${name} のコードを読む場所が、${place} に変わりました`]),
+        : [
+            say(
+              `作業対象 ${name} のコードを読む場所が、${place} に変わりました`,
+              `The code of repository ${name} is now read from ${place}`,
+            ),
+          ]),
       // 読むだけの対象では PR を作らないので、作成先にも触れない。
       ...(limited(now, name) || pull === lookup(before.pr_first ?? {}, name)
         ? []
         : [
             pull
-              ? `作業対象 ${name} の変更を、差分の承認の前に ${pull} のドラフト PR にするようになりました`
-              : `作業対象 ${name} の変更から、ドラフト PR を自動では作らなくなりました`,
+              ? say(
+                  `作業対象 ${name} の変更を、差分の承認の前に ${pull} のドラフト PR にするようになりました`,
+                  `Changes to repository ${name} now become a draft PR in ${pull} before you approve them`,
+                )
+              : say(
+                  `作業対象 ${name} の変更から、ドラフト PR を自動では作らなくなりました`,
+                  `Draft PRs are no longer created automatically from changes to repository ${name}`,
+                ),
           ]),
     ];
   };
+  const appeared = (name: string): string => {
+    const note = limited(now, name) ? say('（相談や調査だけ）', ' (consultation and research only)') : '';
+    return listed(old, name)
+      ? say(`作業対象 ${name} が使えるようになりました${note}`, `Repository ${name} can now be used${note}`)
+      : say(`作業対象 ${name} が加わりました${note}`, `Repository ${name} was added${note}`);
+  };
+  const disappeared = (name: string): string =>
+    listed(now, name)
+      ? say(`作業対象 ${name} が使えなくなりました`, `Repository ${name} can no longer be used`)
+      : say(`作業対象 ${name} がなくなりました`, `Repository ${name} was removed`);
   const receiving = ({ recipients }: ProjectPreview) => JSON.stringify(recipients ?? []);
-  const receivers = recipientNames(after.recipients);
   // 運用者の許可は定義の外で変わる。版が同じでも、使えるかどうかは比べる。
   const changes = [
     // 件数が多いと後ろは畳まれるので、依頼とコードを受け取る相手は先頭で知らせる。
-    ...(receiving(before) === receiving(after)
-      ? []
-      : [receivers ? `AI の送信先が ${receivers}に変わりました` : 'AI の送信先がなくなりました']),
+    ...(receiving(before) === receiving(after) ? [] : [recipientChange(after.recipients)]),
     ...now.usable.filter((name) => old.usable.includes(name)).flatMap(moves),
-    ...now.usable
-      .filter((name) => !old.usable.includes(name))
-      .map((name) => {
-        const change = listed(old, name) ? '使えるようになりました' : '加わりました';
-        return `作業対象 ${name} が${change}${limited(now, name) ? '（相談や調査だけ）' : ''}`;
-      }),
+    ...now.usable.filter((name) => !old.usable.includes(name)).map(appeared),
     ...now.usable
       .filter((name) => old.usable.includes(name) && limited(old, name) !== limited(now, name))
       .map((name) =>
         limited(now, name)
-          ? `作業対象 ${name} は、相談や調査だけに使えるようになりました`
-          : `作業対象 ${name} を、コードを変える依頼にも使えるようになりました`,
+          ? say(
+              `作業対象 ${name} は、相談や調査だけに使えるようになりました`,
+              `Repository ${name} can now be used only for consultation and research`,
+            )
+          : say(
+              `作業対象 ${name} を、コードを変える依頼にも使えるようになりました`,
+              `Repository ${name} can now also be used for tasks that change code`,
+            ),
       ),
-    ...old.usable
-      .filter((name) => !now.usable.includes(name))
-      .map((name) => `作業対象 ${name} が${listed(now, name) ? '使えなくなりました' : 'なくなりました'}`),
+    ...old.usable.filter((name) => !now.usable.includes(name)).map(disappeared),
     ...now.usable
       .filter((name) => old.usable.includes(name) && setting(before, name) !== setting(after, name))
       .map(describe),
   ];
-  if (before.url !== after.url) changes.push(`登録した Git の場所が ${after.url} に変わりました`);
+  if (before.url !== after.url)
+    changes.push(
+      say(
+        `登録した Git の場所が ${after.url} に変わりました`,
+        `The registered Git location changed to ${after.url}`,
+      ),
+    );
   const guidance = ({ context }: ProjectPreview) => JSON.stringify([context?.digest, context?.record]);
-  if (guidance(before) !== guidance(after)) changes.push('規約の内容が変わりました');
+  if (guidance(before) !== guidance(after))
+    changes.push(say('規約の内容が変わりました', 'The project rules changed'));
   if (changes.length || before.preview === after.preview) return changes;
-  return ['プロジェクトの定義が変わりました'];
+  return [say('プロジェクトの定義が変わりました', 'The project definition changed')];
 }

@@ -1,6 +1,8 @@
 'use client';
 
 import { isHeld } from '@/features/actions/available';
+import { amount } from '@/features/actions/labels';
+import { say } from '@/lib/locale';
 import { pullPhase } from '@/lib/publication';
 import type { Catalog } from '@/lib/types';
 import { ArtifactBody, BriefBody, Origins } from './artifact';
@@ -12,9 +14,11 @@ import { attention, decisionLead, outcomes } from './focus';
 import {
   type AnswerRow,
   answerRows,
+  environmentOf,
   exchangeNote,
   type Fact,
   followUpFacts,
+  joined,
   list,
   type Notice,
   preparationNote,
@@ -46,7 +50,7 @@ import { pullProof } from './pull-proof';
 import { leadsWithReply } from './pull-reply';
 import { PullPanel } from './pull-view';
 import { Outputs, PageRoute, ResultBar, SourceNotice } from './sources';
-import type { DetailView, TaskView } from './types';
+import type { DetailView, PreparationView, TaskView } from './types';
 
 /** 止まった理由か質問、続けて、今決めること。どちらもなければ何も出さない。 */
 function Focus({ view, notice }: { view: DetailView; notice: Notice | null }) {
@@ -68,7 +72,7 @@ function Focus({ view, notice }: { view: DetailView; notice: Notice | null }) {
         </Callout>
       )}
       {t.state === 'proposal' && t.brief?.question && (
-        <Callout tone="attention" title="確認したいこと">
+        <Callout tone="attention" title={say('確認したいこと', 'Question for you')}>
           <Prose>{t.brief.question}</Prose>
         </Callout>
       )}
@@ -84,27 +88,48 @@ function Warnings({ view, pulled }: { view: DetailView; pulled: boolean }) {
     <>
       <SourceNotice view={view} />
       {t.page_pending && (
-        <Callout tone="hold" title="ページへの反映結果が未確認です">
-          <Prose>「{t.page_pending.target}」の反映結果を照合してください。</Prose>
-          <TextButton onClick={() => openTab('resources')}>関連情報で照合する</TextButton>
+        <Callout
+          tone="hold"
+          title={say('ページへの反映結果が未確認です', 'The page update has not been confirmed')}
+        >
+          <Prose>
+            {say(
+              `「${t.page_pending.target}」の反映結果を照合してください。`,
+              `Verify whether “${t.page_pending.target}” was updated.`,
+            )}
+          </Prose>
+          <TextButton onClick={() => openTab('resources')}>
+            {say('関連情報で照合する', 'Verify under “Related information”')}
+          </TextButton>
         </Callout>
       )}
       {login && (
         <Callout tone="hold" title={login.title}>
           <Prose>{login.body}</Prose>
-          <TextButton onClick={() => openTab('history')}>履歴で担当と費用を見る</TextButton>
+          <TextButton onClick={() => openTab('history')}>
+            {say('履歴で担当と費用を見る', 'View agents and costs in History')}
+          </TextButton>
         </Callout>
       )}
       <Reconsideration view={view} />
       <Withdrawals view={view} />
       {!pulled && t.published_url && (
-        <Callout tone={isHeld(view) ? 'hold' : 'good'} title="ドラフト PR を作成しました">
+        <Callout
+          tone={isHeld(view) ? 'hold' : 'good'}
+          title={say('ドラフト PR を作成しました', 'Draft PR created')}
+        >
           <Prose>
             {isHeld(view)
-              ? '引き継ぎの停止か、参照元の警告があります。解消するまで、PR をマージしないでください。'
-              : '変更の確認とマージは GitHub で行えます。'}
+              ? say(
+                  '引き継ぎの停止か、参照元の警告があります。解消するまで、PR をマージしないでください。',
+                  'Sharing is stopped, or there is a warning about the sources. Do not merge the PR until this is resolved.',
+                )
+              : say(
+                  '変更の確認とマージは GitHub で行えます。',
+                  'You can review and merge the changes on GitHub.',
+                )}
           </Prose>
-          <GitHubLink url={t.published_url} label="PR を開く" />
+          <GitHubLink url={t.published_url} label={say('PR を開く', 'Open PR')} />
         </Callout>
       )}
     </>
@@ -116,7 +141,7 @@ function Unmet({ task: t }: { task: TaskView }) {
   const items = list(t.unmet?.items);
   if (!items.length || running(t)) return null;
   return (
-    <Section title="未実施の作業" count={items.length}>
+    <Section title={say('未実施の作業', 'Work not done')} count={items.length}>
       <ol>
         {items.map(({ done, feature, reason, remaining }, index) => (
           <li key={index}>
@@ -125,12 +150,12 @@ function Unmet({ task: t }: { task: TaskView }) {
             </Subheading>
             <Facts
               rows={[
-                ['残る作業', remaining],
-                ['必要な理由', reason],
+                [say('残る作業', 'Remaining work'), remaining],
+                [say('必要な理由', 'Why it is needed'), reason],
               ]}
             />
             {done && (
-              <Fold summary="ここまでに分かったこと（未検証）">
+              <Fold summary={say('ここまでに分かったこと（未検証）', 'Found so far (not verified)')}>
                 <Prose>{done}</Prose>
               </Fold>
             )}
@@ -145,7 +170,7 @@ function Unmet({ task: t }: { task: TaskView }) {
 function Outcomes({ rows }: { rows: readonly Fact[] }) {
   if (!rows.length) return null;
   return (
-    <Section title="選んだ後に進む先">
+    <Section title={say('選んだ後に進む先', 'What happens after you choose')}>
       <Facts rows={rows} />
     </Section>
   );
@@ -160,10 +185,10 @@ function Premise({ task: t }: { task: TaskView }) {
   const letters = Array.from(text);
   const long = letters.length > PREMISE;
   return (
-    <Section title="依頼の前提">
+    <Section title={say('依頼の前提', 'What was requested')}>
       <Prose>{long ? `${letters.slice(0, PREMISE).join('')}…` : text}</Prose>
       {long && (
-        <Fold summary="依頼の全文">
+        <Fold summary={say('依頼の全文', 'Full request')}>
           <Prose>{text}</Prose>
         </Fold>
       )}
@@ -173,9 +198,9 @@ function Premise({ task: t }: { task: TaskView }) {
 
 function Answers({ title, rows }: { title: string; rows: readonly AnswerRow[] }) {
   return (
-    <Fold summary={`${title} · ${rows.length} 件`}>
+    <Fold summary={say(`${title} · ${rows.length} 件`, `${title} · ${rows.length}`)}>
       {rows.map(({ label, answer }, index) => (
-        <div key={`${index}:${label}`}>
+        <div key={index}>
           <Subheading>{label}</Subheading>
           {answer.question && <Hint>{answer.question}</Hint>}
           <Prose>{answer.answer}</Prose>
@@ -191,46 +216,61 @@ function UnmetAnswers({ task: t }: { task: TaskView }) {
   if (!rows.length) return null;
   return (
     <div className="border-t border-border">
-      <Answers title="未実施の作業への回答" rows={rows} />
+      <Answers title={say('未実施の作業への回答', 'Answers about work not done')} rows={rows} />
     </div>
   );
 }
 
+/** 作業環境の見出し。候補から選ぶ間と、選べずに止まった後は、候補の名前を決まったもののように示さない。 */
+function preparationTitle(t: TaskView, { baseline, checking, name }: PreparationView): string {
+  if (t.stage === 'choose')
+    return ['queued', 'running'].includes(t.state)
+      ? say('AI が作業環境を選択中 · 未決定', 'AI is choosing an environment · not decided yet')
+      : say('作業環境は未決定', 'Environment not decided');
+  const state = baseline
+    ? baseline.passed
+      ? say('変更前の検証に合格', 'Pre-change verification passed')
+      : say('変更前の検証に失敗あり', 'Pre-change verification had failures')
+    : checking
+      ? say('変更前の検証を準備中', 'Preparing pre-change verification')
+      : say('作業環境（変更前の検証は未実施）', 'Environment (pre-change verification not run)');
+  return `${state} · ${name || say('未選択', 'Not selected')}`;
+}
+
 function Preparation({ task: t }: { task: TaskView }) {
-  const environment = t.environment;
+  const environment = environmentOf(t);
   if (!environment) return null;
   const { baseline, survey } = environment;
   const method = selectionMethod(environment);
   const compared = selectionFacts(environment);
   const image = environment.resolved?.reference || environment.image;
-  const state = baseline
-    ? baseline.passed
-      ? '変更前の検証に合格'
-      : '変更前の検証に失敗あり'
-    : environment.checking
-      ? '変更前の検証を準備中'
-      : '作業環境（変更前の検証は未実施）';
+  const files = survey?.files ?? 0;
+  const tests = survey?.tests ?? 0;
+  const ci = list(survey?.ci).length;
   const formatted = list(environment.formatting).reduce((total, item) => total + item.count, 0);
   return (
-    <Fold open={needsPreparation(t)} summary={`${state} · ${environment.name || '未選択'}`}>
+    <Fold open={needsPreparation(t)} summary={preparationTitle(t, environment)}>
       <Facts
         rows={[
-          ...(method ? [['選び方', method] as const] : []),
-          [environment.name ? '選んだ理由' : '選択の状況', environment.reason],
+          ...(method ? [[say('選び方', 'How it was chosen'), method] as const] : []),
           [
-            'リポジトリ',
-            [
-              ...list(survey?.languages),
-              `${survey?.files ?? 0} ファイル`,
-              `${survey?.tests ?? 0} テストファイル候補`,
-              `${list(survey?.ci).length} 本の CI 定義`,
-            ].join('、'),
+            environment.name ? say('選んだ理由', 'Why it was chosen') : say('選択の状況', 'Selection status'),
+            environment.reason,
           ],
-          ...(image ? [['イメージ', image] as const] : []),
+          [
+            say('リポジトリ', 'Repository contents'),
+            joined([
+              ...list(survey?.languages),
+              say(`${files} ファイル`, amount(files, 'file')),
+              say(`${tests} テストファイル候補`, amount(tests, 'possible test file')),
+              say(`${ci} 本の CI 定義`, amount(ci, 'CI definition')),
+            ]),
+          ],
+          ...(image ? [[say('イメージ', 'Image'), image] as const] : []),
         ]}
       />
       {compared.length > 0 && (
-        <Fold open={!environment.name} summary="候補を比べた根拠">
+        <Fold open={!environment.name} summary={say('候補を比べた根拠', 'How the candidates were compared')}>
           <Facts rows={compared} />
         </Fold>
       )}
@@ -239,13 +279,22 @@ function Preparation({ task: t }: { task: TaskView }) {
           <Code>{environment.image}</Code>
         </p>
       )}
-      {formatted > 0 && <Prose>実装後の書式調整 · Biome で延べ {formatted} ファイルを整形しました。</Prose>}
+      {formatted > 0 && (
+        <Prose>
+          {say(
+            `実装後の書式調整 · Biome で延べ ${formatted} ファイルを整形しました。`,
+            `Formatting after implementation · Biome formatted ${amount(formatted, 'file')}, counting repeats.`,
+          )}
+        </Prose>
+      )}
       {baseline && baseline.owner !== t.id && (
         <p className="text-sm">
-          検証記録を再利用 · <Code>{baseline.owner}</Code>
+          {say('検証記録を再利用', 'Reused a verification record')} · <Code>{baseline.owner}</Code>
         </p>
       )}
-      {baseline && !baseline.passed && <Prose>実装後は全検証の合格が必要です。</Prose>}
+      {baseline && !baseline.passed && (
+        <Prose>{say('実装後は全検証の合格が必要です。', 'After implementation, every check must pass.')}</Prose>
+      )}
       {list(baseline?.checks).map((check, index) => (
         <CheckLog key={`${index}:${list(check.command).join(' ')}`} check={check} />
       ))}
@@ -277,39 +326,69 @@ function ChangeSummary({
   const { candidate } = t;
   if (!candidate) return null;
   const paths = list(candidate.paths);
-  const past = <TextButton onClick={() => openTab('history')}>履歴でこれまでのやり取りを見る</TextButton>;
+  const past = (
+    <TextButton onClick={() => openTab('history')}>
+      {say('履歴でこれまでのやり取りを見る', 'View the full exchange in History')}
+    </TextButton>
+  );
   // 直している間は、発行済みの版の差分が残っていることがあるので、検証を終えた版についてだけ書く。
   const unissued = onPull && pullPhase(t) !== null && t.pr_head === undefined;
   return (
     <>
       {exchange && (
-        <Section title={onPull ? 'Sacty への指摘と返答' : '修正の確認'} aside={!replied && past}>
+        <Section
+          title={
+            onPull
+              ? say('Sacty への指摘と返答', 'Change requests to Sacty and replies')
+              : say('修正の確認', 'Review of requested changes')
+          }
+          aside={!replied && past}
+        >
           <Facts rows={followUpFacts(view, replied)} />
           <Hint>{exchangeNote(exchange)}</Hint>
           {replied && <div className="mt-2">{past}</div>}
         </Section>
       )}
       {/* 修正が済んだ後に別の作業を始めると、指摘は並べない。読む場所だけを残す。 */}
-      <Section title={exchange ? '今の版の変更' : '変更の概要'} aside={!exchange && revised && past}>
+      <Section
+        title={
+          exchange
+            ? say('今の版の変更', 'Changes in the current version')
+            : say('変更の概要', 'Summary of changes')
+        }
+        aside={!exchange && revised && past}
+      >
         {/* 返答で作られた版の報告は、上に示した最新の返答と同じ文になる。 */}
         {exchange?.latest?.kind !== 'candidate' && (
           <>
-            <p className="mb-1 text-xs text-muted-foreground">実装担当の報告（この版の作成時）</p>
+            <p className="mb-1 text-xs text-muted-foreground">
+              {say(
+                '実装担当の報告（この版の作成時）',
+                'Report from the implementing agent (when this version was created)',
+              )}
+            </p>
             <Prose>{candidate.summary}</Prose>
           </>
         )}
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-y border-border py-2.5 text-sm">
-          <span>{paths.length} ファイル</span>
+          <span>{say(`${paths.length} ファイル`, amount(paths.length, 'file'))}</span>
           <DiffStats added={candidate.added} deleted={candidate.deleted} />
           <span className="min-w-0 flex-1 basis-40">
             <Code>
               {paths[0]}
-              {paths.length > 1 ? ' ほか' : ''}
+              {paths.length > 1 ? say(' ほか', ` and ${paths.length - 1} more`) : ''}
             </Code>
           </span>
-          <TextButton onClick={() => openTab('diff')}>差分を見る</TextButton>
+          <TextButton onClick={() => openTab('diff')}>{say('差分を見る', 'View diff')}</TextButton>
         </div>
-        {unissued && <Hint>この版が PR に入った記録はありません。</Hint>}
+        {unissued && (
+          <Hint>
+            {say(
+              'この版が PR に入った記録はありません。',
+              'There is no record that this version was added to the PR.',
+            )}
+          </Hint>
+        )}
         {candidate.size_notice && <Hint>{candidate.size_notice}</Hint>}
         {replied && pull && <PullDetails pull={pull} />}
       </Section>
@@ -325,20 +404,27 @@ function Schedule({ task: t }: { task: TaskView }) {
   return (
     <Fold
       open={Boolean(active)}
-      summary={active ? `分担の見直し · ${active} / ${groups.length} 組目（未検証）` : '分担の見直し'}
+      summary={
+        active
+          ? say(
+              `分担の見直し · ${active} / ${groups.length} 組目（未検証）`,
+              `Work reassignment · group ${active} of ${groups.length} (not verified)`,
+            )
+          : say('分担の見直し', 'Work reassignment')
+      }
     >
       <Prose>{schedule.reason}</Prose>
       {groups.map((group, index) => (
         <div key={`${index}:${group.join()}`}>
           <Subheading>
-            順序 {index + 1}
-            {group.length > 1 ? ' · 並行' : ''}
+            {say(`順序 ${index + 1}`, `Step ${index + 1}`)}
+            {group.length > 1 ? say(' · 並行', ' · in parallel') : ''}
           </Subheading>
           <Bullets
-            items={group.map(
-              (item, position) =>
-                (active === index + 1 && list(t.parts)[position]?.id ? '保存済み · ' : '') + item,
-            )}
+            items={group.map((item, position) => {
+              const saved = active === index + 1 && list(t.parts)[position]?.id;
+              return (saved ? say('保存済み · ', 'Saved · ') : '') + item;
+            })}
           />
         </div>
       ))}
@@ -353,9 +439,11 @@ function Guidance({ view }: { view: DetailView }) {
   const repeated = exchange?.asked.detail.endsWith(t.guidance ?? '') ?? false;
   if ((!t.guidance && !paths.length) || repeated) return null;
   return (
-    <Section title="直近の補足">
+    <Section title={say('直近の補足', 'Latest note')}>
       {t.guidance && <Prose>{t.guidance}</Prose>}
-      {paths.length > 0 && <Prose>修正先　{paths.join('、')}</Prose>}
+      {paths.length > 0 && (
+        <Prose>{say(`修正先　${joined(paths)}`, `Files to change: ${joined(paths)}`)}</Prose>
+      )}
     </Section>
   );
 }
@@ -371,21 +459,23 @@ function Background({ view, premised }: { view: DetailView; premised: boolean })
     (t.candidate || !t.brief) && list(t.proposal_evidence).length > 0 && (
       <ProposalBasis key="basis" view={view} />
     ),
-    answers.length > 0 && <Answers key="answers" title="確認事項と回答" rows={answers} />,
+    answers.length > 0 && (
+      <Answers key="answers" title={say('確認事項と回答', 'Questions and answers')} rows={answers} />
+    ),
     (t.brief || t.candidate) && !premised && (
-      <Fold key="request" summary="元の依頼">
+      <Fold key="request" summary={say('元の依頼', 'Original request')}>
         <Subheading>{t.input.title}</Subheading>
         {t.input.request && <Prose>{t.input.request}</Prose>}
       </Fold>
     ),
     t.candidate && t.brief && (
-      <Fold key="brief" summary="承認した要件・設計">
+      <Fold key="brief" summary={say('承認した要件・設計', 'Approved requirements and design')}>
         <BriefBody brief={t.brief} />
       </Fold>
     ),
     t.environment && !needsPreparation(t) && <Preparation key="environment" task={t} />,
   ].filter(Boolean);
-  return items.length > 0 && <Section title="経緯と資料">{items}</Section>;
+  return items.length > 0 && <Section title={say('経緯と資料', 'Background and materials')}>{items}</Section>;
 }
 
 /** 「指摘と動作の確認」に出した比較と注意を除く。同じ表と文を、検証の要約で二度読ませない。 */
@@ -406,7 +496,7 @@ function Work({ view, premised, onPull }: { view: DetailView; premised: boolean;
   return (
     <>
       {preparing(t) && (
-        <Section title="作業環境の確認">
+        <Section title={say('作業環境の確認', 'Environment check')}>
           <Prose>{preparationNote(t)}</Prose>
         </Section>
       )}
@@ -422,7 +512,7 @@ function Work({ view, premised, onPull }: { view: DetailView; premised: boolean;
       ) : (
         <>
           {!premised && (
-            <Section title="依頼内容">
+            <Section title={say('依頼内容', 'Request')}>
               <Prose>{t.input.request || t.input.title}</Prose>
             </Section>
           )}
@@ -488,7 +578,12 @@ export function Overview({ view, catalog, onNew }: OverviewProps) {
       <UnmetAnswers task={t} />
       <Outputs view={view} />
       {!artifact && t.demo && (
-        <Hint>デモでは実装・レビューの応答を再現し、検証コマンドと差分検査を実行します。</Hint>
+        <Hint>
+          {say(
+            'デモでは実装・レビューの応答を再現し、検証コマンドと差分検査を実行します。',
+            'In the demo, implementation and review responses are simulated. The check commands and diff checks really run.',
+          )}
+        </Hint>
       )}
     </>
   );

@@ -1,4 +1,5 @@
 import { openPull } from '@/features/detail/open-pull';
+import { read, say, type Text, text } from '@/lib/locale';
 import { lookup } from '@/lib/lookup';
 import {
   approvesOnPull,
@@ -145,28 +146,43 @@ export const syncsPull = (name: ActionName, task: Task): boolean =>
   name === 'reconcile' && task.state === 'published' && approvesOnPull(task);
 
 export function actionLabel(name: ActionName, task: Task): string {
-  if (syncsPull(name, task)) return SYNC_LABEL;
-  if (name === 'publish' && updatesPull(task)) return revisesMerged(task) ? SETTLE_LABEL : UPDATE_LABEL;
-  if (name === 'pause' && reviewsPull(task)) return STOP_REVIEW_LABEL;
+  if (syncsPull(name, task)) return String(SYNC_LABEL);
+  if (name === 'publish' && updatesPull(task)) return String(revisesMerged(task) ? SETTLE_LABEL : UPDATE_LABEL);
+  if (name === 'pause' && reviewsPull(task)) return String(STOP_REVIEW_LABEL);
   return ACTION_LABELS[name === 'revise' && isPlanningQuestion(task) ? 'answer' : name];
 }
 
 // 公開の処理中と結果が不明なときの説明は、ほかの方式と同じなので footerNote に任せる。
 // 開いた PR の説明は、詳細の案内と同じ見出しを使う。
-const PULL_NOTES: Readonly<Record<Exclude<PullPhase, 'open' | 'publishing' | 'unconfirmed'>, string>> = {
-  waiting: '検証を終えました。ドラフト PR を自動で作成します',
-  failed: 'ドラフト PR を作成できていません',
-  overtaken: '前に発行した版がマージ済みです。今回の修正版は反映されていません',
-  changed: 'PR が、発行した版と違います',
-  closed: 'PR はマージされずに閉じられました',
-  merged: '対象の PR のマージを確認しました',
-  unknown: 'PR の状態を GitHub で確認してください',
+const PULL_NOTES: Readonly<Record<Exclude<PullPhase, 'open' | 'publishing' | 'unconfirmed'>, Text>> = {
+  waiting: text(
+    '検証を終えました。ドラフト PR を自動で作成します',
+    'Verification is complete. A draft PR will be created automatically',
+  ),
+  failed: text('ドラフト PR を作成できていません', 'The draft PR has not been created'),
+  overtaken: text(
+    '前に発行した版がマージ済みです。今回の修正版は反映されていません',
+    'The previously issued version has been merged. This revision is not included',
+  ),
+  changed: text('PR が、発行した版と違います', 'The PR differs from the issued version'),
+  closed: text('PR はマージされずに閉じられました', 'The PR was closed without being merged'),
+  merged: text('対象の PR のマージを確認しました', 'Confirmed that the PR was merged'),
+  unknown: text('PR の状態を GitHub で確認してください', 'Check the PR status on GitHub'),
 };
 const UPDATE_NOTES: typeof PULL_NOTES = {
   ...PULL_NOTES,
-  waiting: '検証を終えました。同じドラフト PR を自動で更新します',
-  failed: 'ドラフト PR を更新できていません。前に発行した PR は残っています',
+  waiting: text(
+    '検証を終えました。同じドラフト PR を自動で更新します',
+    'Verification is complete. The same draft PR will be updated automatically',
+  ),
+  failed: text(
+    'ドラフト PR を更新できていません。前に発行した PR は残っています',
+    'The draft PR has not been updated. The previously issued PR is still there',
+  ),
 };
+
+/** 操作の欄では、文をつなぎ、最後の句点を付けない。 */
+const joined = (...notes: string[]): string => notes.filter(Boolean).join(say('。', '. '));
 
 /** warned は参照元の警告があるか。derived はサーバーが導いた状況。どちらも依頼の記録だけでは分からない。 */
 export function footerNote(
@@ -174,82 +190,133 @@ export function footerNote(
   warned = false,
   derived: Pick<Detail, 'pull_posts' | 'standing'> = {},
 ): string {
-  if (task.page_pending) return '反映後の照合が必要です';
-  if (revisesMerged(task)) return PULL_NOTES.overtaken;
+  if (task.page_pending) return say('反映後の照合が必要です', 'The page must be verified after it is updated');
+  if (revisesMerged(task)) return read(PULL_NOTES.overtaken);
   if (['ready', 'approved'].includes(task.state) && trialWithdrawn(task))
-    return '納品停止中です。引き継ぎの設定を確認してください';
-  if (awaitsUnmet(task)) return '未実施の作業への回答が必要です';
+    return say(
+      '納品停止中です。引き継ぎの設定を確認してください',
+      'Delivery is stopped. Check the sharing settings',
+    );
+  if (awaitsUnmet(task))
+    return say('未実施の作業への回答が必要です', 'Your answer is needed about work that was not done');
   const issued = task.state === 'published' || reviewsPull(task);
   const stopped = issued && trialWithdrawn(task);
-  const reason = stopped ? '。引き継ぎは停止中です' : '';
+  const reason = stopped ? say('引き継ぎは停止中です', 'Sharing is stopped') : '';
   if (reviewsPull(task) && ['queued', 'running'].includes(task.state))
-    return `発行した版をレビューしています。PR と差分は変わりません${reason}`;
-  const failing = watchFailed(task) ? '。PR の自動確認に失敗しています' : '';
+    return joined(
+      say('発行した版をレビューしています', 'Reviewing the issued version'),
+      say('PR と差分は変わりません', 'The PR and the changes stay the same'),
+      reason,
+    );
+  const failing = watchFailed(task)
+    ? say('PR の自動確認に失敗しています', 'Automatic PR checks are failing')
+    : '';
   const open = openPull({ pull_posts: derived.pull_posts, standing: derived.standing, task });
   if (open) {
     if (stopped || warned)
-      return `この PR はマージしないでください${reason || '。参照元の確認が必要です'}${failing}`;
-    return `${open.title}${failing}`;
+      return joined(
+        say('この PR はマージしないでください', 'Do not merge this PR'),
+        reason || say('参照元の確認が必要です', 'Its sources need to be checked'),
+        failing,
+      );
+    return joined(open.title, failing);
   }
   const pull = lookup(updatesPull(task) ? UPDATE_NOTES : PULL_NOTES, pullPhase(task) ?? undefined);
-  if (pull) return `${pull}${reason}${failing}`;
+  if (pull) return joined(read(pull), reason, failing);
+  return stateNote(task);
+}
+
+function stateNote(task: Task): string {
   switch (task.state) {
     case 'delivered':
-      return '成果を保存しました';
+      return say('成果を保存しました', 'The result has been saved');
     case 'ready':
-      return '検証済みの差分を確認してください';
+      return say('検証済みの差分を確認してください', 'Review the verified changes');
     case 'approved':
-      return '差分を承認しました';
+      return say('差分を承認しました', 'Changes approved');
     case 'proposal':
-      return '提案への判断が必要です';
+      return say('提案への判断が必要です', 'The plan needs your decision');
     case 'blocked':
-      return '対応が必要です';
+      return say('対応が必要です', 'This task needs attention');
     case 'paused':
-      return '処理を一時停止しています';
+      return say('処理を一時停止しています', 'Work is paused');
     case 'canceled':
-      return 'この依頼は取り消されました';
+      return say('この依頼は取り消されました', 'This task was canceled');
     case 'published':
       return latestOutput(task)?.withdrawn
-        ? 'PR 作成済みです。引き継ぎは停止中です'
-        : 'ドラフト PR を作成済みです';
+        ? say('PR 作成済みです。引き継ぎは停止中です', 'PR created. Sharing is stopped')
+        : say('ドラフト PR を作成済みです', 'Draft PR created');
     case 'publishing':
       return publishUnconfirmed(task)
-        ? '公開の結果を確認できていません'
-        : 'GitHub に照会しています。3 分たっても終わらない場合は照合できます';
-    case 'running':
-      return `${lookup(STAGES, task.stage) ?? '処理'}を進めています`;
+        ? say('公開の結果を確認できていません', 'The result of publishing has not been confirmed')
+        : say(
+            'GitHub に照会しています。3 分たっても終わらない場合は照合できます',
+            'Checking with GitHub. If this takes more than 3 minutes, you can verify the publication',
+          );
+    case 'running': {
+      const stage = lookup(STAGES, task.stage);
+      return say(`${stage ?? '処理'}を進めています`, stage ? `${stage} is in progress` : 'Work is in progress');
+    }
     case 'queued':
-      return '実行待ちです';
+      return say('実行待ちです', 'Waiting to run');
     case 'stopping':
-      return '処理を停止しています';
+      return say('処理を停止しています', 'Stopping');
     case 'cleaning':
-      return '実行環境を片付けています';
+      return say('実行環境を片付けています', 'Cleaning up the runtime environment');
     default:
-      return '状態を確認してください';
+      return say('状態を確認してください', 'Check the task status');
   }
 }
 
-/** 公開する差分の呼び名。PR で承認する依頼では、公開の時点でまだ誰も承認していない。 */
-export const versionName = (task: Task): string => (approvesOnPull(task) ? '検証済みの差分' : '承認済みの差分');
+/**
+ * 公開する差分の呼び名。PR で承認する依頼では、公開の時点でまだ誰も承認していない。
+ * 英語では、文の途中で the に続けて使う。
+ */
+export const versionName = (task: Task): string =>
+  approvesOnPull(task) ? say('検証済みの差分', 'verified changes') : say('承認済みの差分', 'approved changes');
 
 // 照合でも、該当する PR がなければ作成に、修正が届いていなければ更新に進む。
 // 対象と、行わないことを送る前に示す。
 export function publishNote(kind: 'publish' | 'reconcile', task: Task): string {
   const updating = updatesPull(task);
+  const version = versionName(task);
   if (revisesMerged(task))
-    return `前に発行した版はマージ済みです。${versionName(task)}が、その PR に入っているかを照合します。入っていなければ、この依頼では反映できないことを記録します。PR の作成、更新、マージは行いません。`;
+    return say(
+      `前に発行した版はマージ済みです。${version}が、その PR に入っているかを照合します。入っていなければ、この依頼では反映できないことを記録します。PR の作成、更新、マージは行いません。`,
+      `The previously issued version has been merged. This checks whether the ${version} are included in that PR. If they are not, it records that this task cannot apply them. It does not create, update, or merge a PR.`,
+    );
   if (kind === 'publish') {
     if (updating)
-      return '前に発行したドラフト PR に、修正した版を加えます。別の PR の作成とマージは行いません。閉じた PR と、下書きを解除した PR は更新できません。';
-    const note = '次のリポジトリに専用ブランチとドラフト PR を作成します。マージは行いません。';
-    return approvesOnPull(task) ? `${note}差分の承認は、作成した PR で行います。` : note;
+      return say(
+        '前に発行したドラフト PR に、修正した版を加えます。別の PR の作成とマージは行いません。閉じた PR と、下書きを解除した PR は更新できません。',
+        'This adds the revised version to the previously issued draft PR. It does not create another PR or merge. A PR that is closed or no longer a draft cannot be updated.',
+      );
+    const note = say(
+      '次のリポジトリに専用ブランチとドラフト PR を作成します。マージは行いません。',
+      'This creates a dedicated branch and a draft PR in the repository below. It does not merge.',
+    );
+    return approvesOnPull(task)
+      ? say(
+          `${note}差分の承認は、作成した PR で行います。`,
+          `${note} You approve the changes later, on that PR.`,
+        )
+      : note;
   }
   const scope = updating
-    ? `${versionName(task)}だけを、前に発行した PR と照合します。反映済みなら確認だけを行い、前の版のまま開いた下書きなら同じ差分で更新します。別の PR の作成、ほかの人の変更の上書き、マージは行いません。`
-    : `${versionName(task)}だけを、次のリポジトリと照合します。一致する専用ブランチとドラフト PR があればそれを使い、なければ同じ差分から作成します。既存の内容の上書きとマージは行いません。`;
+    ? say(
+        `${version}だけを、前に発行した PR と照合します。反映済みなら確認だけを行い、前の版のまま開いた下書きなら同じ差分で更新します。別の PR の作成、ほかの人の変更の上書き、マージは行いません。`,
+        `This compares only the ${version} with the previously issued PR. If they are already there, it only confirms that. If the PR is still an open draft of the previous version, it is updated with the same changes. It does not create another PR, overwrite changes made by others, or merge.`,
+      )
+    : say(
+        `${version}だけを、次のリポジトリと照合します。一致する専用ブランチとドラフト PR があればそれを使い、なければ同じ差分から作成します。既存の内容の上書きとマージは行いません。`,
+        `This compares only the ${version} with the repository below. If a matching dedicated branch and draft PR exist, they are used. Otherwise, they are created from the same changes. It does not overwrite existing content or merge.`,
+      );
   return publishUnconfirmed(task)
     ? scope
-    : `公開処理がまだ続いている場合があります。開始から 3 分たっても終わらないときに照合してください。${scope}`;
+    : say(
+        `公開処理がまだ続いている場合があります。開始から 3 分たっても終わらないときに照合してください。${scope}`,
+        `Publishing may still be in progress. Use this only if it has not finished 3 minutes after it started. ${scope}`,
+      );
 }
 
 // 補足を添えられる再試行だけ、送る前にダイアログを開く。
@@ -289,13 +356,18 @@ export function redirectModes(task: Task): { modes: Intent[]; initial: Intent } 
  * 点検や、成果を引き継いだ開発の提案には作業環境があり、承認できる。
  */
 export function redirectNote({ definition, environment, notes_only: notes, study }: Task): string {
-  const kept =
-    '元の依頼と今回の補足を使ってやり直します。以前の成果は保存され、他の依頼の参照版は変わりません。';
+  const kept = say(
+    '元の依頼と今回の補足を使ってやり直します。以前の成果は保存され、他の依頼の参照版は変わりません。',
+    'The task starts over using the original request and this note. Earlier results are kept, and the versions referenced by other tasks do not change.',
+  );
   // 開発の提案を選べない依頼では、開発への進み方を示さない。
   if (notes || study) return kept;
   return definition && !environment
-    ? `${kept}この依頼に届く提案は承認できません。開発に進むときは、届いた成果の「${ACTION_LABELS.follow}」を使います。`
-    : `${kept}開発は提案の承認後に始まります。`;
+    ? say(
+        `${kept}この依頼に届く提案は承認できません。開発に進むときは、届いた成果の「${ACTION_LABELS.follow}」を使います。`,
+        `${kept} A plan delivered to this task cannot be approved. To move on to development, use “${ACTION_LABELS.follow}” on the result you receive.`,
+      )
+    : say(`${kept}開発は提案の承認後に始まります。`, `${kept} Development starts after you approve the plan.`);
 }
 
 // 入力欄の見出しにする質問。
@@ -308,15 +380,21 @@ export function questionFor(kind: DirectionKind | 'approve', detail: Detail): st
   return '';
 }
 
-// 入力がどの質問に向けたものだったか。未送信の入力と一緒に残す。
-export function openQuestion(kind: DirectionKind, detail: Detail): string {
+// 入力がどの質問に向けたものだったか。未送信の入力と一緒に残す。質問は原文のまま、画面が付ける言葉は対訳で返す。
+export function keptQuestion(kind: DirectionKind, detail: Detail): Text | string {
   const { task } = detail;
   if (awaitsUnmet(task)) {
     // 一部に答えた後も同じ機能で止まることがあるため、残る作業まで残して見分ける。
-    const works = task.unmet?.items.map(({ feature, remaining }) => `「${feature}」${remaining}`) ?? [];
-    return `未実施の作業: ${works.join(' / ')}`;
+    const items = task.unmet?.items ?? [];
+    return text(
+      `未実施の作業: ${items.map(({ feature, remaining }) => `「${feature}」${remaining}`).join(' / ')}`,
+      `Work not done: ${items.map(({ feature, remaining }) => `“${feature}” ${remaining}`).join(' / ')}`,
+    );
   }
   const question = questionFor(kind, detail);
   if (question) return question;
   return detail.judgment?.verdict === 'unsure' ? detail.judgment.action : '';
 }
+
+/** keptQuestion を、その時の言語で読んだもの。 */
+export const openQuestion = (kind: DirectionKind, detail: Detail): string => read(keptQuestion(kind, detail));

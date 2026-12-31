@@ -3,6 +3,7 @@
 import { type KeyboardEvent, type Ref, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { TaskResources } from '@/features/resources';
 import type { Api } from '@/lib/api';
+import { say, type Text, text } from '@/lib/locale';
 import type { Catalog, Detail } from '@/lib/types';
 import { ArtifactDialog } from './artifact';
 import { ContextDialog } from './context';
@@ -22,7 +23,7 @@ export interface TaskDetailProps {
   api: Api;
   detail: Detail;
   catalog: Catalog;
-  notify: (message: string) => void;
+  notify: (message: Text | string) => void;
   refresh: () => void;
   select: (id: string) => void;
   /** 'plan' は、成果から開発へ進むと人が選んだときだけ渡す。新しい依頼を開くだけで、送信しない。 */
@@ -85,9 +86,11 @@ export function TaskDetail(props: TaskDetailProps) {
   const copyId = async () => {
     try {
       await navigator.clipboard.writeText(t.id);
-      notify('依頼の ID をコピーしました');
+      notify(text('依頼の ID をコピーしました', 'Task ID copied'));
     } catch {
-      notify(`コピーできませんでした。依頼の ID は ${t.id} です`);
+      notify(
+        text(`コピーできませんでした。依頼の ID は ${t.id} です`, `Could not copy. The task ID is ${t.id}`),
+      );
     }
   };
 
@@ -116,7 +119,7 @@ export function TaskDetail(props: TaskDetailProps) {
         <div
           ref={tabList}
           role="tablist"
-          aria-label="タスク詳細"
+          aria-label={say('タスク詳細', 'Task details')}
           onKeyDown={move}
           className="flex flex-wrap border-b border-border @md:gap-x-1"
         >

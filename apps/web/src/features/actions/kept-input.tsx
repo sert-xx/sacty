@@ -4,10 +4,12 @@ import { Fragment, type ReactNode, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { TextButton } from '@/features/detail/parts';
+import { read, say, type Text } from '@/lib/locale';
 import type { Detail } from '@/lib/types';
 import { type ActionSession, dialogFrame } from './action-form';
 import { canReopen, canReuseText } from './available';
 import type { Target, TextKind } from './contract';
+import { sentences } from './labels';
 import { Hint, Notice, Quote } from './parts';
 import { type ActionFields, sendText } from './request';
 import { type DirectionInput, needsChoice, recordAfter, type UnsentInput, unsentFor } from './unsent';
@@ -66,9 +68,23 @@ function KeptContext({ kind, kept }: { kind: TextKind; kept: UnsentInput }) {
   const picked = kind === 'amend' || kind === 'redirect';
   return (
     <>
-      <Quote label="入力時の版">r{kept.revision}</Quote>
-      {kept.question && <Quote label={picked ? '入力時の選択' : '入力時の質問'}>{kept.question}</Quote>}
-      {kept.paths && <Quote label="入力時の修正先">{kept.paths.join('、') || '未選択'}</Quote>}
+      <Quote label={say('入力時の版', 'Version when written')}>r{kept.revision}</Quote>
+      {kept.question && (
+        <Quote
+          label={
+            picked
+              ? say('入力時の選択', 'Selection when written')
+              : say('入力時の質問', 'Question when written')
+          }
+        >
+          {read(kept.question)}
+        </Quote>
+      )}
+      {kept.paths && (
+        <Quote label={say('入力時の修正先', 'Files selected when written')}>
+          {kept.paths.join(say('、', ', ')) || say('未選択', 'None')}
+        </Quote>
+      )}
     </>
   );
 }
@@ -93,48 +109,79 @@ function KeptChoice({
   return (
     <div className={dialogFrame}>
       <DialogHeader className="pr-8">
-        <DialogTitle>{kept.draft ? '書きかけの文章を確認' : '前回の入力を確認'}</DialogTitle>
+        <DialogTitle>
+          {kept.draft
+            ? say('書きかけの文章を確認', 'Review your draft')
+            : say('前回の入力を確認', 'Review your previous input')}
+        </DialogTitle>
         <DialogDescription className="wrap-anywhere">{detail.task.input.title}</DialogDescription>
       </DialogHeader>
       <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto leading-relaxed">
         {kept.draft ? (
-          <Notice title="前の版で書いた文章があります">
+          <Notice title={say('前の版で書いた文章があります', 'You have text written for an earlier version')}>
             <p>
-              まだ送信していません。書いた後に、依頼が r{kept.revision} から r{detail.task.revision}{' '}
-              に進みました。今の状況に合うか確認してください。
+              {say(
+                `まだ送信していません。書いた後に、依頼が r${kept.revision} から r${detail.task.revision} に進みました。今の状況に合うか確認してください。`,
+                `It has not been sent. After you wrote it, the task moved from r${kept.revision} to r${detail.task.revision}. Check that it still fits the current situation.`,
+              )}
             </p>
             <TextButton onClick={() => session.leave((navigation) => navigation.openTab('history'))}>
-              閉じて履歴を見る
+              {say('閉じて履歴を見る', 'Close and view the history')}
             </TextButton>
           </Notice>
         ) : (
-          <Notice title="送信を確認できなかった入力があります">
+          <Notice
+            title={say(
+              '送信を確認できなかった入力があります',
+              'There is input that could not be confirmed as sent',
+            )}
+          >
             <p>
               {next
-                ? '直後の記録と同じ内容なら受領済みです。破棄しても受領済みの内容は変わりません。'
-                : 'この画面ではまだ受領を確認できていません。'}
+                ? say(
+                    '直後の記録と同じ内容なら受領済みです。破棄しても受領済みの内容は変わりません。',
+                    'If it matches the next record, it was received. Discarding it here does not change what was received.',
+                  )
+                : say(
+                    'この画面ではまだ受領を確認できていません。',
+                    'This screen has not yet confirmed that it was received.',
+                  )}
             </p>
           </Notice>
         )}
-        <Quote label={kept.draft ? '書きかけの文章' : '前回の入力'}>{kept.note}</Quote>
+        <Quote
+          label={kept.draft ? say('書きかけの文章', 'Your draft') : say('前回の入力', 'Your previous input')}
+        >
+          {kept.note}
+        </Quote>
         <KeptContext kind={kind} kept={kept} />
-        {next && <Quote label={`直後の記録　r${next.revision}`}>{next.detail}</Quote>}
+        {next && (
+          <Quote label={say(`直後の記録　r${next.revision}`, `Next record · r${next.revision}`)}>
+            {next.detail}
+          </Quote>
+        )}
         <Hint>
           {reusable
-            ? '再利用すると入力欄に戻ります。そこで送信するまで何も送りません。選ばずに閉じても入力は残ります。'
-            : '今は入力欄を使えません。必要な文章は、破棄するか閉じる前に写してください。'}
+            ? say(
+                '再利用すると入力欄に戻ります。そこで送信するまで何も送りません。選ばずに閉じても入力は残ります。',
+                'Reusing it puts it back in the input field. Nothing is sent until you submit it there. If you close without choosing, your input is kept.',
+              )
+            : say(
+                '今は入力欄を使えません。必要な文章は、破棄するか閉じる前に写してください。',
+                'The input field is not available right now. Copy any text you need before discarding it or closing.',
+              )}
         </Hint>
       </div>
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={session.close}>
-          戻る
+          {say('戻る', 'Back')}
         </Button>
         <Button type="button" variant="outline" onClick={onDiscard}>
-          破棄する
+          {say('破棄する', 'Discard')}
         </Button>
         {reusable && (
           <Button type="button" variant="outline" onClick={onReuse}>
-            再利用する
+            {say('再利用する', 'Reuse')}
           </Button>
         )}
       </DialogFooter>
@@ -146,17 +193,32 @@ function KeptChoice({
 export function KeptNotice({ kind, kept, revision }: { kind: TextKind; kept?: UnsentInput; revision: number }) {
   if (!kept) return null;
   const same = kept.revision === revision;
+  const title = kept.draft
+    ? say('書きかけの文章を戻しました', 'Your draft has been restored')
+    : say('前回の入力を戻しました', 'Your previous input has been restored');
   if (kept.draft && same)
     return (
-      <Notice title="書きかけの文章を戻しました">
-        <p>まだ送信していません。続きを書けます。</p>
+      <Notice title={title}>
+        <p>
+          {say('まだ送信していません。続きを書けます。', 'It has not been sent. You can continue writing.')}
+        </p>
       </Notice>
     );
+  const repick = !same && (kept.paths !== undefined || kept.picks !== undefined);
   return (
-    <Notice title={kept.draft ? '書きかけの文章を戻しました' : '前回の入力を戻しました'}>
+    <Notice title={title}>
       <p>
-        今の版（r{revision}）に合うか確認してください。
-        {!same && (kept.paths || kept.picks) && '前の版での選択は引き継いでいません。選び直してください。'}
+        {sentences(
+          say(
+            `今の版（r${revision}）に合うか確認してください。`,
+            `Check that it fits the current version (r${revision}).`,
+          ),
+          repick &&
+            say(
+              '前の版での選択は引き継いでいません。選び直してください。',
+              'Selections made for the earlier version were not carried over. Select them again.',
+            ),
+        )}
       </p>
       <KeptContext kind={kind} kept={kept} />
     </Notice>
@@ -168,13 +230,13 @@ export function DiscardKept({ kept, onDiscard }: Pick<KeptForm, 'kept' | 'onDisc
   if (!kept) return null;
   return (
     <Button type="button" variant="ghost" size="sm" className="justify-self-start" onClick={onDiscard}>
-      破棄して書き直す
+      {say('破棄して書き直す', 'Discard and start again')}
     </Button>
   );
 }
 
 /** 画面で書いている内容。question は、何に向けて書いたか。 */
-export type Composed = DirectionInput & { question: string };
+export type Composed = DirectionInput & { question: Text | string };
 
 export function writeText(
   { api }: ActionSession,

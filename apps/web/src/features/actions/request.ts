@@ -1,4 +1,5 @@
-import type { Api } from '@/lib/api';
+import { ApiError, type Api } from '@/lib/api';
+import { read, say, type Text, text } from '@/lib/locale';
 import type { ActionInput, ActionKind, Brief, TaskMode } from '@/lib/types';
 import type { DirectionKind, Target, TextKind } from './contract';
 import type { DirectionInput, UnsentInput, UnsentStore } from './unsent';
@@ -15,14 +16,25 @@ export interface ActionFields {
   implement?: AmendRequest;
 }
 
-// 送信前の入力の不足。何も送っていない。
-export class InputError extends Error {}
+// 送信前の入力の不足。何も送っていない。案内を出したまま言語を替えても読めるよう、対訳のまま持つ。
+export class InputError extends Error {
+  readonly note: Text | string;
+  constructor(note: Text | string) {
+    super(read(note));
+    this.note = note;
+  }
+}
+
+const NOT_SENT = text(
+  '確認中にタスクが更新されたため、送信していません。',
+  'This task was updated while you were reviewing it, so nothing was sent.',
+);
 
 // 開いたときの版と今の版が違う。何も送っていない。
 export class StaleTaskError extends Error {
   readonly status = 409;
   constructor() {
-    super('確認中にタスクが更新されたため、送信していません。');
+    super(read(NOT_SENT));
   }
 }
 
@@ -69,7 +81,7 @@ export interface TextRequest {
   opened: Target;
   live: Target;
   kind: TextKind;
-  question: string;
+  question: Text | string;
   input: DirectionInput;
 }
 
@@ -105,10 +117,15 @@ export async function sendText(request: TextRequest, fields: ActionFields): Prom
   return updated;
 }
 
+export const NOTE_MISSING = text('内容を入力してください。', 'Enter your message.');
+
 export async function sendDirection(request: DirectionRequest): Promise<Target> {
   const { input } = request;
-  if (input.paths?.length === 0) throw new InputError('変更してよいファイルを選んでください。');
-  if (!input.note) throw new InputError('内容を入力してください。');
+  if (input.paths?.length === 0)
+    throw new InputError(
+      text('変更してよいファイルを選んでください。', 'Select the files that may be changed.'),
+    );
+  if (!input.note) throw new InputError(NOTE_MISSING);
   return sendText(request, { note: input.note, paths: input.paths });
 }
 
@@ -125,30 +142,77 @@ export function isUncertain(error: unknown): boolean {
 }
 
 // 文章を入力欄に戻せないときの案内。操作は選べる場合もあるので、操作を使えないとは伝えない。
-const TEXT_STRANDED = '今は入力欄を使えません。必要な文章は、閉じる前に写してください。';
+const STRANDED = text(
+  '今は入力欄を使えません。必要な文章は、閉じる前に写してください。',
+  'The input field is not available right now. Copy any text you need before closing.',
+);
 
+const FAILED = text(
+  '操作に失敗しました。状態を確認してください。',
+  'The action failed. Check the task status.',
+);
+
+// 画面が作った失敗は対訳で返す。原文しかないサーバーの説明は、どちらの言語でも原文のまま使う。
+export function messageOf(error: unknown, fallback: Text = FAILED): Text {
+  if (error instanceof StaleTaskError) return NOT_SENT;
+  let message: Text | string = '';
+  if (error instanceof InputError) message = error.note;
+  else if (error instanceof ApiError) message = error.text;
+  else if (error instanceof Error) message = error.message;
+  if (!message) return fallback;
+  return typeof message === 'string' ? text(message, message) : message;
+}
+
+// 失敗の案内。知らせたまま言語を替えても読めるよう、対訳のまま返す。
 // reusable は、同じ操作を開き直したときに、文章を入力欄に戻せるか。
-export function describeFailure(error: unknown, keepsInput: boolean, reusable = true): string {
-  const message =
-    error instanceof Error && error.message ? error.message : '操作に失敗しました。状態を確認してください。';
+export function failureNotice(error: unknown, keepsInput: boolean, reusable = true): Text {
+  const message = messageOf(error);
   const uncertain = isUncertain(error);
   if (uncertain && keepsInput)
     return reusable
-      ? '送信を確認できません。入力は残しています。一度閉じて最新の状態を確認してください。開き直すと再利用か破棄を選べます。'
-      : `送信を確認できません。${TEXT_STRANDED}その後、最新の状態を確認してください。`;
-  if (statusOf(error) === 409) return `${message.replace(/。$/, '')}。最新の状態を確認してください。`;
+      ? text(
+          '送信を確認できません。入力は残しています。一度閉じて最新の状態を確認してください。開き直すと再利用か破棄を選べます。',
+          'Could not confirm that your input was sent. It has been kept. Close this dialog and check the latest status. When you reopen it, you can reuse or discard your input.',
+        )
+      : text(
+          `送信を確認できません。${STRANDED.ja}その後、最新の状態を確認してください。`,
+          `Could not confirm that your input was sent. ${STRANDED.en} Then check the latest status.`,
+        );
+  if (statusOf(error) === 409)
+    return text(
+      `${message.ja.replace(/。$/, '')}。最新の状態を確認してください。`,
+      `${/[.!?。！？]$/.test(message.en) ? message.en : `${message.en}.`} Check the latest status.`,
+    );
   if (!uncertain) return message;
-  return '操作の結果を確認できません。もう一度操作する前に、最新の状態を確認してください。';
+  return text(
+    '操作の結果を確認できません。もう一度操作する前に、最新の状態を確認してください。',
+    'Could not confirm the result of this action. Check the latest status before trying again.',
+  );
 }
 
-const STALE = '確認中にタスクが更新されました。この内容のままでは送信できません。';
+export const describeFailure = (error: unknown, keepsInput: boolean, reusable = true): string =>
+  read(failureNotice(error, keepsInput, reusable));
+
+const staleNote = (): string =>
+  say(
+    '確認中にタスクが更新されました。この内容のままでは送信できません。',
+    'This task was updated while you were reviewing it. You cannot submit it as shown here.',
+  );
 
 // 開いている間に版が進んだときの案内。進んだ後の版で文章を入力欄に戻せないなら、戻れるようには案内しない。
 export function describeStale(keepsInput: boolean, reusable: boolean): string {
-  if (!keepsInput) return `${STALE}一度閉じて、最新の状態を確認してください。`;
+  const stale = staleNote();
+  if (!keepsInput)
+    return say(
+      `${stale}一度閉じて、最新の状態を確認してください。`,
+      `${stale} Close this dialog and check the latest status.`,
+    );
   return reusable
-    ? `${STALE}書いた文章は残ります。一度閉じて最新の状態を確認し、同じ操作を開き直すと、再利用か破棄を選べます。`
-    : `${STALE}${TEXT_STRANDED}`;
+    ? say(
+        `${stale}書いた文章は残ります。一度閉じて最新の状態を確認し、同じ操作を開き直すと、再利用か破棄を選べます。`,
+        `${stale} Your text is kept. Close this dialog, check the latest status, and reopen the same action to reuse or discard it.`,
+      )
+    : say(`${stale}${STRANDED.ja}`, `${stale} ${STRANDED.en}`);
 }
 
 // 受理されなかった送信。kept は、失敗した時点で、書いた文章を残していたか。
@@ -180,7 +244,7 @@ export function formNotes(
   const { cause, kept } = failure;
   if (cause instanceof InputError || cause instanceof StaleTaskError) return [moved];
   // 受領が不明な文章の案内には、閉じて確かめる手順がすでにある。
-  return [result, kept && isUncertain(cause) ? STALE : moved];
+  return [result, kept && isUncertain(cause) ? staleNote() : moved];
 }
 
 export function patchPath(taskId: string, digest: string): string {

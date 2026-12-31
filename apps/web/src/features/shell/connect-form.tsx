@@ -3,8 +3,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { createApi } from '@/lib/api';
+import { read, say, text, type Text } from '@/lib/locale';
 import type { Catalog } from '@/lib/types';
-import { messageOf } from './session';
+import { reasonOf } from './session';
 
 type Props = { onConnect: (token: string) => void; autoFocus?: boolean };
 
@@ -12,7 +13,7 @@ type Props = { onConnect: (token: string) => void; autoFocus?: boolean };
 export function ConnectForm({ onConnect, autoFocus = false }: Props) {
   const id = useId();
   const [token, setToken] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Text | string>('');
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
 
@@ -23,7 +24,7 @@ export function ConnectForm({ onConnect, autoFocus = false }: Props) {
     if (request.current) return;
     const value = token.trim();
     if (!value) {
-      setError('接続トークンを入力してください。');
+      setError(text('接続トークンを入力してください。', 'Enter the connection token.'));
       return;
     }
     const controller = new AbortController();
@@ -34,7 +35,7 @@ export function ConnectForm({ onConnect, autoFocus = false }: Props) {
       await createApi(value).get<Catalog>('/api/catalog', { signal: controller.signal });
       if (!controller.signal.aborted) onConnect(value);
     } catch (reason) {
-      if (!controller.signal.aborted) setError(messageOf(reason));
+      if (!controller.signal.aborted) setError(reasonOf(reason));
     } finally {
       request.current = null;
       setBusy(false);
@@ -43,7 +44,7 @@ export function ConnectForm({ onConnect, autoFocus = false }: Props) {
 
   return (
     <form id="connect" onSubmit={submit} className="grid gap-3">
-      <Label htmlFor={`${id}-token`}>接続トークン</Label>
+      <Label htmlFor={`${id}-token`}>{say('接続トークン', 'Connection token')}</Label>
       <Input
         id={`${id}-token`}
         name="token"
@@ -58,11 +59,11 @@ export function ConnectForm({ onConnect, autoFocus = false }: Props) {
       />
       {error && (
         <p id={`${id}-error`} role="alert" className="text-sm text-destructive">
-          {error}
+          {read(error)}
         </p>
       )}
       <Button type="submit" size="lg" disabled={busy} className="justify-self-start">
-        {busy ? '確認しています…' : '接続する'}
+        {busy ? say('確認しています…', 'Checking…') : say('接続する', 'Connect')}
       </Button>
     </form>
   );

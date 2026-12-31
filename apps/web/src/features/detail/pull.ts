@@ -3,7 +3,8 @@
 // 投稿をレビューに渡したかと、その理由は、サーバーが CLI と共通の規則で選ぶ。画面では選び直さない。
 
 import { availableActions, isHeld } from '@/features/actions/available';
-import { ACTION_LABELS } from '@/features/actions/labels';
+import { ACTION_LABELS, amount, sentences } from '@/features/actions/labels';
+import { read, say, type Text, text } from '@/lib/locale';
 import { lookup } from '@/lib/lookup';
 import { approvesOnPull, draftLifted, pullPhase, reviewsPull, watchFailed } from '@/lib/publication';
 import type { Lens, PostReason } from '@/lib/types';
@@ -126,14 +127,23 @@ const isPublished = (t: TaskView, head: string): boolean => t.pr_head !== undefi
 
 /** 発行した版の記録を、今の状況として示せない理由。示せるときは空。 */
 function staleNote(t: TaskView): string {
-  if (!isOpen(t)) return 'PR の今の状態は、上の表示で確認してください。';
-  return watchFailed(t) ? 'その後の自動確認に失敗しています。今の状態は GitHub で確認してください。' : '';
+  if (!isOpen(t))
+    return say(
+      'PR の今の状態は、上の表示で確認してください。',
+      'See the notice above for the current status of the PR.',
+    );
+  return watchFailed(t)
+    ? say(
+        'その後の自動確認に失敗しています。今の状態は GitHub で確認してください。',
+        'Automatic checks have failed since then. Check the current status on GitHub.',
+      )
+    : '';
 }
 
 const isLive = (t: TaskView, head: string): boolean => isPublished(t, head) && staleNote(t) === '';
 
 /** 今の成功や、人への求めに見せない書き方。 */
-const former = (label: string): string => `当時は「${label}」`;
+const former = (label: string): string => say(`当時は「${label}」`, `“${label}” at that time`);
 
 export function pullActivity(view: DetailView): PullActivity | null {
   const { pull_posts: posts, task: t } = view;
@@ -148,7 +158,12 @@ export function pullActivity(view: DetailView): PullActivity | null {
     );
   const stale = [feed, review].some((record) => record && isPublished(t, record.head)) ? staleNote(t) : '';
   return {
-    record: stale && `最後に確認できたときの記録です。${stale}`,
+    record:
+      stale &&
+      sentences(
+        say('最後に確認できたときの記録です。', 'This is the record from the last successful check.'),
+        stale,
+      ),
     github: githubLines(t, feed),
     review: current ? summary : null,
     past: current ? null : summary,
@@ -167,22 +182,51 @@ function matched<T extends { id: string }>(entries: List<T>, posts: List<PostVie
   });
 }
 
-const CI_NOTES: Readonly<Record<PullFeedView['ci'], string>> = {
-  none: 'この版への報告はありません。合格とは扱いません。',
-  pending: '結果はまだ決まっていません。',
-  success: '承認とは別です。',
-  failure: 'GitHub で失敗した検査を確認してください。',
-  unknown: '結果を取得できていません。成功とは扱いません。',
+const CI_NOTES: Readonly<Record<PullFeedView['ci'], Text>> = {
+  none: text(
+    'この版への報告はありません。合格とは扱いません。',
+    'Nothing has been reported for this version. This is not treated as a pass.',
+  ),
+  pending: text('結果はまだ決まっていません。', 'The result is not final yet.'),
+  success: text('承認とは別です。', 'This is separate from approval.'),
+  failure: text('GitHub で失敗した検査を確認してください。', 'Look at the failed checks on GitHub.'),
+  unknown: text(
+    '結果を取得できていません。成功とは扱いません。',
+    'The result could not be fetched. It is not treated as a pass.',
+  ),
 };
+
+/** 今の版ではない取り込みの説明。どの版のものかを添える。 */
+function otherHeadNote(t: TaskView, feed: PullFeedView): string {
+  const stale = say('今の版の状況ではありません。', 'It does not show the status of the current version.');
+  if (feed.head !== t.pr_previous)
+    return sentences(
+      say(
+        '発行した版と違う先端の記録です。',
+        'This is the record for a head that differs from the issued version.',
+      ),
+      stale,
+    );
+  // 修正が止まっている間は、前に発行した版のマージだけが取り込まれる。
+  return sentences(
+    feed.status === 'merged'
+      ? say(
+          'マージ済みの、前に発行した版の記録です。',
+          'This is the record for the previously issued version, which has been merged.',
+        )
+      : say('前に発行した版の記録です。', 'This is the record for the previously issued version.'),
+    stale,
+  );
+}
 
 function githubLines(t: TaskView, feed: PullFeedView | undefined): ProofLine[] {
   if (!feed)
     return [
       {
-        name: 'GitHub の取り込み',
+        name: say('GitHub の取り込み', 'Data from GitHub'),
         tone: 'idle',
-        label: '記録なし',
-        text: 'PR の投稿と CI は、GitHub で確認してください。',
+        label: say('記録なし', 'No record'),
+        text: say('PR の投稿と CI は、GitHub で確認してください。', 'Check the PR comments and CI on GitHub.'),
       },
     ];
   const same = isPublished(t, feed.head);
@@ -190,58 +234,94 @@ function githubLines(t: TaskView, feed: PullFeedView | undefined): ProofLine[] {
   const ci = lookup(CI_STATES, feed.ci) ?? CI_STATES.unknown;
   const count = list(feed.comments).length;
   const draft = feed.draft
-    ? '発行した版と同じ先端で、下書きのままです。'
-    : '発行した版と同じ先端です。下書きが解除されているため、自動のレビューと修正は行いません。';
-  // 修正が止まっている間は、前に発行した版のマージだけが取り込まれる。
-  const previous = feed.status === 'merged' ? 'マージ済みの、前に発行した版' : '前に発行した版';
-  const origin = feed.head === t.pr_previous ? previous : '発行した版と違う先端';
-  const old = `${origin}の記録です。今の版の状況ではありません。`;
-  const result = live ? (lookup(CI_NOTES, feed.ci) ?? CI_NOTES.unknown) : '';
+    ? say(
+        '発行した版と同じ先端で、下書きのままです。',
+        'The PR head is the same as the issued version, and the PR is still a draft.',
+      )
+    : say(
+        '発行した版と同じ先端です。下書きが解除されているため、自動のレビューと修正は行いません。',
+        'The PR head is the same as the issued version. The PR is no longer a draft, so automated review and fixes will not run.',
+      );
+  const result = live ? read(lookup(CI_NOTES, feed.ci) ?? CI_NOTES.unknown) : '';
   return [
     {
-      name: '取り込んだ版',
+      name: say('取り込んだ版', 'Fetched version'),
       // マージを確かめた版は、止まっているようにも、対応が要るようにも見せない。
       tone: live ? 'active' : same && pullPhase(t) === 'merged' ? 'idle' : 'hold',
       label: short(feed.head),
-      text: live ? draft : same ? '発行した版の記録です。' : old,
+      text: live
+        ? draft
+        : same
+          ? say('発行した版の記録です。', 'This is the record for the issued version.')
+          : otherHeadNote(t, feed),
     },
     {
-      name: 'GitHub の CI',
+      name: say('GitHub の CI', 'GitHub CI'),
       // ほかの版や、確かめ直せていないときの成功を、今の成功に見せない。
       tone: live ? ci.tone : 'idle',
       label: same && !live ? former(ci.label) : ci.label,
-      text: same ? result : '今の版の結果ではありません。',
+      text: same
+        ? result
+        : say('今の版の結果ではありません。', 'This is not a result for the current version.'),
     },
     {
-      name: 'GitHub の投稿',
+      name: say('GitHub の投稿', 'GitHub comments'),
       tone: feed.partial ? 'hold' : 'idle',
-      label: feed.partial ? `${count} 件・一部のみ` : `${count} 件`,
+      label: feed.partial
+        ? say(`${count} 件・一部のみ`, `${amount(count, 'comment')} · partial`)
+        : say(`${count} 件`, amount(count, 'comment')),
       text: feed.partial
-        ? '取り込めていない投稿か、権限を確認できていない投稿者があります。ここにないことは、指摘がないことを示しません。'
-        : '取り込んだだけでは、承認にも修正の指示にもなりません。',
+        ? say(
+            '取り込めていない投稿か、権限を確認できていない投稿者があります。ここにないことは、指摘がないことを示しません。',
+            'Some comments could not be fetched, or some authors’ permissions could not be confirmed. If something is not here, that does not mean nothing was raised.',
+          )
+        : say(
+            '取り込んだだけでは、承認にも修正の指示にもなりません。',
+            'Fetching a comment does not make it an approval or an instruction to make changes.',
+          ),
     },
   ];
 }
 
-const REVIEW_NOTES: Readonly<Record<PullReviewView['phase'], string>> = {
-  observing: '観点ごとに順に確認しています。採否はまだ決まっていません。',
-  deciding: '報告、投稿、CI を照合しています。採否はまだ決まっていません。',
-  clear: 'レビューの結果で、承認ではありません。',
-  attention: '自動では決めずに止めています。',
-  fix: '修正候補はまだ差分にも PR にも反映していません。',
-  incomplete: '問題がないとは扱いません。',
-  applied: '修正を始めた記録です。解消したかは、更新した版で確かめます。',
+const REVIEW_NOTES: Readonly<Record<PullReviewView['phase'], Text>> = {
+  observing: text(
+    '観点ごとに順に確認しています。採否はまだ決まっていません。',
+    'Checking one perspective after another. Nothing has been decided yet.',
+  ),
+  deciding: text(
+    '報告、投稿、CI を照合しています。採否はまだ決まっていません。',
+    'Comparing the reports, comments, and CI. Nothing has been decided yet.',
+  ),
+  clear: text('レビューの結果で、承認ではありません。', 'This is a review result, not an approval.'),
+  attention: text(
+    '自動では決めずに止めています。',
+    'This is on hold because it was not decided automatically.',
+  ),
+  fix: text(
+    '修正候補はまだ差分にも PR にも反映していません。',
+    'The proposed fix has not been applied to the changes or the PR yet.',
+  ),
+  incomplete: text('問題がないとは扱いません。', 'This does not mean there are no problems.'),
+  applied: text(
+    '修正を始めた記録です。解消したかは、更新した版で確かめます。',
+    'This records that a fix was started. Whether it solved the problem is checked on the updated version.',
+  ),
 };
 
-const ciLabel = (ci: PullFeedView['ci']): string => (lookup(CI_STATES, ci) ?? CI_STATES.unknown).label;
+/** この画面が知らない CI の結果は、確認できない結果と同じに扱う。 */
+const knownCi = (ci: PullFeedView['ci']): PullFeedView['ci'] => (lookup(CI_STATES, ci) ? ci : 'unknown');
+const ciLabel = (ci: PullFeedView['ci']): string => CI_STATES[knownCi(ci)].label;
 
 /** 同じ先端でも、CI はレビューを始めた後に変わる。保存した要点は書き換えず、二つの時点を並べる。 */
 function ciChange({ pr_feed: feed }: TaskView, { ci, head, summary }: PullReviewView): string {
   if (!summary || !feed || feed.head !== head) return '';
-  const start = ciLabel(ci);
-  const last = ciLabel(feed.ci);
-  if (start === last) return '';
-  return `CI はレビュー開始時「${start}」、最後の取り込みで「${last}」でした。`;
+  // 表示名は言語で変わるので、結果の値で比べる。
+  if (knownCi(ci) === knownCi(feed.ci)) return '';
+  const [start, last] = [ciLabel(ci), ciLabel(feed.ci)];
+  return say(
+    `CI はレビュー開始時「${start}」、最後の取り込みで「${last}」でした。`,
+    `CI was “${start}” when the review started and “${last}” when last fetched.`,
+  );
 }
 
 const inProgress = ({ phase }: PullReviewView): boolean => phase === 'observing' || phase === 'deciding';
@@ -251,16 +331,26 @@ const isActive = (t: TaskView, review: PullReviewView): boolean =>
 /** 段階そのものの名前。途中で止まったものと、この画面が知らない段階を、問題なしに見せない。 */
 function phaseStatus(t: TaskView, review: PullReviewView): Status & { note: string } {
   if (inProgress(review) && !isActive(t, review))
-    return { label: '途中で停止', tone: 'hold', note: '採否は決まっていません。問題がないとは扱いません。' };
+    return {
+      label: say('途中で停止', 'Stopped partway'),
+      tone: 'hold',
+      note: say(
+        '採否は決まっていません。問題がないとは扱いません。',
+        'Nothing has been decided. This does not mean there are no problems.',
+      ),
+    };
   const status = lookup(PULL_REVIEWS, review.phase);
   const note = lookup(REVIEW_NOTES, review.phase);
   if (!status || !note)
     return {
-      label: '結果を判別できず',
+      label: say('結果を判別できず', 'Unrecognized result'),
       tone: 'hold',
-      note: 'この画面では判別できない結果です。問題がないとは扱いません。',
+      note: say(
+        'この画面では判別できない結果です。問題がないとは扱いません。',
+        'This screen cannot interpret the result. This does not mean there are no problems.',
+      ),
     };
-  return { ...status, note };
+  return { ...status, note: read(note) };
 }
 
 /** 前の版、終わった PR、確かめ直せていない PR の結果を、今の成功や警告として目立たせない。 */
@@ -281,7 +371,9 @@ const handsOver = (t: TaskView, { head, phase }: PullReviewView): boolean =>
 
 function reviewSummary(t: TaskView, review: PullReviewView, received: List<ReceivedPostView>): ReviewSummary {
   const { judgment } = review;
-  const missing = isActive(t, review) ? '確認を待っています' : 'この観点の報告はありません';
+  const missing = isActive(t, review)
+    ? say('確認を待っています', 'Waiting to be checked')
+    : say('この観点の報告はありません', 'There is no report for this perspective');
   const verdict = judgment?.verdict;
   // 総合判断が修正を求めたときの要約には入らないので、判定によらずに数える。
   const demands = list(review.comments).filter((post) => post.request_changes).length;
@@ -292,13 +384,33 @@ function reviewSummary(t: TaskView, review: PullReviewView, received: List<Recei
   return {
     ...reviewStatus(t, review),
     head: short(review.head),
-    ciChange: change && !settled ? `${change}次の要点は、書いた時点の記録です。` : change,
+    ciChange:
+      change && !settled
+        ? sentences(
+            change,
+            say(
+              '次の要点は、書いた時点の記録です。',
+              'The review summary is a record from when it was written.',
+            ),
+          )
+        : change,
     summary: settled ? '' : review.summary,
     facts: [
-      ['レビューした版', `${short(review.head)}（この版で ${review.round} 回目）`],
-      ['開始時の CI', ciLabel(review.ci)],
-      ...(settled && review.summary ? [['書いた時点の要点', review.summary] as const] : []),
-      ...(demands > 0 ? [['変更の要求', `${demands} 件`] as const] : []),
+      [
+        say('レビューした版', 'Reviewed version'),
+        say(
+          `${short(review.head)}（この版で ${review.round} 回目）`,
+          `${short(review.head)} (review ${review.round} of this version)`,
+        ),
+      ],
+      [say('開始時の CI', 'CI at the start'), ciLabel(review.ci)],
+      ...(settled && review.summary
+        ? [[say('書いた時点の要点', 'Summary when written'), review.summary] as const]
+        : []),
+      // Sacty の「修正を依頼」も英語では Request changes なので、GitHub の投稿だと書く。
+      ...(demands > 0
+        ? [[say('変更の要求', 'Changes requested on GitHub'), say(`${demands} 件`, String(demands))] as const]
+        : []),
     ],
     groups: managed(t)
       ? reportGroups(review.reports, judgment, false).map((group) =>
@@ -308,9 +420,9 @@ function reviewSummary(t: TaskView, review: PullReviewView, received: List<Recei
     advice: managed(t) ? [] : adviceRows(review, missing),
     verdict: verdict
       ? {
-          name: '総合判断',
+          name: say('総合判断', 'Overall decision'),
           tone: isLive(t, review.head) ? (lookup(VERDICT_TONES, verdict) ?? 'idle') : 'idle',
-          label: nameOf(VERDICTS, verdict, '未判定'),
+          label: nameOf(VERDICTS, verdict, VERDICTS.pending),
           text: judgment?.action ?? '',
         }
       : null,
@@ -332,133 +444,198 @@ function adviceRows({ opinions }: PullReviewView, missing: string): AdviceRow[] 
       name,
       // 指摘がなくても、合格の印は付けない。
       tone: verdict === 'pass' ? 'active' : (lookup(VERDICT_TONES, verdict) ?? 'idle'),
-      label: opinion ? nameOf(ADVICE, verdict, '未判定') : '未着',
+      label: opinion ? nameOf(ADVICE, verdict, ADVICE.pending) : say('未着', 'Not received'),
       summary: opinion?.summary ?? missing,
       findings: opinion?.findings,
     };
   });
 }
 
-interface Treatment extends Status {
-  reason: string;
+interface Treatment extends Pick<Status, 'tone'> {
+  label: Text | string;
+  reason: Text | string;
 }
 
 /** 今の版のレビューに渡していない投稿の扱い。 */
 const OTHERS: Readonly<Record<PostReason, Treatment>> = {
   asked: {
     tone: 'hold',
-    label: '人に確認を依頼',
-    reason: '今の版への投稿だと確認できない変更の要求です。レビューには渡さず、人に確認を求めました。',
+    label: text('人に確認を依頼', 'A person was asked to check'),
+    reason: text(
+      '今の版への投稿だと確認できない変更の要求です。レビューには渡さず、人に確認を求めました。',
+      'This requests changes, but it could not be confirmed as being for the current version. It was not passed to the automated review. A person was asked to check it instead.',
+    ),
   },
   seen: {
     tone: 'hold',
-    label: '以前の確認で参照',
-    reason: '以前のレビューか、人への確認で扱いました。今の版で解消したかの記録はありません。',
+    label: text('以前の確認で参照', 'Used in an earlier check'),
+    reason: text(
+      '以前のレビューか、人への確認で扱いました。今の版で解消したかの記録はありません。',
+      'This was handled in an earlier review or by asking a person. There is no record of whether it is resolved in the current version.',
+    ),
   },
   edited: {
     tone: 'hold',
-    label: '編集後・未判定',
-    reason: 'レビューの後に編集されています。編集後の内容は、今回の判定に含まれません。',
+    label: text('編集後・未判定', 'Edited · not judged'),
+    reason: text(
+      'レビューの後に編集されています。編集後の内容は、今回の判定に含まれません。',
+      'This was edited after the review. The edited text is not part of this review result.',
+    ),
   },
   late: {
     tone: 'hold',
-    label: 'レビュー開始後に追加',
-    reason: 'レビューを始めた後に届いたか、投稿者を確認できた投稿です。今回の判定に含まれません。',
+    label: text('レビュー開始後に追加', 'Added after the review started'),
+    reason: text(
+      'レビューを始めた後に届いたか、投稿者を確認できた投稿です。今回の判定に含まれません。',
+      'This arrived, or its author was confirmed, after the review started. It is not part of this review result.',
+    ),
   },
   crowded: {
     tone: 'hold',
-    label: '今回の判定の対象外',
-    reason: '一度に確認できる件数の上限で入らなかったか、レビューを始めた後に加わりました。',
+    label: text('今回の判定の対象外', 'Not part of this review result'),
+    reason: text(
+      '一度に確認できる件数の上限で入らなかったか、レビューを始めた後に加わりました。',
+      'This was left out by the limit on how many comments can be checked at once, or it was added after the review started.',
+    ),
   },
   unreviewed: {
     tone: 'hold',
-    label: '取り込みのみ',
-    reason: '今の版のレビューでは、まだ判定していません。',
+    label: text('取り込みのみ', 'Fetched only'),
+    reason: text(
+      '今の版のレビューでは、まだ判定していません。',
+      'The review of the current version has not judged this yet.',
+    ),
   },
   empty: {
     tone: 'hold',
-    label: '本文なし',
-    reason: '読める本文がないため、レビューに渡していません。GitHub で確認してください。',
+    label: text('本文なし', 'No text'),
+    reason: text(
+      '読める本文がないため、レビューに渡していません。GitHub で確認してください。',
+      'There is no readable text, so this was not passed to the automated review. Check it on GitHub.',
+    ),
   },
   elsewhere: {
     tone: 'idle',
-    label: '別の版への投稿',
-    reason: '今の版への指摘とは扱いません。まだ当てはまるなら、今の版に投稿し直してください。',
+    label: text('別の版への投稿', 'For another version'),
+    reason: text(
+      '今の版への指摘とは扱いません。まだ当てはまるなら、今の版に投稿し直してください。',
+      'This is not treated as a finding on the current version. If it still applies, post it again on the current version.',
+    ),
   },
   outdated: {
     tone: 'idle',
-    label: '変更済みの箇所',
-    reason: '投稿の後に箇所が変わったか、対象の版を確認できないため、今の版への指摘とは扱いません。',
+    label: text('変更済みの箇所', 'The location has changed'),
+    reason: text(
+      '投稿の後に箇所が変わったか、対象の版を確認できないため、今の版への指摘とは扱いません。',
+      'The location changed after this was posted, or the version it is for could not be confirmed, so this is not treated as a finding on the current version.',
+    ),
   },
   refused: {
     tone: 'idle',
-    label: '権限なし',
-    reason: 'このリポジトリに書き込める人の投稿ではないため、レビューに渡していません。',
+    label: text('権限なし', 'No write access'),
+    reason: text(
+      'このリポジトリに書き込める人の投稿ではないため、レビューに渡していません。',
+      'This is not from someone who can write to this repository, so it was not passed to the automated review.',
+    ),
   },
   failed: {
     tone: 'hold',
-    label: '権限を未確認',
-    reason: '投稿者の権限を GitHub に照会できなかったため、レビューに渡していません。',
+    label: text('権限を未確認', 'Permission not confirmed'),
+    reason: text(
+      '投稿者の権限を GitHub に照会できなかったため、レビューに渡していません。',
+      'The author’s permission could not be looked up on GitHub, so this was not passed to the automated review.',
+    ),
   },
   unasked: {
     tone: 'hold',
-    label: '権限を未確認',
-    reason: 'このリポジトリに書き込める人の投稿だと確認していないため、レビューに渡していません。',
+    label: text('権限を未確認', 'Permission not confirmed'),
+    reason: text(
+      'このリポジトリに書き込める人の投稿だと確認していないため、レビューに渡していません。',
+      'It has not been confirmed that the author can write to this repository, so this was not passed to the automated review.',
+    ),
   },
 };
 const UNKNOWN: Treatment = {
   tone: 'hold',
-  label: '扱いを判別できず',
-  reason: 'この画面では判別できない扱いです。GitHub で確認してください。',
+  label: text('扱いを判別できず', 'Unrecognized handling'),
+  reason: text(
+    'この画面では判別できない扱いです。GitHub で確認してください。',
+    'This screen cannot interpret how this was handled. Check it on GitHub.',
+  ),
 };
 
 /** レビューに渡した投稿の扱い。投稿ごとの採否は記録されないので、全体の結果から推測しない。 */
 function receivedTreatment(t: TaskView, review: PullReviewView, { cut, since }: ReceivedPostView): Treatment {
-  const reasons = [
-    `投稿ごとの採否は記録していません。レビュー全体の結果は「${phaseStatus(t, review).label}」です。`,
-    cut ? '長いため、全文はレビューに渡せていません。' : '',
-    since === 'gone' ? '最新の取り込みにはありません。' : '',
-    since === 'edited' ? 'この後に編集されています。' : '',
-  ];
+  const { label } = phaseStatus(t, review);
   return {
     tone: isLive(t, review.head) ? 'active' : 'idle',
-    label: 'レビューで参照',
-    reason: reasons.join(''),
+    label: say('レビューで参照', 'Used in the review'),
+    reason: sentences(
+      say(
+        `投稿ごとの採否は記録していません。レビュー全体の結果は「${label}」です。`,
+        `Decisions on individual comments are not recorded. The result of the review as a whole is “${label}”.`,
+      ),
+      cut &&
+        say('長いため、全文はレビューに渡せていません。', 'It was too long to pass to the review in full.'),
+      since === 'gone' && say('最新の取り込みにはありません。', 'It is not in the latest fetch.'),
+      since === 'edited' && say('この後に編集されています。', 'It was edited after that.'),
+    ),
   };
 }
+
+/** 前の語に添える注記。 */
+const noted = (ja: string, en: string): string => say(`（${ja}）`, ` (${en})`);
 
 function postRow(t: TaskView, post: PostView, treatment: Treatment): PostRow {
   const { author, body, head, kind, outdated, path, permission, truncated, trusted, updated_at: at } = post;
   const time = Date.parse(at);
   const line = body.trim().replace(/\s+/g, ' ');
   const place = path ? `${path}${post.line === undefined ? '' : `:${post.line}`}` : '';
+  const unrecorded = say('記録なし', 'No record');
   const version = head
-    ? `${short(head)}（${isPublished(t, head) ? '発行した版' : '発行した版とは別'}）`
-    : '記録なし';
+    ? short(head) +
+      (isPublished(t, head)
+        ? noted('発行した版', 'issued version')
+        : noted('発行した版とは別', 'not the issued version'))
+    : unrecorded;
   const { label, reason, tone } = treatment;
   return {
     id: post.id,
-    label,
+    label: read(label),
     tone,
-    reason,
-    title: `${author} · ${nameOf(POST_KINDS, kind, '投稿')}${post.request_changes ? '（変更の要求）' : ''}`,
+    reason: read(reason),
+    title: `${author} · ${nameOf(POST_KINDS, kind, say('投稿', 'Post'))}${
+      post.request_changes ? noted('変更の要求', 'changes requested') : ''
+    }`,
     body,
     excerpt: [...line].length > EXCERPT ? `${[...line].slice(0, EXCERPT).join('')}…` : line,
     note: truncated
       ? body
-        ? '長い投稿のため、先頭だけを取り込んでいます。'
-        : '長い投稿のため、本文を取り込んでいません。'
+        ? say(
+            '長い投稿のため、先頭だけを取り込んでいます。',
+            'This is long, so only the beginning was fetched.',
+          )
+        : say('長い投稿のため、本文を取り込んでいません。', 'This is long, so its text was not fetched.')
       : line
         ? ''
-        : '本文はありません。',
+        : say('本文はありません。', 'There is no text.'),
     facts: [
       [
-        '投稿者の権限',
-        trusted ? '書き込める人と確認済み' : permission === 'refused' ? '書き込み権限なし' : '未確認',
+        say('投稿者の権限', 'Author’s permission'),
+        trusted
+          ? say('書き込める人と確認済み', 'Confirmed to have write access')
+          : permission === 'refused'
+            ? say('書き込み権限なし', 'No write access')
+            : say('未確認', 'Not confirmed'),
       ],
-      ['場所', place ? `${place}${outdated ? '（変更済みか、対象の版が不明）' : ''}` : 'PR 全体'],
-      ['対象の版', version],
-      ['投稿・編集', Number.isNaN(time) ? '記録なし' : stamp(time)],
+      [
+        say('場所', 'Location'),
+        place
+          ? place + (outdated ? noted('変更済みか、対象の版が不明', 'changed, or its version is unknown') : '')
+          : say('PR 全体', 'The whole PR'),
+      ],
+      [say('対象の版', 'For version'), version],
+      [say('投稿・編集', 'Posted or edited'), Number.isNaN(time) ? unrecorded : stamp(time)],
     ],
     link: postLink(post.url, t.published_url),
   };
@@ -467,7 +644,11 @@ function postRow(t: TaskView, post: PostView, treatment: Treatment): PostRow {
 /** レビューがまだ判定していない投稿の件数。前に扱ったものを、新しい投稿のように数えない。 */
 function leftNote(pending: List<OtherPostView>): string {
   const left = list(pending).filter(({ reason }) => reason !== 'seen').length;
-  return left > 0 ? `レビューで判定していない投稿が ${left} 件あります。` : '';
+  if (left === 0) return '';
+  return say(
+    `レビューで判定していない投稿が ${left} 件あります。`,
+    `${amount(left, 'comment has', 'comments have')} not been judged in the review.`,
+  );
 }
 
 /** 今の状況の説明は、上の PR の案内が行う。ここでは同じ文を繰り返さず、続け方だけを示す。 */
@@ -476,59 +657,116 @@ function nextSteps(view: DetailView, review: PullReviewView | undefined): string
   if (!isOpen(t)) return [];
   const offered = availableActions(view, false);
   const cleanup = offered.includes('cleanup')
-    ? `「${ACTION_LABELS.cleanup}」を選び、残った実行環境を片付けてください。`
+    ? say(
+        `「${ACTION_LABELS.cleanup}」を選び、残った実行環境を片付けてください。`,
+        `Select “${ACTION_LABELS.cleanup}” to clean up the remaining runtime environment.`,
+      )
     : '';
   const left = leftNote(view.pull_posts?.pending);
   const steps = (...texts: string[]) => [...texts, left].filter(Boolean);
   // 使えない版では、レビューのどの結果からも、マージや自動の修正に進まない。
   if (isHeld(view))
     return steps(
-      'レビューの結果にかかわらず、この PR はマージしないでください。修正候補があっても、自動では直しません。',
-      '上の案内を読み、この依頼を続けるか、この版をやめるかを決めてください。',
+      say(
+        'レビューの結果にかかわらず、この PR はマージしないでください。修正候補があっても、自動では直しません。',
+        'Whatever the review result is, do not merge this PR. Even if there is a proposed fix, it will not be applied automatically.',
+      ),
+      say(
+        '上の案内を読み、この依頼を続けるか、この版をやめるかを決めてください。',
+        'Read the notice above, then decide whether to continue this task or stop using this version.',
+      ),
       cleanup,
     );
   if (reviewsPull(t)) {
     if (running(t)) return [];
-    return [cleanup || 'GitHub で差分と CI を直接確認してください。'];
+    return [
+      cleanup ||
+        say('GitHub で差分と CI を直接確認してください。', 'Check the changes and CI directly on GitHub.'),
+    ];
   }
   const lifted = draftLifted(t);
   // 下書きを解除した PR への修正の依頼は、サーバーが受け付けない。
+  // GitHub のレビューにも Request changes があるので、英語では Sacty の操作だと書く。
   const revise = !offered.includes('revise')
     ? ''
     : lifted
-      ? '直すときは、先に GitHub で PR を下書きに戻してください。'
-      : `直すときは「${ACTION_LABELS.revise}」で、直す内容を伝えます。`;
-  if (!review) {
-    const waiting = lifted ? '自動のレビューは行いません。' : '今の版のレビュー結果はまだありません。';
-    return steps(`${waiting}GitHub で差分と CI を確認できます。`);
-  }
+      ? say(
+          '直すときは、先に GitHub で PR を下書きに戻してください。',
+          'To make changes, first convert the PR back to a draft on GitHub.',
+        )
+      : say(
+          `直すときは「${ACTION_LABELS.revise}」で、直す内容を伝えます。`,
+          `To make changes, use “${ACTION_LABELS.revise}” in Sacty and describe what to fix.`,
+        );
+  if (!review)
+    return steps(
+      sentences(
+        lifted
+          ? say('自動のレビューは行いません。', 'Automated review will not run.')
+          : say(
+              '今の版のレビュー結果はまだありません。',
+              'There is no review result for the current version yet.',
+            ),
+        say('GitHub で差分と CI を確認できます。', 'You can check the changes and CI on GitHub.'),
+      ),
+    );
   const code = openPull(view)?.code;
   switch (review.phase) {
     case 'clear':
       // 指摘がなくても、CI、投稿、PR の状態のどれかが未確認なら、マージに進めるとは書かない。
       return steps(
-        code === 'pull_ready' ? 'GitHub で差分と CI を確かめ、問題がなければ人が PR をマージします。' : '',
+        code === 'pull_ready'
+          ? say(
+              'GitHub で差分と CI を確かめ、問題がなければ人が PR をマージします。',
+              'Check the changes and CI on GitHub. If there are no problems, a person merges the PR.',
+            )
+          : '',
       );
     case 'attention':
       return code === 'pull_attention'
-        ? steps(revise, '直さない場合は、GitHub で差分と CI を確かめてからマージを判断します。')
-        : steps('レビュー結果の保留の理由を確かめてください。', revise);
+        ? steps(
+            revise,
+            say(
+              '直さない場合は、GitHub で差分と CI を確かめてからマージを判断します。',
+              'If you leave it as it is, check the changes and CI on GitHub before deciding whether to merge.',
+            ),
+          )
+        : steps(
+            say('レビュー結果の保留の理由を確かめてください。', 'Check why the review result is on hold.'),
+            revise,
+          );
     case 'fix':
       return steps(
         lifted
-          ? '下書きが解除されているため、自動では修正しません。'
-          : 'PR が今の版の下書きのままで、投稿と CI をすべて確認でき、自動修正の上限内なら、自動で修正を始めます。',
+          ? say(
+              '下書きが解除されているため、自動では修正しません。',
+              'The PR is no longer a draft, so it will not be fixed automatically.',
+            )
+          : say(
+              'PR が今の版の下書きのままで、投稿と CI をすべて確認でき、自動修正の上限内なら、自動で修正を始めます。',
+              'A fix starts automatically only if the PR is still a draft of the current version, all comments and CI could be checked, and the limit on automatic fixes has not been reached.',
+            ),
         lifted
           ? revise
-          : revise && `始まらないときや、別の直し方にするときは「${ACTION_LABELS.revise}」を選びます。`,
+          : revise &&
+              say(
+                `始まらないときや、別の直し方にするときは「${ACTION_LABELS.revise}」を選びます。`,
+                `If it does not start, or you want a different fix, select “${ACTION_LABELS.revise}” in Sacty.`,
+              ),
       );
     case 'applied':
-      return steps('GitHub で今の版の差分を確かめてください。', revise);
+      return steps(
+        say('GitHub で今の版の差分を確かめてください。', 'Check the changes in the current version on GitHub.'),
+        revise,
+      );
     default:
       return steps(
         code === 'review_incomplete'
           ? ''
-          : 'レビューの結果に頼らず、GitHub で差分と CI を直接確認してください。',
+          : say(
+              'レビューの結果に頼らず、GitHub で差分と CI を直接確認してください。',
+              'Do not rely on the review result. Check the changes and CI directly on GitHub.',
+            ),
         revise,
       );
   }

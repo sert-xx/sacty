@@ -1,4 +1,5 @@
 import type { Api } from '@/lib/api';
+import { say } from '@/lib/locale';
 import type {
   Artifact,
   Catalog,
@@ -19,7 +20,7 @@ import type {
   SharingInput,
   Task,
 } from '@/lib/types';
-import { draftProblem, isUncertain, proposalLayers } from './model';
+import { draftProblem, isUncertain, NoticeError, proposalLayers } from './model';
 import type { ProposalDraft, ProposalSource } from './types';
 
 const taskPath = (id: string) => `/api/tasks/${encodeURIComponent(id)}`;
@@ -47,7 +48,7 @@ export async function sendFeedback(
   text: string,
 ): Promise<Task> {
   const reason = text.trim();
-  if (!reason) throw new Error('理由を入力してください。');
+  if (!reason) throw new NoticeError(() => say('理由を入力してください。', 'Enter a reason.'));
   const input: FeedbackInput = { revision: journal.revision, ref, mode, reason };
   return api.post<Task>(`${taskPath(journal.id)}/feedback`, input);
 }
@@ -78,7 +79,12 @@ export async function previewPage(
   const input: PagePreviewInput = { target };
   const preview = await api.post<PagePreview>(`${taskPath(task)}/pages/preview`, input);
   if (preview.revision !== currentRevision()) {
-    throw new Error('成果が変わりました。更新後にもう一度お試しください。');
+    throw new NoticeError(() =>
+      say(
+        '成果が変わりました。更新後にもう一度お試しください。',
+        'The result has changed. Try again after the screen updates.',
+      ),
+    );
   }
   return preview;
 }
@@ -95,7 +101,9 @@ export function publishPage(api: Api, task: string, preview: PagePreview): Promi
 
 export async function reconcilePage(api: Api, task: string, revision: number, pageId: string): Promise<Task> {
   const input: PageReconcileInput = { revision, page_id: pageId.trim() };
-  if (!input.page_id) throw new Error('ページの ID を入力してください。');
+  if (!input.page_id) {
+    throw new NoticeError(() => say('ページの ID を入力してください。', 'Enter the page ID.'));
+  }
   return api.post<Task>(`${taskPath(task)}/pages/reconcile`, input);
 }
 
@@ -109,7 +117,12 @@ export async function loadLayers(api: Api, source: ProposalSource, admin: string
   const { layers } = await api.get<ContextFiles>(path, { admin });
   const choices = proposalLayers(layers ?? [], source);
   if (!choices.length) {
-    throw new Error('この規約にはドラフト PR を作成できる GitHub の層がありません。');
+    throw new NoticeError(() =>
+      say(
+        'この規約にはドラフト PR を作成できる GitHub の層がありません。',
+        'These rules have no GitHub layer where a draft PR can be created.',
+      ),
+    );
   }
   return choices;
 }
@@ -126,8 +139,8 @@ export async function previewProposal(
   draft: ProposalDraft,
   admin: string,
 ): Promise<KnowledgePreview> {
-  const problem = draftProblem(draft, Boolean(source.decision));
-  if (problem) throw new Error(problem);
+  const problem = () => draftProblem(draft, Boolean(source.decision));
+  if (problem()) throw new NoticeError(problem);
   return api.post<KnowledgePreview>(knowledgePath(source.task), proposalInput(source, draft), { admin });
 }
 
@@ -145,8 +158,12 @@ export async function createProposal(
     return result.url;
   } catch (error) {
     if (!isUncertain(error)) throw error;
-    throw new Error(
-      '作成の結果を確認できません。もう一度押すと同じ確認値で照合します。GitHub のブランチと PR も確認してください。',
+    throw new NoticeError(
+      () =>
+        say(
+          '作成の結果を確認できません。もう一度押すと同じ確認値で照合します。GitHub のブランチと PR も確認してください。',
+          'The outcome of the creation could not be confirmed. Pressing the button again checks it with the same confirmation value. Also check the branches and PRs on GitHub.',
+        ),
       { cause: error },
     );
   }

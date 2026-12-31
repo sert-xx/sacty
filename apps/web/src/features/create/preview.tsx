@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { counted, joined, stageLabel } from '@/features/contexts/model';
 import { GuidanceRecord } from '@/features/guidance';
 import {
   describeGuidance,
@@ -11,6 +12,7 @@ import {
   skillText,
 } from '@/features/guidance/model';
 import type { Api } from '@/lib/api';
+import { say } from '@/lib/locale';
 import type {
   ContextItem,
   ContextMaterial,
@@ -30,10 +32,15 @@ interface ContextPreviewProps {
   orchestrated: boolean;
 }
 
+/** 失敗は原因のまま持ち、描画のたびに文にする。表示中に言語を切り替えても、読み直さずに追従する。 */
+interface Failure {
+  cause: unknown;
+}
+
 interface Loaded {
   path: string;
   material?: ContextMaterial;
-  error?: string;
+  failure?: Failure;
 }
 
 /** 選んだ規約の現在の原文。開いたときだけ読み込む。 */
@@ -52,8 +59,8 @@ export function ContextPreview({ api, project, context, orchestrated }: ContextP
       (material) => {
         if (!request.signal.aborted) setLoaded({ path, material });
       },
-      (error: unknown) => {
-        if (!request.signal.aborted) setLoaded({ path, error: messageOf(error) });
+      (cause: unknown) => {
+        if (!request.signal.aborted) setLoaded({ path, failure: { cause } });
       },
     );
     return () => request.abort();
@@ -62,20 +69,27 @@ export function ContextPreview({ api, project, context, orchestrated }: ContextP
   // 選び直した直後に、前の規約を新しい選択の内容として見せない。
   const current = loaded?.path === path ? loaded : null;
   return (
-    <Section title="選択した規約を確認" note={context} onOpenChange={setOpen}>
+    <Section
+      title={say('選択した規約を確認', 'Review the selected rules')}
+      note={context}
+      onOpenChange={setOpen}
+    >
       {!path ? (
         <p className="text-sm text-muted-foreground">
-          作業環境に応じて規約を選びます。ここで規約を指定すると原文を確認できます。
+          {say(
+            '作業環境に応じて規約を選びます。ここで規約を指定すると原文を確認できます。',
+            'Rules are chosen to suit the environment. If you specify rules here, you can read their original text.',
+          )}
         </p>
-      ) : current?.error ? (
+      ) : current?.failure ? (
         <p role="alert" className="text-sm wrap-anywhere text-destructive">
-          {current.error}
+          {messageOf(current.failure.cause)}
         </p>
       ) : current?.material ? (
         <Material material={current.material} orchestrated={orchestrated} />
       ) : (
         <p role="status" className="text-sm text-muted-foreground">
-          規約を読み込んでいます…
+          {say('規約を読み込んでいます…', 'Loading rules…')}
         </p>
       )}
     </Section>
@@ -93,40 +107,50 @@ export function RegisteredContext({
   const { commit, context, definition, url } = preview;
   const guidance = context && describeGuidance(context);
   // 閉じたままでも、規約が効くかどうかの見当が付くようにする。
-  const counts = guidance ? `規約 ${guidance.rules} 件 · スキル ${guidance.skills} 件` : definition.name;
+  const counts = guidance
+    ? say(
+        `規約 ${guidance.rules} 件 · スキル ${guidance.skills} 件`,
+        `${counted(guidance.rules, 'rule')} · ${counted(guidance.skills, 'skill')}`,
+      )
+    : definition.name;
   return (
-    <Section title="使う規約を確認" note={context ? counts : '今は読めません'}>
+    <Section
+      title={say('使う規約を確認', 'Review the rules in use')}
+      note={context ? counts : say('今は読めません', 'Cannot be read right now')}
+    >
       <p className="text-xs wrap-anywhere text-muted-foreground">
         {guidanceOrigin(context)} · {url} · <code className="font-mono">{commit.slice(0, 12)}</code>
       </p>
       <p className="text-xs wrap-anywhere text-muted-foreground">
-        コードを変えない依頼の作業環境 · {definition.base_environment}
+        {say('コードを変えない依頼の作業環境', 'Environment for tasks that do not change code')} ·{' '}
+        {definition.base_environment}
       </p>
       {context ? (
         <Material material={context} orchestrated={orchestrated} />
       ) : (
-        <p className="text-sm text-muted-foreground">今は規約を読めません。</p>
+        <p className="text-sm text-muted-foreground">
+          {say('今は規約を読めません。', 'The rules cannot be read right now.')}
+        </p>
       )}
     </Section>
   );
 }
 
-function stagesFor(orchestrated: boolean): [Stage, string][] {
-  const common: [Stage, string][] = [
-    ['plan', '要件・設計'],
-    ['implement', '実装'],
-    ['review', orchestrated ? '観測' : 'レビュー'],
-  ];
-  return orchestrated ? [...common, ['decide', '総合判断'], ['respond', '相談']] : common;
-}
+const directStages: Stage[] = ['plan', 'implement', 'review'];
+const orchestratedStages: Stage[] = [...directStages, 'decide', 'respond'];
 
 function Material({ material, orchestrated }: { material: ContextMaterial; orchestrated: boolean }) {
+  const stages = orchestrated ? orchestratedStages : directStages;
   // 本文どうしを比べるので、入力のたびには計算し直さない。
-  const groups = useMemo(() => groupStages(material, stagesFor(orchestrated)), [material, orchestrated]);
+  // 工程の名前は覚えず、記号でまとめる。言語を切り替えても、開いた欄を保ったまま名前だけが替わる。
+  const groups = useMemo(() => {
+    const codes = stages.map((stage): [Stage, string] => [stage, stage]);
+    return groupStages(material, codes);
+  }, [material, stages]);
   return (
     <div className="min-w-0 space-y-3 text-sm">
       <p className="text-muted-foreground">
-        現在の規約 · <code className="font-mono">{material.digest.slice(0, 8)}</code>
+        {say('現在の規約', 'Current rules')} · <code className="font-mono">{material.digest.slice(0, 8)}</code>
       </p>
       {material.record ? (
         <GuidanceRecord material={material} />
@@ -139,9 +163,16 @@ function Material({ material, orchestrated }: { material: ContextMaterial; orche
           </p>
         ))
       )}
-      {groups.map(({ content, labels }) => (
-        <StageContent key={labels[0]} labels={labels} content={content} />
-      ))}
+      {groups.map(({ content, labels: codes }) => {
+        const used = stages.filter((stage) => codes.includes(stage));
+        return (
+          <StageContent
+            key={codes[0]}
+            labels={used.map((stage) => stageLabel(stage, orchestrated))}
+            content={content}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -152,12 +183,24 @@ function StageContent({ labels, content }: { labels: string[]; content: StageMat
   const knowledge = Object.entries(content.knowledge ?? {});
   const { mcp = [], services = [], environments = [] } = content.references ?? {};
   const references = [...mcp, ...services, ...environments];
-  const counts = [`規約 ${rules.length}`, `スキル ${skills.length}`];
-  if (knowledge.length) counts.push(`資料 ${knowledge.length}`);
+  const counts = [
+    say(`規約 ${rules.length}`, counted(rules.length, 'rule')),
+    say(`スキル ${skills.length}`, counted(skills.length, 'skill')),
+  ];
+  if (knowledge.length) counts.push(say(`資料 ${knowledge.length}`, counted(knowledge.length, 'document')));
   const shared = labels.length > 1;
   return (
-    <Section title={shared ? `${labels.length} 工程に共通の本文` : labels[0]} note={counts.join(' · ')}>
-      {shared ? <p className="text-xs text-muted-foreground">使う工程 · {labels.join('、')}</p> : null}
+    <Section
+      title={
+        shared ? say(`${labels.length} 工程に共通の本文`, `Text shared by ${labels.length} stages`) : labels[0]
+      }
+      note={counts.join(' · ')}
+    >
+      {shared ? (
+        <p className="text-xs text-muted-foreground">
+          {say('使う工程', 'Used in')} · {joined(labels)}
+        </p>
+      ) : null}
       {rules.map((rule, index) => (
         <div key={`${rule.source}-${index}`} className="min-w-0 space-y-1">
           <h3 className="text-sm wrap-anywhere">{rule.source}</h3>
@@ -165,7 +208,9 @@ function StageContent({ labels, content }: { labels: string[]; content: StageMat
         </div>
       ))}
       {references.length ? (
-        <p className="text-xs wrap-anywhere text-muted-foreground">登録された参照 · {references.join('、')}</p>
+        <p className="text-xs wrap-anywhere text-muted-foreground">
+          {say('登録された参照', 'Registered references')} · {joined(references)}
+        </p>
       ) : null}
       {knowledge.map(([name, item]) => (
         <Item key={`knowledge-${name}`} label={knowledgeLabel(name, item.source)} item={item} />
@@ -180,8 +225,8 @@ function StageContent({ labels, content }: { labels: string[]; content: StageMat
 function knowledgeLabel(name: string, source: string): string {
   const parts = source.split('/');
   return parts.length === 4 && parts[1] === 'decisions'
-    ? `プロジェクトの決定 · ${parts[2]} · ${name}`
-    : `参考知識 · ${name}`;
+    ? `${say('プロジェクトの決定', 'Project decision')} · ${parts[2]} · ${name}`
+    : `${say('参考知識', 'Reference document')} · ${name}`;
 }
 
 function Item({ label, item }: { label: string; item: ContextItem }) {
@@ -189,7 +234,7 @@ function Item({ label, item }: { label: string; item: ContextItem }) {
     <details className="min-w-0">
       <summary className="text-sm wrap-anywhere">
         {label}
-        {item.locked ? ' · 保護' : ''}
+        {item.locked ? say(' · 保護', ' · Protected') : ''}
       </summary>
       <p className="py-1 text-xs wrap-anywhere text-muted-foreground">{item.source}</p>
       <Prose>{skillText(item)}</Prose>
@@ -217,7 +262,7 @@ export function ProjectSurvey({ api, project, target, backend, environments }: P
   const request = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [survey, setSurvey] = useState<Survey | null>(null);
-  const [error, setError] = useState('');
+  const [failure, setFailure] = useState<Failure | null>(null);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -226,13 +271,13 @@ export function ProjectSurvey({ api, project, target, backend, environments }: P
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
-    setError('');
+    setFailure(null);
     try {
       const path = surveyPath(project, target, backend);
       const next = await api.get<Survey>(path, { signal: controller.signal });
       if (!controller.signal.aborted) setSurvey(next);
-    } catch (failure) {
-      if (!controller.signal.aborted) setError(messageOf(failure));
+    } catch (cause) {
+      if (!controller.signal.aborted) setFailure({ cause });
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
@@ -242,16 +287,26 @@ export function ProjectSurvey({ api, project, target, backend, environments }: P
     <div className="min-w-0 space-y-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Button variant="outline" size="sm" aria-disabled={busy} onClick={() => void load()}>
-          {busy ? '調べています…' : 'プロジェクトの構成を調べる'}
+          {busy
+            ? say('調べています…', 'Checking…')
+            : say('プロジェクトの構成を調べる', 'Check the project structure')}
         </Button>
         <span className="min-w-0 text-xs wrap-anywhere text-muted-foreground">
-          {target ? `作業対象 ${target} の` : ''}基準ブランチを読み取るだけで、変更はしません。
-          {environments && backend ? `実行先 ${backend} で使える作業環境も分かります。` : ''}
+          {say(
+            `${target ? `作業対象 ${target} の` : ''}基準ブランチを読み取るだけで、変更はしません。`,
+            `This only reads the base branch${target ? ` of repository ${target}` : ''}. Nothing is changed.`,
+          )}
+          {environments && backend
+            ? say(
+                `実行先 ${backend} で使える作業環境も分かります。`,
+                ` It also shows which environments can be used on backend ${backend}.`,
+              )
+            : ''}
         </span>
       </div>
-      {error ? (
+      {failure ? (
         <p role="alert" className="text-sm wrap-anywhere text-destructive">
-          {error}
+          {messageOf(failure.cause)}
         </p>
       ) : null}
       {survey ? <SurveyResult survey={survey} environments={environments} /> : null}
@@ -259,40 +314,56 @@ export function ProjectSurvey({ api, project, target, backend, environments }: P
   );
 }
 
-const needLabel = ({ source, tool, version }: ToolNeed) =>
-  `${[tool, version].filter(Boolean).join(' ')}（${source}）`;
+function needLabel({ source, tool, version }: ToolNeed): string {
+  const name = [tool, version].filter(Boolean).join(' ');
+  return say(`${name}（${source}）`, `${name} (${source})`);
+}
 
-/** 作業環境の適合には、サーバーが実際に調べた実行先を添える。 */
+/** 作業環境の適合には、サーバーが実際に調べた実行先を添える。適合しない理由は、サーバーの文のまま示す。 */
 export function SurveyResult({ survey, environments }: { survey: Survey; environments: boolean }) {
-  const place = survey.backend ? `実行先 ${survey.backend} に` : '';
+  const definitions = survey.ci?.length ?? 0;
   const facts = [
     ...(survey.languages ?? []),
-    `${survey.files} ファイル`,
-    `${survey.tests} テストファイル候補`,
-    `${survey.ci?.length ?? 0} 本の CI 定義`,
+    say(`${survey.files} ファイル`, counted(survey.files, 'file')),
+    say(`${survey.tests} テストファイル候補`, counted(survey.tests, 'possible test file')),
+    say(`${definitions} 本の CI 定義`, counted(definitions, 'CI definition')),
   ];
+  const suitable = survey.backend
+    ? say(
+        `実行先 ${survey.backend} に適合する作業環境`,
+        `Environments that suit the code on backend ${survey.backend}`,
+      )
+    : say('適合する作業環境', 'Environments that suit the code');
   return (
     <div role="status" className="space-y-1 text-sm wrap-anywhere">
-      <p>{facts.join('、')}</p>
-      {survey.manifests?.length ? <p>依存定義 · {survey.manifests.join('、')}</p> : null}
-      {environments ? (
+      <p>{joined(facts)}</p>
+      {survey.manifests?.length ? (
         <p>
-          {place}適合する作業環境 · {survey.candidates?.length ? survey.candidates.join('、') : 'なし'}
+          {say('依存定義', 'Dependency files')} · {joined(survey.manifests)}
         </p>
       ) : null}
-      {survey.needs?.length ? <p>必要な道具 · {survey.needs.map(needLabel).join('、')}</p> : null}
+      {environments ? (
+        <p>
+          {suitable} · {survey.candidates?.length ? joined(survey.candidates) : say('なし', 'None')}
+        </p>
+      ) : null}
+      {survey.needs?.length ? (
+        <p>
+          {say('必要な道具', 'Required tools')} · {joined(survey.needs.map(needLabel))}
+        </p>
+      ) : null}
       {Object.entries(survey.missing ?? {}).map(([name, reasons]) => (
         <p key={name} className="text-muted-foreground">
-          {name} は対象外 · {reasons.join('、')}
+          {say(`${name} は対象外`, `${name} is not suitable`)} · {joined(reasons)}
         </p>
       ))}
       {Object.entries(survey.unknown ?? {}).map(([name, reasons]) => (
         <p key={name} className="text-muted-foreground">
-          {name} は確認できない点あり · {reasons.join('、')}
+          {say(`${name} は確認できない点あり`, `${name} could not be fully checked`)} · {joined(reasons)}
         </p>
       ))}
       <p className="text-xs text-muted-foreground">
-        基準版 <code className="font-mono">{survey.commit.slice(0, 12)}</code>
+        {say('基準版', 'Base version')} <code className="font-mono">{survey.commit.slice(0, 12)}</code>
       </p>
     </div>
   );

@@ -2,6 +2,7 @@
 // 状況の判定はサーバーの standing に任せ、ここでは安全な側に倒すことだけを足す。
 // 操作の可否は表さない。引き継ぎの停止と参照元の警告は、使う側が先に確かめる。
 
+import { read, type Text, text } from '@/lib/locale';
 import { draftLifted, lacksRepair, pullPhase, pullTurn, watchFailed } from '@/lib/publication';
 import type { Detail, PostReason, StandingCode } from '@/lib/types';
 import type { Tone } from './labels';
@@ -24,112 +25,165 @@ type OpenCode = Extract<
   | 'unknown'
 >;
 
-interface OpenText {
+interface OpenText<T = string> {
   /** 題名の横に出す短い名前。 */
-  label: string;
+  label: T;
   tone: Tone;
   /** 案内の見出し。操作の欄にも同じ文を出す。 */
-  title: string;
-  body: string;
+  title: T;
+  body: T;
   /** 指摘への返答を先に示す版で、body の代わりに開いて示す文と、続け方に移す文。 */
-  revised?: { body: string; more: string };
+  revised?: { body: T; more: T };
 }
 
 export interface OpenPull extends OpenText {
   code: OpenCode;
 }
 
-const MERGE =
-  '問題がなければ、GitHub で下書きを解除し、PR をマージすると完了です。Approve だけでは完了になりません。';
-const BY_HAND = '自動ではマージしません。';
+const MERGE = text(
+  '問題がなければ、GitHub で下書きを解除し、PR をマージすると完了です。Approve だけでは完了になりません。',
+  'If you find no problems, mark the PR as ready for review on GitHub and merge it to complete this task. An Approve alone does not complete it.',
+);
+const BY_HAND = text('自動ではマージしません。', 'Sacty does not merge the PR automatically.');
 
 /** マージに進めると書くのは pull_ready だけ。ほかは、先に確かめることか、待つ理由を書く。 */
-const OPEN_PULLS: Readonly<Record<OpenCode, OpenText>> = {
+const OPEN_PULLS: Readonly<Record<OpenCode, OpenText<Text>>> = {
   pull_ready: {
-    label: 'GitHub で判断',
+    label: text('GitHub で判断', 'Decide on GitHub'),
     tone: 'active',
-    title: 'GitHub の PR で差分を確認してください',
-    body: `レビューに要対応の指摘はなく、CI は成功しています。どちらも承認ではありません。${MERGE}${BY_HAND}`,
+    title: text('GitHub の PR で差分を確認してください', 'Review the changes in the PR on GitHub'),
+    body: text(
+      `レビューに要対応の指摘はなく、CI は成功しています。どちらも承認ではありません。${MERGE.ja}${BY_HAND.ja}`,
+      `The automated review has no findings that need action, and CI passed. Neither is an approval. ${MERGE.en} ${BY_HAND.en}`,
+    ),
     // レビューと CI の結果は「PR の確認状況」で読める。
     revised: { body: MERGE, more: BY_HAND },
   },
   pull_created: {
-    label: '自動の確認待ち',
+    label: text('自動の確認待ち', 'Awaiting automated review'),
     tone: 'active',
-    title: 'PR に反映しました。自動の確認を待っています',
-    body: '今の版のレビューは、まだ始まっていません。結果が届くまで、マージは待ってください。',
+    title: text(
+      'PR に反映しました。自動の確認を待っています',
+      'Published to the PR. Waiting for the automated review',
+    ),
+    body: text(
+      '今の版のレビューは、まだ始まっていません。結果が届くまで、マージは待ってください。',
+      'The review of the current version has not started yet. Do not merge before the result arrives.',
+    ),
   },
   pull_unreviewed: {
-    label: 'レビュー結果なし',
+    label: text('レビュー結果なし', 'No review result'),
     tone: 'hold',
-    title: '今の版のレビュー結果はまだありません',
-    body: '問題がないとは扱いません。レビューが始まらないときは、差分、投稿、CI を GitHub で直接確かめてください。',
+    title: text(
+      '今の版のレビュー結果はまだありません',
+      'There is no review result for the current version yet',
+    ),
+    body: text(
+      '問題がないとは扱いません。レビューが始まらないときは、差分、投稿、CI を GitHub で直接確かめてください。',
+      'This does not mean there are no problems. If the review does not start, check the changes, comments, and CI directly on GitHub.',
+    ),
   },
   pull_unconfirmed: {
-    label: 'PR の状態が未確認',
+    label: text('PR の状態が未確認', 'PR status not confirmed'),
     tone: 'hold',
-    title: 'PR の今の状態を確認できていません',
-    body: 'GitHub で今の状態を確かめるまで、マージは待ってください。',
+    title: text('PR の今の状態を確認できていません', 'The current status of the PR could not be confirmed'),
+    body: text(
+      'GitHub で今の状態を確かめるまで、マージは待ってください。',
+      'Do not merge before you check the current status on GitHub.',
+    ),
   },
   pull_fix: {
-    label: '修正候補・未反映',
+    label: text('修正候補・未反映', 'Proposed fix · not applied'),
     tone: 'attention',
-    title: '修正候補はまだ PR に入っていません',
-    body: '先にマージすると、候補が入らないままこの依頼は完了します。',
+    title: text('修正候補はまだ PR に入っていません', 'A proposed fix is not in the PR yet'),
+    body: text(
+      '先にマージすると、候補が入らないままこの依頼は完了します。',
+      'If you merge the PR first, this task will be completed without the proposed fix.',
+    ),
   },
   pull_attention: {
-    label: 'レビューの確認待ち',
+    label: text('レビューの確認待ち', 'Review needs attention'),
     tone: 'attention',
-    title: 'PR のレビューが、人の確認を求めています',
-    body: '下の「PR の確認状況」で保留の理由を確かめ、直すかを決めてください。決めるまで、マージは待ってください。',
+    title: text(
+      'PR のレビューが、人の確認を求めています',
+      'The automated PR review needs a person to check it',
+    ),
+    body: text(
+      '下の「PR の確認状況」で保留の理由を確かめ、直すかを決めてください。決めるまで、マージは待ってください。',
+      'Check why it is on hold under “PR review and CI status” below, then decide whether to make changes. Do not merge before you decide.',
+    ),
   },
   review_incomplete: {
-    label: 'レビュー未完了',
+    label: text('レビュー未完了', 'Review incomplete'),
     tone: 'hold',
-    title: 'PR のレビューを終えられていません',
-    body: '問題がないとは扱いません。差分、投稿、CI を GitHub で直接確かめてください。',
+    title: text('PR のレビューを終えられていません', 'The automated PR review could not be completed'),
+    body: text(
+      '問題がないとは扱いません。差分、投稿、CI を GitHub で直接確かめてください。',
+      'This does not mean there are no problems. Check the changes, comments, and CI directly on GitHub.',
+    ),
   },
   pull_undrafted: {
-    label: '下書きを解除済み',
+    label: text('下書きを解除済み', 'No longer a draft'),
     tone: 'hold',
-    title: '下書きが解除されています',
-    body: '自動のレビューと修正は行いません。マージするかは、差分、投稿、CI を GitHub で確かめて決めてください。',
+    title: text('下書きが解除されています', 'The PR is no longer a draft'),
+    body: text(
+      '自動のレビューと修正は行いません。マージするかは、差分、投稿、CI を GitHub で確かめて決めてください。',
+      'Automated review and fixes will not run. Check the changes, comments, and CI on GitHub before deciding whether to merge.',
+    ),
   },
   posts_unconfirmed: {
-    label: 'PR の投稿を確認',
+    label: text('PR の投稿を確認', 'Check PR comments'),
     tone: 'hold',
-    title: 'PR の投稿に、確認できていないものがあります',
-    body: 'レビューの後に届いたか、取り込みや投稿者の権限を確認できていない投稿があります。GitHub で読むまで、マージは待ってください。',
+    title: text('PR の投稿に、確認できていないものがあります', 'Some comments on the PR have not been checked'),
+    body: text(
+      'レビューの後に届いたか、取り込みや投稿者の権限を確認できていない投稿があります。GitHub で読むまで、マージは待ってください。',
+      'Some comments arrived after the review, could not be fully fetched, or are from authors whose permissions could not be confirmed. Do not merge before you read them on GitHub.',
+    ),
   },
   ci_failed: {
-    label: 'CI が失敗',
+    label: text('CI が失敗', 'CI failed'),
     tone: 'attention',
-    title: 'PR の CI が失敗しています',
-    body: '失敗した検査を GitHub で確かめてください。原因が分かるまで、マージは待ってください。',
+    title: text('PR の CI が失敗しています', 'CI has failed on the PR'),
+    body: text(
+      '失敗した検査を GitHub で確かめてください。原因が分かるまで、マージは待ってください。',
+      'Look at the failed checks on GitHub. Do not merge before you know the cause.',
+    ),
   },
   ci_pending: {
-    label: 'CI の結果待ち',
+    label: text('CI の結果待ち', 'Waiting for CI'),
     tone: 'active',
-    title: 'CI の結果を待っています',
-    body: 'レビューに要対応の指摘はありません。CI が終わるまで、マージは待ってください。',
+    title: text('CI の結果を待っています', 'Waiting for the CI result'),
+    body: text(
+      'レビューに要対応の指摘はありません。CI が終わるまで、マージは待ってください。',
+      'The automated review has no findings that need action. Do not merge before CI finishes.',
+    ),
   },
   ci_unknown: {
-    label: 'CI を確認できず',
+    label: text('CI を確認できず', 'CI not confirmed'),
     tone: 'hold',
-    title: 'CI の結果を確認できていません',
-    body: 'レビューに要対応の指摘はありませんが、CI に成功したとは扱いません。GitHub で結果を確かめてください。',
+    title: text('CI の結果を確認できていません', 'The CI result could not be confirmed'),
+    body: text(
+      'レビューに要対応の指摘はありませんが、CI に成功したとは扱いません。GitHub で結果を確かめてください。',
+      'The automated review has no findings that need action, but CI is not treated as passed. Check the result on GitHub.',
+    ),
   },
   ci_none: {
-    label: 'CI の報告なし',
+    label: text('CI の報告なし', 'No CI report'),
     tone: 'hold',
-    title: 'この版への CI の報告はありません',
-    body: 'レビューに要対応の指摘はありませんが、検査に合格したとは扱いません。CI を使わないリポジトリなら、必要な検査と差分を人が確かめて判断してください。',
+    title: text('この版への CI の報告はありません', 'No CI has been reported for this version'),
+    body: text(
+      'レビューに要対応の指摘はありませんが、検査に合格したとは扱いません。CI を使わないリポジトリなら、必要な検査と差分を人が確かめて判断してください。',
+      'The automated review has no findings that need action, but this is not treated as passing CI. If the repository does not use CI, a person needs to confirm the necessary checks and the changes before deciding.',
+    ),
   },
   unknown: {
-    label: 'PR の状態を確認',
+    label: text('PR の状態を確認', 'Check PR status'),
     tone: 'attention',
-    title: 'PR の状態を確認してください',
-    body: 'マージを判断できる状態かを、この画面では判別できません。レビューの結果と、GitHub の差分、投稿、CI を確かめてください。',
+    title: text('PR の状態を確認してください', 'Check the status of the PR'),
+    body: text(
+      'マージを判断できる状態かを、この画面では判別できません。レビューの結果と、GitHub の差分、投稿、CI を確かめてください。',
+      'This screen cannot tell whether the PR is ready for a merge decision. Check the review result, and the changes, comments, and CI on GitHub.',
+    ),
   },
 };
 
@@ -167,12 +221,19 @@ function openCode({ pull_posts: posts, standing, task }: OpenDetail): OpenCode {
   return isOpenCode(code) ? code : 'unknown';
 }
 
-/** 開いていない PR と、ほかの方式の依頼では null。 */
+/** 開いていない PR と、ほかの方式の依頼では null。文は、呼んだ時の言語になる。 */
 export function openPull(detail: OpenDetail): OpenPull | null {
   if (pullPhase(detail.task) !== 'open') return null;
   const code = openCode(detail);
-  const text = OPEN_PULLS[code];
+  const { body, label, revised, title, tone } = OPEN_PULLS[code];
   // 自動で直し始める間は、人の対応が要るように目立たせない。
   const starts = code === 'pull_fix' && detail.standing?.group === 'active';
-  return { ...text, code, tone: starts ? 'active' : text.tone };
+  return {
+    code,
+    label: read(label),
+    tone: starts ? 'active' : tone,
+    title: read(title),
+    body: read(body),
+    ...(revised && { revised: { body: read(revised.body), more: read(revised.more) } }),
+  };
 }

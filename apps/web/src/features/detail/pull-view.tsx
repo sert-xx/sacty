@@ -1,6 +1,8 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { amount, sentences } from '@/features/actions/labels';
+import { say } from '@/lib/locale';
 import { Corrections, ReportGroups } from './decision';
 import { Findings } from './evidence';
 import { written } from './model';
@@ -41,13 +43,18 @@ function Post({ row }: { row: PostRow }) {
         </span>
       }
     >
-      <Facts rows={[['今回の扱い', row.reason], ...row.facts]} />
-      {row.body && <Log label={`${row.title}の原文`}>{row.body}</Log>}
+      <Facts rows={[[say('今回の扱い', 'How it was handled'), row.reason], ...row.facts]} />
+      {row.body && <Log label={say(`${row.title}の原文`, `Original text: ${row.title}`)}>{row.body}</Log>}
       {row.note && <Hint>{row.note}</Hint>}
       {row.link ? (
-        <GitHubLink url={row.link} label="GitHub で原文を開く" />
+        <GitHubLink url={row.link} label={say('GitHub で原文を開く', 'Open the original on GitHub')} />
       ) : (
-        <Hint>この PR の投稿だと確認できないため、リンクを表示していません。</Hint>
+        <Hint>
+          {say(
+            'この PR の投稿だと確認できないため、リンクを表示していません。',
+            'No link is shown because it could not be confirmed that this was posted on this PR.',
+          )}
+        </Hint>
       )}
     </Fold>
   );
@@ -60,7 +67,14 @@ function Posts({ rows }: { rows: readonly PostRow[] }) {
       {rows.slice(0, MAX_POSTS).map((row) => (
         <Post key={row.id} row={row} />
       ))}
-      {left > 0 && <Hint>新しい順に示しています。残り {left} 件は GitHub で確認してください。</Hint>}
+      {left > 0 && (
+        <Hint>
+          {say(
+            `新しい順に示しています。残り ${left} 件は GitHub で確認してください。`,
+            `Newest first. Check ${amount(left, 'more comment')} on GitHub.`,
+          )}
+        </Hint>
+      )}
     </>
   );
 }
@@ -68,8 +82,13 @@ function Posts({ rows }: { rows: readonly PostRow[] }) {
 function Advice({ rows }: { rows: readonly AdviceRow[] }) {
   return (
     <>
-      <Subheading>観点ごとの助言</Subheading>
-      <Hint>総合判断の担当がいないため、採否は決めていません。自動の修正にも使いません。</Hint>
+      <Subheading>{say('観点ごとの助言', 'Advice by perspective')}</Subheading>
+      <Hint>
+        {say(
+          '総合判断の担当がいないため、採否は決めていません。自動の修正にも使いません。',
+          'No agent is assigned to make an overall decision, so nothing here has been accepted or rejected. It is not used for automatic fixes either.',
+        )}
+      </Hint>
       {rows.map((row) => (
         <div key={row.lens}>
           <ProofRow name={row.name} tone={row.tone} label={row.label}>
@@ -84,6 +103,7 @@ function Advice({ rows }: { rows: readonly AdviceRow[] }) {
 
 function ReviewDetails({ review }: { review: ReviewSummary }) {
   const { advice, facts, groups, judgment, posts, repair, verdict } = review;
+  const instructions = say('実装担当に渡す修正の指示', 'Fix instructions for the implementing agent');
   return (
     <>
       <Facts rows={facts} />
@@ -92,23 +112,23 @@ function ReviewDetails({ review }: { review: ReviewSummary }) {
           {verdict.text}
         </ProofRow>
       )}
-      {judgment && <Corrections judgment={judgment} title="修正候補" />}
+      {judgment && <Corrections judgment={judgment} title={say('修正候補', 'Proposed fixes')} />}
       {groups.length > 0 && (
         <>
-          <Subheading>観点ごとの報告と採否</Subheading>
+          <Subheading>{say('観点ごとの報告と採否', 'Reports and responses by perspective')}</Subheading>
           <ReportGroups groups={groups} />
         </>
       )}
       {advice.length > 0 && <Advice rows={advice} />}
       {posts.length > 0 && (
         <>
-          <Subheading>レビューで参照した投稿</Subheading>
+          <Subheading>{say('レビューで参照した投稿', 'Comments used in the review')}</Subheading>
           <Posts rows={posts} />
         </>
       )}
       {repair && (
-        <Fold summary="実装担当に渡す修正の指示">
-          <Log label="実装担当に渡す修正の指示">{repair}</Log>
+        <Fold summary={instructions}>
+          <Log label={instructions}>{repair}</Log>
         </Fold>
       )}
     </>
@@ -118,9 +138,9 @@ function ReviewDetails({ review }: { review: ReviewSummary }) {
 /** ほかの版のレビュー。今の結果と並べず、開いて読む。 */
 function PastReview({ review }: { review: ReviewSummary }) {
   return (
-    <Fold summary={`ほかの版（${review.head}）のレビュー`}>
-      <Prose>今の版の結果ではありません。</Prose>
-      <ProofRow name="当時の結果" tone={review.tone} label={review.label}>
+    <Fold summary={say(`ほかの版（${review.head}）のレビュー`, `Review of another version (${review.head})`)}>
+      <Prose>{say('今の版の結果ではありません。', 'This is not a result for the current version.')}</Prose>
+      <ProofRow name={say('当時の結果', 'Result at that time')} tone={review.tone} label={review.label}>
         {review.ciChange && <span className="block font-medium">{review.ciChange}</span>}
         {review.summary && <span className="block whitespace-pre-wrap">{review.summary}</span>}
         {review.note && <span className="block text-muted-foreground">{review.note}</span>}
@@ -156,12 +176,19 @@ export function PullPanel({
   );
 }
 
-const NO_REVIEW: ProofLine = {
-  name: 'PR のレビュー',
-  tone: 'idle',
-  label: '結果なし',
-  text: '今の版のレビュー結果はありません。',
-};
+/** 発行した版の自動レビュー。GitHub で人が行うレビューと、英語でも見分けられる名前にする。 */
+function reviewLine(review: ReviewSummary | null): ProofLine {
+  const name = say('PR のレビュー', 'Automated PR review');
+  if (!review)
+    return {
+      name,
+      tone: 'idle',
+      label: say('結果なし', 'No result'),
+      text: say('今の版のレビュー結果はありません。', 'There is no review result for the current version.'),
+    };
+  const { label, note, tone } = review;
+  return { name, tone, label, text: tone === 'good' ? '' : note };
+}
 
 /**
  * 取り込んだ版、CI、レビュー、投稿の順に、結果だけを並べる。説明は、結果の名前だけでは誤解するときに残す。
@@ -172,20 +199,16 @@ function headlines({ github, pending, review }: PullActivity): ProofLine[] {
   const [source, ci, posts] = github;
   const lines = [source];
   if (ci) lines.push(ci.tone === 'good' ? { ...ci, text: '' } : ci);
-  lines.push(
-    review
-      ? {
-          name: NO_REVIEW.name,
-          tone: review.tone,
-          label: review.label,
-          text: review.tone === 'good' ? '' : review.note,
-        }
-      : NO_REVIEW,
-  );
+  lines.push(reviewLine(review));
   if (posts) {
-    const left = pending.length > 0 ? `レビューの内訳にない投稿が ${pending.length} 件あります。` : '';
+    const left =
+      pending.length > 0 &&
+      say(
+        `レビューの内訳にない投稿が ${pending.length} 件あります。`,
+        `${amount(pending.length, 'comment is', 'comments are')} not in the review details.`,
+      );
     // 欠けがあるときは、件数が全部ではないことも残す。
-    lines.push({ ...posts, text: `${left}${posts.tone === 'hold' ? posts.text : ''}` });
+    lines.push({ ...posts, text: sentences(left, posts.tone === 'hold' && posts.text) });
   }
   return lines;
 }
@@ -194,19 +217,20 @@ function headlines({ github, pending, review }: PullActivity): ProofLine[] {
 function PullStatus({ activity }: { activity: PullActivity }) {
   const { record, review } = activity;
   const gist = written([
-    ['CI の変化', review?.ciChange ?? ''],
-    ['レビューの要点', review?.summary ?? ''],
+    [say('CI の変化', 'Change in CI'), review?.ciChange ?? ''],
+    [say('レビューの要点', 'Review summary'), review?.summary ?? ''],
   ]);
   return (
-    <Section title="PR の確認状況">
+    <Section title={say('PR の確認状況', 'PR review and CI status')}>
       {record && (
         <div className="mb-3">
           <Hint>{record}</Hint>
         </div>
       )}
       <dl className="grid gap-x-6 gap-y-3 text-sm leading-6 @md:grid-cols-2 @3xl:grid-cols-4">
-        {headlines(activity).map(({ label, name, text, tone }) => (
-          <div key={name} className="min-w-0">
+        {/* 項目名は言語で変わるので、並びの位置で見分ける。 */}
+        {headlines(activity).map(({ label, name, text, tone }, index) => (
+          <div key={index} className="min-w-0">
             <dt className="text-xs leading-5 text-muted-foreground">{name}</dt>
             <dd>
               <StatusText tone={tone}>{label}</StatusText>
@@ -228,37 +252,55 @@ function PullStatus({ activity }: { activity: PullActivity }) {
 function PullRecords({ activity }: { activity: PullActivity }) {
   const { excluded, next, past, pending, review, unsorted } = activity;
   return (
-    <Section title="レビューと投稿の詳細">
+    <Section title={say('レビューと投稿の詳細', 'Review and comment details')}>
       {next.length > 0 && (
         <>
-          <Subheading>次にできること</Subheading>
+          <Subheading>{say('次にできること', 'What you can do next')}</Subheading>
           <Bullets items={next} />
         </>
       )}
       <div className="mt-4 border-t border-border">
         {review && (
-          <Fold open={review.tone === 'attention'} summary="レビューの内訳">
+          <Fold open={review.tone === 'attention'} summary={say('レビューの内訳', 'Review details')}>
             <ReviewDetails review={review} />
           </Fold>
         )}
         {pending.length > 0 && (
-          <Fold open summary={`レビューの内訳にない投稿 · ${pending.length} 件`}>
+          <Fold
+            open
+            summary={say(
+              `レビューの内訳にない投稿 · ${pending.length} 件`,
+              `Comments not in the review details · ${pending.length}`,
+            )}
+          >
             <Posts rows={pending} />
           </Fold>
         )}
         {excluded.length > 0 && (
-          <Fold summary={`現在はレビュー対象外の投稿 · ${excluded.length} 件`}>
+          <Fold
+            summary={say(
+              `現在はレビュー対象外の投稿 · ${excluded.length} 件`,
+              `Comments not currently covered by the review · ${excluded.length}`,
+            )}
+          >
             <Posts rows={excluded} />
           </Fold>
         )}
         {past && <PastReview review={past} />}
       </div>
       {unsorted && (
-        <Hint>投稿ごとの扱いを、このサーバーから受け取れていません。投稿は GitHub で確認してください。</Hint>
+        <Hint>
+          {say(
+            '投稿ごとの扱いを、このサーバーから受け取れていません。投稿は GitHub で確認してください。',
+            'This server did not report how each comment was handled. Check the comments on GitHub.',
+          )}
+        </Hint>
       )}
       <Hint>
-        レビュー、投稿、CI は、人が判断するための材料です。成功や指摘なしの結果、コメント、Approve
-        を、この依頼の承認や指示としては扱いません。
+        {say(
+          'レビュー、投稿、CI は、人が判断するための材料です。成功や指摘なしの結果、コメント、Approve を、この依頼の承認や指示としては扱いません。',
+          'The review, comments, and CI are there to help a person decide. A passing result, a review with no findings, a comment, or an Approve is not treated as an approval of this task or an instruction for it.',
+        )}
       </Hint>
     </Section>
   );

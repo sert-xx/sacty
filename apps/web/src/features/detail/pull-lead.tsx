@@ -1,6 +1,7 @@
 'use client';
 
 import { pullEntry } from '@/features/actions/available';
+import { say } from '@/lib/locale';
 import { githubLink, short } from './model';
 import { Callout, Code, Facts, Fold, GitHubLink, Prose } from './parts';
 import type { PullNotice } from './pull-notice';
@@ -21,7 +22,8 @@ function PullIdentity({ task: t }: { task: TaskView }) {
       <span className="text-base font-semibold text-foreground">PR #{number}</span>
       {head && (
         <span>
-          {t.pr_head ? '発行した版' : '前に発行した版'} <Code>{short(head)}</Code>
+          {t.pr_head ? say('発行した版', 'Issued version') : say('前に発行した版', 'Previously issued version')}{' '}
+          <Code>{short(head)}</Code>
         </span>
       )}
       {t.github && <span className="[overflow-wrap:anywhere]">{t.github}</span>}
@@ -31,7 +33,13 @@ function PullIdentity({ task: t }: { task: TaskView }) {
 
 export function PullDetails({ pull }: { pull: PullNotice }) {
   return (
-    <Fold summary={pull.more ? '続け方と対象の版' : '承認先と対象の版'}>
+    <Fold
+      summary={
+        pull.more
+          ? say('続け方と対象の版', 'How to continue, and the version')
+          : say('承認先と対象の版', 'Where to approve, and the version')
+      }
+    >
       {pull.more && <Prose>{pull.more}</Prose>}
       <Facts rows={pull.facts} />
     </Fold>
@@ -48,7 +56,7 @@ export function PullLead({ view, pull, replied }: { view: DetailView; pull: Pull
       <PullIdentity task={view.task} />
       <Callout tone={pull.tone} title={pull.title}>
         <Prose>{pull.body}</Prose>
-        {url && !linked && <GitHubLink url={url} label="PR を開く" />}
+        {url && !linked && <GitHubLink url={url} label={say('PR を開く', 'Open PR')} />}
         {!replied && <PullDetails pull={pull} />}
       </Callout>
     </>

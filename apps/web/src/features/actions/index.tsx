@@ -15,10 +15,12 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import { LanguageSelect } from '@/components/language-select';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { githubLink } from '@/features/detail/model';
 import type { Navigation } from '@/features/detail/parts';
+import { say, type Text, text } from '@/lib/locale';
 import type { ActionKind } from '@/lib/types';
 import { AcceptDialog } from './accept-dialog';
 import type { ActionSession } from './action-form';
@@ -40,8 +42,8 @@ import { CancelDialog, PublishDialog, RetryDialog } from './confirm-dialogs';
 import type { ActionName, Target, TaskActionsProps } from './contract';
 import { DirectionDialog } from './direction-dialog';
 import { foldedActions } from './folding';
-import { PULL_LINK_LABEL, resultMessage, short } from './labels';
-import { describeFailure, patchPath, sendAction, statusOf } from './request';
+import { PULL_LINK_LABEL, resultOf, resultText, short } from './labels';
+import { failureNotice, messageOf, patchPath, sendAction, statusOf } from './request';
 
 export type { TaskActionsProps } from './contract';
 
@@ -105,11 +107,11 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
     }
   };
   // 応答の前に別のタスクへ移っていたら、どのタスクの結果かを添える。
-  const report = (message: string) => notify(mounted.current ? message : `${task.input.title}　${message}`);
+  const report = (message: Text) => notify(mounted.current ? message : resultOf(task.input.title, message));
   const settle = (kind: ActionKind, updated: Target) => {
     setSettled(updated.revision);
     setVisible(false);
-    report(syncsPull(kind, task) ? 'PR の状態を照合しました' : resultMessage(kind));
+    report(syncsPull(kind, task) ? text('PR の状態を照合しました', 'PR status checked') : resultText(kind));
     refresh();
   };
   const act = (kind: ActionKind) =>
@@ -117,7 +119,7 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
       try {
         settle(kind, await sendAction(api, task, task, kind));
       } catch (error) {
-        report(describeFailure(error, false));
+        report(failureNotice(error, false));
         if (statusOf(error) !== 401) refresh();
       }
     });
@@ -126,9 +128,9 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
       if (!task.candidate) return;
       try {
         const patch = await api.text(patchPath(task.id, task.candidate.digest));
-        saveFile(`sacty-v2-${short(task.id)}.patch`, patch);
+        saveFile(`sacty-${short(task.id)}.patch`, patch);
       } catch (error) {
-        report(error instanceof Error ? error.message : 'パッチを取得できませんでした。');
+        report(messageOf(error, text('パッチを取得できませんでした。', 'Could not get the patch.')));
       }
     });
 
@@ -164,6 +166,8 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
     },
   };
 
+  // 提案の編集だけは閉じると消えるので、閉じずに言語を替えられるようにする。ほかの操作の文章は、閉じても残る。
+  const switchable = dialog?.kind === 'approve';
   const folded = foldedActions({ primary, secondary, minor }, task, Boolean(pullUrl));
   // 全部を隠す組は、枠ごと隠して隙間を残さない。
   const tucked = (...names: ActionName[]) =>
@@ -191,7 +195,7 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
 
   return (
     <footer
-      aria-label="タスクの操作"
+      aria-label={say('タスクの操作', 'Task actions')}
       aria-busy={busy || waiting}
       // 縦に短い画面では、本文を読む高さを残すために余白を詰める。
       className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-border bg-background px-4 py-2 sm:gap-x-6 sm:gap-y-3 sm:px-6 sm:py-3 [@media(max-height:30rem)]:gap-y-1 [@media(max-height:30rem)]:py-1.5"
@@ -202,9 +206,12 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
       >
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary" />
         {waiting
-          ? '最新の状態を読み込んでいます'
+          ? say('最新の状態を読み込んでいます', 'Loading the latest status')
           : continuesAnew(detail)
-            ? '提案を引き継いで、新しい依頼で開発に進めます'
+            ? say(
+                '提案を引き継いで、新しい依頼で開発に進めます',
+                'You can carry this plan over to a new task and start development',
+              )
             : footerNote(task, Boolean(detail.source_warning), detail)}
       </p>
       {folded.length > 0 && (
@@ -217,7 +224,7 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
           aria-controls={controls}
           onClick={() => setMore((open) => !open)}
         >
-          ほかの操作
+          {say('ほかの操作', 'More actions')}
           <ChevronDown aria-hidden="true" className={more ? 'rotate-180' : ''} />
         </Button>
       )}
@@ -255,8 +262,9 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
           if (!open && visit && navigation.current) visit(navigation.current);
         }}
       >
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className={switchable ? 'sm:max-w-xl **:data-[slot=dialog-title]:pr-10' : 'sm:max-w-xl'}>
           {dialog && <ActionDialog key={dialog.serial} kind={dialog.kind} session={session} />}
+          {switchable && <LanguageSelect inDialog />}
         </DialogContent>
       </Dialog>
     </footer>
@@ -272,9 +280,9 @@ function PullLink({ url, variant }: { url: string; variant: 'default' | 'outline
       // relative は sr-only をこの中に収める。外すと、ページの高さに影響する。
       className={buttonVariants({ variant, className: `relative max-sm:px-2 ${EMPHASIS[variant]}` })}
     >
-      {PULL_LINK_LABEL}
+      {String(PULL_LINK_LABEL)}
       <ExternalLink aria-hidden="true" />
-      <span className="sr-only">（新しいタブで開きます）</span>
+      <span className="sr-only">{say('（新しいタブで開きます）', ' (opens in a new tab)')}</span>
     </a>
   );
 }

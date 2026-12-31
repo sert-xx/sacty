@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { GuidanceRecord } from '@/features/guidance';
 import { layerPlace, skillText } from '@/features/guidance/model';
+import { say } from '@/lib/locale';
 import { registration } from '@/lib/projects';
 import {
   type ContextCatalog,
@@ -12,8 +13,10 @@ import {
   type ContextMaterial,
   type ContextVersion,
   contextNames,
+  counted,
   decisionProject,
   initialContext,
+  joined,
   type Rule,
   type StageView,
   shortId,
@@ -21,12 +24,12 @@ import {
   stageViews,
 } from './model';
 import { ErrorText, Field, Prose, selectClass } from './parts';
-import { type ContextApi, describeFailure, readContext } from './requests';
+import { type ContextApi, describeFailure, type Failure, readContext } from './requests';
 
 interface Loaded {
   key: string;
   view?: ContextMaterial;
-  error?: string;
+  failure?: Failure;
 }
 
 interface ContextViewerProps {
@@ -55,7 +58,7 @@ export function ContextViewer({ api, catalog, project, version }: ContextViewerP
         if (!request.signal.aborted) setLoaded({ key, view });
       },
       (error: unknown) => {
-        if (!request.signal.aborted) setLoaded({ key, error: describeFailure(error, 'read').message });
+        if (!request.signal.aborted) setLoaded({ key, failure: describeFailure(error, 'read') });
       },
     );
     return () => request.abort();
@@ -66,7 +69,7 @@ export function ContextViewer({ api, catalog, project, version }: ContextViewerP
   return (
     <div className="grid min-w-0 gap-6">
       {registered || !context ? null : (
-        <Field id={`${id}-context`} label="規約">
+        <Field id={`${id}-context`} label={say('規約', 'Rules')}>
           <select
             id={`${id}-context`}
             className={selectClass}
@@ -82,18 +85,23 @@ export function ContextViewer({ api, catalog, project, version }: ContextViewerP
       {registered?.fault ? (
         <ErrorText>{registered.fault.message}</ErrorText>
       ) : !context ? (
-        <p className="text-sm text-muted-foreground">このプロジェクトで選べる規約がありません。</p>
+        <p className="text-sm text-muted-foreground">
+          {say(
+            'このプロジェクトで選べる規約がありません。',
+            'No rules are available to select for this project.',
+          )}
+        </p>
       ) : !current ? (
         <p role="status" className="text-sm text-muted-foreground">
-          規約を読み込んでいます…
+          {say('規約を読み込んでいます…', 'Loading rules…')}
         </p>
       ) : current.view ? (
         <ContextContent key={key} view={current.view} orchestrated={Boolean(catalog.orchestrator)} />
       ) : (
         <div className="grid justify-items-start gap-3">
-          <ErrorText>{current.error ?? ''}</ErrorText>
+          <ErrorText>{current.failure?.message ?? ''}</ErrorText>
           <Button variant="outline" onClick={() => setAttempt((count) => count + 1)}>
-            読み直す
+            {say('読み直す', 'Reload')}
           </Button>
         </div>
       )}
@@ -105,7 +113,7 @@ function ContextContent({ view, orchestrated }: { view: ContextMaterial; orchest
   return (
     <div className="grid min-w-0 gap-6">
       <p className="text-xs text-muted-foreground">
-        現在の規約 · <code className="font-mono">{shortId(view.digest)}</code>
+        {say('現在の規約', 'Current rules')} · <code className="font-mono">{shortId(view.digest)}</code>
       </p>
       {view.record ? (
         <GuidanceRecord material={view} />
@@ -113,7 +121,7 @@ function ContextContent({ view, orchestrated }: { view: ContextMaterial; orchest
         <Layers versions={view.versions ?? []} orchestrated={orchestrated} />
       )}
       <section className="grid min-w-0 gap-2">
-        <h3 className="text-sm font-medium">工程ごとの内容</h3>
+        <h3 className="text-sm font-medium">{say('工程ごとの内容', 'Contents by stage')}</h3>
         <div className="divide-y divide-border border-y border-border">
           {stageViews(view, orchestrated).map((stage) => (
             <StageContent key={stage.stage} stage={stage} />
@@ -127,11 +135,14 @@ function ContextContent({ view, orchestrated }: { view: ContextMaterial; orchest
 function Layers({ versions, orchestrated }: { versions: ContextVersion[]; orchestrated: boolean }) {
   return (
     <section className="grid min-w-0 gap-2">
-      <h3 className="text-sm font-medium">Git から継承する層</h3>
+      <h3 className="text-sm font-medium">{say('Git から継承する層', 'Layers inherited from Git')}</h3>
       {versions.length ? (
         <>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            上から順に読み込みます。後の層は、保護されていない同名のスキルや資料、rules/ の規約を置き換えます。
+            {say(
+              '上から順に読み込みます。後の層は、保護されていない同名のスキルや資料、rules/ の規約を置き換えます。',
+              'Layers load from top to bottom. A later layer replaces skills, documents, and rules in rules/ that have the same name and are not protected.',
+            )}
           </p>
           <ol className="divide-y divide-border border-y border-border">
             {versions.map((version, index) => (
@@ -140,7 +151,7 @@ function Layers({ versions, orchestrated }: { versions: ContextVersion[]; orches
                   <span className="text-muted-foreground">{index + 1}</span>
                   <span className="font-medium">{version.name}</span>
                   {version.stage ? (
-                    <Badge variant="outline">{stageLabel(version.stage, orchestrated)}だけ</Badge>
+                    <Badge variant="outline">{onlyFor(stageLabel(version.stage, orchestrated))}</Badge>
                   ) : null}
                 </span>
                 <span className="text-xs text-muted-foreground">{layerPlace(version)}</span>
@@ -150,15 +161,23 @@ function Layers({ versions, orchestrated }: { versions: ContextVersion[]; orches
           </ol>
         </>
       ) : (
-        <p className="text-sm text-muted-foreground">この規約に Git の層はありません。</p>
+        <p className="text-sm text-muted-foreground">
+          {say('この規約に Git の層はありません。', 'These rules have no Git layers.')}
+        </p>
       )}
     </section>
   );
 }
 
+const onlyFor = (stage: string): string => say(`${stage}だけ`, `${stage} only`);
+
 function StageContent({ stage }: { stage: StageView }) {
-  const counts = [`規約 ${stage.rules.length}`, `スキル ${stage.skills.length}`];
-  if (stage.knowledge.length) counts.push(`資料 ${stage.knowledge.length}`);
+  const [rules, skills, documents] = [stage.rules.length, stage.skills.length, stage.knowledge.length];
+  const counts = [
+    say(`規約 ${rules}`, counted(rules, 'rule')),
+    say(`スキル ${skills}`, counted(skills, 'skill')),
+  ];
+  if (documents) counts.push(say(`資料 ${documents}`, counted(documents, 'document')));
   return (
     <details open={stage.stage === 'implement'} className="min-w-0 py-3">
       <summary className="cursor-pointer rounded-sm text-sm font-medium">
@@ -172,17 +191,19 @@ function StageContent({ stage }: { stage: StageView }) {
         ))}
         {stage.references.length ? (
           <p className="text-xs wrap-anywhere text-muted-foreground">
-            登録された参照 · {stage.references.join('、')}
+            {say('登録された参照', 'Registered references')} · {joined(stage.references)}
           </p>
         ) : null}
         {stage.knowledge.map(([name, item]) => (
           <SkillContent key={name} label={knowledgeLabel(name, item)} item={item} />
         ))}
         {stage.skills.map(([name, item]) => (
-          <SkillContent key={name} label={`スキル · ${name}`} item={item} />
+          <SkillContent key={name} label={`${say('スキル', 'Skill')} · ${name}`} item={item} />
         ))}
-        {!stage.rules.length && !stage.skills.length && !stage.knowledge.length ? (
-          <p className="text-sm text-muted-foreground">この工程に適用する規約はありません。</p>
+        {!rules && !skills && !documents ? (
+          <p className="text-sm text-muted-foreground">
+            {say('この工程に適用する規約はありません。', 'No rules apply to this stage.')}
+          </p>
         ) : null}
       </div>
     </details>
@@ -194,7 +215,7 @@ function RuleContent({ rule }: { rule: Rule }) {
     <article className="grid min-w-0 gap-2">
       <h4 className="flex flex-wrap items-center gap-2 text-xs font-medium wrap-anywhere text-muted-foreground">
         {rule.source}
-        {rule.locked ? <Badge variant="outline">保護</Badge> : null}
+        {rule.locked ? <Badge variant="outline">{say('保護', 'Protected')}</Badge> : null}
       </h4>
       <Prose>{rule.text}</Prose>
     </article>
@@ -203,7 +224,9 @@ function RuleContent({ rule }: { rule: Rule }) {
 
 function knowledgeLabel(name: string, item: ContextItem): string {
   const project = decisionProject(item.source);
-  return project ? `プロジェクトの決定 · ${project} · ${name}` : `参考知識 · ${name}`;
+  return project
+    ? `${say('プロジェクトの決定', 'Project decision')} · ${project} · ${name}`
+    : `${say('参考知識', 'Reference document')} · ${name}`;
 }
 
 function SkillContent({ label, item }: { label: string; item: ContextItem }) {
@@ -213,7 +236,7 @@ function SkillContent({ label, item }: { label: string; item: ContextItem }) {
         {label}
         {item.locked ? (
           <Badge variant="outline" className="ml-2">
-            保護
+            {say('保護', 'Protected')}
           </Badge>
         ) : null}
       </summary>

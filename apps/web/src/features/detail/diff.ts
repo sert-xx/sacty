@@ -1,3 +1,5 @@
+import { type Text, text } from '@/lib/locale';
+
 export type LineKind = 'add' | 'delete' | 'context' | 'hunk' | 'meta';
 
 export interface PatchLine {
@@ -21,11 +23,11 @@ export interface PatchFile {
 export const MAX_LINES = 4000;
 const OPEN_LINES = 2000;
 
-export const CHANGE_NAMES: Readonly<Record<PatchFile['change'], string>> = {
-  added: '追加',
-  deleted: '削除',
-  renamed: '名前変更',
-  modified: '変更',
+export const CHANGE_NAMES: Readonly<Record<PatchFile['change'], Text>> = {
+  added: text('追加', 'Added'),
+  deleted: text('削除', 'Deleted'),
+  renamed: text('名前変更', 'Renamed'),
+  modified: text('変更', 'Modified'),
 };
 
 // 空白を含む名前の後ろに git が付けるタブは名前に含めない。

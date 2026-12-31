@@ -15,6 +15,8 @@ import { NewTask } from '@/features/create';
 import { TaskDetail } from '@/features/detail';
 import type { Navigation } from '@/features/detail/parts';
 import { createApi, createLoginApi } from '@/lib/api';
+import { say, type Text } from '@/lib/locale';
+import { shownName } from '@/lib/people';
 import type { TaskRow } from '@/lib/types';
 import { AccountDialog, HelpDialog } from './dialogs';
 import {
@@ -22,26 +24,27 @@ import {
   classes,
   initialQuery,
   nextAttention,
+  pageTitle,
   projectOptions,
   settleQuery,
   stamp,
   visibleRows,
 } from './model';
 import { homeRoute, useRoute, type Route } from './route';
-import { guardApi, type Access } from './session';
+import { guardApi, type Access, type Denied } from './session';
 import { createConsoleStore, type ConsoleStore } from './store';
 import { selectStyle, TaskList } from './task-list';
 import { Toast, useToast } from './toast';
 import { TopBar } from './top-bar';
 
-const baseTitle = 'Sacty v2 · ソフトウェアファクトリー';
 const pollInterval = 2200;
 const noRefs: string[] = [];
 const noRows: TaskRow[] = [];
 
 type Props = {
   access: Access;
-  onDenied: (message: string) => void;
+  /** 接続を終える理由。閉じた後の画面に残るので、対訳のまま渡す。 */
+  onDenied: (reason: Text | string) => void;
   onIdentityChange: () => void;
   onSwitch: (token: string) => void;
   onLogout: () => void;
@@ -53,11 +56,12 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
   const { route, open, home, back } = useRoute();
   const taskId = route.name === 'task' ? route.id : null;
   const login = access.kind === 'login' ? access.user : null;
+  const [denied] = useState((): Denied => (_message, reason) => onDenied(reason));
   const [api] = useState(() =>
-    guardApi(access.kind === 'login' ? createLoginApi(access.user) : createApi(access.token), onDenied),
+    guardApi(access.kind === 'login' ? createLoginApi(access.user) : createApi(access.token), denied),
   );
   const [store] = useState(() =>
-    createConsoleStore({ api, login, initial: taskId, onDenied, onIdentityChange }),
+    createConsoleStore({ api, login, initial: taskId, onDenied: denied, onIdentityChange }),
   );
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
   const [chosen, setQuery] = useState(initialQuery);
@@ -87,11 +91,12 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
   const heading = detail?.task.input.title ?? rows.find((row) => row.id === taskId)?.title;
   const next = useNextAttention(taskId ? visibleRows(rows, { ...query, filter: 'all' }, me) : noRows, taskId);
 
-  const title = route.name === 'new' ? '依頼の作成' : heading;
+  // 言語を切り替えると文が変わるので、開いたままの画面の題名も付け直す。
+  const title = pageTitle(route.name === 'new' ? say('依頼の作成', 'New task') : heading);
   useEffect(() => {
-    document.title = title ? `${title} · Sacty v2` : baseTitle;
+    document.title = title;
     return () => {
-      document.title = baseTitle;
+      document.title = pageTitle();
     };
   }, [title]);
 
@@ -144,12 +149,12 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
             <>
               <select
                 id="project-switch"
-                aria-label="表示するプロジェクト"
+                aria-label={say('表示するプロジェクト', 'Project to show')}
                 value={query.project}
                 onChange={(event) => switchProject(event.target.value)}
                 className={`${selectStyle} grow md:max-w-56 lg:max-w-72`}
               >
-                <option value="">全プロジェクト</option>
+                <option value="">{say('全プロジェクト', 'All projects')}</option>
                 {projectOptions(catalog, rows, query.project).map(({ value, label }) => (
                   <option key={value} value={value}>
                     {label}
@@ -164,7 +169,7 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
                 onClick={() => create()}
               >
                 <Plus aria-hidden="true" />
-                新しい依頼
+                {say('新しい依頼', 'New task')}
               </Button>
             </>
           )
@@ -181,17 +186,23 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
         )}
         <Button id="help" variant="ghost" size="sm" onClick={() => setDialog('help')}>
           <Keyboard aria-hidden="true" />
-          <span className="max-lg:sr-only">操作ヒント</span>
+          <span className="max-lg:sr-only">{say('操作ヒント', 'Help')}</span>
         </Button>
         <Button
           id="account"
           variant="ghost"
           size="sm"
-          title={login ? 'ログイン中の利用者' : '接続の切り替えとログアウト'}
+          title={
+            login
+              ? say('ログイン中の利用者', 'Signed-in user')
+              : say('接続の切り替えとログアウト', 'Switch connection or sign out')
+          }
           onClick={() => setDialog('account')}
         >
           <UserRound aria-hidden="true" />
-          <span className="max-w-40 truncate max-lg:sr-only">{me?.name ?? '接続'}</span>
+          <span className="max-w-40 truncate max-lg:sr-only">
+            {me ? shownName(me) : say('接続', 'Connection')}
+          </span>
         </Button>
       </TopBar>
 
@@ -203,10 +214,14 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
         >
           <p>
             {state.notice}
-            {state.lastSeen && ` ${stamp(state.lastSeen)} 時点の内容を表示しています。`}
+            {state.lastSeen &&
+              say(
+                ` ${stamp(state.lastSeen)} 時点の内容を表示しています。`,
+                ` Showing what was loaded on ${stamp(state.lastSeen)}.`,
+              )}
           </p>
           <Button variant="outline" size="sm" onClick={refresh}>
-            今すぐ再接続
+            {say('今すぐ再接続', 'Reconnect now')}
           </Button>
         </div>
       )}
@@ -232,7 +247,7 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
               >
                 <Button variant="ghost" size="sm" className="back-link -ml-2" onClick={goHome}>
                   <ArrowLeft aria-hidden="true" />
-                  依頼の一覧
+                  {say('依頼の一覧', 'Tasks')}
                 </Button>
                 {next && (
                   <Button
@@ -243,7 +258,7 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
                     className="-mr-2"
                     onClick={() => select(next.id)}
                   >
-                    次の確認へ
+                    {say('次の確認へ', 'Next to check')}
                     <ArrowRight aria-hidden="true" />
                   </Button>
                 )}
@@ -251,7 +266,8 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
             )}
             {detail && error && (
               <p role="status" className="mb-4 border-l-2 border-warning pl-3">
-                最新の内容を読み込めませんでした。{error}
+                {say('最新の内容を読み込めませんでした。', 'Could not load the latest version. ')}
+                {error}
               </p>
             )}
             {!catalog || (!loaded && !detail) || (taskId && !detail) ? (
@@ -341,10 +357,10 @@ function Placeholder({ heading, error, onRetry }: PlaceholderProps) {
   if (error) {
     return (
       <div role="alert" className="grid justify-items-start gap-3 py-6">
-        <h1 className="text-lg">{heading ?? '読み込めませんでした'}</h1>
+        <h1 className="text-lg">{heading ?? say('読み込めませんでした', 'Could not load')}</h1>
         <p>{error}</p>
         <Button variant="outline" onClick={onRetry}>
-          もう一度読み込む
+          {say('もう一度読み込む', 'Load again')}
         </Button>
       </div>
     );
@@ -353,7 +369,7 @@ function Placeholder({ heading, error, onRetry }: PlaceholderProps) {
     <div className="py-6">
       {heading && <h1 className="mb-2 text-lg">{heading}</h1>}
       <p role="status" className="text-muted-foreground">
-        読み込んでいます…
+        {say('読み込んでいます…', 'Loading…')}
       </p>
     </div>
   );

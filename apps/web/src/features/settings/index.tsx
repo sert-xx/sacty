@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { Guard } from '@/features/contexts/guard';
 import { ErrorText, Field, selectClass } from '@/features/contexts/parts';
-import { tokenProblem } from '@/features/contexts/requests';
+import { noticeText, tokenFault } from '@/features/contexts/requests';
+import { read, say, text, type Text } from '@/lib/locale';
 import { projectLabel, registration } from '@/lib/projects';
 import { saveFile } from '@/lib/save-file';
 import { chosenProject, downloads, registeredNames, type SettingsCatalog } from './model';
@@ -16,8 +17,9 @@ import {
   proposeChange,
   readSettings,
   type SettingsApi,
+  type SettingsFailure,
 } from './requests';
-import { draftProblem, editOf, initialSettings, isDirty, reduceSettings } from './state';
+import { draftFault, editOf, initialSettings, isDirty, reduceSettings } from './state';
 
 export interface ProjectSettingsEditorProps {
   api: SettingsApi;
@@ -31,10 +33,10 @@ export interface ProjectSettingsEditorProps {
 }
 
 const titles = {
-  open: 'プロジェクトの設定を開く',
-  edit: 'プロジェクトの設定',
-  confirm: '設定の変更を確認',
-  done: '設定変更の提案',
+  open: text('プロジェクトの設定を開く', 'Open project settings'),
+  edit: text('プロジェクトの設定', 'Project settings'),
+  confirm: text('設定の変更を確認', 'Review settings change'),
+  done: text('設定変更の提案', 'Proposed settings change'),
 };
 
 export function ProjectSettingsEditor({
@@ -51,7 +53,8 @@ export function ProjectSettingsEditor({
   const [admin, setAdmin] = useState('');
   const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState<'' | 'reading' | 'sending'>('');
-  const [error, setError] = useState('');
+  // 文ではなく元の案内を持つ。言語を替えると、操作をやり直さずに文だけが変わる。
+  const [error, setError] = useState<Text | SettingsFailure | ''>('');
   const [turn, setTurn] = useState(0);
   const request = useRef<AbortController | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -107,15 +110,15 @@ export function ProjectSettingsEditor({
       // 結果が不明な送信の後なら、確認した内容を残して照合を続けられるようにする。
       dispatch({ type: 'back' });
     }
-    setError(failure.message);
+    setError(failure);
   }
 
-  function refuse(problem: string) {
+  function refuse(problem: Text) {
     setError(problem);
     setTurn((count) => count + 1);
   }
 
-  const missingToken = () => (accepted ? '' : tokenProblem(admin));
+  const missingToken = () => (accepted ? '' : tokenFault(admin));
 
   function load(target: string, type: 'opened' | 'reread') {
     const problem = missingToken();
@@ -131,9 +134,10 @@ export function ProjectSettingsEditor({
   }
 
   function check() {
-    const problem = missingToken() || draftProblem(state);
+    const problem = missingToken() || draftFault(state);
     const edit = editOf(state);
-    if (problem || !edit) return refuse(problem || '設定を開き直してください。');
+    if (problem || !edit)
+      return refuse(problem || text('設定を開き直してください。', 'Open the settings again.'));
     void run('reading', async (signal) => {
       const result = await checkChange(api, state.project, edit, admin, signal);
       if (signal.aborted) return;
@@ -174,10 +178,12 @@ export function ProjectSettingsEditor({
   if (step === 'open' && !catalog.manage)
     return (
       <div className="grid min-w-0 gap-5">
-        <Note title="この画面では、設定を変更できません">
+        <Note title={say('この画面では、設定を変更できません', 'Settings cannot be changed on this screen')}>
           <p>
-            管理用の認証が用意されていません。運用者が用意して再起動すると、ここから変更を提案できます。急ぐ場合は、プロジェクトの編集者が登録した
-            Git で直接変更してください。
+            {say(
+              '管理用の認証が用意されていません。運用者が用意して再起動すると、ここから変更を提案できます。急ぐ場合は、プロジェクトの編集者が登録した Git で直接変更してください。',
+              'Admin authentication is not set up. Once the operator sets it up and restarts the service, you can propose changes here. If it is urgent, a project editor can change the registered Git repository directly.',
+            )}
           </p>
         </Note>
         <HowToRegister open={!registeredNames(catalog).length} />
@@ -187,7 +193,10 @@ export function ProjectSettingsEditor({
     return (
       <div className="grid min-w-0 gap-5">
         <p className="text-sm leading-6">
-          Git の URL で登録したプロジェクトがありません。登録すると、ここで設定を確認し、変更を提案できます。
+          {say(
+            'Git の URL で登録したプロジェクトがありません。登録すると、ここで設定を確認し、変更を提案できます。',
+            'No projects are registered with a Git URL. Once one is registered, you can review its settings and propose changes here.',
+          )}
         </p>
         <HowToRegister open />
       </div>
@@ -199,20 +208,23 @@ export function ProjectSettingsEditor({
     <form autoComplete="off" noValidate onSubmit={submit} className="min-w-0">
       <fieldset disabled={Boolean(busy)} className="grid min-w-0 gap-5">
         <h3 ref={heading} tabIndex={-1} className="text-sm font-medium wrap-anywhere outline-none">
-          {titles[step]}
+          {read(titles[step])}
           {step === 'open' ? '' : ` · ${projectLabel(catalog, state.project)}`}
         </h3>
-        <ErrorText>{error}</ErrorText>
+        <ErrorText>{noticeText(error)}</ErrorText>
         {state.notice && step === 'edit' ? (
           <p role="status" className="border-l-2 border-primary pl-3 text-sm leading-relaxed">
-            {state.notice}
+            {read(state.notice)}
           </p>
         ) : null}
         {accepted ? null : (
           <Field
             id={`${id}-admin`}
-            label="管理トークン"
-            hint="接続トークンとは別の認証です。この画面を閉じると破棄します。"
+            label={say('管理トークン', 'Admin token')}
+            hint={say(
+              '接続トークンとは別の認証です。この画面を閉じると破棄します。',
+              'This is separate from the connection token. It is discarded when you close this screen.',
+            )}
           >
             <Input
               id={`${id}-admin`}
@@ -229,13 +241,19 @@ export function ProjectSettingsEditor({
           <>
             {picked && !registration(catalog, picked) ? (
               <p className="text-sm leading-6 wrap-anywhere text-muted-foreground">
-                {picked} は運用設定に直接書いたプロジェクトなので、ここでは変更できません。
+                {say(
+                  `${picked} は運用設定に直接書いたプロジェクトなので、ここでは変更できません。`,
+                  `${picked} is written directly in the service configuration, so it cannot be changed here.`,
+                )}
               </p>
             ) : null}
             <Field
               id={`${id}-project`}
-              label="設定を開くプロジェクト"
-              hint="Git の URL で登録したプロジェクトを選べます。変更は、差分を確認してからドラフト PR で提案します。"
+              label={say('設定を開くプロジェクト', 'Project to open')}
+              hint={say(
+                'Git の URL で登録したプロジェクトを選べます。変更は、差分を確認してからドラフト PR で提案します。',
+                'You can select projects registered with a Git URL. After you review the diff, changes are proposed as a draft PR.',
+              )}
             >
               <select
                 id={`${id}-project`}
@@ -244,7 +262,7 @@ export function ProjectSettingsEditor({
                 aria-describedby={`${id}-project-hint`}
                 onChange={(event) => onProject(event.target.value)}
               >
-                {project ? null : <option value="">選んでください</option>}
+                {project ? null : <option value="">{say('選んでください', 'Select a project')}</option>}
                 {registeredNames(catalog).map((name) => (
                   <option key={name} value={name}>
                     {projectLabel(catalog, name)}
@@ -252,9 +270,18 @@ export function ProjectSettingsEditor({
                 ))}
               </select>
             </Field>
-            {entry?.url ? <p className="text-sm wrap-anywhere">登録した Git · {entry.url}</p> : null}
+            {entry?.url ? (
+              <p className="text-sm wrap-anywhere">
+                {say('登録した Git', 'Registered Git repository')} · {entry.url}
+              </p>
+            ) : null}
             {entry?.fault ? (
-              <Note title="このプロジェクトの設定は開けません">
+              <Note
+                title={say(
+                  'このプロジェクトの設定は開けません',
+                  'The settings of this project cannot be opened',
+                )}
+              >
                 <p>{entry.fault.message}</p>
               </Note>
             ) : null}
@@ -275,18 +302,18 @@ export function ProjectSettingsEditor({
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
           {step === 'open' ? (
             <Button type="submit" disabled={!project || Boolean(entry?.fault)}>
-              今の設定を開く
+              {say('今の設定を開く', 'Open current settings')}
             </Button>
           ) : null}
           {step === 'edit' ? (
             <>
               {!dirty ? (
                 <Button key="choose" variant="ghost" onClick={() => dispatchBack('choose')}>
-                  プロジェクトを選び直す
+                  {say('プロジェクトを選び直す', 'Choose another project')}
                 </Button>
               ) : sent ? null : (
                 <Button key="revert" variant="ghost" onClick={() => dispatchBack('revert')}>
-                  変更を取り消す
+                  {say('変更を取り消す', 'Discard changes')}
                 </Button>
               )}
               <Button
@@ -294,11 +321,11 @@ export function ProjectSettingsEditor({
                 variant={state.stale ? 'default' : 'outline'}
                 onClick={() => load(state.project, 'reread')}
               >
-                最新の設定を読み直す
+                {say('最新の設定を読み直す', 'Reload latest settings')}
               </Button>
               {blocked ? null : (
                 <Button key="check" type="submit" disabled={!dirty}>
-                  差分と影響を確認
+                  {say('差分と影響を確認', 'Review diff and impact')}
                 </Button>
               )}
             </>
@@ -306,7 +333,9 @@ export function ProjectSettingsEditor({
           {step === 'confirm' && change ? (
             <>
               <Button key="back" variant="outline" onClick={() => dispatchBack('back')}>
-                {sent ? '照合せずに編集に戻る' : '編集に戻る'}
+                {sent
+                  ? say('照合せずに編集に戻る', 'Back to editing without checking')
+                  : say('編集に戻る', 'Back to editing')}
               </Button>
               {files.map(({ name, text }) => (
                 <Button
@@ -315,7 +344,9 @@ export function ProjectSettingsEditor({
                   className="max-w-full"
                   onClick={() => saveFile(name, text)}
                 >
-                  {change.diff === undefined ? `${name} を受け取る` : '差分を受け取る'}
+                  {change.diff === undefined
+                    ? say(`${name} を受け取る`, `Download ${name}`)
+                    : say('差分を受け取る', 'Download diff')}
                 </Button>
               ))}
               {change.preview ? (
@@ -326,14 +357,16 @@ export function ProjectSettingsEditor({
                     if (event.detail < 2) send();
                   }}
                 >
-                  {sent ? '提案の結果を確認する' : 'ドラフト PR で提案'}
+                  {sent
+                    ? say('提案の結果を確認する', 'Check proposal result')
+                    : say('ドラフト PR で提案', 'Propose as draft PR')}
                 </Button>
               ) : null}
             </>
           ) : null}
           {step === 'done' ? (
             <Button key="again" variant="outline" onClick={() => load(state.project, 'opened')}>
-              今の設定と提案の状態を見る
+              {say('今の設定と提案の状態を見る', 'View current settings and proposals')}
             </Button>
           ) : null}
         </div>
@@ -341,11 +374,15 @@ export function ProjectSettingsEditor({
       {/* 中止だけは、処理中も押せるようにする。送信は取り消せないので出さない。 */}
       <div className="mt-3 flex min-h-8 flex-wrap items-center justify-end gap-2">
         <span role="status" className="text-xs text-muted-foreground">
-          {busy === 'sending' ? '提案を送り、結果を確かめています…' : busy ? 'Git を確認しています…' : ''}
+          {busy === 'sending'
+            ? say('提案を送り、結果を確かめています…', 'Sending the proposal and checking the result…')
+            : busy
+              ? say('Git を確認しています…', 'Checking Git…')
+              : ''}
         </span>
         {busy === 'reading' ? (
           <Button variant="ghost" size="sm" onClick={() => request.current?.abort()}>
-            中止
+            {say('中止', 'Cancel')}
           </Button>
         ) : null}
       </div>

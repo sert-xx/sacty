@@ -1,6 +1,7 @@
 // PR で承認する人が、指摘の確認と、変わった動作、変わらなかった動作を読むための記録。
 // 記録のない動作を、維持したとは書かない。合否とマージの可否は、ここでは決めない。
 
+import { read, type Text, text } from '@/lib/locale';
 import { approvesOnPull, type PullPhase, pullPhase, reviewsPull } from '@/lib/publication';
 import { measuredRun, sharedCautions } from './cautions';
 import { conclusive, currentOperation, list, type ReportGroup, reportGroups, type Status } from './model';
@@ -22,27 +23,42 @@ export interface PullProof {
   cautions: readonly string[];
 }
 
-const ISSUED = '発行した版の記録です。';
-const UNISSUED = 'まだ PR に入っていない版の記録です。';
-const SCOPES: Readonly<Record<PullPhase, string>> = {
+const ISSUED = text('発行した版の記録です。', 'These records are for the issued version.');
+const UNISSUED = text(
+  'まだ PR に入っていない版の記録です。',
+  'These records are for a version that is not in the PR yet.',
+);
+const SCOPES: Readonly<Record<PullPhase, Text>> = {
   waiting: UNISSUED,
   failed: UNISSUED,
   publishing: UNISSUED,
-  unconfirmed: 'PR に入ったかを確認できていない版の記録です。',
-  overtaken: 'マージされた PR に入っていない修正版の記録です。',
+  unconfirmed: text(
+    'PR に入ったかを確認できていない版の記録です。',
+    'These records are for a version that has not been confirmed to be in the PR.',
+  ),
+  overtaken: text(
+    'マージされた PR に入っていない修正版の記録です。',
+    'These records are for a revision that is not in the merged PR.',
+  ),
   open: ISSUED,
   closed: ISSUED,
   merged: ISSUED,
-  changed: `${ISSUED}PR の今の先端は別の版なので、当てはまるとは限りません。`,
-  unknown: `${ISSUED}PR の今の先端と同じかは確認できていません。`,
+  changed: text(
+    `${ISSUED.ja}PR の今の先端は別の版なので、当てはまるとは限りません。`,
+    `${ISSUED.en} The current head of the PR is a different version, so they may not apply to it.`,
+  ),
+  unknown: text(
+    `${ISSUED.ja}PR の今の先端と同じかは確認できていません。`,
+    `${ISSUED.en} Whether the current head of the PR is the same version has not been confirmed.`,
+  ),
 };
 
 /** 差分を作り直している間は、残っている記録がどの版のものか紛らわしいので示さない。 */
 function scopeOf(t: TaskView): string | null {
   if (!approvesOnPull(t) || !t.candidate) return null;
-  if (reviewsPull(t)) return ISSUED;
+  if (reviewsPull(t)) return read(ISSUED);
   const phase = pullPhase(t);
-  return phase && SCOPES[phase];
+  return phase && read(SCOPES[phase]);
 }
 
 const SHOWN_REPORTS = ['earlier', 'maintenance'];

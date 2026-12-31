@@ -1,3 +1,4 @@
+import { type Text, text } from '@/lib/locale';
 import {
   type ContextChange,
   type ContextEdit,
@@ -22,7 +23,8 @@ export interface EditorState {
   pending: ContextEdit | null;
   change: ContextChange | null;
   stale: boolean;
-  notice: string;
+  /** 画面の案内。言語を替えても読めるよう、対訳のまま持つ。 */
+  notice: Text | '';
   latest: string | null;
 }
 
@@ -42,7 +44,36 @@ export type EditorAction =
   | { type: 'saved'; change: ContextChange };
 
 const empty: EditorData = { layers: [], documents: [] };
-const settled = { pending: null, change: null, stale: false, notice: '', latest: null };
+const settled = { pending: null, change: null, stale: false, notice: '', latest: null } as const;
+
+const notices = {
+  missing: text(
+    '編集していた層が最新の設定にありません。本文を控えてから、規約を選び直してください。',
+    'The layer you were editing is not in the latest settings. Copy your content, then choose the rules again.',
+  ),
+  reread: text('最新の版を読み直しました。', 'Reloaded the latest version.'),
+  deleted: text(
+    '選んでいたファイルは、最新の版で削除されています。',
+    'The file you selected has been deleted in the latest version.',
+  ),
+  recreate: text(
+    '最新の版ではこのファイルが削除されています。保存すると新しいファイルになります。',
+    'This file has been deleted in the latest version. Saving will create it as a new file.',
+  ),
+  latest: text('最新の本文を表示しました。', 'Showing the latest content.'),
+  applied: text(
+    '編集中の本文は、最新の版に反映済みです。',
+    'Your edited content is already in the latest version.',
+  ),
+  kept: text(
+    '最新の版を読み直しました。編集中の本文は残しています。',
+    'Reloaded the latest version. Your edited content has been kept.',
+  ),
+  changed: text(
+    'ほかの変更が入っています。最新の本文と見比べて、必要な内容を編集中の本文に取り込んでください。',
+    'Other changes have been made. Compare your content with the latest version and add anything you need to your edits.',
+  ),
+};
 
 export function initialEditor(profile: string): EditorState {
   return {
@@ -157,39 +188,18 @@ function selectLayer(state: EditorState, name: string): EditorState {
 function reread(state: EditorState, data: EditorData): EditorState {
   const before = documentOf(state);
   const after = findDocument(data, state.layer);
-  if (!after)
-    return {
-      ...state,
-      stale: true,
-      notice: '編集していた層が最新の設定にありません。本文を控えてから、規約を選び直してください。',
-    };
+  if (!after) return { ...state, stale: true, notice: notices.missing };
   const next: EditorState = { ...state, ...settled, step: 'edit', data };
   const old = state.creating ? '' : originalText(before, state.file);
   const exists = Boolean(state.file) && fileNames(after).includes(state.file);
   const current = originalText(after, state.file);
   if (!exists) {
-    if (state.creating) return { ...next, notice: '最新の版を読み直しました。' };
-    if (state.text === old)
-      return {
-        ...selectLayer(next, state.layer),
-        notice: '選んでいたファイルは、最新の版で削除されています。',
-      };
-    return {
-      ...next,
-      creating: true,
-      notice: '最新の版ではこのファイルが削除されています。保存すると新しいファイルになります。',
-    };
+    if (state.creating) return { ...next, notice: notices.reread };
+    if (state.text === old) return { ...selectLayer(next, state.layer), notice: notices.deleted };
+    return { ...next, creating: true, notice: notices.recreate };
   }
-  if (!state.creating && state.text === old)
-    return { ...next, text: current, notice: '最新の本文を表示しました。' };
-  if (current === state.text)
-    return { ...next, creating: false, notice: '編集中の本文は、最新の版に反映済みです。' };
-  if (current === old && !state.creating)
-    return { ...next, notice: '最新の版を読み直しました。編集中の本文は残しています。' };
-  return {
-    ...next,
-    creating: false,
-    latest: current,
-    notice: 'ほかの変更が入っています。最新の本文と見比べて、必要な内容を編集中の本文に取り込んでください。',
-  };
+  if (!state.creating && state.text === old) return { ...next, text: current, notice: notices.latest };
+  if (current === state.text) return { ...next, creating: false, notice: notices.applied };
+  if (current === old && !state.creating) return { ...next, notice: notices.kept };
+  return { ...next, creating: false, latest: current, notice: notices.changed };
 }

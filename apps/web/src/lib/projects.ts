@@ -1,3 +1,4 @@
+import { say } from './locale';
 import { lookup } from './lookup';
 import type { Catalog, RegisteredProject } from './types';
 
@@ -25,6 +26,6 @@ export function initialProject({ projects }: Projects): string {
 export function projectLabel(catalog: Registrations, name: string): string {
   const entry = registration(catalog, name);
   const title = entry?.checked?.title;
-  const label = title && title !== name ? `${title}（${name}）` : name;
-  return entry?.fault ? `${label} · 今は使えません` : label;
+  const label = title && title !== name ? say(`${title}（${name}）`, `${title} (${name})`) : name;
+  return entry?.fault ? `${label} · ${say('今は使えません', 'currently unavailable')}` : label;
 }

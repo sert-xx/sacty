@@ -1,4 +1,5 @@
-import type { Api } from '@/lib/api';
+import { ApiError, type Api } from '@/lib/api';
+import { read, text, type Text } from '@/lib/locale';
 import type { Creator } from '@/lib/types';
 import { creatorKey } from './model';
 
@@ -36,18 +37,21 @@ function sameAccess(a: Access, b: Access): boolean {
   return b.kind === 'login' && creatorKey(a.user) === creatorKey(b.user);
 }
 
+/** 接続できなければ、その理由を、言語を切り替えても読める形で返す。 */
+export type Found = { type: 'open'; access: Access } | { type: 'lock'; message: Text | string };
+
 // ログインとトークンは併用できない。HTTPS の接続先では、ログイン済みかを先に確かめる。
 export async function findAccess(
   token: string,
   secure: boolean,
   fetchLogin: () => Promise<Creator>,
-): Promise<SessionEvent> {
-  let message = '';
+): Promise<Found> {
+  let message: Text | string = '';
   if (secure) {
     try {
       return { type: 'open', access: { kind: 'login', user: await fetchLogin() } };
     } catch (error) {
-      message = messageOf(error);
+      message = reasonOf(error);
     }
   }
   return token ? { type: 'open', access: { kind: 'token', token } } : { type: 'lock', message };
@@ -100,19 +104,34 @@ export function statusOf(error: unknown): number | undefined {
   return typeof error.status === 'number' ? error.status : undefined;
 }
 
-export function messageOf(error: unknown): string {
+const unreachable = text(
+  '通信できませんでした。接続先を確認してください。',
+  'Could not reach the server. Check the connection.',
+);
+
+/** 失敗の理由。画面に残すときはこの形で持ち、表示のたびに read で今の言語にする。サーバーの文はそのまま。 */
+export function reasonOf(error: unknown): Text | string {
+  if (error instanceof ApiError && error.message) return error.text;
   if (statusOf(error) !== undefined && error instanceof Error && error.message) return error.message;
-  return '通信できませんでした。接続先を確認してください。';
+  return unreachable;
+}
+
+/** 接続を終える知らせ。message は知らせた時点の言語の文で、画面に残すときは reason を使う。 */
+export type Denied = (message: string, reason: Text | string) => void;
+
+export function tellDenied(denied: Denied, error: unknown): void {
+  const reason = reasonOf(error);
+  denied(read(reason), reason);
 }
 
 // 子の画面が行う操作も含め、認証切れをここで一度だけ拾う。403 は規約の管理用
 // トークンの誤りでも返るため、画面全体の接続は切らない。
-export function guardApi(api: Api, denied: (message: string) => void): Api {
+export function guardApi(api: Api, denied: Denied): Api {
   async function watch<T>(call: Promise<T>): Promise<T> {
     try {
       return await call;
     } catch (error) {
-      if (statusOf(error) === 401) denied(messageOf(error));
+      if (statusOf(error) === 401) tellDenied(denied, error);
       throw error;
     }
   }

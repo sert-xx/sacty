@@ -1,4 +1,5 @@
 // 規約の確認と編集で使う、画面に依存しない処理。通信と保存は行わない。
+import { read, say, type Text, text } from '@/lib/locale';
 import { registration } from '@/lib/projects';
 import type {
   Catalog,
@@ -44,17 +45,24 @@ export function shortId(value: string, length = 8): string {
   return value.slice(0, length);
 }
 
-const stageNames: Partial<Record<Stage, string>> = {
-  plan: '要件・設計',
-  implement: '実装',
-  review: 'レビュー',
-  decide: '総合判断',
-  respond: '相談',
+/** 名前、パスなどの並び。値は訳さず、区切りだけを今の言語に合わせる。 */
+export const joined = (values: readonly string[]): string => values.join(say('、', ', '));
+
+/** 英語の件数。 */
+export const counted = (count: number, one: string, many = `${one}s`): string =>
+  `${count} ${count === 1 ? one : many}`;
+
+const stageNames: Partial<Record<Stage, Text>> = {
+  plan: text('要件・設計', 'Requirements and design'),
+  implement: text('実装', 'Implementation'),
+  review: text('レビュー', 'Review'),
+  decide: text('総合判断', 'Overall decision'),
+  respond: text('相談', 'Consultation'),
 };
 
 export function stageLabel(stage: Stage, orchestrated: boolean): string {
-  if (stage === 'review' && orchestrated) return '観測';
-  return stageNames[stage] ?? stage;
+  if (stage === 'review' && orchestrated) return say('観測', 'Observation');
+  return read(stageNames[stage] ?? stage);
 }
 
 // 総合判断と相談の工程は、統括の担当が設定されているときだけ使われる。
@@ -119,18 +127,28 @@ export function originalText(document: GitDocument | undefined, file: string): s
   return Object.hasOwn(files, file) ? files[file] : '';
 }
 
+const draftProblems = {
+  path: text('ファイルのパスを入力してください。', 'Enter the file path.'),
+  taken: text(
+    '同じパスのファイルがあります。一覧から選んで編集してください。',
+    'A file with this path already exists. Select it from the list to edit it.',
+  ),
+  blank: text('本文を入力してください。', 'Enter the content.'),
+  same: text('本文に変更がありません。', 'The content has not changed.'),
+};
+
 // 詳しい検証はサーバーが行う。ここでは送る前に分かる誤りだけを返す。
+// 案内を出したまま言語を替えても読めるよう、対訳のまま返す。
 export function draftProblem(
   document: GitDocument | undefined,
   file: string,
-  text: string,
+  body: string,
   creating: boolean,
-): string {
-  if (!file) return 'ファイルのパスを入力してください。';
-  if (creating && fileNames(document).includes(file))
-    return '同じパスのファイルがあります。一覧から選んで編集してください。';
-  if (!text.trim()) return '本文を入力してください。';
-  if (!creating && originalText(document, file) === text) return '本文に変更がありません。';
+): Text | '' {
+  if (!file) return draftProblems.path;
+  if (creating && fileNames(document).includes(file)) return draftProblems.taken;
+  if (!body.trim()) return draftProblems.blank;
+  if (!creating && originalText(document, file) === body) return draftProblems.same;
   return '';
 }
 
@@ -140,15 +158,26 @@ export function savedUrl(url = ''): string {
   return target.test(url) ? url : '';
 }
 
+const earlierPulls = {
+  merged: text(
+    'この変更の PR は、すでにマージされています。マージ後の新しい依頼から反映されます。',
+    'The PR for this change has already been merged. It applies to new tasks created after the merge.',
+  ),
+  closed: text(
+    'この変更の PR は、マージされずに閉じられています。規約は変わっていません。再開するには、GitHub で PR を開き直してください。',
+    'The PR for this change was closed without being merged. The rules have not changed. To resume, reopen the PR on GitHub.',
+  ),
+};
+
+type SavedPull = Pick<ContextChange, 'policy' | 'pull'>;
+
 /** 同じ確認を再送すると、前に作った PR が返る。今作ったものと区別する。空文字列なら、今の保存の結果。 */
-export function earlierPull({ policy, pull }: Pick<ContextChange, 'policy' | 'pull'>): string {
+export function earlierPullText({ policy, pull }: SavedPull): Text | '' {
   if (policy !== 'pull_request') return '';
-  if (pull === 'merged')
-    return 'この変更の PR は、すでにマージされています。マージ後の新しい依頼から反映されます。';
-  if (pull === 'closed')
-    return 'この変更の PR は、マージされずに閉じられています。規約は変わっていません。再開するには、GitHub で PR を開き直してください。';
-  return '';
+  return pull === 'merged' || pull === 'closed' ? earlierPulls[pull] : '';
 }
+
+export const earlierPull = (change: SavedPull): string => read(earlierPullText(change));
 
 export interface DiffLine {
   kind: 'add' | 'remove' | 'hunk' | 'plain';

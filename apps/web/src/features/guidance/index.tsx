@@ -1,7 +1,8 @@
 import { ChevronRight, CircleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { say } from '@/lib/locale';
 import type { ContextMaterial, ContextVersion } from '@/lib/types';
-import { describeGuidance, itemLabel, layerPlace } from './model';
+import { describeGuidance, itemLabel, layerPlace, plural } from './model';
 
 /** 開かなくても名前が見える、使えない連携の件数。 */
 const shownFeatures = 3;
@@ -17,23 +18,38 @@ export function GuidanceRecord({ material }: { material: ContextMaterial }) {
   const versions = material.versions ?? [];
   const kept = adopted.filter(({ locked }) => locked).length;
   const denied = denials.reduce((total, { count }) => total + count, 0);
+  const hidden = unavailable.length - shownFeatures;
   return (
-    <section aria-label="規約の採用結果" className="min-w-0 space-y-3 text-sm leading-6">
+    <section aria-label={say('規約の採用結果', 'Rules in use')} className="min-w-0 space-y-3 text-sm leading-6">
       <p>
-        規約 {guidance.rules} 件とスキル {guidance.skills} 件を使います。
-        {excluded.length ? `ほかの ${excluded.length} 件は使いません。` : ''}
-        {files ? `スキルのファイルは ${files} 件で、うち ${scripts} 件のスクリプトが起動の対象です。` : ''}
+        {say(
+          `規約 ${guidance.rules} 件とスキル ${guidance.skills} 件を使います。`,
+          `Uses ${plural(guidance.rules, 'rule')} and ${plural(guidance.skills, 'skill')}.`,
+        )}
+        {excluded.length
+          ? say(`ほかの ${excluded.length} 件は使いません。`, ` ${excluded.length} more not used.`)
+          : ''}
+        {files
+          ? say(
+              `スキルのファイルは ${files} 件で、うち ${scripts} 件のスクリプトが起動の対象です。`,
+              ` The skills contain ${plural(files, 'file')}, including ${plural(scripts, 'script')} that can be run.`,
+            )
+          : ''}
       </p>
       {scripts ? (
         <p className="text-xs leading-5 text-muted-foreground">
-          スクリプトは、禁止の内容によっては起動しません。起動後の操作と通信は禁止の設定では止まらないため、信頼できる規約だけを使ってください。
+          {say(
+            'スクリプトは、禁止の内容によっては起動しません。起動後の操作と通信は禁止の設定では止まらないため、信頼できる規約だけを使ってください。',
+            'Some deny rules prevent scripts from starting. Once a script is running, deny rules do not stop its actions or network access, so use only rules you trust.',
+          )}
         </p>
       ) : null}
       {blocked.length ? (
-        <Attention title="始められない工程があります">
+        <Attention title={say('始められない工程があります', 'Some stages cannot start')}>
           {blocked.map(({ provider, reason, source }, index) => (
             <li key={index}>
-              {provider} を使う工程は始めません。{reason}
+              {say(`${provider} を使う工程は始めません。`, `Stages that use ${provider} will not start. `)}
+              {reason}
               <Source>{source}</Source>
             </li>
           ))}
@@ -41,21 +57,32 @@ export function GuidanceRecord({ material }: { material: ContextMaterial }) {
       ) : null}
       {unavailable.length ? (
         <Attention
-          title={`使えない連携 ${unavailable.length} 件`}
-          note="必要になった依頼は保留にして、人に確認します。ここでは名前だけを示し、接続の設定や秘密は引き継ぎません。"
+          title={say(
+            `使えない連携 ${unavailable.length} 件`,
+            `Unavailable integrations: ${unavailable.length}`,
+          )}
+          note={say(
+            '必要になった依頼は保留にして、人に確認します。ここでは名前だけを示し、接続の設定や秘密は引き継ぎません。',
+            'A task that needs one is put on hold until a person decides. Only names are shown here. Connection settings and secrets are not carried over.',
+          )}
         >
           <li>
             {unavailable
               .slice(0, shownFeatures)
               .map(({ label }) => label)
-              .join('、')}
-            {unavailable.length > shownFeatures ? ` ほか ${unavailable.length - shownFeatures} 件` : ''}
+              .join(say('、', ', '))}
+            {hidden > 0 ? say(` ほか ${hidden} 件`, `, and ${hidden} more`) : ''}
           </li>
         </Attention>
       ) : null}
       <div className="border-b border-border">
         {unavailable.length ? (
-          <Details summary={`使えない連携の取得元 ${unavailable.length} 件`}>
+          <Details
+            summary={say(
+              `使えない連携の取得元 ${unavailable.length} 件`,
+              `Sources of unavailable integrations: ${unavailable.length}`,
+            )}
+          >
             <List>
               {unavailable.map(({ label, source }, index) => (
                 <li key={index}>
@@ -67,7 +94,7 @@ export function GuidanceRecord({ material }: { material: ContextMaterial }) {
           </Details>
         ) : null}
         {warnings.length ? (
-          <Details summary={`注意 ${warnings.length} 件`}>
+          <Details summary={say(`注意 ${warnings.length} 件`, `Cautions: ${warnings.length}`)}>
             <List>
               {warnings.map(({ message, source }, index) => (
                 <li key={index}>
@@ -79,7 +106,12 @@ export function GuidanceRecord({ material }: { material: ContextMaterial }) {
           </Details>
         ) : null}
         {excluded.length ? (
-          <Details summary={`使わない規約とスキル ${excluded.length} 件の理由`}>
+          <Details
+            summary={say(
+              `使わない規約とスキル ${excluded.length} 件の理由`,
+              `Why some rules and skills are not used: ${excluded.length}`,
+            )}
+          >
             <List>
               {excluded.map(({ item, reason }, index) => (
                 <li key={index}>
@@ -91,39 +123,50 @@ export function GuidanceRecord({ material }: { material: ContextMaterial }) {
           </Details>
         ) : null}
         {reserved.length ? (
-          <Details summary={`保護した名前 ${reserved.length} 件`}>
+          <Details summary={say(`保護した名前 ${reserved.length} 件`, `Protected names: ${reserved.length}`)}>
             <p className="text-xs text-muted-foreground">
-              使うスキルがない名前です。後の層が同じ名前で定義しても使いません。
+              {say(
+                '使うスキルがない名前です。後の層が同じ名前で定義しても使いません。',
+                'No skill is in use under these names. A later layer that defines the same name is not used either.',
+              )}
             </p>
             <List>
               {reserved.map((item, index) => (
                 <li key={index}>
                   {itemLabel(item)}
-                  <Source>保護した層 · {item.by ?? item.source}</Source>
+                  <Protector layer={item.by ?? item.source} />
                 </li>
               ))}
             </List>
           </Details>
         ) : null}
-        <Details summary={`使う規約とスキル ${adopted.length} 件${kept ? `（うち保護 ${kept} 件）` : ''}`}>
+        <Details
+          summary={say(
+            `使う規約とスキル ${adopted.length} 件${kept ? `（うち保護 ${kept} 件）` : ''}`,
+            `Rules and skills in use: ${adopted.length}${kept ? ` (${kept} protected)` : ''}`,
+          )}
+        >
           <List>
             {adopted.map((item, index) => (
               <li key={index}>
                 {itemLabel(item)}
-                {item.locked ? ' · 保護' : ''}
+                {item.locked ? say(' · 保護', ' · Protected') : ''}
                 <Source>{item.source}</Source>
-                {item.locked && item.by ? <Source>保護した層 · {item.by}</Source> : null}
+                {item.locked && item.by ? <Protector layer={item.by} /> : null}
               </li>
             ))}
           </List>
         </Details>
         {versions.length ? <Versions versions={versions} /> : null}
         {denied ? (
-          <Details summary={`担当に守らせる禁止 ${denied} 件`}>
+          <Details
+            summary={say(`担当に守らせる禁止 ${denied} 件`, `Deny rules enforced for agents: ${denied}`)}
+          >
             <List>
               {denials.map(({ count, provider, source }, index) => (
                 <li key={index}>
-                  {provider} · {count} 件<Source>{source}</Source>
+                  {provider} · {say(`${count} 件`, plural(count, 'rule'))}
+                  <Source>{source}</Source>
                 </li>
               ))}
             </List>
@@ -136,21 +179,29 @@ export function GuidanceRecord({ material }: { material: ContextMaterial }) {
 
 function Versions({ versions }: { versions: ContextVersion[] }) {
   return (
-    <Details summary={`取得元と版 ${versions.length} 層`}>
+    <Details
+      summary={say(
+        `取得元と版 ${versions.length} 層`,
+        `Sources and versions: ${plural(versions.length, 'layer')}`,
+      )}
+    >
       <p className="text-xs text-muted-foreground">
-        上が親です。規約は順に加わり、保護されていない同じ名前のスキルは後の層が置き換えます。
+        {say(
+          '上が親です。規約は順に加わり、保護されていない同じ名前のスキルは後の層が置き換えます。',
+          'Parents come first. Rules are added in order, and a later layer replaces an unprotected skill with the same name.',
+        )}
       </p>
       <ol className="list-decimal space-y-2 pl-5 marker:text-muted-foreground">
         {versions.map((version, index) => (
           <li key={index} className="wrap-anywhere">
-            {version.origin === 'builtin' ? 'Sacty の標準' : version.name}
+            {version.origin === 'builtin' ? say('Sacty の標準', 'Sacty defaults') : version.name}
             <Source>
               {layerPlace(version)}
               <Commit>{version.commit}</Commit>
             </Source>
             {version.submodules?.map(({ commit, path, url }) => (
               <Source key={path}>
-                サブモジュール {path} · {url}
+                {say('サブモジュール', 'Submodule')} {path} · {url}
                 <Commit>{commit}</Commit>
               </Source>
             ))}
@@ -189,6 +240,15 @@ function List({ children }: { children: ReactNode }) {
 
 function Source({ children }: { children: ReactNode }) {
   return <span className="block text-xs leading-5 wrap-anywhere text-muted-foreground">{children}</span>;
+}
+
+/** 名前を保護した層。 */
+function Protector({ layer }: { layer: string }) {
+  return (
+    <Source>
+      {say('保護した層', 'Protected by')} · {layer}
+    </Source>
+  );
 }
 
 function Details({ summary, children }: { summary: string; children: ReactNode }) {

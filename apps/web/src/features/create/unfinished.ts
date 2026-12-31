@@ -1,8 +1,9 @@
 // 登録を確かめていない依頼。画面を移っても続きを書けるよう、メモリーだけに残す。自動では送らない。
 import type { Api } from '@/lib/api';
+import { say } from '@/lib/locale';
 import { lookup } from '@/lib/lookup';
 import type { NewTaskInput, ProjectPreview } from '@/lib/types';
-import { blank, type Draft, modeLabels, type Plan, titleOf } from './draft';
+import { blank, type Draft, type Dropped, edited, modeLabels, type Plan, titleOf } from './draft';
 import type { Shown } from './use-shown';
 
 /** 画面を開くときの指定。 */
@@ -22,6 +23,8 @@ export interface Unfinished {
   /** 最後に画面で決まっていたプロジェクト。決まっていなければ空。 */
   project: string;
   draft: Draft;
+  /** プロジェクトを替えて消え、まだ入力し直していないもの。開き直しても知らせる。 */
+  dropped?: Dropped;
   /** 最後に見せた内容。離れている間に、設定に直接書いた内容か登録の方法が替わっていたら、送る前に示す。 */
   shown?: Shown;
   /** Git で登録したプロジェクトの、最後に見せた内容。離れている間に替わっていたら、読めた時に示す。 */
@@ -38,6 +41,14 @@ export interface Sent {
   unconfirmed: boolean;
 }
 
+/**
+ * 欄の代わりに示す、送った記録。current は、今の設定と同じ入力から作った内容。
+ * 確認値まで同じなら、欄が送った内容を表しているので null。違えば、今の設定から作った欄は送った内容と食い違う。
+ */
+export function recordOf({ input }: Sent, current: NewTaskInput): NewTaskInput | null {
+  return JSON.stringify(input) === JSON.stringify(current) ? null : input;
+}
+
 export function seedDraft({ mode, project, refs }: Seed): Draft {
   return { ...blank(refs), project: refs.length ? '' : project, mode };
 }
@@ -49,6 +60,22 @@ const same = (left: string[], right: string[]): boolean =>
 export function written({ draft, origin }: Pick<Unfinished, 'draft' | 'origin'>): boolean {
   const { criteria, issue, paths, refs, request, title } = draft;
   return [request, title, criteria, issue, paths].some((text) => text.trim()) || !same(refs, origin);
+}
+
+/**
+ * 種類を控えないまま書いてある依頼に、見せている種類を控える。引き継ぐ成果を確かめている間に書いた依頼と、作業環境の
+ * 確認では送らずに残した本文が当たる。書く前と、確かめている間は決めず、渡したものをそのまま返す。fixed は projectOf と同じ。
+ * 成果を引き継ぐ画面は統括がある間だけ開くので、確かめたのと同時に統括が外れても、開いた時の既定を控える。
+ */
+export function rememberKind(draft: Draft, origin: string[], plan: Plan, fixed?: string): Draft {
+  if (fixed === '' || !written({ draft, origin })) return draft;
+  return edited(draft, plan, { mode: draft.mode || (origin.length ? 'ask' : plan.mode) }, fixed);
+}
+
+/** 見本から書き換えたか。written と同じく、選択欄だけの違いは数えない。 */
+export function rewritten(draft: Draft, example: Draft): boolean {
+  const texts = ({ criteria, issue, paths, request, title }: Draft) => [request, title, criteria, issue, paths];
+  return !same(texts(draft), texts(example)) || !same(draft.refs, example.refs);
 }
 
 /** 開こうとしている依頼の続きか。参照する版、プロジェクト、明示した開発のどれかが違えば、別の依頼とする。 */
@@ -68,11 +95,13 @@ export function leftover(draft: Draft, { issue, preparing }: Pick<Plan, 'issue' 
   return [rest.request, rest.title, rest.criteria, rest.issue].some((text) => text.trim()) ? rest : null;
 }
 
-/** 一覧で見分けるための名前。 */
+/** 一覧で見分けるための名前。書いた題名は訳さない。 */
 export function nameOf(draft: Draft): string {
   const issue = draft.issue.trim();
   if (draft.source === 'issue' && issue) return `Issue ${issue}`;
-  return titleOf(draft) || lookup(modeLabels, draft.mode) || '本文は未入力';
+  // 依頼文から種類を選ぶ依頼は、本文がなければ、種類の名前では見分けられない。
+  const kind = draft.mode === 'ask' ? '' : lookup(modeLabels, draft.mode);
+  return titleOf(draft) || kind || say('本文は未入力', 'No text entered yet');
 }
 
 /** 送った依頼の名前。送らなかった本文の題名では示さない。 */
@@ -133,9 +162,11 @@ export class UnfinishedStore {
     // 登録した後に残っていた描画から控え直すと、同じ依頼をもう一度送れてしまう。
     if (this.#closed.has(entry.id)) return;
     const rest = this.#entries.filter(({ id }) => id !== entry.id);
+    const sent = this.#sent.has(entry.id);
+    // 送った後は入力が止まり、替わった内容も示さない。送る前に見せたものを、今の内容で上書きしない。
+    const kept = (sent && this.#entries.find(({ id }) => id === entry.id)) || entry;
     // 送信の結果が分からない間は、本文のない依頼でも送った内容と一緒に残す。
-    const needed = written(entry) || this.#sent.has(entry.id);
-    this.#entries = needed ? [...rest, entry] : rest;
+    this.#entries = sent || written(entry) ? [...rest, kept] : rest;
   }
 
   /**

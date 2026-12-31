@@ -3,13 +3,15 @@
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { amount } from '@/features/actions/labels';
 import { GuidanceRecord } from '@/features/guidance';
 import { layerPlace, skillText } from '@/features/guidance/model';
 import type { Api } from '@/lib/api';
+import { say } from '@/lib/locale';
 import type { Stage as StageName } from '@/lib/types';
 import { nameOf, STAGES } from './labels';
 import { useLoad } from './load';
-import { list, managed, short } from './model';
+import { joined, list, managed, provisionalRules, provisionalRulesNote, short } from './model';
 import { Code, Fold, Hint, LoadStatus, Prose, Subheading } from './parts';
 import type { ContextChangesView, MaterialView, PinnedContextView, TaskView } from './types';
 
@@ -30,30 +32,41 @@ function DecisionChanges({ api, path }: { api: Api; path: string }) {
     region.current?.focus();
     load();
   };
-  const rows = data
-    ? [
-        ...list(data.changed).map((file) => `変更　${file}`),
-        ...list(data.removed).map((file) => `現在は対象外　${file}`),
-        ...list(data.added).map((file) => `追加　${file}`),
-      ]
-    : [];
+  const groups = [
+    { kind: 'changed', name: say('変更', 'Changed'), files: list(data?.changed) },
+    { kind: 'removed', name: say('現在は対象外', 'No longer included'), files: list(data?.removed) },
+    { kind: 'added', name: say('追加', 'Added'), files: list(data?.added) },
+  ];
   return (
     <div ref={region} tabIndex={-1}>
       {!wanted && (
         <Button variant="outline" size="sm" onClick={() => start(() => setWanted(true))}>
-          現在の決定と比べる
+          {say('現在の決定と比べる', 'Compare with current decisions')}
         </Button>
       )}
-      <LoadStatus loading={loading} error={error} retry={() => start(retry)} label="現在の規約" />
+      <LoadStatus
+        loading={loading}
+        error={error}
+        retry={() => start(retry)}
+        label={say('現在の規約', 'current rules')}
+      />
       {data && (
         <div role="status" className="space-y-1">
-          {rows.map((row) => (
-            <Prose key={row}>{row}</Prose>
-          ))}
+          {groups.flatMap(({ kind, name, files }) =>
+            files.map((file) => (
+              <Prose key={`${kind}:${file}`}>{say(`${name}　${file}`, `${name}: ${file}`)}</Prose>
+            )),
+          )}
           <Hint>
-            {rows.length
-              ? 'この依頼は受付時の版を維持します。必要に応じて条件を訂正するか、新しく依頼してください。'
-              : '現在の設定で参照できるプロジェクトの決定に差はありません。'}
+            {groups.some(({ files }) => files.length)
+              ? say(
+                  'この依頼は受付時の版を維持します。必要に応じて条件を訂正するか、新しく依頼してください。',
+                  'This task keeps the version from when it was accepted. If necessary, correct the criteria or submit a new task.',
+                )
+              : say(
+                  '現在の設定で参照できるプロジェクトの決定に差はありません。',
+                  'There are no differences in the project decisions available with the current settings.',
+                )}
           </Hint>
         </div>
       )}
@@ -72,12 +85,18 @@ function Stage({ name, material, open }: { name: string; material: MaterialView;
         ...list(material.references.environments),
       ]
     : [];
+  const kept = say(' · 保護', ' · Protected');
   return (
     <Fold
       open={open}
       summary={
-        `${name}　規約 ${rules.length} · スキル ${skills.length}` +
-        (knowledge.length ? ` · 資料 ${knowledge.length}` : '')
+        say(
+          `${name}　規約 ${rules.length} · スキル ${skills.length}`,
+          `${name}: ${amount(rules.length, 'rule')} · ${amount(skills.length, 'skill')}`,
+        ) +
+        (knowledge.length
+          ? say(` · 資料 ${knowledge.length}`, ` · ${amount(knowledge.length, 'reference')}`)
+          : '')
       }
     >
       {rules.map((rule, index) => (
@@ -86,16 +105,22 @@ function Stage({ name, material, open }: { name: string; material: MaterialView;
           <Prose>{rule.text}</Prose>
         </div>
       ))}
-      {references.length > 0 && <Hint>登録された参照 · {references.join('、')}</Hint>}
+      {references.length > 0 && (
+        <Hint>
+          {say('登録された参照', 'Registered integrations')} · {joined(references)}
+        </Hint>
+      )}
       {knowledge.map(([key, item]) => {
         const project = decisionProject(item.source);
         return (
           <Fold
             key={key}
             summary={
-              (project ? `プロジェクトの決定 · ${project} · ` : '参考知識 · ') +
+              (project
+                ? `${say('プロジェクトの決定', 'Project decision')} · ${project} · `
+                : `${say('参考知識', 'Reference knowledge')} · `) +
               key +
-              (item.locked ? ' · 保護' : '')
+              (item.locked ? kept : '')
             }
           >
             <Hint>{item.source}</Hint>
@@ -104,13 +129,21 @@ function Stage({ name, material, open }: { name: string; material: MaterialView;
         );
       })}
       {skills.map(([key, skill]) => (
-        <Fold key={key} summary={key + (skill.locked ? ' · 保護' : '')}>
+        <Fold key={key} summary={key + (skill.locked ? kept : '')}>
           <Hint>{skill.source}</Hint>
           <Prose>{skillText(skill)}</Prose>
         </Fold>
       ))}
     </Fold>
   );
+}
+
+/** 規約の名前は登録した値なので、どちらの言語でも変えない。 */
+export function rulesTitle(t: TaskView): string {
+  const title = provisionalRules(t)
+    ? say('仮の規約（未決定）', 'Provisional rules (not decided yet)')
+    : say('受付時に固定した規約', 'Rules pinned when the task was accepted');
+  return `${title} · ${t.input.context}`;
 }
 
 export function ContextDialog({
@@ -144,17 +177,21 @@ export function ContextDialog({
     >
       <DialogContent className="max-h-[85dvh] grid-rows-[auto_minmax(0,1fr)] sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle className="pr-8 leading-6 [overflow-wrap:anywhere]">
-            受付時に固定した規約 · {t.input.context}
-          </DialogTitle>
+          <DialogTitle className="pr-8 leading-6 [overflow-wrap:anywhere]">{rulesTitle(t)}</DialogTitle>
         </DialogHeader>
         <div className="min-w-0 space-y-3 overflow-y-auto pr-1">
-          <LoadStatus loading={loading} error={error} retry={retry} label="規約" />
+          {provisionalRules(t) && <Hint>{provisionalRulesNote()}</Hint>}
+          <LoadStatus loading={loading} error={error} retry={retry} label={say('規約', 'rules')} />
           {data && (
             <>
               <Hint>
-                規約の版 <Code>{short(data.digest)}</Code>
-                {t.settings_revision ? ` · 受付時の設定 第${t.settings_revision}版` : ''}
+                {say('規約の版', 'Rules version')} <Code>{short(data.digest)}</Code>
+                {t.settings_revision
+                  ? say(
+                      ` · 受付時の設定 第${t.settings_revision}版`,
+                      ` · Settings when accepted: version ${t.settings_revision}`,
+                    )
+                  : ''}
               </Hint>
               {list(data.versions).some((version) => version.decisions) && (
                 <DecisionChanges api={api} path={path} />
@@ -169,7 +206,12 @@ export function ContextDialog({
                 ))
               )}
               {decided && (
-                <Hint>プロジェクトの決定は担当が参照できる資料です。個々の判断に使用したかは示しません。</Hint>
+                <Hint>
+                  {say(
+                    'プロジェクトの決定は担当が参照できる資料です。個々の判断に使用したかは示しません。',
+                    'Project decisions are material that agents can refer to. Whether they were used in a particular decision is not shown.',
+                  )}
+                </Hint>
               )}
               {stages.map((stage) => {
                 const material = data.stages?.[stage];

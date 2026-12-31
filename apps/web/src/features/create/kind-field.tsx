@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { say } from '@/lib/locale';
 import { modeLabels, modeNote, type Plan } from './draft';
 import { SelectField } from './fields';
 import { kindNote, kindsOf, othersNote } from './kinds';
@@ -26,10 +27,13 @@ export function KindField({ id, plan, lost, invalid, describedBy, onChange }: Ki
       aria-describedby={[lost && lostId, describedBy].filter(Boolean).join(' ') || undefined}
       className="min-w-0"
     >
-      <legend className="mb-1.5 text-sm font-medium">種類</legend>
+      <legend className="mb-1.5 text-sm font-medium">{say('種類', 'Kind of task')}</legend>
       {lost ? (
         <p id={lostId} role="status" className="mb-2 border-l-2 border-warning pl-3 text-sm wrap-anywhere">
-          「{lost}」は、このプロジェクトでは今は使えません。種類を選び直してください。
+          {say(
+            `「${lost}」は、このプロジェクトでは今は使えません。種類を選び直してください。`,
+            `“${lost}” cannot be used with this project right now. Choose another kind of task.`,
+          )}
         </p>
       ) : null}
       <div className="divide-y divide-border border-y border-border">
@@ -48,7 +52,7 @@ export function KindField({ id, plan, lost, invalid, describedBy, onChange }: Ki
           <Choice
             id={`${id}-other`}
             value="other"
-            label="ほかの種類"
+            label={say('ほかの種類', 'Other kinds')}
             note={further ? modeNote(plan) : othersNote(kinds)}
             checked={further}
             onSelect={() => onChange(others[0])}
@@ -57,7 +61,7 @@ export function KindField({ id, plan, lost, invalid, describedBy, onChange }: Ki
               <SelectField
                 id={`${id}-others`}
                 name="other-mode"
-                label="種類を指定"
+                label={say('種類を指定', 'Specify the kind')}
                 value={plan.mode}
                 options={others.map((mode) => [mode, modeLabels[mode]])}
                 onChange={onChange}

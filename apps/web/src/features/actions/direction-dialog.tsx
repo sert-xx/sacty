@@ -1,14 +1,15 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { read, say, type Text, text } from '@/lib/locale';
 import { lookup } from '@/lib/lookup';
 import { approvesOnPull, draftLifted, lacksRepair, revisesMerged } from '@/lib/publication';
 import type { Detail } from '@/lib/types';
 import { type ActionDialogProps, ActionForm, useOpened } from './action-form';
-import { actionLabel, awaitsUnmet, isManaged, openQuestion, questionFor } from './available';
+import { actionLabel, awaitsUnmet, isManaged, keptQuestion, questionFor } from './available';
 import type { DirectionKind } from './contract';
 import { DiscardKept, type KeptForm, KeptInput, KeptNotice, writeText } from './kept-input';
-import { LENSES, short } from './labels';
+import { ACTION_LABELS, LENSES, sentences, short } from './labels';
 import { Hint, NOTE_LIMIT, Quote, TextField } from './parts';
 import { sendDirection } from './request';
 import { DirectionNotes } from './review-notes';
@@ -43,17 +44,17 @@ export function DirectionForm({ kind, session, kept, onDiscard }: DirectionDialo
   const noteRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => noteRef.current?.focus(), []);
 
-  const input = (text: string, limit: boolean, paths: string[]) => ({
-    note: text.trim(),
+  const input = (written: string, limit: boolean, paths: string[]) => ({
+    note: written.trim(),
     paths: limit ? paths : undefined,
   });
-  const update = (text: string, limit: boolean, paths: string[]) => {
-    setNote(text);
+  const update = (written: string, limit: boolean, paths: string[]) => {
+    setNote(written);
     setLimited(limit);
     setSelected(paths);
     writeText(session, opened, kind, {
-      ...input(text, limit, paths),
-      question: openQuestion(kind, opened),
+      ...input(written, limit, paths),
+      question: keptQuestion(kind, opened),
     });
   };
 
@@ -73,7 +74,7 @@ export function DirectionForm({ kind, session, kept, onDiscard }: DirectionDialo
           opened: task,
           live: session.detail.task,
           kind,
-          question: openQuestion(kind, opened),
+          question: keptQuestion(kind, opened),
           input: input(note, limited, selected),
         })
       }
@@ -81,7 +82,7 @@ export function DirectionForm({ kind, session, kept, onDiscard }: DirectionDialo
       <KeptNotice kind={kind} kept={kept} revision={task.revision} />
       <DirectionGuide kind={kind} detail={opened} />
       <TextField
-        label={question || (awaitsUnmet(task) ? '確かめた結果、または不要という判断' : NOTE_LABELS[kind])}
+        label={question || read(awaitsUnmet(task) ? UNMET_LABEL : NOTE_LABELS[kind])}
         value={note}
         onChange={(value) => update(value, limited, selected)}
         rows={4}
@@ -102,43 +103,63 @@ export function DirectionForm({ kind, session, kept, onDiscard }: DirectionDialo
   );
 }
 
-const NOTE_LABELS: Record<DirectionKind, string> = {
-  revise: '変更してほしいこと',
-  answer: '保留した観点への回答',
-  replan: '見直したい理由、先に進めたい作業',
+const NOTE_LABELS: Record<DirectionKind, Text> = {
+  revise: text('変更してほしいこと', 'What should change'),
+  answer: text('保留した観点への回答', 'Answer to the review areas on hold'),
+  replan: text('見直したい理由、先に進めたい作業', 'Why the approach should change, and what to work on first'),
 };
+const UNMET_LABEL = text(
+  '確かめた結果、または不要という判断',
+  'What you found, or your decision that it is not needed',
+);
 
 export function DirectionGuide({ kind, detail }: { kind: DirectionKind; detail: Detail }) {
   const { task, decision } = detail;
   if (kind === 'replan')
     return (
-      <p>目的と受け入れ条件を保ち、完了した変更を引き継ぎます。承認済みの差分も、統合後に再確認が必要です。</p>
+      <p>
+        {say(
+          '目的と受け入れ条件を保ち、完了した変更を引き継ぎます。承認済みの差分も、統合後に再確認が必要です。',
+          'The goal and acceptance criteria stay the same, and completed changes are carried over. Changes already approved must also be reviewed again after they are combined.',
+        )}
+      </p>
     );
   if (kind === 'revise')
     return (
       <>
         {task.candidate && (
-          <p>
-            差分 <code>{short(task.candidate.digest)}</code>{' '}
-            の修正を依頼します。元の依頼と条件は引き継ぎ、差分が変われば検証からやり直します。
-            {task.state === 'approved' && '今の承認は取り消されます。'}
-          </p>
+          <RevisionScope digest={task.candidate.digest} approved={task.state === 'approved'} />
         )}
         {revisesMerged(task) && (
           <p>
-            前に発行した版はマージ済みです。直しても、同じ PR
-            には反映できません。続きは、マージ後の基準ブランチで新しい依頼にしてください。
+            {say(
+              '前に発行した版はマージ済みです。直しても、同じ PR には反映できません。続きは、マージ後の基準ブランチで新しい依頼にしてください。',
+              'The previously issued version has been merged. Further changes cannot be applied to the same PR. To continue, create a new task on the base branch after the merge.',
+            )}
           </p>
         )}
         {approvesOnPull(task) && task.published_url && !revisesMerged(task) && (
           <p>
-            合格すると、同じドラフト PR を更新します。終わるまで、PR
-            にある前の版をマージしないでください。下書きを解除した PR は更新できません。
-            {draftLifted(task) && '最後の確認では解除されていました。先に GitHub で下書きに戻してください。'}
+            {sentences(
+              say(
+                '合格すると、同じドラフト PR を更新します。終わるまで、PR にある前の版をマージしないでください。下書きを解除した PR は更新できません。',
+                'If the revision passes, the same draft PR is updated. Until then, do not merge the previous version in the PR. A PR that is no longer a draft cannot be updated.',
+              ),
+              draftLifted(task) &&
+                say(
+                  '最後の確認では解除されていました。先に GitHub で下書きに戻してください。',
+                  'It was no longer a draft when last checked. Convert it back to a draft on GitHub first.',
+                ),
+            )}
           </p>
         )}
         {lacksRepair(task) && (
-          <p>PR のレビューが出した修正候補は使わなくなります。必要な内容は、下に書いてください。</p>
+          <p>
+            {say(
+              'PR のレビューが出した修正候補は使わなくなります。必要な内容は、下に書いてください。',
+              'The fix proposed by the PR review will no longer be used. Write anything you need from it below.',
+            )}
+          </p>
         )}
         <DirectionNotes detail={detail} />
       </>
@@ -147,11 +168,14 @@ export function DirectionGuide({ kind, detail }: { kind: DirectionKind; detail: 
     return (
       <>
         <p>
-          回答すると、止めた工程からやり直します。まだ確かめていない作業は、その旨を書いてください。回答が足りなければ、もう一度止めて確認します。
+          {say(
+            '回答すると、止めた工程からやり直します。まだ確かめていない作業は、その旨を書いてください。回答が足りなければ、もう一度止めて確認します。',
+            'After you answer, work starts again from the step that stopped. If you have not checked something yet, say so. If the answer is not enough, the task stops again to ask.',
+          )}
         </p>
         {task.unmet?.items.map(({ feature, reason, remaining }, index) => (
           <Quote key={index} label={`${index + 1}. ${feature}`}>
-            {`${remaining}\n必要な理由: ${reason}`}
+            {`${remaining}\n${say('必要な理由', 'Why it is needed')}: ${reason}`}
           </Quote>
         ))}
       </>
@@ -159,18 +183,42 @@ export function DirectionGuide({ kind, detail }: { kind: DirectionKind; detail: 
   if (isManaged(task))
     return (
       <p>
-        同じ差分と観測で総合判断だけをやり直します。変更が必要な場合は設定された修正回数の範囲で対応します。
+        {say(
+          '同じ差分と観測で総合判断だけをやり直します。変更が必要な場合は設定された修正回数の範囲で対応します。',
+          'Only the overall decision is made again, using the same changes and observations. If changes are needed, they are made within the configured number of fixes.',
+        )}
       </p>
     );
   return (
     <>
-      <p>判断を保留した観点だけを再確認します。実装を変える場合は「修正を依頼」を選んでください。</p>
+      <p>
+        {say(
+          `判断を保留した観点だけを再確認します。実装を変える場合は「${ACTION_LABELS.revise}」を選んでください。`,
+          `Only the review areas on hold are checked again. To change the implementation, choose “${ACTION_LABELS.revise}”.`,
+        )}
+      </p>
       {decision.questions?.map((name) => (
         <Quote key={name} label={lookup(LENSES, name) ?? name}>
           {task.reviews?.[name]?.opinion.summary}
         </Quote>
       ))}
     </>
+  );
+}
+
+function RevisionScope({ digest, approved }: { digest: string; approved: boolean }) {
+  const version = <code>{short(digest)}</code>;
+  return (
+    <p>
+      {say(<>差分 {version} の修正を依頼します。</>, <>You are requesting a revision of changes {version}. </>)}
+      {sentences(
+        say(
+          '元の依頼と条件は引き継ぎ、差分が変われば検証からやり直します。',
+          'The original request and criteria are carried over. If the changes differ, verification starts again.',
+        ),
+        approved && say('今の承認は取り消されます。', 'The current approval will be revoked.'),
+      )}
+    </p>
   );
 }
 
@@ -199,11 +247,13 @@ function RevisionFiles({
           checked={limited}
           onChange={(event) => onChange(event.target.checked, selected)}
         />
-        修正先をファイル単位で絞る
+        {say('修正先をファイル単位で絞る', 'Limit the revision to specific files')}
       </label>
       {limited && (
         <fieldset className="grid gap-1.5 border-l border-border pl-3">
-          <legend className="mb-1.5 text-xs text-muted-foreground">変更してよいファイル</legend>
+          <legend className="mb-1.5 text-xs text-muted-foreground">
+            {say('変更してよいファイル', 'Files that may be changed')}
+          </legend>
           {files.map((path) => (
             <label key={path} className="flex items-start gap-2 text-sm">
               <input
@@ -215,11 +265,21 @@ function RevisionFiles({
               <span className="font-mono text-xs leading-5 wrap-anywhere">{path}</span>
             </label>
           ))}
-          {!files.length && <Hint>今の差分に選べるファイルはありません。</Hint>}
+          {!files.length && (
+            <Hint>
+              {say(
+                '今の差分に選べるファイルはありません。',
+                'There are no files to select in the current changes.',
+              )}
+            </Hint>
+          )}
         </fieldset>
       )}
       <Hint>
-        選んだファイルだけを再修正します。自動修正にも適用します。制限を外すと依頼時の範囲に戻ります。
+        {say(
+          '選んだファイルだけを再修正します。自動修正にも適用します。制限を外すと依頼時の範囲に戻ります。',
+          'Only the selected files are revised. This also applies to automatic fixes. Removing the limit restores the scope set in the request.',
+        )}
       </Hint>
     </div>
   );

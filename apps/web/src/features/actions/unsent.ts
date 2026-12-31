@@ -1,4 +1,5 @@
 import type { Api } from '@/lib/api';
+import type { Text } from '@/lib/locale';
 import type { Detail, HistoryEvent } from '@/lib/types';
 import type { DirectionKind, TextKind } from './contract';
 import type { ActionFields } from './request';
@@ -15,8 +16,8 @@ export interface DirectionInput {
 
 export interface UnsentInput extends DirectionInput {
   revision: number;
-  // 何に向けて書いたか。質問か、そのとき選んでいた内容。
-  question: string;
+  // 何に向けて書いたか。質問の原文か、そのとき選んでいた内容。画面の言葉は、後で言語を替えても読めるよう対訳で残す。
+  question: Text | string;
   // 送っていないか、受理されなかったことが確かな書きかけ。付いていない入力は、送ったが受領を確認できていない。
   draft?: true;
 }
@@ -48,7 +49,7 @@ export class UnsentStore {
   edit(
     taskId: string,
     kind: TextKind,
-    { note, paths, picks, question }: DirectionInput & { question?: string },
+    { note, paths, picks, question }: DirectionInput & { question?: Text | string },
   ): void {
     const entry = this.get(taskId, kind);
     if (!entry) return;

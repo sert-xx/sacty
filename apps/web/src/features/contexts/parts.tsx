@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { Label } from '@/components/ui/label';
+import { say } from '@/lib/locale';
 import { diffLines } from './model';
 
 export const selectClass =
@@ -60,7 +61,7 @@ export function Diff({ children }: { children: string }) {
   });
   return (
     <section
-      aria-label="変更の差分"
+      aria-label={say('変更の差分', 'Diff of the changes')}
       // 長い差分をキーボードでもスクロールできるようにする。
       tabIndex={0}
       className="max-h-[50dvh] overflow-auto rounded-lg border border-border py-2"

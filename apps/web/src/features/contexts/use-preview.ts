@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import type { ProjectPreview } from '@/lib/types';
-import { type ContextApi, describeFailure, readPreview } from './requests';
+import { type ContextApi, describeFailure, type Failure, readPreview } from './requests';
 
 interface Settled {
   key: string;
   preview?: ProjectPreview;
-  error?: string;
+  failure?: Failure;
 }
 
 export interface PreviewLook {
@@ -51,7 +51,7 @@ export function usePreview(api: ContextApi, project: string, active: boolean, ve
         if (!request.signal.aborted) setSettled({ key, preview });
       },
       (error: unknown) => {
-        if (!request.signal.aborted) setSettled({ key, error: describeFailure(error, 'read').message });
+        if (!request.signal.aborted) setSettled({ key, failure: describeFailure(error, 'read') });
       },
     );
     return () => request.abort();
@@ -59,7 +59,7 @@ export function usePreview(api: ContextApi, project: string, active: boolean, ve
 
   return {
     preview: current?.preview,
-    error: current?.error,
+    error: current?.failure?.message,
     loading: project !== '' && !current,
     reload: () => setAttempt((count) => count + 1),
   };

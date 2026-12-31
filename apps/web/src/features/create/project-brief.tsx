@@ -1,8 +1,10 @@
 import { CircleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
-import type { ProjectPreview, RegisteredProject } from '@/lib/types';
-import type { LostChoice } from './draft';
+import { joined } from '@/features/contexts/model';
+import { say } from '@/lib/locale';
+import type { ProjectPreview, RegisteredProject, TaskRow } from '@/lib/types';
+import { describeRef, type LostChoice } from './draft';
 import { Section } from './fields';
 import { RegisteredContext } from './preview';
 import { headline, type Targets, targetsOf } from './registered';
@@ -36,42 +38,60 @@ function bringIntoView(element: HTMLElement | null) {
 /** 確認した後の更新の知らせ。断られた理由、変更点、次の操作を、ここだけで伝える。 */
 export function ProjectUpdate({ look: { changes, preview }, lost }: ProjectUpdateProps) {
   if (!changes.length) return null;
-  // 作業対象のほかは、閉じた欄の中にある。
-  const place = lost?.field === 'target' ? '' : '「実行の設定・変更範囲」の';
   const rest = changes.slice(shownChanges);
   return (
     <div ref={bringIntoView} className="min-w-0 scroll-my-4">
       <Notice
         urgent
-        title="確認した後に、プロジェクトの内容か AI の送信先が更新されました"
+        title={say(
+          '確認した後に、プロジェクトの内容、規約、実行先やイメージ、AI の送信先のどれかが更新されました',
+          'The project, its rules, its backend or images, or the AI recipients changed after you checked them',
+        )}
         after={preview ? <Editions preview={preview} /> : null}
       >
         <Lines values={changes.slice(0, shownChanges)} />
         {rest.length ? (
-          <Fold summary={`ほかの変更点 ${rest.length} 件`}>
+          <Fold summary={say(`ほかの変更点 ${rest.length} 件`, `Other changes: ${rest.length}`)}>
             <Lines values={rest} />
           </Fold>
         ) : null}
-        <p>
-          {lost
-            ? `入力は残しています。${lost.label} ${lost.name} の代わりに使うものを${place}「${lost.label}」で選び直してから、もう一度「依頼する」を押してください。`
-            : '入力は残しています。変更点を確かめてから、もう一度「依頼する」を押してください。'}
-        </p>
+        <p>{lost ? replaceNote(lost) : confirmNote()}</p>
       </Notice>
     </div>
   );
 }
 
+const confirmNote = (): string =>
+  say(
+    '入力は残しています。変更点を確かめてから、もう一度「依頼する」を押してください。',
+    'What you entered is kept. Check the changes, then select “Submit task” again.',
+  );
+
+/** 使えなくなったものを、どの欄で選び直すか。規約だけは閉じた欄の中にあるので、その欄の名前も添える。 */
+function replaceNote({ field, label, name }: LostChoice): string {
+  const inside = field === 'context';
+  return say(
+    `入力は残しています。${label} ${name} の代わりに使うものを${inside ? '「実行の設定・変更範囲」の' : ''}「${label}」で選び直してから、もう一度「依頼する」を押してください。`,
+    `What you entered is kept. Choose a replacement for ${label.toLowerCase()} ${name} in “${label}”${inside ? ' under “Run settings and editable paths”' : ''}, then select “Submit task” again.`,
+  );
+}
+
 function Editions({ preview: { commit, context } }: { preview: ProjectPreview }) {
+  const definition = <code className="font-mono">{commit.slice(0, 8)}</code>;
+  const rules = context && <code className="font-mono">{context.digest.slice(0, 8)}</code>;
   return (
     <p className="text-muted-foreground">
-      今の版は、定義 <code className="font-mono">{commit.slice(0, 8)}</code>
-      {context ? (
+      {say(
         <>
-          、規約 <code className="font-mono">{context.digest.slice(0, 8)}</code>
-        </>
-      ) : null}{' '}
-      です。更新後の規約は、下の「使う規約を確認」で読めます。
+          今の版は、定義 {definition}
+          {rules ? <>、規約 {rules}</> : null} です。更新後の規約は、下の「使う規約を確認」で読めます。
+        </>,
+        <>
+          Current versions: definition {definition}
+          {rules ? <>, rules {rules}</> : null}. You can read the updated rules in “Review the rules in use”
+          below.
+        </>,
+      )}
     </p>
   );
 }
@@ -81,39 +101,65 @@ export function ProjectReread({ look }: { look: Pick<ShownLook, 'failed' | 'load
   if (look.loading)
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        プロジェクトの今の設定を確認しています。終わるまで依頼できません。入力した内容は残っています。
+        {say(
+          'プロジェクトの今の設定を確認しています。終わるまで依頼できません。入力した内容は残っています。',
+          'Checking the current project settings. You cannot submit until this is done. What you entered is kept.',
+        )}
       </p>
     );
   if (!look.failed) return null;
   return (
-    <Notice alert title="プロジェクトの今の設定を確認できませんでした" after={<Again look={look} />}>
-      <p className="text-muted-foreground">書いた内容は残っています。確認できると依頼できます。</p>
+    <Notice
+      alert
+      title={say(
+        'プロジェクトの今の設定を確認できませんでした',
+        'The current project settings could not be checked',
+      )}
+      after={<Again look={look} />}
+    >
+      <p className="text-muted-foreground">{keptNote()}</p>
     </Notice>
   );
 }
+
+const keptNote = (): string =>
+  say(
+    '書いた内容は残っています。確認できると依頼できます。',
+    'What you wrote is kept. You can submit once the check succeeds.',
+  );
 
 /** Git で登録したプロジェクトの今の状態。依頼に影響することと、次にすることだけを示す。 */
 export function ProjectBrief({ entry, look, ...rest }: ProjectBriefProps) {
   if (entry.fault)
     return (
-      <Notice alert title="このプロジェクトは今は使えません">
+      <Notice alert title={say('このプロジェクトは今は使えません', 'This project cannot be used right now')}>
         <p>{entry.fault.message}</p>
         <p className="text-muted-foreground">
-          書いた内容は残っています。ほかのプロジェクトは、そのまま選べます。
+          {say(
+            '書いた内容は残っています。ほかのプロジェクトは、そのまま選べます。',
+            'What you wrote is kept. You can still choose another project.',
+          )}
         </p>
       </Notice>
     );
   if (look.loading)
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        登録した Git から、今の定義と規約を確認しています。確認中も入力を続けられます。
+        {say(
+          '登録した Git から、今の定義と規約を確認しています。確認中も入力を続けられます。',
+          'Checking the current definition and rules in the registered Git repository. You can keep typing in the meantime.',
+        )}
       </p>
     );
   if (!look.preview)
     return (
-      <Notice alert title="プロジェクトを確認できませんでした" after={<Again look={look} />}>
+      <Notice
+        alert
+        title={say('プロジェクトを確認できませんでした', 'The project could not be checked')}
+        after={<Again look={look} />}
+      >
         <p>{look.error}</p>
-        <p className="text-muted-foreground">書いた内容は残っています。確認できると依頼できます。</p>
+        <p className="text-muted-foreground">{keptNote()}</p>
       </Notice>
     );
   return <Checked look={look} preview={look.preview} {...rest} />;
@@ -130,42 +176,77 @@ function Checked({ look, preview, unfit, onChooseBackend, orchestrated }: Checke
   return (
     <div className="min-w-0 space-y-3">
       {preview.context_fault ? (
-        <Notice alert title="規約を読めないため、まだ依頼できません" after={<Again look={look} />}>
+        <Notice
+          alert
+          title={say(
+            '規約を読めないため、まだ依頼できません',
+            'You cannot submit yet because the rules cannot be read',
+          )}
+          after={<Again look={look} />}
+        >
           <p>{preview.context_fault.message}</p>
         </Notice>
       ) : null}
       {unfit ? (
         <Notice
           alert
-          title={`実行先 ${unfit} では、相談も含めて依頼できません`}
+          title={say(
+            `実行先 ${unfit} では、相談も含めて依頼できません`,
+            `Backend ${unfit} cannot accept any task, including consultation`,
+          )}
           after={
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" onClick={onChooseBackend}>
-                実行先を選び直す
+                {say('実行先を選び直す', 'Choose another backend')}
               </Button>
               <Again look={look} />
             </div>
           }
         >
-          <p>使うスキルに補助ファイルがあるためです。渡せる実行先は {able.join('、')} です。</p>
+          <p>
+            {say(
+              `使うスキルに補助ファイルがあるためです。渡せる実行先は ${joined(able)} です。`,
+              `This is because the skills in use have supporting files. Backends that can receive them: ${joined(able)}.`,
+            )}
+          </p>
         </Notice>
       ) : null}
       {stops.length ? <Stops look={look} stops={stops} /> : null}
       {warnings.length ? <Cautions warnings={warnings} /> : null}
       {usable.length || readable.length || broken.length ? null : (
         <p className="text-sm text-muted-foreground">
-          このプロジェクトには作業対象の定義がないため、調査・企画・下書きを依頼できます。コードの変更には、プロジェクトの編集者による対象の定義が必要です。
+          {say(
+            'このプロジェクトには作業対象の定義がないため、調査・企画・下書きを依頼できます。コードの変更には、プロジェクトの編集者による対象の定義が必要です。',
+            'This project defines no repository, so you can request research, planning, and drafts. To change code, a project editor needs to define a repository.',
+          )}
         </p>
       )}
       <div className="border-b border-border">
         {readable.length ? (
-          <TargetReasons title="相談や調査だけに使える作業対象" targets={readable}>
+          <TargetReasons
+            title={say(
+              `相談や調査だけに使える作業対象 ${readable.length} 件`,
+              `Repositories for consultation and research only: ${readable.length}`,
+            )}
+            targets={readable}
+          >
             <p className="text-sm">
-              作業対象に選ぶと、コードを読んで答えます。コードを変える依頼や点検には、次の対応が必要です。
+              {say(
+                '作業対象に選ぶと、コードを読んで答えます。コードを変える依頼や点検には、次の対応が必要です。',
+                'If you choose one as the repository, its code is read to answer your request. Tasks that change code and checks need the following action first.',
+              )}
             </p>
           </TargetReasons>
         ) : null}
-        {broken.length ? <TargetReasons title="使えない作業対象" targets={broken} /> : null}
+        {broken.length ? (
+          <TargetReasons
+            title={say(
+              `使えない作業対象 ${broken.length} 件`,
+              `Repositories that cannot be used: ${broken.length}`,
+            )}
+            targets={broken}
+          />
+        ) : null}
         <RegisteredContext preview={preview} orchestrated={orchestrated} />
       </div>
     </div>
@@ -179,11 +260,11 @@ function Stops({ look, stops }: { look: ProjectLook; stops: NonNullable<ProjectP
   return (
     <div data-stops="" tabIndex={-1} className="min-w-0 scroll-my-4">
       <Notice
-        title="今は受け付けない依頼があります"
+        title={say('今は受け付けない依頼があります', 'Some tasks are not accepted right now')}
         after={
           <>
             {reasons.length ? (
-              <Fold summary="理由を読む">
+              <Fold summary={say('理由を読む', 'Read the reasons')}>
                 <Lines values={reasons} />
               </Fold>
             ) : null}
@@ -203,10 +284,13 @@ function Cautions({ warnings }: { warnings: string[] }) {
   const whole = points.length === warnings.length && points.every((point, index) => point === warnings[index]);
   return (
     <Notice
-      title={`依頼の前に知っておくこと ${warnings.length} 件`}
+      title={say(
+        `依頼の前に知っておくこと ${warnings.length} 件`,
+        `Things to know before you submit: ${warnings.length}`,
+      )}
       after={
         whole ? null : (
-          <Fold summary={`全文を読む（${warnings.length} 件）`}>
+          <Fold summary={say(`全文を読む（${warnings.length} 件）`, `Read the full text (${warnings.length})`)}>
             <Lines values={warnings} />
           </Fold>
         )
@@ -218,6 +302,7 @@ function Cautions({ warnings }: { warnings: string[] }) {
 }
 
 interface TargetReasonsProps {
+  /** 件数まで含む見出し。 */
   title: string;
   targets: Targets['broken'];
   children?: ReactNode;
@@ -225,7 +310,7 @@ interface TargetReasonsProps {
 
 function TargetReasons({ title, targets, children }: TargetReasonsProps) {
   return (
-    <Section title={`${title} ${targets.length} 件`} note={targets.map(([name]) => name).join('、')}>
+    <Section title={title} note={joined(targets.map(([name]) => name))}>
       {children}
       <dl className="space-y-3 text-sm wrap-anywhere">
         {targets.map(([name, fault]) => (
@@ -244,18 +329,62 @@ export function MissingOrigin({ project, onRelease }: { project: string; onRelea
   return (
     <Notice
       alert
-      title="この成果は、今は引き継げません"
+      title={say('この成果は、今は引き継げません', 'You cannot start a task from this result right now')}
       after={
         <Button variant="outline" size="sm" onClick={onRelease}>
-          成果を外してプロジェクトを選ぶ
+          {say('成果を外してプロジェクトを選ぶ', 'Remove the result and choose a project')}
         </Button>
       }
     >
       <p>
-        元のプロジェクト {project}{' '}
-        が、今の設定にありません。登録名が変わった場合も、前の名前の成果は引き継げません。
+        {say(
+          `元のプロジェクト ${project} が、今の設定にありません。登録名が変わった場合も、前の名前の成果は引き継げません。`,
+          `Its project, ${project}, is not in the current settings. Even if the project was only renamed, results under the old name cannot be carried over.`,
+        )}
       </p>
-      <p className="text-muted-foreground">成果を外しても、書いた内容は残ります。</p>
+      <p className="text-muted-foreground">
+        {say('成果を外しても、書いた内容は残ります。', 'What you wrote is kept even if you remove the result.')}
+      </p>
+    </Notice>
+  );
+}
+
+interface LostSourcesProps {
+  refs: string[];
+  /** 参照する成果の題名を引くための一覧。まだなければ空。 */
+  rows: TaskRow[];
+  onRelease: () => void;
+}
+
+/** 書いている間か離れている間に、参照を渡せない設定に替わったときの理由と、続ける方法。自動では外さない。 */
+export function LostSources({ refs, rows, onRelease }: LostSourcesProps) {
+  return (
+    <Notice
+      alert
+      title={say(
+        '参照する成果は、今の設定では使えません',
+        'The referenced results cannot be used with the current settings',
+      )}
+      after={
+        // 送信で止めたときに、ここへフォーカスを移す。
+        <Button variant="outline" size="sm" name="refs" onClick={onRelease}>
+          {say('参照を外して続ける', 'Remove references and continue')}
+        </Button>
+      }
+    >
+      <Lines values={refs.map((ref) => describeRef(rows, ref))} />
+      <p>
+        {say(
+          '参照を残したままでは依頼できません。続けるには参照を外し、必要な内容を本文に書いてください。',
+          'You cannot submit while these references remain. To continue, remove them and write what is needed in the request.',
+        )}
+      </p>
+      <p className="text-muted-foreground">
+        {say(
+          '参照を外しても、書いた内容とほかの選択は残ります。',
+          'What you wrote and your other choices are kept even if you remove the references.',
+        )}
+      </p>
     </Notice>
   );
 }
@@ -264,14 +393,24 @@ export function MissingOrigin({ project, onRelease }: { project: string; onRelea
 export function NoProjects({ onCancel }: { onCancel?: () => void }) {
   return (
     <section className="mx-auto w-full max-w-3xl min-w-0 space-y-3 text-sm leading-6">
-      <h1 className="text-xl">依頼できるプロジェクトがありません</h1>
-      <p>最初に、運用者がプロジェクトの名前と Git の URL を登録します。登録すると、ここから依頼できます。</p>
+      <h1 className="text-xl">
+        {say('依頼できるプロジェクトがありません', 'No projects are available for tasks')}
+      </h1>
+      <p>
+        {say(
+          '最初に、運用者がプロジェクトの名前と Git の URL を登録します。登録すると、ここから依頼できます。',
+          'First, an operator registers a project name and its Git URL. After that, you can submit tasks here.',
+        )}
+      </p>
       <p className="text-muted-foreground">
-        運用者でない場合は、使うリポジトリの URL を運用者に伝えてください。過去の依頼は一覧で確認できます。
+        {say(
+          '運用者でない場合は、使うリポジトリの URL を運用者に伝えてください。過去の依頼は一覧で確認できます。',
+          'If you are not an operator, give your operator the URL of the repository you want to use. Past tasks are in the task list.',
+        )}
       </p>
       {onCancel ? (
         <Button variant="outline" onClick={onCancel}>
-          戻る
+          {say('戻る', 'Back')}
         </Button>
       ) : null}
     </section>
@@ -281,7 +420,7 @@ export function NoProjects({ onCancel }: { onCancel?: () => void }) {
 function Again({ look }: { look: Pick<ProjectLook, 'reload'> }) {
   return (
     <Button variant="outline" size="sm" onClick={look.reload}>
-      もう一度確認する
+      {say('もう一度確認する', 'Check again')}
     </Button>
   );
 }
@@ -299,8 +438,9 @@ function Fold({ summary, children }: { summary: string; children: ReactNode }) {
 function Lines({ values }: { values: string[] }) {
   return (
     <ul className="list-disc space-y-1 pl-5 marker:text-muted-foreground">
-      {values.map((value) => (
-        <li key={value}>{value}</li>
+      {/* 並べ替えも追加もしない。言語を切り替えたときは、同じ行の文だけが替わる。 */}
+      {values.map((value, index) => (
+        <li key={index}>{value}</li>
       ))}
     </ul>
   );

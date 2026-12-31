@@ -122,12 +122,13 @@ test('デモ応答かどうかは、使う作業環境のイメージで決め�
   const backends: Catalog['backends'] = {
     docker: { kind: 'docker', demo: true, demo_environments: ['sample'] },
   };
-  const demo = (environments: string[]) => projectDemo({ backends }, project({ environments }));
+  const settings = { ...catalog, backends };
+  const demo = (environments: string[]) => projectDemo(settings, project({ environments }));
   assert.deepEqual([demo([]), demo(['sample']), demo(['node'])], ['all', 'all', 'none']);
   assert.equal(demo(['node', 'sample']), 'some');
   assert.equal(projectDemo(catalog, project()), 'none');
   // 登録したプロジェクトの基本の作業環境は、実際の AI を使うことがある。
-  assert.equal(previewDemo({ backends }, preview()), 'some');
+  assert.equal(previewDemo(settings, preview()), 'some');
   assert.equal(previewDemo(catalog, preview()), 'none');
 });
 

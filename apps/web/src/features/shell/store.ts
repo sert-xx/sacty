@@ -1,8 +1,9 @@
 import { loginCreator, type Api } from '@/lib/api';
+import { locale, read, text, type Text } from '@/lib/locale';
 import { olderPath, splitTasks, withLatest, withOlder, type TaskEntry, type TaskRange } from '@/lib/tasks';
 import type { Catalog, Creator, DamagedTask, Detail, OlderTasks, TaskRow } from '@/lib/types';
 import { creatorKey, referencesChanged } from './model';
-import { messageOf, statusOf } from './session';
+import { reasonOf, statusOf, tellDenied, type Denied } from './session';
 
 export type Connection = 'connecting' | 'online' | 'offline';
 
@@ -27,16 +28,31 @@ export type ConsoleState = {
   lastSeen: number | null;
 };
 
+/** 中で持つ状態。文は対訳のまま持ち、読むときに今の言語にする。言語を切り替えても取得し直さない。 */
+type Held = Omit<ConsoleState, 'older' | 'detailError' | 'notice'> & {
+  older: { loading: boolean; message: Text | string };
+  detailError: Text | string;
+  notice: Text | string;
+};
+
+const present = (held: Held): ConsoleState => ({
+  ...held,
+  older: { ...held.older, message: read(held.older.message) },
+  detailError: read(held.detailError),
+  notice: read(held.notice),
+});
+
 export type StoreOptions = {
   api: Api;
   /** この接続でログインしている利用者。トークンの接続では null。 */
   login: Creator | null;
   initial: string | null;
-  onDenied: (message: string) => void;
+  onDenied: Denied;
   onIdentityChange: () => void;
 };
 
 export type ConsoleStore = {
+  /** 状態も言語も変わらなければ、同じ参照を返す。 */
   getState: () => ConsoleState;
   subscribe: (listener: () => void) => () => void;
   start: () => void;
@@ -52,7 +68,7 @@ export type ConsoleStore = {
 
 const idle = { loading: false, message: '' };
 
-const empty: ConsoleState = {
+const empty: Held = {
   catalog: null,
   me: null,
   rows: [],
@@ -77,7 +93,10 @@ const giveUpAfter = 60_000;
 /** 表示中より古い版を、保存先の復元とみなすまでの時間。 */
 const rewindAfter = 10_000;
 
-const noReply = '応答がありません。続く場合は、接続を確認してください。';
+const noReply = text(
+  '応答がありません。続く場合は、接続を確認してください。',
+  'No response. If this continues, check the connection.',
+);
 
 /** 応答を待つ間の見張り。返り値を呼ぶと終える。 */
 function watch(onQuiet: () => void, onGiveUp: () => void): () => void {
@@ -104,7 +123,9 @@ const sameStanding = (a: Placed, b: Placed): boolean =>
 export function createConsoleStore(options: StoreOptions): ConsoleStore {
   const { api, login } = options;
   const listeners = new Set<() => void>();
-  let state: ConsoleState = { ...empty, me: login, selected: options.initial };
+  let state: Held = { ...empty, me: login, selected: options.initial };
+  /** 最後に渡した状態と、そのときの言語。 */
+  let last = { held: state, locale: locale(), view: present(state) };
   let active = false;
   /** 進行中の一覧の取得。入れ替わった後の応答は使わない。 */
   let round: AbortController | null = null;
@@ -124,8 +145,16 @@ export function createConsoleStore(options: StoreOptions): ConsoleStore {
   let forced = false;
   let lastSeen: number | null = null;
 
-  function patch(next: Partial<ConsoleState>): void {
-    const keys = Object.keys(next) as (keyof ConsoleState)[];
+  function getState(): ConsoleState {
+    const current = locale();
+    if (last.held !== state || last.locale !== current) {
+      last = { held: state, locale: current, view: present(state) };
+    }
+    return last.view;
+  }
+
+  function patch(next: Partial<Held>): void {
+    const keys = Object.keys(next) as (keyof Held)[];
     if (keys.every((key) => Object.is(state[key], next[key]))) return;
     state = { ...state, ...next };
     for (const listener of listeners) listener();
@@ -160,7 +189,7 @@ export function createConsoleStore(options: StoreOptions): ConsoleStore {
 
   function deny(error: unknown): void {
     erase();
-    options.onDenied(messageOf(error));
+    tellDenied(options.onDenied, error);
   }
 
   async function identity(signal: AbortSignal): Promise<Creator | null> {
@@ -243,8 +272,8 @@ export function createConsoleStore(options: StoreOptions): ConsoleStore {
       if (status === 401) deny(error);
       // 見られなくなった依頼の内容は残さない。
       else if (status === 403 || status === 404) {
-        patch({ detail: null, detailError: messageOf(error), detailGone: true });
-      } else patch({ detailError: messageOf(error) });
+        patch({ detail: null, detailError: keep(state.detailError, reasonOf(error)), detailGone: true });
+      } else patch({ detailError: keep(state.detailError, reasonOf(error)) });
     } finally {
       settle();
       if (request === current) {
@@ -318,7 +347,7 @@ export function createConsoleStore(options: StoreOptions): ConsoleStore {
     } catch (error) {
       if (round !== current) return;
       if (isDenied(error)) deny(error);
-      else patch({ connection: 'offline', notice: messageOf(error), lastSeen });
+      else patch({ connection: 'offline', notice: keep(state.notice, reasonOf(error)), lastSeen });
     } finally {
       settle();
       if (round === current) round = null;
@@ -372,7 +401,7 @@ export function createConsoleStore(options: StoreOptions): ConsoleStore {
     const { signal } = current;
     older = current;
     patch({ older: { loading: true, message: '' } });
-    let message: string;
+    let message: Text | string;
     try {
       const [me, page] = await Promise.all([
         login ? identity(signal) : state.me,
@@ -381,24 +410,28 @@ export function createConsoleStore(options: StoreOptions): ConsoleStore {
       if (older !== current || replaced(me)) return;
       if (range?.next === from) {
         patch(show(withOlder(range, page)));
-        message = page.rows.length
-          ? `さらに ${page.rows.length} 件を読み込みました。`
-          : '加える依頼はありませんでした。';
+        const { length } = page.rows;
+        message = length
+          ? text(`さらに ${length} 件を読み込みました。`, `Loaded ${length} more.`)
+          : text('加える依頼はありませんでした。', 'There were no tasks to add.');
       } else {
         // 待っている間に一覧を読み直していると、読み込んだ分とつながらない。
-        message = '一覧が大きく変わったため、使いませんでした。もう一度読み込んでください。';
+        message = text(
+          '一覧が大きく変わったため、使いませんでした。もう一度読み込んでください。',
+          'The task list changed too much to add these tasks. Load them again.',
+        );
       }
     } catch (error) {
       if (older !== current) return;
       if (isDenied(error)) return deny(error);
-      message = messageOf(error);
+      message = reasonOf(error);
     }
     older = null;
     patch({ older: { loading: false, message } });
   }
 
   return {
-    getState: () => state,
+    getState,
     subscribe(listener) {
       listeners.add(listener);
       return () => {
