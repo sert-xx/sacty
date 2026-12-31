@@ -10,10 +10,6 @@ if [ ! -x bin/sacty-manager ]; then
   echo '先に make demo-setup を実行してください。' >&2
   exit 1
 fi
-if [ -L .local ]; then
-  echo '試験の保存先 .local にはリンクを使えません。' >&2
-  exit 1
-fi
 # The only use of the caller's Docker settings. A remote host is refused.
 endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || :)
 case "$endpoint" in
@@ -24,9 +20,9 @@ case "$endpoint" in
     ;;
 esac
 
-mkdir -p .local
-# Short, because the absolute path of a socket is limited to 103 bytes.
-dir=$(mktemp -d "$PWD/.local/mt.XXXXXX")
+# Not in .local, which can be deep. The absolute path of a socket is limited to
+# 103 bytes.
+dir=$(mktemp -d /tmp/sacty-manager.XXXXXXXX)
 trap 'rm -rf "$dir"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM

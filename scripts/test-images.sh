@@ -1,19 +1,33 @@
 #!/bin/sh
-# Test the commands issued by images.sh, the build files and the entry points of a
-# work image. Docker, Make and the programs are replaced with recorders, so this
-# needs no daemon and no network.
+# Test the commands issued by images.sh, the build files, the entry points of a work
+# image and its record. Docker, Make and the programs are replaced with recorders,
+# so this needs no daemon and no network.
 set -eu
 cd "$(dirname "$0")/.."
 unset ARCH IMAGE_PREFIX IMAGE_TAG SACTY_BASE_IMAGE
 lab=$(mktemp -d "${TMPDIR:-/tmp}/sacty-images.XXXXXXXX")
-trap 'rm -f "$lab/docker" "$lab/make" "$lab/node" "$lab/sacty-runtime" "$lab/entry" "$lab/log" && rmdir "$lab"' EXIT
+trap 'rm -rf "${lab:?}"' EXIT
 export LOG="$lab/log"
+export IMAGE_ID=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 cat > "$lab/docker" <<'MOCK'
 #!/bin/sh
 echo "docker $*" >> "$LOG"
 case "$*" in
   version*) echo arm64 ;;
-  run*--entrypoint*) ;;
+  'image inspect'*)
+    if [ -n "${MISSING:-}" ]; then exit 1; fi
+    echo "$IMAGE_ID"
+    ;;
+  run*--entrypoint*runtime_sha256*)
+    shift $(($# - 4))
+    printf '<%s>' "$@"
+    echo
+    ;;
+  run*--entrypoint*)
+    echo 'output of the check'
+    for name; do :; done
+    test "$name" != "${BROKEN:-}"
+    ;;
   run*) exit "${ENTRY_CODE:-2}" ;;
 esac
 MOCK
@@ -153,4 +167,74 @@ if (
 ); then fail 'accepted a broken entry point'; fi
 if images build ruby; then fail 'accepted an unknown image'; fi
 test ! -s "$LOG" || fail 'ran a command for an unknown image'
-echo 'images.sh: build order, arguments, pins, context, entry points, external parent, limits and rejected input OK'
+
+# A record needs the bundled program, which may not exist yet. Use a copy of the
+# scripts with another one, whose SHA-256 is known, and the real Node.js.
+rm "$lab/node"
+mkdir -p "$lab/tree/scripts" "$lab/tree/docker/images" "$lab/tree/bin"
+cp scripts/images.sh "$lab/tree/scripts/"
+cp docker/images/check.sh docker/images/describe.sh "$lab/tree/docker/images/"
+printf abc > "$lab/tree/bin/sacty-runtime"
+program=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+record() {
+  : > "$LOG"
+  PATH="$lab:$PATH" sh "$lab/tree/scripts/images.sh" record "$@" 2>"$lab/messages"
+}
+recorded=$(record base java) || fail "record: $(cat "$lab/messages")"
+test "$recorded" = "<base><sacty-base:dev><$IMAGE_ID><$program>
+<java><sacty-java:dev><$IMAGE_ID><$program>" || fail "record: $recorded"
+# The check and the record are about the same image, even if the tag moves.
+logged "--network none $IMAGE_ID"
+logged "--entrypoint sh $IMAGE_ID"
+if grep -Eq '^docker run .* sacty-(base|java):' "$LOG"; then fail 'recorded a tag'; fi
+
+# Usage: refused <message> <variable>=<value> <image>...
+refused() {
+  message=$1
+  shift
+  if recorded=$(
+    export "$1"
+    shift
+    record "$@"
+  ); then fail "recorded in spite of: $message"; fi
+  grep -Fq "$message" "$lab/messages" || fail "record: $(cat "$lab/messages")"
+  test -z "$recorded" || fail "a part of a record: $recorded"
+}
+refused '== record sacty-java:dev' BROKEN=java base java
+refused 'ワーカーを起動できません' ENTRY_CODE=127 java
+refused '手元の Docker にありません' MISSING=1 java
+refused '同じ種類の CPU' ARCH=amd64 java
+# Like the ready-to-use distribution, the copy has no Makefile.
+: > "$LOG"
+PATH="$lab:$PATH" sh "$lab/tree/scripts/images.sh" build base >/dev/null 2>&1 || fail 'needs a Makefile'
+logged '--target worker -t sacty-base:dev'
+if grep -q '^make' "$LOG"; then fail 'bundled a program without its sources'; fi
+rm "$lab/tree/bin/sacty-runtime"
+refused 'bin/sacty-runtime がありません' MISSING= java
+
+# What an image says about itself. Only Node.js is real here.
+mkdir "$lab/tools"
+for tool in npm git gh rg tini codex claude java mvn; do
+  printf '#!/bin/sh\necho "%s 1.2.3 (build 4)"\necho details\n' "$tool" > "$lab/tools/$tool"
+done
+chmod +x "$lab"/tools/*
+printf abc > "$lab/program"
+sed -e "s|/usr/local/lib/sacty/runtime.mjs|$lab/program|" -e "s|/usr/bin/tini|$lab/tools/tini|" \
+  docker/images/describe.sh > "$lab/entry"
+describe() { PATH="$lab/tools:$PATH" sh "$lab/entry" java registry.example/sacty-java:1 "$IMAGE_ID" "$1" 2>/dev/null; }
+described=$(describe "$program") || fail 'no description'
+printf '%s\n' "$described" | node -e '
+  const assert = require("node:assert/strict");
+  const [id, runtime_sha256] = process.argv.slice(1);
+  const { platform, tools, ...rest } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+  assert.deepEqual(rest, { name: "sacty-java", image: "registry.example/sacty-java:1", id, runtime_sha256 });
+  assert.match(platform, /^linux\/(amd64|arm64)$/);
+  const { node, ...others } = tools;
+  assert.equal(node, process.version);
+  assert.deepEqual(Object.keys(others), ["npm", "git", "gh", "rg", "tini", "codex", "claude", "java", "maven"]);
+  assert.equal(others.maven, "mvn 1.2.3 (build 4)");
+' "$IMAGE_ID" "$program" || fail "description: $described"
+if describe "${program%?}0" >/dev/null; then fail 'described another program'; fi
+printf '#!/bin/sh\n' > "$lab/tools/mvn"
+if describe "$program" >/dev/null; then fail 'described a tool without a version'; fi
+echo 'images.sh: build order, arguments, pins, context, entry points, external parent, limits, records and rejected input OK'

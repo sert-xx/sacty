@@ -14,7 +14,7 @@ WEB_SOURCES = $(WEB_JS) .tools/web/package.json
 .PHONY: build worker image images demo-image contract-image service-image service-test-image demo-setup demo fmt \
 	check test images-script-test oidc-script-test web-tools web-check ui-test review-cycle-test learning-test \
 	integration publisher-test discovery-test manager-test container-test handover-test storage-test socket-test \
-	npm-image-test
+	npm-image-test dist dist-check dist-demo-test
 
 # The tests share Docker, bin and the demo repository.
 .NOTPARALLEL:
@@ -58,6 +58,20 @@ demo-setup: build demo-image
 
 demo: demo-setup
 	sh scripts/demo.sh serve -listen 127.0.0.1:$(DEMO_PORT)
+
+# The source and the ready-to-use archive with their checksums in dist/. They are
+# built from the committed files alone, in a directory of their own, and checked
+# before they replace earlier ones. Nothing is published.
+dist: $(MODULES)
+	node_modules/.bin/tsx scripts/release/pack.ts
+
+# Check the archives in dist/ again without building them.
+dist-check: $(MODULES)
+	node_modules/.bin/tsx scripts/release/check.ts
+
+# The first use from the ready-to-use archive alone. Needs Docker and jq.
+dist-demo-test:
+	sh scripts/release/test-demo.sh
 
 test: $(MODULES)
 	$(NPM) test

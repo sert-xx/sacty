@@ -74,6 +74,7 @@ export async function resolveTarget(
     branch: version.branch,
     github: parseGitUrl(target.repository).github,
     checks: asks ? undefined : target.checks,
+    source_paths: target.source_paths,
     allowed_paths: target.allowed_paths,
     environments: matched?.environments,
     // The definition has no switch for it. Without it, a repair could undo an earlier one unnoticed.

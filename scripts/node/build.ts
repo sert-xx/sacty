@@ -1,6 +1,6 @@
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { bundle, programs, root } from './bundle.js';
+import { bundleProgram, programs, root } from './bundle.js';
 
 function isApp(value: string): value is keyof typeof programs {
   return Object.hasOwn(programs, value);
@@ -9,7 +9,7 @@ function isApp(value: string): value is keyof typeof programs {
 const app = process.argv[2] ?? '';
 if (!isApp(app)) throw new Error(`app を指定してください: ${Object.keys(programs).join(', ')}`);
 
-const code = await bundle(path.join(root, 'apps', app, 'src/main.ts'));
+const code = await bundleProgram(path.join(root, 'apps', app, 'src/main.ts'));
 const target = path.join(root, 'bin', programs[app]);
 // 使用中の起動ファイルを、途中まで書き換えた状態にしない。
 const temporary = `${target}.${process.pid}.tmp`;

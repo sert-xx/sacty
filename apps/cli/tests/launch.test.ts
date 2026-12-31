@@ -71,7 +71,9 @@ console.log(JSON.stringify({ SACTY_PRICING_FILE, SACTY_PRICING_JSON, SACTY_TEST_
 
 test('an incomplete installation is explained', async (t) => {
   const { signal } = new AbortController();
-  await refused(continueAs(await directory(t), 'sacty-control', [], signal), /sacty-control が見つかりません/);
+  // Whoever copied only the main program learns what to do instead.
+  const expected = /sacty-control が見つかりません.*コピーせず、シンボリックリンク/;
+  await refused(continueAs(await directory(t), 'sacty-control', [], signal), expected);
 });
 
 test('the standard input stays unchanged and limited', async () => {

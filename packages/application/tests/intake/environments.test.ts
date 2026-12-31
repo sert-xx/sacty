@@ -301,10 +301,12 @@ test('a repository that GitHub cannot list leads to a step that its kind of proj
   assert.match(narrowed, /projects\.shop\.source_paths を、さらに小さい/);
   for (const message of [whole, narrowed]) assert.doesNotMatch(message, /登録/);
 
-  // The settings have no entry for this one, and its definition cannot state source paths.
+  // The settings have no entry for this one, so the editor of its definition can help.
   const byUrl = await advice({ ...local, project: remote, registered });
-  assert.doesNotMatch(byUrl, /projects\.shop/);
-  assert.match(byUrl, /対象を指定せずに.*登録とは別の名前.*規約は、その対象には効きません.*別の -state/);
+  assert.match(byUrl, /編集者が.*repositories\.yaml.*対象 web の source_paths に.*対象を指定せずに/);
+  const part = await advice({ ...local, project: { ...remote, source_paths: ['apps'] }, registered });
+  assert.match(part, /編集者が.*対象 web の source_paths を、さらに小さい.*対象を指定せずに/);
+  for (const message of [byUrl, part]) assert.doesNotMatch(message, /projects\.shop|運用者/);
 
   assert.ok(isApplicationError(await refusal({ ...local, project: remote }, 'unavailable'), 'external'));
 });

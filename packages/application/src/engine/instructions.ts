@@ -46,7 +46,7 @@ async function stageInput(
   version: Version | undefined,
   signal: AbortSignal | undefined,
 ): Promise<Instructions> {
-  const { max_files: files, max_lines: lines } = turn.pinned.project;
+  const { max_files: files, max_lines: lines, source_paths } = turn.pinned.project;
   // Zero stands for no limit, which a worker would read as one.
   const limits = { max_files: files || undefined, max_lines: lines || undefined };
   if (stage === 'respond') {
@@ -55,7 +55,8 @@ async function stageInput(
   }
   const references = await confirmedReferences(deps, turn, signal);
   if (stage === 'choose') return choiceInput(turn);
-  return { ...(await changeInput(deps, turn, stage, version)), ...limits, references };
+  // Whoever proposes, makes or judges a change has to know that there can be more than what was sent.
+  return { ...(await changeInput(deps, turn, stage, version)), ...limits, source_paths, references };
 }
 
 function changeInput(
@@ -119,11 +120,10 @@ async function observerInput(
   if (candidate === undefined || version === undefined || !(verified(task) || earlyObserver(task))) {
     throw new ApplicationError('snapshot');
   }
-  const { comparison, overlap_observations: overlapping, source_paths } = pinned.project;
+  const { comparison, overlap_observations: overlapping } = pinned.project;
   const input: Instructions = {
     ...agreement(task),
     lens,
-    source_paths,
     patch: version.patch,
     candidate_digest: candidate.digest,
     size_notice: candidate.size_notice,
@@ -152,7 +152,6 @@ async function judgeInput(
     ...decisionInput(task),
     // Not part of what a ruling may quote, because nobody has agreed on it.
     environment: checkEnvironment(task, pinned),
-    source_paths: pinned.project.source_paths,
     patch: version.patch,
     evidence: workerEvidence(task),
     test_changes: changedTests(task),

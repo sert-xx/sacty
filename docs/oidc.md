@@ -78,7 +78,7 @@ registry.example.org:5000/team/oauth2-proxy@sha256:64桁のダイジェスト
 
 タグだけの指定では、後から中身が変わることがあります。運用ではダイジェストまで指定してください。複製するときは、複数 CPU 用の一覧ごと写すとダイジェストが変わりません。`docker pull` と `docker push` で写すと変わることがあります。
 
-配置の前と、イメージか設定を変えた後に、次を実行します。
+配置の前と、イメージか設定を変えた後に、次を実行します。**この章の検査は、ソースの配布物（`-source`）だけに入っています。** ソースのルートで実行してください。すぐ使える配布物の `examples/oidc/` を直した場合は、ソースにも同じ変更を加えてから確かめます。
 
 ```sh
 sh scripts/oidc/test.sh
@@ -122,6 +122,8 @@ unset SACTY_OIDC_PROXY_IMAGE
 
 [Compose の例](../examples/oidc/compose.yaml)は、プロキシを Sacty と同じネットワークに置き、ホストの `127.0.0.1:4180` だけに公開します。ここへ HTTPS の入口をつなぎます。
 
+**このファイルだけでは起動しません。** 共有 DB、プロジェクトの登録、AI と GitHub の認証、作業コンテナの起動先を、別の Compose ファイルで後に重ねます。同じ Linux で作業まで行うなら、[ログインから成果まで動かす手順](oidc-docker.md)に沿って、用意済みの[追加分](../examples/oidc/manager.compose.yaml)を使ってください。以下は、自分で書いた追加分（例は `/absolute/path/to/site.compose.yaml`）を重ねる場合です。
+
 ```sh
 export SACTY_IMAGE=registry.example.org/team/sacty-v2:1
 export SACTY_SETTINGS_FILE=/absolute/path/to/sacty-v2.yaml
@@ -129,12 +131,13 @@ export SACTY_V2_PUBLIC_ORIGIN=https://factory.example.org
 export SACTY_OIDC_ISSUER=https://idp.example.org
 export SACTY_OIDC_CLIENT_ID=sacty
 export SACTY_UID=$(id -u) SACTY_GID=$(id -g)
-docker compose -f examples/oidc/compose.yaml config --quiet
-docker compose -f examples/oidc/compose.yaml up -d
+export COMPOSE_FILE=examples/oidc/compose.yaml:/absolute/path/to/site.compose.yaml
+docker compose config --quiet
+docker compose up -d
 ```
 
 - `SACTY_UID` と `SACTY_GID` は、秘密値のファイルを所有する利用者に合わせます。省略時は `1000` です。
-- [共有 DB](#共有-db-を用意する) や Manager への接続など、環境ごとの設定は別の Compose ファイルに書き、`-f examples/oidc/compose.yaml` の**後**に `-f` で重ねます。DB の接続文字列は、値を書かずに起動する人の環境変数から渡します。
+- 追加分は `sacty` だけに書き、`COMPOSE_FILE` の**後ろ**に並べます。[DB](#共有-db-を用意する) の接続文字列などの秘密は、値を書かずに、起動する人の環境変数から渡します。
 
   ```yaml
   services:
@@ -144,11 +147,15 @@ docker compose -f examples/oidc/compose.yaml up -d
   ```
 
 - ポートを変えるときは `SACTY_OIDC_PORT` を指定します。
-- Sacty のコンテナだけが再起動すると、プロキシは元のネットワークを失います。つながらなくなったら `docker compose -f examples/oidc/compose.yaml restart` で両方を再起動します。
+- Sacty のコンテナだけが再起動すると、プロキシは元のネットワークを失います。つながらなくなったら `docker compose restart` で両方を再起動します。
 
 ## Kubernetes で配置する
 
 **クラスタ上での動作は未検証です。** [同じ Pod に置く例](../examples/oidc/kubernetes.yaml)は雛形です。公開先、発行元、アプリの ID、Sacty のイメージを置き換えます。Sacty の設定ファイルは ConfigMap `sacty-config` の `sacty-v2.yaml` に、設定から参照する DB などの値は Secret `sacty-env` に用意します。
+
+この雛形にあるのは、ログインと統括までです。作業コンテナを起動するには、[Cloud Run の例](cloud.md)のように Kubernetes 用の Manager を同居させ、[権限と通信制限](runtime.md#kubernetes-の準備)を用意します。
+
+次のコマンドは、すぐ使える配布物とソースのどちらのルートでも実行できます。
 
 ```sh
 kubectl -n sacty create configmap sacty-config \

@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { test, type TestContext } from 'node:test';
 
 import { parseJson } from '@sacty/contracts/json';
+import type { Detail } from '@sacty/contracts/task';
 
 import { row } from '../src/extra/output.js';
 import { RemoteClient } from '../src/remote/client.js';
@@ -121,6 +122,42 @@ test('commands for a service never use anything of this machine', async (t) => {
   assert.deepEqual(calls[5].body, { project: 'app', title: '残数', request: '本文' });
   assert.equal(calls[5].key, 'k1');
   assert.deepEqual(calls[6].body, { kind: 'cancel', revision: 3 });
+});
+
+test('a person who can approve from afar is told what the fetched paths leave open', async (t) => {
+  const candidate = { id: 'c', digest: 'd'.repeat(64), paths: ['src/a'], added: 2, deleted: 1, summary: '' };
+  // The JSON also has the paths that may change, which are not all that was fetched.
+  const input = { ...task().input, allowed_paths: ['src'] };
+  const narrowed = task({ state: 'ready', stage: 'decide', candidate, input, source_paths: ['src', 'test'] });
+  const ready = detail({ task: narrowed, actions: ['accept', 'revise'] });
+  let shown = ready;
+  const { env } = await remote(t, () => ({ body: shown }));
+  const remarks = async (next: Detail, ...globals: string[]): Promise<string> => {
+    shown = next;
+    const started = start([...globals, 'show', id], {}, { env });
+    await started.done;
+    // Whatever a person is told, other programs read the same as before.
+    assert.equal(started.output, `${JSON.stringify(next, undefined, 2)}\n`);
+    return started.remarks;
+  };
+
+  const note = `${row('取得範囲の外', '利用や影響は未確認です（範囲は JSON の task.source_paths）')}\n`;
+  assert.equal(await remarks(ready), note);
+  const history = [{ revision: 4, at: 0, kind: 'revise', detail: '修正を依頼しました。単位も表示' }];
+  const revised = { summary: '修正依頼（r4）の後の変更', changed: ['src/a'] };
+  assert.equal(await remarks({ ...ready, history, revised }), note);
+
+  assert.equal(await remarks(ready, '-json'), '');
+  const { source_paths, ...whole } = narrowed;
+  const others: Detail[] = [
+    // A limit for the changes alone hides nothing from the agents.
+    { ...ready, task: whole },
+    detail({ task: task({ source_paths, state: 'proposal', stage: 'plan' }), actions: ['approve', 'revise'] }),
+    detail({ task: task({ source_paths }) }),
+    { ...ready, task: { ...narrowed, state: 'approved' }, actions: ['revise', 'publish'] },
+    { ...ready, source_warning: '停止中' },
+  ];
+  for (const other of others) assert.equal(await remarks(other), '');
 });
 
 test('a remote request keeps what selects the work, and is repeated unchanged', async (t) => {

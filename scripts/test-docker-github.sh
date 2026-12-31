@@ -8,7 +8,6 @@ fail() {
   exit 1
 }
 if [ "$#" != 1 ]; then fail '使い方: sh scripts/test-docker-github.sh <構築済みのワーカー>'; fi
-if [ -L .local ]; then fail '試験の保存先 .local にはリンクを使えません。'; fi
 # The only use of the caller's Docker settings. A remote host is refused.
 endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || :)
 case "$endpoint" in
@@ -169,9 +168,9 @@ docker=$(command -v docker)
 run=$(date +%s)-$$
 fixture=sacty-v2-github-test-$run
 image=sacty-v2-github-test:$run
-mkdir -p .local
-# Short, because the absolute path of a socket is limited to 103 bytes.
-dir=$(mktemp -d "$PWD/.local/gh.XXXXXX")
+# Not in .local, which can be deep. The absolute path of a socket is limited to
+# 103 bytes.
+dir=$(mktemp -d /tmp/sacty-github.XXXXXXXX)
 mkdir "$dir/bin" "$dir/home" "$dir/tmp"
 
 # No setting, login or proxy of the caller may take part.

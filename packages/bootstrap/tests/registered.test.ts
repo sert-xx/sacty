@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
 import { ApplicationError } from '@sacty/application/errors';
+import { digest } from '@sacty/contracts/digest';
 import type { Creator, NewInput } from '@sacty/contracts/task';
 
 import { openService, type OpenedService } from '../src/start.js';
@@ -312,19 +313,69 @@ test('code without any check can be read, but not changed, and is never read una
   assert.equal((await service.list(10)).length, 2);
 });
 
-test('a target that GitHub cannot list is refused with its cause, and questions without it go on', async (t) => {
+test('a request only gets the source paths of its target, and an error in them never widens it', async (t) => {
+  const { configure, dir, open, put } = await place(t);
+  const code = 'https://git.example.org/team/app.git';
+  const define = (paths: string): Promise<string> =>
+    put({
+      'sacty.project.yaml': definition,
+      'rules.md': '在庫数は推測しない\n',
+      'repositories.yaml': `repositories: {web: {repository: "${code}", branch: main${paths}}}\n`,
+    });
+  const copy = join(dir, 'copy');
+  await mkdir(join(copy, 'src'), { recursive: true });
+  git(copy, 'init', '-q', '--template=', '--initial-branch=main');
+  await writeFile(join(copy, 'src', 'stock.mjs'), '3\n');
+  // Because of this link, the repository as a whole cannot be sent.
+  await symlink('src', join(copy, 'link'));
+  git(copy, 'add', '--all');
+  git(copy, 'commit', '-qm', 'fixture');
+  await configure(`git_access: {repositories: ["${url}", "${code}"], checkouts: {"${code}": "${copy}"}}\n`);
+  const { close, service } = await open();
+  t.after(close);
+
+  const request: NewInput = { ...input, target: 'web' };
+  const refused: [paths: string, message: RegExp][] = [
+    ['', /リンクやサブモジュールは未対応/],
+    [', source_paths: []', /web\.source_paths には1〜64件/],
+    [', source_paths: [src, gone]', /source_paths の gone に送信可能なファイルがありません/],
+  ];
+  for (const [paths, message] of refused) {
+    await define(paths);
+    await assert.rejects(service.create(request, 'refused', creator), { message }, paths);
+  }
+
+  await define(', source_paths: [src]');
+  const outside = { ...request, allowed_paths: ['link'] };
+  await assert.rejects(service.create(outside, 'outside', creator), { code: 'scope' });
+  const task = await service.create(request, 'accepted', creator);
+  assert.deepEqual([task.source_paths, task.input.allowed_paths], [['src'], ['src']]);
+  const files = { 'src/stock.mjs': { data: Buffer.from('3\n').toString('base64') } };
+  assert.equal(task.source_digest, digest(files));
+  assert.equal((await service.list(10)).length, 1);
+});
+
+test('a target that GitHub cannot list needs source paths, and questions without it go on', async (t) => {
   const { dir, open, put } = await place(t);
-  const target = `{repository: "${url}", checks: [[node, --test]]}`;
-  const head = await put({
-    'sacty.project.yaml': definition,
-    'rules.md': '在庫数は推測しない\n',
-    'repositories.yaml': `repositories: {web: ${target}}\n`,
-  });
-  const tree = 'c'.repeat(40);
+  const define = (paths: string): Promise<string> => {
+    const target = `{repository: "${url}", environments: [nodejs], checks: [[node, --test]]${paths}}`;
+    return put({
+      'sacty.project.yaml': definition,
+      'rules.md': '在庫数は推測しない\n',
+      'repositories.yaml': `repositories: {web: ${target}}\n`,
+    });
+  };
+  await define('');
+  // The list of everything is cut off, but not that of one directory.
+  const [tree, part, blob] = ['c', 'd', 'e'].map((digit) => digit.repeat(40));
+  const directory = `{"path": "src", "type": "tree", "mode": "040000", "sha": "${part}"}`;
+  const file = `{"path": "stock.mjs", "type": "blob", "mode": "100644", "sha": "${blob}", "size": 2}`;
   const script = `#!/bin/sh
 case "$4" in
-  */git/commits/${head}) echo '{"sha": "${head}", "tree": {"sha": "${tree}"}, "parents": []}' ;;
+  */git/commits/*) echo "{\\"sha\\": \\"\${4##*/}\\", \\"tree\\": {\\"sha\\": \\"${tree}\\"}, \\"parents\\": []}" ;;
+  */git/trees/${tree}) echo '{"sha": "${tree}", "truncated": false, "tree": [${directory}]}' ;;
   */git/trees/${tree}*) echo '{"sha": "${tree}", "truncated": true, "tree": []}' ;;
+  */git/trees/${part}*) echo '{"sha": "${part}", "truncated": false, "tree": [${file}]}' ;;
   *) exit 1 ;;
 esac
 `;
@@ -337,11 +388,17 @@ esac
     (error) =>
       error instanceof ApplicationError &&
       error.code === 'scope' &&
-      /打ち切りました.*問題ではありません.*登録とは別の名前/.test(error.message) &&
+      /打ち切りました.*問題ではありません.*対象 web の source_paths に/.test(error.message) &&
       !error.message.includes('gh のログイン'),
   );
   assert.deepEqual(await service.list(10), []);
   assert.equal((await service.create(input, 'second', creator)).notes_only, true);
+
+  const head = await define(', source_paths: [src]');
+  const task = await service.create({ ...input, mode: 'plan' }, 'third', creator);
+  assert.deepEqual([task.base, task.remote_source, task.input.environment], [head, true, 'nodejs']);
+  assert.deepEqual([task.source_paths, task.input.allowed_paths], [['src'], ['src']]);
+  assert.equal(task.environment?.survey.files, 1);
 });
 
 test('a definition can be shown and compared without a permission to propose, and GitHub is not asked', async (t) => {

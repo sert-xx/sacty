@@ -9,7 +9,7 @@ import type {
 } from '@sacty/contracts/project';
 import { validateChecks } from '@sacty/domain/job';
 import { short } from '@sacty/domain/policy';
-import { inScope, safePath } from '@sacty/system/worktree';
+import { inScope, inSources, safePath } from '@sacty/system/worktree';
 
 import { parseGitUrl } from './git-url.js';
 import { entries, explicit, fields, integer, list, oneOf, text } from './load/decode.js';
@@ -82,12 +82,14 @@ const targetFields = explicit(
     repository: text,
     branch: text,
     environments: unique(bounded(text, maxItems)),
+    source_paths: unique(bounded(text, maxItems)),
     allowed_paths: unique(bounded(text, maxItems)),
     checks: unique(bounded(bounded(text, maxItems), maxChecks)),
   }),
   'repository',
   'branch',
   'environments',
+  'source_paths',
   'allowed_paths',
   'checks',
 );
@@ -223,7 +225,7 @@ function readTargets(data: Uint8Array): Pick<ProjectDefinition, 'targets' | 'fau
   }
   for (const names of duplicates(targets)) {
     const error = new Error(
-      `${names.join('、')} は同じリポジトリ、ブランチ、変更範囲を指しています。1件にまとめるか、branch または allowed_paths を分けてください`,
+      `${names.join('、')} は同じリポジトリ、ブランチ、取得範囲、変更範囲を指しています。1件にまとめるか、branch、source_paths、allowed_paths のどれかを分けてください`,
     );
     for (const name of names) {
       targets.delete(name);
@@ -238,27 +240,55 @@ function readTargets(data: Uint8Array): Pick<ProjectDefinition, 'targets' | 'fau
 
 function readTarget(node: Node, path: string): TargetDefinition {
   const written = targetFields(node, path);
-  const { repository, branch, environments = [], allowed_paths: paths = [], checks } = written;
+  const { repository, branch, environments = [], checks } = written;
   if (repository === undefined) throw new Error(`${path}.repository に Git の URL を指定してください`);
   if (branch !== undefined) checkRevision(branch, `${path}.branch`, 'ブランチ名');
   if (!environments.every((name) => namePattern.test(name))) {
     throw new Error(`${path}.environments には運用者が登録した作業環境の名前を指定してください`);
   }
+  checkPaths(written, path);
+  if (checks !== undefined) within(`${path}.checks`, () => validateChecks(checks));
+  return { ...written, repository: repositoryUrl(repository, `${path}.repository`) };
+}
+
+/** Follows the rules for a project in the settings, except that a wildcard is an error. */
+function checkPaths(
+  { source_paths: sources = [], allowed_paths: allowed = [] }: Partial<TargetDefinition>,
+  path: string,
+): void {
   // Paths are compared literally, so a wildcard would never match anything.
-  if (!paths.every((name) => inScope(name) && !/[*?]/.test(name))) {
+  const literal = (name: string): boolean => !/[*?]/.test(name);
+  if (!sources.every((name) => inSources(name) && literal(name))) {
+    throw new Error(
+      `${path}.source_paths にはリポジトリの中の相対パスを指定してください。* と ?、認証情報、AI ツールの設定は指定できません`,
+    );
+  }
+  if (!allowed.every((name) => inScope(name) && literal(name))) {
     throw new Error(
       `${path}.allowed_paths にはリポジトリの中の相対パスを指定してください。* と ?、認証情報、CI の定義は指定できません`,
     );
   }
-  if (checks !== undefined) within(`${path}.checks`, () => validateChecks(checks));
-  return { ...written, repository: repositoryUrl(repository, `${path}.repository`) };
+  if (!allowed.every((name) => inScope(name, sources))) {
+    throw new Error(`${path}.allowed_paths は source_paths の範囲内で指定してください`);
+  }
+  // Without a list of its own, the change is limited to the sources, and nobody may change these.
+  if (allowed.length === 0 && !sources.every((name) => inScope(name))) {
+    throw new Error(
+      `${path}.source_paths に、変更できないファイル（CI の定義や .gitmodules）が含まれています。変更してよい範囲を allowed_paths に指定してください`,
+    );
+  }
 }
 
 /** Targets that differ in nothing a person could choose by. */
 function duplicates(targets: ReadonlyMap<string, TargetDefinition>): string[][] {
   const groups = Map.groupBy(targets.keys(), (name) => {
-    const { repository = '', branch, allowed_paths: paths = [] } = targets.get(name) ?? {};
-    return JSON.stringify([parseGitUrl(repository).key, branch, paths.toSorted()]);
+    const {
+      repository = '',
+      branch,
+      source_paths: sources = [],
+      allowed_paths: allowed = sources,
+    } = targets.get(name) ?? {};
+    return JSON.stringify([parseGitUrl(repository).key, branch, sources.toSorted(), allowed.toSorted()]);
   });
   return [...groups.values()].filter(({ length }) => length > 1);
 }

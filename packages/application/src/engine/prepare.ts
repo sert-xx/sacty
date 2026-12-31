@@ -67,7 +67,7 @@ async function fixBaseImage(
     // Intake refuses this for a registered project, whose tasks never run without that proof.
     return definition === undefined ? undefined : problem(task, { code: 'environment', message: unfixable });
   }
-  const image = await resolveImage(deps, task, backend, backend, signal);
+  const image = await resolveImage(deps, task, backend, backend, describeBase(task, definition), signal);
   if ('next' in image) return image;
   const next = structuredClone(task);
   next.base_image = image;
@@ -75,19 +75,33 @@ async function fixBaseImage(
   return { next, change: { event: { kind: 'base_image', detail } } };
 }
 
-/** The operator has to provide a missing image. Nothing else is tried in its place. */
+/** Only a definition names a base environment, and that name need not be registered. */
+function describeBase({ input }: Task, definition: Pinned['definition']): string {
+  const backend = `backends の ${input.backend}`;
+  if (definition === undefined) return `基本イメージ（運用設定の ${backend}）`;
+  const { base_environment: name } = definition.definition;
+  return `基本の作業環境 ${name} のイメージ（運用設定の environments。登録がなければ ${backend}）`;
+}
+
+/**
+ * The operator has to provide a missing image. Nothing else is tried in its place.
+ * The subject says where it is registered instead of repeating the reference,
+ * which can name a private registry.
+ */
 async function resolveImage(
   { images }: PrepareDependencies,
   task: Task,
   backend: Pinned['backend'],
   { image }: Pick<Environment, 'image'>,
+  subject: string,
   signal: AbortSignal | undefined,
 ): Promise<EnvironmentImage | Transition> {
   try {
     return await callPort(() => images.resolve(backend, { image }, signal), signal);
   } catch (error) {
     if (!isApplicationError(error, 'external')) throw error;
-    return problem(task, { code: 'environment', message: shorten(error.message, 380) });
+    const message = `${subject}を準備できません。${error.message}`;
+    return problem(task, { code: 'environment', message: shorten(message, 380) });
   }
 }
 
@@ -101,7 +115,8 @@ async function fixImage(
   signal: AbortSignal | undefined,
 ): Promise<Transition> {
   const { backend } = pinned;
-  const image = await resolveImage(deps, task, backend, environment, signal);
+  const subject = `作業環境 ${preparation.name} のイメージ（運用設定の environments）`;
+  const image = await resolveImage(deps, task, backend, environment, subject, signal);
   if ('next' in image) return image;
 
   const next = structuredClone(task);

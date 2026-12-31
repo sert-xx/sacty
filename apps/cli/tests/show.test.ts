@@ -341,6 +341,33 @@ const revisedDetail = (history: Detail['history'], parts: Partial<Task> = {}): D
   return detail({ task: ready, history, actions: ['accept', 'revise'], ...(exchange && { exchange }) });
 };
 
+test('an approval says that nobody has looked outside of the fetched paths', async () => {
+  const limits = { source_paths: ['src', 'test'] };
+  const narrowed = revisedDetail([], limits);
+  const revised = revisedDetail(
+    [
+      event(1, 'candidate', '最初の版'),
+      event(2, 'ready', '条件どおりです'),
+      event(3, 'revise', '修正を依頼しました。単位も表示'),
+      event(4, 'candidate', repaired.summary),
+    ],
+    { ...limits, remote_source: true },
+  );
+  const lines = `${row('取得範囲の外', '利用や影響は未確認です（範囲は上）')}\n${row('承認', `accept ${id}`)}`;
+  includes(await show(narrowed), [row('送信対象', 'src、test'), lines]);
+  includes(await show(revised), [row('GitHub 取得対象', 'src、test'), lines]);
+
+  const { input } = task();
+  const others: Detail[] = [
+    // A limit for the changes alone hides nothing from the agents.
+    revisedDetail([], { input: { ...input, allowed_paths: ['src'] } }),
+    detail({ task: task({ ...limits, state: 'proposal', stage: 'plan' }), actions: ['approve', 'revise'] }),
+    detail({ task: task(limits), artifact: artifact({ answer: '回答' }) }),
+    { ...narrowed, task: { ...narrowed.task, state: 'approved' }, actions: ['revise'] },
+  ];
+  for (const other of others) assert.ok(!(await show(other)).includes('取得範囲の外'));
+});
+
 test('the last request is shown in full with its first reply and the latest report', async () => {
   const by = { id: '0123456789abcdef', name: '山田', source: 'oidc' as const };
   const limits = `${'受付の不具合です。'.repeat(20)}午前9時から午後5時の間だけです。`;

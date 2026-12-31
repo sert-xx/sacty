@@ -128,6 +128,18 @@ test('a proposal and a decision are told where the checks run, and no other work
   }
 });
 
+test('every worker that reads the source is told which part of it was sent', async () => {
+  const source_paths = ['src'];
+  for (const [stage, { changes, ...setup }] of Object.entries(stages)) {
+    const limited = { ...setup, changes: { ...changes, source_paths }, project: { source_paths } };
+    const { input } = await (await createWorld(limited)).request();
+    const unread = stage === 'choose' || stage === 'verify';
+    assert.deepEqual(input.source_paths, unread ? undefined : source_paths, stage);
+    const whole = await (await createWorld({ ...setup, changes })).request();
+    assert.equal(whole.input.source_paths, undefined, stage);
+  }
+});
+
 test('an observer is told neither what others think nor what was decided', async () => {
   const defect = { file: 'src/stock.mjs', line: 1, fact: '負数になる', impact: '誤表示', uncertainty: '' };
   const { acceptance } = reported({ acceptance: [defect] });

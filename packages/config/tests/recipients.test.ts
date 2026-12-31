@@ -15,8 +15,8 @@ function recipients(text: string): ProviderName[] {
 }
 
 test('an example for real services sends the work to one provider only', async () => {
-  for (const name of ['sacty-v2.yaml', 'cloud/sacty-v2.yaml', 'git-project/sacty-v2.yaml']) {
-    assert.deepEqual(recipients(await read(`examples/${name}`)), ['codex'], name);
+  for (const directory of ['', 'cloud/', 'git-project/', 'oidc/']) {
+    assert.deepEqual(recipients(await read(`examples/${directory}sacty-v2.yaml`)), ['codex'], directory);
   }
 });
 

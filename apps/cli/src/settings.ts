@@ -21,11 +21,9 @@ export interface SettingsPlace {
  * Every registration that cannot be used is listed before the command fails.
  */
 export async function checkSettings(
-  args: readonly string[],
   { env, paths }: SettingsPlace,
   { json, signal, write }: OutputContext,
 ): Promise<void> {
-  if (args.length > 0) throw invalid('check に引数は指定できません');
   const { config, notices, problems } = await callPort(() => loadSettings(paths, env), signal);
   const names = Object.keys(config.contexts ?? {});
   const loaded = await callPort(() => createContexts().load(config, names, {}, signal), signal);

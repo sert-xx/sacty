@@ -1,6 +1,7 @@
 // Read an existing PR only. Never run its checkout, its tests, or any Git hook.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { humanFeedback, unselectedFeedback } from './feedback.mjs';
 import { digest } from './runner.mjs';
 import { review } from './review.mjs';
 
@@ -78,7 +79,8 @@ function effectiveCriteria(task, shown) {
   return active;
 }
 
-export function published(input) {
+// Refuses a task with later words of a person unless the operator has chosen to send them.
+export function published(input, { feedback: selected = false } = {}) {
   const task = input?.task ?? input;
   if (
     task?.state !== 'published' ||
@@ -102,6 +104,8 @@ export function published(input) {
   )
     throw new Error('invalid_request');
   const active = effectiveCriteria(task, input.task ? input.criteria : undefined);
+  const feedback = humanFeedback(task, input.task ? input.history : undefined);
+  if (feedback && !selected) throw unselectedFeedback(feedback, task.input.from ?? []);
   return {
     url: task.published_url,
     publication: {
@@ -109,6 +113,7 @@ export function published(input) {
       base: task.base,
       paths: task.candidate.paths,
       request: { title, request: request || title, criteria: active, goal, excludes },
+      feedback,
     },
   };
 }
@@ -238,11 +243,14 @@ export async function reviewPR({
     : pinned.request;
   const matches = async () => digest(await metadata()) === digest(pinned);
   if (!(await matches())) throw new Error('stale');
-  const result = await review({ ...options, snapshot: { kind, request, diff, sources } });
+  const feedback = publication?.feedback;
+  const snapshot = { kind, request, ...(feedback ? { human_feedback: feedback } : {}), diff, sources };
+  const result = await review({ ...options, snapshot });
   result.pr = {
     url,
     issue,
     ...(alsoIssues.length ? { alsoIssues } : {}),
+    ...(feedback ? { feedback: feedback.statements.length } : {}),
     base: pinned.base,
     head: pinned.head,
     include,

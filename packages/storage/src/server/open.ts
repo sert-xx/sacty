@@ -1,16 +1,16 @@
 import { StoreError } from '@sacty/contracts/store';
 
 import { parseAddress, type Address, type ServerDriver } from './address.js';
-import { initialize } from './admission.js';
+import { initialize, requireJournal } from './admission.js';
 import { ServerDatabase } from './database.js';
 import { MysqlPool } from './mysql.js';
 import { PostgresPool } from './postgres.js';
 
-export async function openServer(driver: ServerDriver, dsn: string): Promise<ServerDatabase> {
+export async function openServer(driver: ServerDriver, dsn: string, existing = false): Promise<ServerDatabase> {
   const pool = createPool(driver, parseAddress(driver, dsn));
   const db = new ServerDatabase(driver, pool);
   try {
-    const schema = await db.read(initialize(driver));
+    const schema = await db.read(existing ? requireJournal(driver) : initialize(driver));
     if (pool instanceof PostgresPool) pool.pinSchema(schema);
     return db;
   } catch (error) {

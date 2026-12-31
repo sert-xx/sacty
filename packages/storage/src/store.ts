@@ -83,6 +83,14 @@ export class SqlStore implements OpenedStore {
     return this.#db.read(listRevisions(limit));
   }
 
+  scan(after: string, limit: number): Promise<(TaskRecord | DamagedTask)[]> {
+    return this.#db.read(scanTasks(after, limit));
+  }
+
+  saves(): Promise<number> {
+    return this.#db.read(countSaves());
+  }
+
   workset(limit: number, except: readonly string[] = []): Promise<Workset> {
     return this.#db.read(selectWorkset(limit, except));
   }
@@ -240,6 +248,18 @@ function* listTasks(limit: number): Script<(TaskRecord | DamagedTask)[]> {
 function* listRevisions(limit: number): Script<Revision[]> {
   const { rows } = yield* run(`SELECT id,rev FROM tasks ORDER BY updated DESC,id DESC ${limited(limit)}`);
   return rows.map((row) => ({ id: text(row, 'id'), revision: integer(row, 'rev') }));
+}
+
+// By ID, because a save changes the order of the times while somebody goes through it.
+function* scanTasks(after: string, limit: number): Script<(TaskRecord | DamagedTask)[]> {
+  const { rows } = yield* run(`${selectTasks} WHERE id>? ORDER BY id ${limited(limit)}`, after);
+  return rows.map(readEntry);
+}
+
+/** Every save adds one to a revision, a new task included, and nothing removes a task. */
+function* countSaves(): Script<number> {
+  const { rows } = yield* run('SELECT COALESCE(SUM(rev),0) AS saves FROM tasks');
+  return integer(rows[0], 'saves');
 }
 
 // One statement is one snapshot, so a task that is being started cannot be

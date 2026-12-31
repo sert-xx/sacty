@@ -49,13 +49,14 @@ backends:
     kind: docker
     workspace: task     # 一つの依頼で実行環境を共有する。検証中の通信は止まらない
     image: sacty-v2-worker:dev
+  # ローカルの Docker 以外では、タグではなくレジストリのダイジェストで指定する。タグは後で別の実物を指し得る。
   # cluster:
   #   kind: kubernetes
   #   kube_context: my-dedicated-context
   #   namespace: sacty-workers
-  #   image: registry.example.com/team/sacty-v2-worker:v1
+  #   image: registry.example.com/team/sacty-v2-worker@sha256:REPLACE_WITH_64_HEX_DIGEST
   # private:
   #   kind: http
   #   base_url: https://containers.example.com/sacty
   #   secret: env:SACTY_V2_BRIDGE_TOKEN
-  #   image: registry.example.com/team/sacty-v2-worker:v1
+  #   image: registry.example.com/team/sacty-v2-worker@sha256:REPLACE_WITH_64_HEX_DIGEST

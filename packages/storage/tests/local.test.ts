@@ -98,6 +98,24 @@ const foreign: Record<string, Setup> = {
   'a WAL without a database': (directory) => writeFileSync(join(directory, `${databaseFile}-wal`), 'changes'),
   'a database under another name': (directory) =>
     makeDatabase(join(directory, 'daemon.sqlite'), 'CREATE TABLE tasks(id INTEGER);'),
+  // Without a database of its own, a directory has to be empty.
+  'settings without a database': (directory) => writeFileSync(join(directory, 'config.yaml'), 'gateway: {}\n'),
+  'an empty file under another name': (directory) => writeFileSync(join(directory, 'notes'), ''),
+  'a hidden file': (directory) => writeFileSync(join(directory, '.settings'), 'a'),
+  'a directory': (directory) => mkdirSync(join(directory, 'context')),
+  'a link to a directory': (directory, elsewhere) => symlinkSync(elsewhere, join(directory, 'context')),
+  'a dangling link under another name': (directory, elsewhere) =>
+    symlinkSync(join(elsewhere, 'missing'), join(directory, 'context')),
+  'a copy of a journal under another name': async (directory, elsewhere) =>
+    copyFileSync(await makeJournal(elsewhere), join(directory, `${databaseFile}.bak`)),
+  'a lock without a database': (directory) => writeFileSync(join(directory, 'scheduler.lock'), ''),
+  'a file named like a creation': (directory) => writeFileSync(join(directory, '.create-1'), ''),
+  'a link named like a creation': (directory, elsewhere) =>
+    symlinkSync(elsewhere, join(directory, '.create-1')),
+  'other files in a directory named like a creation': (directory) => {
+    mkdirSync(join(directory, '.create-1'));
+    writeFileSync(join(directory, '.create-1', 'notes'), '');
+  },
   // Links are refused even if they lead to a valid journal.
   'a symbolic link': async (directory, elsewhere) =>
     symlinkSync(await makeJournal(elsewhere), join(directory, databaseFile)),
@@ -145,6 +163,32 @@ test('accepts only a private directory of its own', async (t) => {
   assert.deepEqual(readdirSync(readable), []);
 });
 
+test('a look at an existing journal never creates one', async (t) => {
+  const look = (directory: string) => openStore({ driver: 'sqlite', directory, existing: true });
+  const root = temporaryDirectory(t);
+  await assert.rejects(look(join(root, 'new', 'state')), { code: 'absent' });
+  assert.deepEqual(readdirSync(root), []);
+
+  const directory = privateDirectory(t);
+  // What an interrupted creation has left is no journal either.
+  mkdirSync(join(directory, '.create-1'));
+  const before = contents(directory);
+  await assert.rejects(look(directory), { code: 'absent' });
+  assert.deepEqual(contents(directory), before);
+
+  const first = await open(directory);
+  await first.save(sampleDraft('task'), created);
+  await first.close();
+  const store = await look(directory);
+  t.after(() => store.close());
+  assert.equal((await store.get('task')).id, 'task');
+
+  const other = privateDirectory(t);
+  writeFileSync(join(other, 'config.yaml'), 'gateway: {}\n');
+  await assert.rejects(look(other), { code: 'storage' });
+  assert.deepEqual(readdirSync(other), ['config.yaml']);
+});
+
 test('processes that start together create one journal', async (t) => {
   const directory = join(temporaryDirectory(t), 'new', 'state');
   const processes = Array.from({ length: 8 }, () => startProcess(directory, 'create'));
@@ -159,11 +203,29 @@ test('processes that start together create one journal', async (t) => {
   assert.deepEqual(readdirSync(directory), [databaseFile]);
 });
 
+test('files that were added later do not stop a restart', async (t) => {
+  const directory = privateDirectory(t);
+  const store = await open(directory);
+  await store.save(sampleDraft('task'), created);
+  await store.withLease(new AbortController().signal, () => Promise.resolve());
+  await store.close();
+  writeFileSync(join(directory, 'notes'), 'メモ');
+  mkdirSync(join(directory, 'backup'));
+
+  const again = await open(directory);
+  t.after(() => again.close());
+  assert.equal((await again.get('task')).id, 'task');
+  assert.equal(readFileSync(join(directory, 'notes'), 'utf8'), 'メモ');
+});
+
 test('an interrupted creation is completed or started again', async (t) => {
   const directory = privateDirectory(t);
   const staging = join(directory, '.create-1');
   mkdirSync(staging);
   makeDatabase(join(staging, databaseFile), 'CREATE TABLE tasks(id TEXT);');
+  // It can end before the first file, and while SQLite keeps files of its own.
+  mkdirSync(join(directory, '.create-0'));
+  for (const suffix of ['-wal', '-shm', '-journal']) writeFileSync(join(staging, databaseFile + suffix), '');
   const path = await makeJournal(directory);
 
   // The process ended after it had given the final name.
@@ -252,6 +314,7 @@ test('a damaged body is reported for its own task and never written over', async
     const entry = listed.find(({ id }) => id === 'broken');
     assert.ok(entry !== undefined && 'damaged' in entry);
     assert.deepEqual([listed.length, entry.state, entry.revision], [2, 'running', 1]);
+    assert.deepEqual(await store.scan('', 9), [entry, healthy]);
     assert.deepEqual(await store.workset(1), { active: ['broken'], queued: ['healthy'], used: 1 });
     assert.deepEqual(await store.workset(1, ['broken']), { active: [], queued: ['healthy'], used: 0 });
 

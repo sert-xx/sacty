@@ -28,7 +28,7 @@ export function startProblems(worker: Worker): string[] {
  * small input as a whole, which depends on the files.
  */
 export function needsFiles({ agent: { provider }, context, stage }: Worker): boolean {
-  if (stage === 'plan' || stage === 'implement') return true;
+  if (stage === 'plan' || stage === 'replan' || stage === 'implement') return true;
   if (provider === 'codex' && stage !== 'observe' && stage !== 'decide') return true;
   return hasDocuments(context);
 }

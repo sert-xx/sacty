@@ -76,7 +76,9 @@ export interface RegisteredPlan extends Targets {
   lost: string;
   /** 人が選ばなくても 1 つに決まった。 */
   automatic: boolean;
-  /** 対象の定義で絞られた変更範囲。空ならリポジトリ全体。 */
+  /** 対象の定義で絞られた取得範囲。空ならリポジトリ全体。 */
+  sources: string[];
+  /** 対象の定義で絞られた変更範囲。省かれていれば取得範囲と同じ。空ならリポジトリ全体。 */
   scope: string[];
   /** Issue を読み込める GitHub のリポジトリ。対象の名前で引く。 */
   repositories: Record<string, string>;
@@ -321,7 +323,8 @@ function settleRegistered(
       target,
       lost,
       automatic: found !== '',
-      scope: defined?.allowed_paths ?? [],
+      sources: defined?.source_paths ?? [],
+      scope: defined?.allowed_paths ?? defined?.source_paths ?? [],
       repositories,
       preview: preview?.preview ?? '',
       recipients: preview?.recipients,
@@ -423,11 +426,11 @@ export function backendLabel(catalog: Catalog, name: string): string {
 export function scopeNote(catalog: Catalog, plan: Plan): string {
   if (plan.notes) return 'Git リポジトリの読み込みと検証コマンドの実行はありません。';
   if (plan.registered) {
-    const { scope, target } = plan.registered;
-    if (!target) return '作業対象が決まると、変更できる範囲を確認できます。';
-    return scope.length
-      ? `作業対象 ${target} の変更範囲は ${scope.join('、')} です。`
-      : `作業対象 ${target} は、リポジトリ全体が変更範囲です。`;
+    const { scope, sources, target } = plan.registered;
+    if (!target) return '作業対象が決まると、取得する範囲と変更できる範囲を確認できます。';
+    // 変更範囲だけを示すと、AI に渡る範囲もそこまでだと誤解される。
+    const place = (paths: string[]) => (paths.length ? ` ${paths.join('、')} ` : 'リポジトリ全体');
+    return `作業対象 ${target} の取得範囲は${place(sources)}です。変更範囲は${place(scope)}です。`;
   }
   const p: CatalogProject | undefined = catalog.projects[plan.project];
   if (!p) return '';

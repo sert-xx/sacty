@@ -22,6 +22,8 @@ interface Settings {
 
 export interface Started {
   output: string;
+  /** What a person at the terminal is told apart from the output. */
+  remarks: string;
   /** The options of every opened service. */
   opened: StartOptions[];
   closed: number;
@@ -41,6 +43,7 @@ export function start(
   const { env = {}, input = '', interactive = false, publishing } = settings;
   const started: Started = {
     output: '',
+    remarks: '',
     opened: [],
     closed: 0,
     recipients: [],
@@ -52,6 +55,9 @@ export function start(
     signal: settings.signal ?? new AbortController().signal,
     write: (text) => {
       started.output += text;
+    },
+    remark: (text) => {
+      started.remarks += text;
     },
     read: async () => input,
     interactive,

@@ -221,16 +221,19 @@ test('a repository that a definition names needs the list of the operator', () =
   const access = managerAccess(settings, 'manager');
   assert.equal(canRead(access, 'example/warehouse'), true);
   assert.equal(canRead(access, 'Example/Warehouse', []), true);
-  assert.equal(canRead(access, 'example/warehouse', ['src']), false);
+  // Whoever may read all of it may also ask for less.
+  assert.equal(canRead(access, 'example/warehouse', ['src']), true);
   for (const github of [undefined, '', 'other/warehouse', 'example/../other/warehouse', 'example']) {
-    assert.equal(canRead(access, github), false, github);
+    for (const paths of [undefined, ['src']]) assert.equal(canRead(access, github, paths), false, github);
   }
 
   // The registration alone is no permission here, unlike for a single person.
   const registrations = { sacty: 'https://github.com/example/warehouse' };
   for (const git of [undefined, {}, { checkouts: { [registrations.sacty]: '/synthetic' } }]) {
     const unlisted = managerAccess(config({ registrations, git_access: git }), 'manager');
-    assert.equal(canRead(unlisted, 'example/warehouse'), false);
+    for (const paths of [undefined, ['src']]) {
+      assert.equal(canRead(unlisted, 'example/warehouse', paths), false);
+    }
   }
 });
 
@@ -239,8 +242,29 @@ test('the list neither widens a limited project nor permits a publication', () =
   const access = managerAccess(config({ projects: { a: project }, git_access }), 'manager');
   assert.equal(canRead(access, 'example/project', ['src', 'test']), true);
   for (const github of ['example/project', 'Example/Project', 'example/project.git']) {
-    assert.equal(canRead(access, github), false, github);
+    for (const paths of [undefined, ['src'], ['test', 'src'], ['src', 'test', 'docs'], ['docs']]) {
+      assert.equal(canRead(access, github, paths), false, `${github} ${paths}`);
+    }
   }
   assert.equal(canPublish(access, 'example/project', 'main'), true);
   assert.equal(canPublish(access, 'example/warehouse', 'main'), false);
+});
+
+test('a project for publishing without paths permits the whole repository and any part of it', () => {
+  const whole = { ...project, source_paths: undefined };
+  const access = managerAccess(config({ projects: { a: whole } }), 'manager');
+  for (const paths of [undefined, ['src'], ['docs', 'src']]) {
+    assert.equal(canRead(access, 'example/project', paths), true, `${paths}`);
+    // Without a list, only the registered spelling counts.
+    assert.equal(canRead(access, 'Example/Project', paths), false, `${paths}`);
+    assert.equal(canRead(access, 'example/warehouse', paths), false, `${paths}`);
+  }
+  assert.equal(canPublish(access, 'example/project', 'main'), true);
+  assert.equal(canPublish(access, 'example/project', 'other'), false);
+  // A limited project beside it takes nothing away.
+  const both = managerAccess(config({ projects: { a: whole, b: project } }), 'manager');
+  assert.equal(canRead(both, 'example/project', ['docs']), true);
+  // It belongs to another manager, so it permits nothing here.
+  const foreign = managerAccess(config({ projects: { a: { ...whole, backends: ['second'] } } }), 'manager');
+  assert.equal(canRead(foreign, 'example/project', ['src']), false);
 });

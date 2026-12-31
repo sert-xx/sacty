@@ -21,6 +21,14 @@ interface Entry {
   target?: TargetDefinition;
 }
 
+/** One of the two limits of a target. If omitted, it is the whole repository. */
+type Scope = (target: TargetDefinition) => string[] | undefined;
+
+const fetched: Scope = ({ source_paths }) => source_paths;
+
+/** Without its own list, everything that is fetched may be changed. */
+const editable: Scope = ({ allowed_paths, source_paths }) => allowed_paths ?? source_paths;
+
 /** Both versions, with the settings that decide about them. */
 interface Comparison extends ImpactSettings {
   before: DefinitionOutlook;
@@ -57,7 +65,7 @@ export function compareTargets(
     const newly = earlier === undefined ? moreErrors : status.use < earlier.status.use;
     if (newly && status.fault !== undefined) stopped.push({ name, reason: status.fault.message });
     // Once the reason is corrected, the change is compared again.
-    else if (target !== undefined) impacts.push(...compareDetails(comparison, name));
+    else if (target !== undefined) impacts.push(...compareDetails(comparison, { ...entry, target }));
   }
 
   const usable = [...old.values()].some(({ status }) => status.use !== Use.none);
@@ -83,10 +91,13 @@ export function compareTargets(
  */
 export function describeTargets(after: DefinitionOutlook, config: ImpactSettings['config']): SettingsImpact[] {
   const entries = [...entriesOf(after).values()];
-  const open = entries.filter(({ target }) => target !== undefined && target.allowed_paths === undefined);
-  const scope =
-    open.length === 0 ? '' : `。対象 ${listed(open.map(({ name }) => name))} は、リポジトリ全体を変更できます`;
-  const message = `今の定義は読めないため、制限や検証が減るかを比べられません。差分を確認してください${scope}`;
+  const unlimited = (scope: Scope, effect: string): string => {
+    const open = entries.filter(({ target }) => target !== undefined && scope(target) === undefined);
+    const names = listed(open.map(({ name }) => name));
+    return open.length === 0 ? '' : `。対象 ${names} は、リポジトリ全体を${effect}`;
+  };
+  const scopes = unlimited(fetched, '取得します') + unlimited(editable, '変更できます');
+  const message = `今の定義は読めないため、制限や検証が減るかを比べられません。差分を確認してください${scopes}`;
   return [impact('changed', message), ...entries.flatMap((entry) => describeUse(entry, undefined, config))];
 }
 
@@ -152,36 +163,74 @@ function actorOf(
   return selects || adviseSelection(target, environments) !== undefined ? 'editor' : actorFor(fault);
 }
 
-/**
- * A target that had no usable definition before. It can get around the limits of
- * another one for the same repository, which matters more than the target itself.
- */
-function describeNew(
-  { after, before, config, sameRepository }: Comparison,
-  { name, status, target }: Required<Entry>,
-  repaired: boolean,
-): SettingsImpact {
-  const peers = Object.entries(definitionOf(before).targets).filter(([, peer]) =>
-    sameRepository(peer.repository, target.repository),
+/** The targets that work on the repository of this one before the change, also if the change removes them. */
+function peersOf(
+  { before, sameRepository }: Comparison,
+  { repository }: TargetDefinition,
+): [string, TargetDefinition][] {
+  return Object.entries(definitionOf(before).targets).filter(([, peer]) =>
+    sameRepository(peer.repository, repository),
   );
-  const limits = peers.flatMap(([, { allowed_paths: paths }]) => (paths === undefined ? [] : [paths]));
-  const limited = peers.length > 0 && limits.length === peers.length;
-  const wider = limited && !within(target.allowed_paths, limits.flat());
+}
+
+/** How a target gets around the limits of its peers. */
+interface Excess {
+  parts: string[];
+  /** The checks that all of them run and this one does not. */
+  missing: string[][];
+}
+
+function findExcess(
+  comparison: Comparison,
+  { name, status, target }: Required<Entry>,
+  repository: string,
+): Excess {
+  const { after, before, config } = comparison;
+  const peers = peersOf(comparison, target);
+  // A target only for questions changes nothing and runs no check, so it must not hide what the others limit.
+  const changing = peers.filter(([peer]) => lookup(before.read_only ?? {}, peer) === undefined);
+  const editors = changing.length > 0 ? changing : peers;
+  const exceeds = (scope: Scope, others: typeof peers): boolean => {
+    const limits = others.map(([, peer]) => scope(peer));
+    // Without a limit, one of them reaches everything already.
+    if (limits.length === 0 || limits.includes(undefined)) return false;
+    const reached = limits.flatMap((paths) => paths ?? []);
+    return !within(scope(target), reached);
+  };
   // Until the target has an environment, nobody can tell which checks that one always runs.
   const missing =
     status.use === Use.all
       ? without(
-          common(peers.map(([peer]) => requiredChecks(before, peer, config))),
+          common(editors.map(([peer]) => requiredChecks(before, peer, config))),
           requiredChecks(after, name, config),
         )
       : [];
 
-  const action = repaired ? 'の不備を直します' : 'を追加します';
-  const parts = [`対象 ${name}（${target.repository}）${action}`, describeScope(target)];
-  if (wider) parts.push('同じ Git を扱う今の対象では変更できない所も、変更できるようになります');
+  const others = `${repository} を扱う今の対象`;
+  const parts: string[] = [];
+  if (exceeds(fetched, peers)) parts.push(`${others}では取得しない所も、取得するようになります`);
+  if (exceeds(editable, editors)) parts.push(`${others}では変更できない所も、変更できるようになります`);
   if (missing.length > 0) {
-    parts.push(`同じ Git を扱う今の対象で必ず行う検証（${commands(missing)}）を、この対象では行いません`);
+    parts.push(`${others}で必ず行う検証（${commands(missing)}）を、この対象では行いません`);
   }
+  return { parts, missing };
+}
+
+/**
+ * A target that had no usable definition before. It can get around the limits of
+ * another one for the same repository, which matters more than the target itself.
+ */
+function describeNew(comparison: Comparison, entry: Required<Entry>, repaired: boolean): SettingsImpact {
+  const { config } = comparison;
+  const { name, status, target } = entry;
+  const excess = findExcess(comparison, entry, '同じ Git');
+  const action = repaired ? 'の不備を直します' : 'を追加します';
+  const parts = [
+    `対象 ${name}（${target.repository}）${action}`,
+    describeFetched(target),
+    describeEditable(target),
+    ...excess.parts,
+  ];
   if (status.use === Use.none) {
     parts.push(`まだ使えません。${status.fault.message}`);
     // Otherwise, nobody would learn about it until the operator has permitted the repository.
@@ -189,43 +238,89 @@ function describeNew(
     if (advice !== undefined) parts.push(`このほかに、コードを変える依頼には検証の選択も必要です。${advice}`);
   }
   if (status.use === Use.questions) parts.push(`まだ相談と調査だけに使えます。${status.fault.message}`);
-  const kind = wider || missing.length > 0 ? 'loosened' : 'gained';
+  const kind = excess.parts.length > 0 ? 'loosened' : 'gained';
   return impact(kind, parts.join('。'), { target: name, needs: actorOf(status, target, config) });
 }
 
+/**
+ * A target that goes to another repository. The same path is another file there, so
+ * its own earlier paths say nothing. The limits of the targets there do.
+ */
+function describeMove(
+  comparison: Comparison,
+  { name, target }: Required<Entry>,
+  old: TargetDefinition,
+  excess: Excess,
+): SettingsImpact {
+  const parts = [
+    `対象 ${name} の Git が ${old.repository} から ${target.repository} に変わります。以後の作業と PR は、変更後の Git で行います`,
+    describeFetched(target),
+    describeEditable(target),
+    ...excess.parts,
+  ];
+  // This compares no paths, only whether there is a limit at all.
+  const opened = [fetched, editable].some((scope) => scope(old) !== undefined && scope(target) === undefined);
+  if (opened && excess.parts.length === 0) {
+    parts.push('今の Git で絞っている範囲が、変更後の Git では全体になります');
+  }
+  const usual = peersOf(comparison, target).length > 0 ? 'changed' : 'gained';
+  const kind = opened || excess.parts.length > 0 ? 'loosened' : usual;
+  return impact(kind, parts.join('。'), { target: name });
+}
+
 /** Compares a target that both versions define. */
-function compareDetails(comparison: Comparison, name: string): SettingsImpact[] {
+function compareDetails(comparison: Comparison, entry: Required<Entry>): SettingsImpact[] {
   const { after, before, config, sameRepository } = comparison;
-  const { targets } = definitionOf(before);
-  const old = targets[name];
-  const now = definitionOf(after).targets[name];
+  const { name, target: now } = entry;
+  const old = definitionOf(before).targets[name];
   const about = { target: name };
   const found: SettingsImpact[] = [];
 
-  if (!sameRepository(old.repository, now.repository)) {
-    const known = Object.values(targets).some(({ repository }) => sameRepository(repository, now.repository));
-    const message = `対象 ${name} の Git が ${old.repository} から ${now.repository} に変わります。以後の作業と PR は、変更後の Git で行います`;
-    found.push(impact(known ? 'changed' : 'gained', message, about));
-  }
+  const excess = sameRepository(old.repository, now.repository)
+    ? undefined
+    : findExcess(comparison, entry, '変更後の Git');
+  if (excess !== undefined) found.push(describeMove(comparison, entry, old, excess));
   if (old.branch !== now.branch) {
     const [from, to] = [old, now].map(({ branch }) => branch ?? '既定のブランチ');
     const message = `対象 ${name} の作業を始めるブランチが、${from} から ${to} に変わります`;
     found.push(impact('changed', message, about));
   }
-  if (!within(now.allowed_paths, old.allowed_paths)) {
-    const earlier = `今は ${listed(old.allowed_paths ?? [])} だけです`;
-    const message = `対象 ${name} で、今は変更できない所も変更できるようになります。${describeScope(now)}。${earlier}`;
-    found.push(impact('loosened', message, about));
-  } else if (!within(old.allowed_paths, now.allowed_paths)) {
-    const message = `対象 ${name} の変更できる範囲が狭まります。${describeScope(now)}`;
-    found.push(impact('lost', message, about));
-  }
-  const missing = without(requiredChecks(before, name, config), requiredChecks(after, name, config));
+  if (excess === undefined) found.push(...compareScopes(name, old, now));
+  const fewer = without(requiredChecks(before, name, config), requiredChecks(after, name, config));
+  // The move has named some of them already.
+  const missing = without(fewer, excess?.missing ?? []);
   if (missing.length > 0) {
     const message = `対象 ${name} で必ず行う検証が減ります（${commands(missing)}）`;
     found.push(impact('loosened', message, about));
   }
   return [...found, ...compareEnvironments(comparison, name)];
+}
+
+/** Only for one repository, because the paths of two have nothing in common. */
+function compareScopes(name: string, old: TargetDefinition, now: TargetDefinition): SettingsImpact[] {
+  const about = { target: name };
+  const found: SettingsImpact[] = [];
+  // Apart from each other, because more can be fetched while the same may be changed.
+  if (!within(fetched(now), fetched(old))) {
+    const earlier = `今は ${listed(fetched(old) ?? [])} だけです`;
+    const more = addedPaths(fetched(now), fetched(old));
+    const message = `対象 ${name} で、今は取得しない所${more}も取得するようになります。${describeFetched(now)}。${earlier}`;
+    found.push(impact('loosened', message, about));
+  } else if (!within(fetched(old), fetched(now))) {
+    const limit = '範囲の外は、担当が読めず、検証でも使えません';
+    const message = `対象 ${name} の取得する範囲が狭まります。${describeFetched(now)}。${limit}`;
+    found.push(impact('lost', message, about));
+  }
+  if (!within(editable(now), editable(old))) {
+    const earlier = `今は ${listed(editable(old) ?? [])} だけです`;
+    const more = addedPaths(editable(now), editable(old));
+    const message = `対象 ${name} で、今は変更できない所${more}も変更できるようになります。${describeEditable(now)}。${earlier}`;
+    found.push(impact('loosened', message, about));
+  } else if (!within(editable(old), editable(now))) {
+    const message = `対象 ${name} の変更できる範囲が狭まります。${describeEditable(now)}`;
+    found.push(impact('lost', message, about));
+  }
+  return found;
 }
 
 /** Only for a target that has environments in both versions. Any other case changes what it can be used for. */
@@ -280,6 +375,20 @@ function commands(list: readonly string[][]): string {
   return listed(list.map((command) => command.join(' ')));
 }
 
-function describeScope({ allowed_paths: paths }: TargetDefinition): string {
-  return `変更できるのは${paths === undefined ? 'リポジトリ全体' : ` ${listed(paths)} `}です`;
+function describeFetched(target: TargetDefinition): string {
+  return `取得するのは${place(fetched(target))}です`;
+}
+
+function describeEditable(target: TargetDefinition): string {
+  return `変更できるのは${place(editable(target))}です`;
+}
+
+/** Named by themselves, because only the first paths of a long list are shown. */
+function addedPaths(now: string[] | undefined, old: string[] | undefined): string {
+  const added = (now ?? []).filter((path) => !within([path], old));
+  return added.length === 0 ? '' : `（${listed(added)}）`;
+}
+
+function place(paths: string[] | undefined): string {
+  return paths === undefined ? 'リポジトリ全体' : ` ${listed(paths)} `;
 }

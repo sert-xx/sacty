@@ -74,6 +74,22 @@ test('a removed line that widens the scope is told and not refused', () => {
   assert.match(impacts[0].message, /リポジトリ全体/);
 });
 
+test('a removed line that only widens what is fetched is told as well', () => {
+  const narrow = web.replace('allowed_paths', 'source_paths: [src, test], allowed_paths');
+  const { impacts, refusal } = judge(narrow, web);
+  assert.deepEqual([impacts.length, impacts[0].kind, refusal], [1, 'loosened', undefined]);
+  assert.match(impacts[0].message, /取得するのはリポジトリ全体です。今は src、test だけ/);
+});
+
+test('a target that moves past the limit of another one is told', () => {
+  const other = web.replace('shop', 'depot');
+  const depot = other.replace('web:', 'depot:').replace('allowed_paths', 'source_paths');
+  const moved = other.replace('allowed_paths: [src], ', '');
+  const { impacts, refusal } = judge(web + depot, moved + depot);
+  assert.deepEqual([impacts.length, impacts[0].kind, refusal], [1, 'loosened', undefined]);
+  assert.match(impacts[0].message, /変更後の Git を扱う今の対象では取得しない所も/);
+});
+
 test('a change that the rules of the operator would stop is refused with their reason', () => {
   const cases: [string, RegExp][] = [
     [web.replace('allowed_paths', 'environments: [typo], allowed_paths'), /typo は未登録/],

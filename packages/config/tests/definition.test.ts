@@ -209,6 +209,15 @@ test('an error in one target leaves the other ones usable', () => {
     [`${repository}, environments: `, /web\.environments の値がありません/],
     [`${repository}, environments: [nodejs, nodejs]`, /web\.environments に同じ指定/],
     [`${repository}, environments: ["synthetic:latest"]`, /web\.environments には運用者/],
+    [`${repository}, source_paths: `, /web\.source_paths の値がありません/],
+    [`${repository}, source_paths: []`, /web\.source_paths には1〜64件/],
+    [`${repository}, source_paths: [src, src]`, /web\.source_paths に同じ指定/],
+    [`${repository}, source_paths: [../synthetic]`, /web\.source_paths には/],
+    [`${repository}, source_paths: ["src/*.ts"]`, /web\.source_paths には/],
+    [`${repository}, source_paths: [src, .env]`, /web\.source_paths には/],
+    [`${repository}, source_paths: [src, .sacty]`, /web\.source_paths には/],
+    [`${repository}, source_paths: [src], allowed_paths: [src, src2]`, /source_paths の範囲内/],
+    [`${repository}, source_paths: [src, .github/workflows/ci.yml]`, /変更してよい範囲を allowed_paths に/],
     [`${repository}, allowed_paths: []`, /web\.allowed_paths には1〜64件/],
     [`${repository}, allowed_paths: [src, src]`, /web\.allowed_paths に同じ指定/],
     [`${repository}, allowed_paths: [../synthetic]`, /web\.allowed_paths には/],
@@ -254,4 +263,23 @@ test('targets of one repository must differ in the branch or the paths', () => {
     assert.equal(code, 'ambiguous');
     assert.match(message, /a、b は同じリポジトリ/);
   }
+});
+
+test('source paths tell targets apart, and stand for the paths to change if those are omitted', () => {
+  const { targets, faults = {} } = define(
+    project,
+    `repositories:
+  a: {repository: "${url}", source_paths: [lib, docs]}
+  b: {repository: "${url}", source_paths: [docs, lib], allowed_paths: [lib, docs]}
+  ci: {repository: "${url}", source_paths: [lib, .github/workflows/ci.yml], allowed_paths: [lib]}
+  lib: {repository: "${url}", allowed_paths: [lib]}
+`,
+  );
+  assert.deepEqual(Object.keys(faults), ['a', 'b']);
+  assert.match(faults.a.message, /取得範囲.*source_paths/);
+  // The definition keeps what was written. The omitted list is filled in for the work.
+  assert.deepEqual(targets, {
+    ci: { repository: url, source_paths: ['lib', '.github/workflows/ci.yml'], allowed_paths: ['lib'] },
+    lib: { repository: url, allowed_paths: ['lib'] },
+  });
 });

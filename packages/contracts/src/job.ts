@@ -203,7 +203,7 @@ export interface Instructions {
   repair?: string;
   /** Paths that may be edited. */
   allowed_paths?: string[];
-  /** Paths that may be read. */
+  /** The only paths that were sent. A worker cannot see whether there is more. Absent without such a limit. */
   source_paths?: string[];
   max_files?: number;
   max_lines?: number;

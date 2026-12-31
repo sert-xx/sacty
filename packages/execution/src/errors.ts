@@ -3,13 +3,15 @@ import type { ManagerErrorCode } from '@sacty/contracts/backend';
 const messages: Record<ManagerErrorCode, string> = {
   invalid: '実行先の応答が契約に一致しません',
   access:
-    '実行先にアクセスできません。接続用の認証、実行ユーザーの権限、実行先で許可しているイメージと取得元を確認してください',
+    '実行先にアクセスできません。接続用の認証、実行ユーザーの権限、実行先で許可しているイメージ、取得元、取得範囲を確認してください',
   missing: '試行の実行環境が見つかりません',
   conflict: '同名の別リソースがあります。変更せず停止しました',
   configuration:
     '実行先の設定を確認してください。必要なCLI、コンテキスト、名前空間、起動設定を見直してください',
   image: '実行イメージが見つからないか取得できません。名前、ビルド、レジストリの読み取り権限を確認してください',
-  source: '実行環境が指定コミットを取得できません。GitHub の認証、対象パスと取得権限を確認してください',
+  // The runtime does not say why, and its version decides the limits. So this claims no cause and no number.
+  source:
+    '実行環境が指定コミットを取得できません。GitHub の認証、対象パス、読み取り権限を確認してください。対象が大きい場合は、容量か時間の上限を超えた可能性もあります。その場合は権限を広げたり同じ範囲で再試行したりせず、source_paths（登録した Git は repositories.yaml、ほかは運用設定の projects）を必要なコードと検証ファイルに絞り、新しく依頼してください',
   unavailable: '実行先と通信できません。接続設定と稼働状況を確認してください',
 };
 

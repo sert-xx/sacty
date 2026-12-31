@@ -60,6 +60,11 @@ for (const [driver, dsn] of servers) {
     assert.deepEqual(await send(relations[driver]), [], 'an empty test database is required');
 
     await t.test('refuses the data of others without a change', () => checkRefusals(driver, send, refuse));
+    await t.test('a look at an existing journal never creates one', async () => {
+      const before = await send(relations[driver]);
+      await assert.rejects(openStore({ driver, dsn, existing: true }), { code: 'absent' });
+      assert.deepEqual(await send(relations[driver]), before);
+    });
     await t.test('processes that start together create one journal', async () => {
       const stores = await Promise.all(Array.from({ length: 4 }, open));
       await Promise.all(stores.map((store) => store.close()));

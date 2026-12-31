@@ -104,6 +104,38 @@ export async function checkJournal(t: TestContext, open: () => Promise<OpenedSto
       first = current;
     });
 
+    await t.test('a scan in small parts reaches every task once', async () => {
+      const all = await a.list(99);
+      const found: string[] = [];
+      for (let after = ''; ;) {
+        const part = await b.scan(after, 2);
+        const last = part.at(-1);
+        if (last === undefined) break;
+        assert.ok(part.length <= 2);
+        found.push(...part.map(({ id }) => id));
+        after = last.id;
+      }
+      assert.ok(all.length > 2);
+      assert.deepEqual(found.toSorted(), all.map(({ id }) => id).sort());
+      assert.deepEqual(
+        (await b.scan('', 99)).find(({ id }) => id === first.id),
+        first,
+      );
+    });
+
+    await t.test('every save of a task counts, whether it creates or replaces', async () => {
+      const revisions = (await a.revisions(99)).map(({ revision }) => revision);
+      const before = await b.saves();
+      assert.equal(
+        before,
+        revisions.reduce((sum, revision) => sum + revision, 0),
+      );
+      const counted = await a.save(sampleDraft('counted'), created);
+      assert.equal(await b.saves(), before + 1);
+      await a.save({ ...counted, state: 'canceled' }, created);
+      assert.equal(await b.saves(), before + 2);
+    });
+
     await t.test('a refused object leaves nothing of the change', async () => {
       const objects = [{ name: 'new', data: Buffer.from('no') }, source];
       await assert.rejects(b.save(first, created, objects), { code: 'object_exists' });

@@ -117,6 +117,25 @@ test('added checks that no task can use are reported and stop nothing', async (t
   assert.doesNotMatch(loaded.notices.join('\n'), /secret-check/);
 });
 
+test('environments that leave the base image at its standard name are reported and stop nothing', async (t) => {
+  const { env, select } = await place(t);
+  const registered = { ...env, ...json({ sacty: url }) };
+  const web = 'web: {image: registry.example/private/web:v2}';
+  const load = async (text: string): Promise<LoadedSettings> => loadSettings(await select(text), registered);
+
+  const { notices, problems } = await load(`${connected}environments: {${web}}\n`);
+  assert.deepEqual([problems, notices.length], [[], 1]);
+  assert.match(notices[0], /environments に sacty-base がない.*標準の sacty-base:dev を使います/);
+  assert.doesNotMatch(notices[0], /registry\.example/);
+
+  // Either the base is registered as well, or the operator has written the image of the backend.
+  const base = 'sacty-base: {image: sacty-base:v2}';
+  const own = 'backends: {local: {kind: docker, image: worker:v2}}\ndefaults: {backend: local}\n';
+  for (const text of [`environments: {${web}, ${base}}\n`, `${own}environments: {${web}}\n`]) {
+    assert.deepEqual((await load(connected + text)).notices, [], text);
+  }
+});
+
 test('a permission for a proposal that nobody can make is reported and stops nothing', async (t) => {
   const { env, select } = await place(t);
   const hosted = 'https://git.example.org/team/context.git';

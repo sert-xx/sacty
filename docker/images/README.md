@@ -13,7 +13,7 @@ Sacty のワーカーに言語ごとの道具を加えたイメージです。CI
 
 ## 構築と検査
 
-Docker（BuildKit）、Node.js 24.22 以降、npm、Make を使います。リポジトリのルートで実行します。`base` の構築では、先に手元でワーカーのプログラムを 1 ファイルにまとめます。このファイルは CPU の種類によりません。
+Docker（BuildKit）、Node.js 24.22 以降、npm、Make を使います。リポジトリのルートで実行します。`base` の構築では、先に手元でワーカーのプログラムを 1 ファイルにまとめます。このファイルは CPU の種類によりません。すぐ使える配布物では、同梱の `bin/sacty-runtime` をそのまま使うので、npm と Make は不要です。
 
 ```sh
 sh scripts/images.sh build
@@ -26,7 +26,30 @@ sh scripts/images.sh check
 
 親を失って終了したプロセスは、コンテナの init が回収します。Docker では `--init` を使います。Kubernetes にはこの指定がないため、`/usr/local/bin/sacty-runtime` が最初のプロセスになったときだけ、イメージ内の `tini` を挟みます。Pod の設定は不要です。
 
-スクリプト自体の試験は `sh scripts/test-images.sh` で、Docker は不要です。
+スクリプト自体の試験は、ソースの一式で `sh scripts/test-images.sh` を実行します。Docker は不要です。
+
+### 検査した実物を記録する
+
+イメージを使う人に中身を伝えるときは、`check` の代わりに `record` を使います。同じ検査を行い、合格したイメージの記録を標準出力に書きます。
+
+```sh
+sh scripts/images.sh record > ../images-arm64.jsonl
+```
+
+1 行が 1 つのイメージの JSON です。1 つでも検査に落ちると何も書かず、0 以外の終了コードで終わります。
+
+| 項目 | 内容 |
+|---|---|
+| `name`、`image` | 標準の名前と、検査で指定した参照 |
+| `id` | 検査した実物の、この Docker でのイメージ ID |
+| `platform` | イメージ内で確かめた CPU の種類。`linux/amd64` か `linux/arm64` |
+| `runtime_sha256` | イメージ内の Runtime の SHA-256 |
+| `tools` | 道具ごとに、版を表示させた出力の最初の行。Chromium は Playwright の版で決まるため、別には書かない |
+
+- Runtime が手元の `bin/sacty-runtime` と違うイメージは記録しません。CLI やサーバーと一緒に配る `bin` を置いて実行してください。すぐ使える配布物では、`RELEASE.json` にある `bin/sacty-runtime` の値と `runtime_sha256` が同じなら、その版の Runtime です。
+- Docker と違う種類の CPU を `ARCH` に指定すると断ります。CPU ごとに、同じ種類のマシンで記録します。
+- 親のイメージと構築引数は、実物から確かめられないため書きません。レジストリのダイジェストは[公開した後に決まる](#複数の-cpu-向けに公開する)ため、これも書きません。
+- `image` にはレジストリの名前が入ります。社外に渡す前に確認してください。
 
 ## 版、親、ミラーを変える
 
@@ -64,16 +87,18 @@ sh scripts/images.sh build
 sh scripts/images.sh check
 ```
 
-名前を付けない `build` と `check` は、親を除く 5 種を対象にします。`build base` との併用はエラーです。
+名前を付けない `build`、`check`、`record` は、親を除く 5 種を対象にします。`build base` との併用はエラーです。
 
 ## 複数の CPU 向けに公開する
 
-CPU ごとに、同じ種類のマシンで構築と検査を行います。
+Sacty v2 は構築済みのイメージを公開していません。自分で構築するか、組織で構築したものをレジストリから取得します。スクリプトは送信しないので、`docker push` は運用者が実行します。
+
+CPU ごとに、同じ種類のマシンで構築、検査、記録を行います。
 
 ```sh
 export IMAGE_PREFIX=registry.example.com/team/ IMAGE_TAG=1.0.0-amd64 ARCH=amd64
 sh scripts/images.sh build
-sh scripts/images.sh check
+sh scripts/images.sh record > ../images-amd64.jsonl
 docker push registry.example.com/team/sacty-java:1.0.0-amd64
 ```
 
@@ -83,9 +108,39 @@ docker push registry.example.com/team/sacty-java:1.0.0-amd64
 docker buildx imagetools create -t registry.example.com/team/sacty-java:1.0.0 \
   registry.example.com/team/sacty-java:1.0.0-amd64 \
   registry.example.com/team/sacty-java:1.0.0-arm64
+docker buildx imagetools inspect registry.example.com/team/sacty-java:1.0.0
 ```
 
+最後のコマンドが表示する `Digest` が、まとめた名前のダイジェストです。CPU ごとの記録と一緒に、`名前:タグ@sha256:ダイジェスト` の形で使う人に渡します。
+
+| 識別 | 指すもの | 使う場所 |
+|---|---|---|
+| タグ | 名前。後で別の実物に替わることがある | 手元の Docker |
+| イメージ ID | 手元の Docker にある実物。同じ内容でも、Docker の保存方式によって値が違うことがある | 同じホストの Docker |
+| レジストリのダイジェスト | レジストリに置いた実物。複数の CPU をまとめた名前では、その索引 | 取得、Kubernetes、Agent Manager |
+
+- 構築しただけのイメージに、レジストリのダイジェストはありません。保存方式によっては `docker image inspect` の `RepoDigests` に値が出ますが、公開した証拠にはなりません。
+- イメージを配ると、Claude Code、Codex CLI、JDK、Chromium など、中の道具も再配布することになります。レジストリの公開範囲を決める前に、それぞれの利用条件を確認してください。
+
 言語別イメージは手元の `sacty-base` を親にします。`docker-container` ドライバーのビルダーからは手元のイメージが見えません。その場合は公開済みの親を `SACTY_BASE_IMAGE` に指定します。
+
+### 取得したイメージを確かめる
+
+ダイジェストはイメージごとに違うので、1 つずつ取得して記録します。`base` では、代わりに [`SACTY_BASE_IMAGE`](#構築済みの親を使う) で指定します。
+
+```sh
+export IMAGE_PREFIX=registry.example.com/team/ IMAGE_TAG=1.0.0@sha256:ダイジェスト
+docker pull "${IMAGE_PREFIX}sacty-java:$IMAGE_TAG"
+sh scripts/images.sh record java
+```
+
+渡された記録の、同じ CPU の行と比べます。`platform`、`runtime_sha256`、`tools` が同じなら、使う道具の版と Runtime はそろっています。`id` は違うことがあります。内容全体が同じことは、ダイジェストを指定した取得で確かめます。
+
+Docker で標準の作業環境として使うなら、標準の名前を付けます。手元に同じ名前のイメージがあれば、名前だけが付け替わります。その名前を v1.31.0 が使っている端末では付け替えず、取得した名前を[作業環境に登録](../../docs/coexist-v1.md#作業イメージの名前を分ける)してください。
+
+```sh
+docker tag "${IMAGE_PREFIX}sacty-java:$IMAGE_TAG" sacty-java:dev
+```
 
 ## プロジェクトの依存を用意する
 
@@ -156,7 +211,7 @@ environments:
 
 既定の名前と版で構築した 6 種は、運用設定で `backends` と `environments` を省けば、[標準の作業環境](../../docs/settings.md#運用設定を省いたとき)として使えます。
 
-それ以外では、依存を入れたイメージを[作業環境](../../docs/environments.md)の `image` に指定します。`tools` には、検証で使う道具と版をすべて書きます。書いていない道具はないものとして扱い、`tools` を省くと不明として扱います。Kubernetes と Agent Manager ではダイジェストが必要です。
+それ以外では、依存を入れたイメージを[作業環境](../../docs/environments.md)の `image` に指定します。`tools` には、検証で使う道具と版をすべて書きます。標準の 6 種に入っている実際の版は、[`record`](#検査した実物を記録する) で確かめられます。書いていない道具はないものとして扱い、`tools` を省くと不明として扱います。Kubernetes と Agent Manager ではダイジェストが必要です。
 
 ```yaml
 environments:

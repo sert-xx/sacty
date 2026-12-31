@@ -56,6 +56,13 @@ export function* initialize(driver: ServerDriver): Script<string> {
   return yield* exclusively(driver, create(driver));
 }
 
+/** Like `initialize`, but only reads. Without a complete journal, there is nothing to look at. */
+export function* requireJournal(driver: ServerDriver): Script<string> {
+  const { ready, schema } = yield* inspect(driver);
+  if (!ready) throw new StoreError('absent');
+  return schema;
+}
+
 /** Only reads. Refuses everything but an empty database, this version, and its interrupted first start. */
 export function* inspect(driver: ServerDriver): Script<Inspection> {
   const [current] = (yield* run(currentSchema[driver])).rows;

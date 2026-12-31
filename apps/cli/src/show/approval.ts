@@ -1,4 +1,4 @@
-import { ActionKind, type Detail } from '@sacty/contracts/task';
+import { ActionKind, type Candidate, type Detail } from '@sacty/contracts/task';
 
 import { row, shortDigest } from '../extra/output.js';
 import { exchangeName } from './exchange.js';
@@ -9,14 +9,26 @@ import { splitAnswers } from './labels.js';
  * every caution further up, so this only counts them.
  */
 export function approvalLines(detail: Detail): string[] {
-  const { actions, source_warning: warning, task } = detail;
-  const { candidate, id, revision } = task;
-  if (!actions.includes(ActionKind.accept) || candidate === undefined || warning) return [];
+  const candidate = approvable(detail);
+  if (candidate === undefined) return [];
+  const { id, revision } = detail.task;
   const found = cautions(detail);
   const lines = found.length === 0 ? [] : [row('承認の前に確認', `${found.join(' / ')}（内容は上）`)];
+  lines.push(...scopeLines(detail, '範囲は上'));
   // Without the revision, the command would approve whatever version is the latest by then.
   const scope = `差分 ${shortDigest(candidate.digest)} だけを承認し、PR は作成しません`;
   return [...lines, row('承認', `accept ${id} -rev ${revision}`, scope)];
+}
+
+/** Neither the agents nor the checks have seen the rest of the repository. */
+export function scopeLines(detail: Detail, place: string): string[] {
+  if (approvable(detail) === undefined || !detail.task.source_paths?.length) return [];
+  return [row('取得範囲の外', `利用や影響は未確認です（${place}）`)];
+}
+
+/** The version that a person can approve now. */
+function approvable({ actions, source_warning: warning, task }: Detail): Candidate | undefined {
+  return actions.includes(ActionKind.accept) && !warning ? task.candidate : undefined;
 }
 
 function cautions(detail: Detail): string[] {

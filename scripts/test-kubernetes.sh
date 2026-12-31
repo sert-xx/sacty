@@ -38,15 +38,15 @@ if [ -L .local ]; then
 fi
 
 mkdir -p .local
-# Short, because the absolute path of a socket is limited to 103 bytes.
 dir=$(mktemp -d "$PWD/.local/kt.XXXXXX")
+manager=""
 cluster=sacty-$(date +%s)-$$
 context=kind-$cluster
 export KUBECONFIG="$dir/kubeconfig"
 cleanup() {
   kind delete cluster --name "$cluster" --kubeconfig "$KUBECONFIG" ||
     echo "kind のクラスタ $cluster の削除を確認できません。残っていれば削除してください。" >&2
-  rm -rf "$dir"
+  rm -rf "$dir" ${manager:+"$manager"}
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -69,8 +69,11 @@ namespace=sacty-v2-manager-test
 kubectl --context "$context" create namespace "$namespace"
 kubectl --context "$context" --namespace "$namespace" \
   wait --for=create serviceaccount/default --timeout=60s
+# Not in .local, which can be deep. The absolute path of a socket is limited to
+# 103 bytes. The large images stay out of /tmp, which can be in memory.
+manager=$(mktemp -d /tmp/sacty-manager.XXXXXXXX)
 # The settings require a project and a provider. The manager uses neither here.
-cat >"$dir/manager.yaml" <<EOF
+cat >"$manager/manager.yaml" <<EOF
 version: 1
 defaults: { backend: manager }
 projects:
@@ -82,8 +85,8 @@ backends:
   cluster: { kind: kubernetes, workspace: task, image: "$image", kube_context: "$context", namespace: "$namespace" }
   manager: { kind: manager, workspace: task, image: "$image", socket: ./api.sock }
 EOF
-node --import tsx scripts/contract/manager.ts --socket "$dir/api.sock" --image "$image" \
-  -- bin/sacty-manager -config "$dir/manager.yaml" -backend cluster
+node --import tsx scripts/contract/manager.ts --socket "$manager/api.sock" --image "$image" \
+  -- bin/sacty-manager -config "$manager/manager.yaml" -backend cluster
 
 if [ "${SACTY_TEST_SERVICE:-}" = 1 ]; then
   SACTY_TEST_KUBE_CONTEXT="$context" sh scripts/test-service.sh

@@ -21,7 +21,9 @@ export async function continueAs(
   // A failure after the replacement has begun could no longer be explained.
   const info = await stat(file).catch(() => undefined);
   if (info?.isFile() !== true) {
-    throw invalid(`${program} が見つかりません。sacty-v2 と同じ版を、同じディレクトリに置いてください`);
+    throw invalid(
+      `${program} が見つかりません。sacty-v2 と同じ版を、同じディレクトリに置いてください。別の場所から起動するときは、sacty-v2 をコピーせず、シンボリックリンクを作ってください`,
+    );
   }
   if (process.execve === undefined) {
     throw invalid(`この環境では ${program} を続けて起動できません。${program} を直接起動してください`);

@@ -28,16 +28,18 @@ export function managerAccess(config: Config, name: string): ManagerAccess {
 }
 
 /**
- * Reading a project of the settings requires exactly its registered paths,
- * neither more nor fewer. A listed repository is read as a whole, unless one of
- * these projects limits what may be read of it.
+ * A project of the settings with registered paths is read with exactly these,
+ * neither more nor fewer. Without them, it permits the whole repository and
+ * therefore any part of it. So does the list, unless one of these projects
+ * limits what may be read of the repository.
  */
 export function canRead(access: ManagerAccess, github = '', paths: readonly string[] = []): boolean {
   const registered = repositories(access, github).some(({ source_paths: allowed = [] }) => {
-    return allowed.length === paths.length && allowed.every((path, at) => path === paths[at]);
+    const exact = allowed.length === paths.length && allowed.every((path, at) => path === paths[at]);
+    return exact || allowed.length === 0;
   });
   if (registered) return true;
-  if (github === '' || paths.length > 0 || access.listed?.(github) !== true) return false;
+  if (github === '' || access.listed?.(github) !== true) return false;
   return !access.projects.some(
     (project) => (project.source_paths ?? []).length > 0 && sameName(project.github, github),
   );

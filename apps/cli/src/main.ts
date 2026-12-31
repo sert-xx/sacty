@@ -21,10 +21,15 @@ try {
     write: (text) => {
       process.stdout.write(text);
     },
+    // A log or another program that collects the errors is no person.
+    remark: (text) => {
+      if (isatty(2)) process.stderr.write(text);
+    },
     read: (limit) => readText(process.stdin, stop.signal, limit),
     interactive: isatty(1),
     open: openService,
-    // The build puts all programs into one directory.
+    // The build puts all programs into one directory. Behind a symbolic link
+    // with another name, this is still the directory of the real file.
     launch: (program, args) => continueAs(import.meta.dirname, program, args, stop.signal),
   });
 } catch (error) {

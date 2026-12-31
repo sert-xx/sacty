@@ -76,6 +76,10 @@ const candidatesHint =
 
 const hiddenHint =
   '\n規約で読み取りを禁止された対象は、あっても渡していません。見つからないことを、存在しない根拠にしないでください。判断に必要なら、確認できていないこととして伝えてください。\n';
+
+/** A consultation cannot return a proposal together with open points, so they have another place there. */
+const narrowedHint =
+  '\n渡しているのは、リポジトリのうち source_paths の範囲だけです。範囲の外にも、呼び出し元、テスト、設定があるかもしれません。一覧や検索で見つからないことを、存在しない、使われていないと判断する根拠にしないでください。範囲の外への影響が結論を左右するときだけ、そこは未確認だと短く伝えてください。変更の提案では、approach の該当する項目に添えます。範囲が限られることだけを理由に、作業を止めたり、質問や保留にしたりしないでください。source_paths は変更の許可ではありません。\n';
 const helperHint = `\nスキルの補助のうち実行できるものは、${helperServer} の ${helperTool} で起動できます。失敗した場合は結果を推測で補わず、失敗として伝えてください。\n`;
 const helperLimit = '規約で禁止された操作の代わりに、補助を使わないでください。\n';
 const noHelperHint =
@@ -116,6 +120,7 @@ export async function prepare(
   let started: string | undefined;
   // A choice receives neither files nor skills.
   if (stage !== 'choose') {
+    if (received.input.source_paths !== undefined) notes.push(narrowedHint);
     if (prohibitions.paths.some(({ host, tool }) => tool === 'Read' && !host)) notes.push(hiddenHint);
     if (helpers !== undefined) {
       if (allowsHelpers(received, pack)) started = helpers;

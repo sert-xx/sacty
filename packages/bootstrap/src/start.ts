@@ -1,5 +1,6 @@
 import { ApplicationError, callPort } from '@sacty/application/errors';
 import { createService } from '@sacty/application/factory';
+import { findOutstanding, type Outstanding } from '@sacty/application/outstanding';
 import type { Service } from '@sacty/application/service';
 import { systemSecret } from '@sacty/config/secrets';
 import type { Database } from '@sacty/contracts/config';
@@ -59,14 +60,47 @@ export async function openService(
   }
 }
 
-async function openJournal(database: Database | undefined, state: string): Promise<OpenedStore> {
+/** What is still open in the journal that these options lead to. */
+export interface OutstandingReport extends Outstanding {
+  /** Tells a person which journal it was, without the address of a server or a reference to it. */
+  place: string;
+}
+
+/**
+ * Looks through the journal that `openService` would use, but only if it exists.
+ * It creates no journal, connects no other part and starts no work.
+ */
+export async function inspectOutstanding(
+  options: StartOptions,
+  signal: AbortSignal,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<OutstandingReport> {
+  const { config } = await callPort(() => loadSettings(options, env), signal);
+  signal.throwIfAborted();
+  const { database } = config;
+  const store = await callPort(() => openJournal(database, options.state, true), signal);
+  try {
+    const place = store.shared ? `共有 DB（${database?.driver ?? ''}）` : options.state;
+    return { place, ...(await findOutstanding(store, signal)) };
+  } finally {
+    await store.close();
+  }
+}
+
+async function openJournal(
+  database: Database | undefined,
+  state: string,
+  existing = false,
+): Promise<OpenedStore> {
   const { driver, dsn } = database ?? { driver: 'sqlite', dsn: '' };
-  if (driver === 'postgres' || driver === 'mysql') return openStore({ driver, dsn: await systemSecret(dsn) });
+  if (driver === 'postgres' || driver === 'mysql') {
+    return openStore({ driver, dsn: await systemSecret(dsn), existing });
+  }
   if (state === '') {
     throw new ApplicationError(
       'invalid',
       'ホームディレクトリを確認できません。-state または SACTY_V2_STATE で保存先を指定してください',
     );
   }
-  return openStore({ driver: 'sqlite', directory: state });
+  return openStore({ driver: 'sqlite', directory: state, existing });
 }

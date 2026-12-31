@@ -49,6 +49,9 @@ export function AcceptanceNotes({
 }) {
   return (
     <>
+      {Boolean(detail.task.source_paths?.length) && (
+        <p>この依頼は取得範囲を絞っています。範囲の外での利用や影響は未確認です。</p>
+      )}
       <UnsentNote detail={detail} unsent={unsent} />
       <RevisionNote detail={detail} leave={leave} />
       <ReconsiderationNote detail={detail} />

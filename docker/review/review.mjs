@@ -74,7 +74,7 @@ export async function review({ snapshot, pack, parallel = 2, independent = false
   return result;
 }
 
-const clean = (text) => String(text).replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, ' ');
+export const clean = (text) => String(text).replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, ' ');
 
 export function render(r, { saved = false } = {}) {
   const lines = [
@@ -93,6 +93,7 @@ export function render(r, { saved = false } = {}) {
       r.groups.length +
       '件',
   ];
+  if (r.pr?.feedback) lines.push('公開前の人の指摘・回答 ' + r.pr.feedback + '件を資料に含めました。');
   if (r.errors.length) lines.push('未完了 ' + r.errors.join('、') + ' ' + r.missing.join('、'));
   for (const [i, call] of [...r.reports, r.independent, r.selection].entries()) {
     if (call?.error)

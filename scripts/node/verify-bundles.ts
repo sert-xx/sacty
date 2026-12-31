@@ -3,6 +3,10 @@ import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { bundle, programs, root } from './bundle.js';
+import { collectNotices } from './notices.js';
+
+// 利用条件の表示がない古いビルドを、配布の前に見つける。
+await collectNotices(root);
 
 // node_modules のない場所に置き、配布先と同じく Node だけで読めることを確かめる。
 const directory = await mkdtemp(path.join(tmpdir(), 'sacty-bundle-'));

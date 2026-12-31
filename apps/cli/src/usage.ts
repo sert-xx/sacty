@@ -1,4 +1,5 @@
-export const productVersion = '2.0.0-dev';
+/** The same as in the package.json of the root, which names the release. */
+export const productVersion = '2.0.0-rc.1';
 
 export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を受け取る
 
@@ -16,6 +17,9 @@ export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を
 
 準備と運用
   check                     設定、登録、規約を検査し、AI の送信先を表示（秘密は取得しない）
+  check -outstanding        serve と work を止めた後に、片付いていない依頼と結果の分からない公開を全件から探す
+                            （依頼は変えず、履歴がなければ作らない。AI、GitHub、公開先、実行先には接続しない。
+                              正常に終わっても、PR やコンテナが残っていないことの確認にはならない）
   projects                  選べるプロジェクトと、使えない登録の理由、AI の送信先
   projects NAME [-context]  今の定義、作業対象、規約と確認値を Git から読む（-context は規約の内訳）
   project-edit NAME         登録した Git の今の設定、変更の履歴、提案済みの PR（変更は次の順）
@@ -51,7 +55,7 @@ export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を
     総合判断では常に3観点を確認します。-lenses は統括を使わない設定（defaults.orchestration: false）でだけ有効です。
 
 確認
-  list                      直近のタスクと作成者
+  list                      更新の新しい 200 件までのタスクと作成者
   show ID                   結果と次の操作
   show ID -costs            試行ごとの担当、使用量、標準 API の単価で換算した額と根拠
   show ID -context          受付時の Git の版とプロジェクトの決定（-json で規約全体）

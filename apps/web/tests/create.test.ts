@@ -32,7 +32,7 @@ import {
 } from '@/features/create/draft';
 import { ProjectSurvey, SurveyResult } from '@/features/create/preview';
 import { MissingOrigin, ProjectBrief, ProjectUpdate } from '@/features/create/project-brief';
-import { githubName, readIssueUrl, targetPlace } from '@/features/create/registered';
+import { changesBetween, githubName, readIssueUrl, targetPlace } from '@/features/create/registered';
 import { checkNote, follow, type ProjectLook, replacement } from '@/features/create/use-project';
 import { type Api, ApiError } from '@/lib/api';
 import { projectLabel, projectNames } from '@/lib/projects';
@@ -354,7 +354,8 @@ test('コードを読まない依頼では対象が 1 つでも選ばず、開�
 
   const plan = settleShop({ request: '直す', mode: 'plan' }, shop(['api']));
   assert.deepEqual([plan.plan.registered?.target, plan.plan.environments], ['api', ['node']]);
-  assert.match(scopeNote(registered, plan.plan), /変更範囲は src/);
+  // 変更範囲だけを絞った対象では、取得範囲は全体のまま。
+  assert.match(scopeNote(registered, plan.plan), /取得範囲はリポジトリ全体です。変更範囲は src です/);
 
   const several = settleShop({ request: '直す', mode: 'plan' }, shop(['api', 'web']));
   assert.deepEqual([several.plan.registered?.target, several.problem?.field], ['', 'target']);
@@ -773,8 +774,9 @@ test('変更点に、許可の変更と、同じ名前のまま替わった場�
 
   const base = shop(['api'], { preview: 'p2' });
   const swapped = { ...base, definition: { ...base.definition, targets: { api: targets.docs } } };
+  // 移動と同時に変更範囲の指定が消えたら、移動先では全体を変更できることまで示す。
   assert.deepEqual(between(shop(['api']), swapped), [
-    '作業対象 api のリポジトリが https://git.example.com/shop/docs.git に変わりました',
+    '作業対象 api のリポジトリが https://git.example.com/shop/docs.git に変わりました。今の取得範囲はリポジトリ全体です。今の変更範囲はリポジトリ全体です',
   ]);
   const elsewhere = shop(['api'], { preview: 'p2', url: 'https://git.example.com/shop/new.git' });
   assert.deepEqual(between(shop(['api']), elsewhere), [
@@ -1052,6 +1054,114 @@ test('選んだ対象の Git とブランチを示し、決まらない間は何
   assert.match(targetPlace(preview, 'docs'), / · next$/);
   for (const name of ['', 'constructor']) assert.equal(targetPlace(preview, name), '');
   assert.equal(targetPlace(undefined, 'api'), '');
+});
+
+test('取得範囲を変更範囲と分けて示し、変更範囲が省かれていれば取得範囲と同じにする', () => {
+  const limited = (change: Partial<TargetDefinition>, preview = 'p1') => {
+    const base = shop(['api'], { preview });
+    const api = { repository: targets.api.repository, environments: ['node'], ...change };
+    return { ...base, definition: { ...base.definition, targets: { api } } };
+  };
+  const planned = (preview: ProjectPreview) => settleShop({ request: '直す', mode: 'plan' }, preview).plan;
+  const both = limited({ source_paths: ['src', 'test'], allowed_paths: ['src'] });
+  assert.match(scopeNote(registered, planned(both)), /取得範囲は src、test です。変更範囲は src です/);
+  const open = planned(limited({ source_paths: ['src', 'test'] }));
+  assert.match(scopeNote(registered, open), /取得範囲は src、test です。変更範囲は src、test です/);
+  assert.deepEqual(open.registered?.scope, ['src', 'test']);
+
+  assert.match(targetPlace(both, 'api'), / · 既定のブランチ · 取得範囲 src、test$/);
+  const many = limited({ source_paths: ['a', 'b', 'c', 'd'] });
+  assert.match(targetPlace(many, 'api'), / · 取得範囲 a、b、c ほか 1 件$/);
+
+  // 変更範囲が同じでも、確認した後に取得範囲が広がったことを知らせる。
+  assert.deepEqual(changesBetween(both, limited({ allowed_paths: ['src'] }, 'p2')), [
+    '作業対象 api の設定が変わりました。今の取得範囲はリポジトリ全体です',
+  ]);
+});
+
+test('範囲が長くて省くときは、加わった指定と残りの件数を先に示し、取得と変更を分けて知らせる', () => {
+  const changed = (before: Partial<TargetDefinition>, after: Partial<TargetDefinition>) => {
+    const [old, now] = [before, after].map((change, index) => {
+      const base = shop(['api'], { preview: `p${index}` });
+      const api = { repository: targets.api.repository, ...change };
+      return { ...base, definition: { ...base.definition, targets: { api } } };
+    });
+    const [text = '', ...others] = changesBetween(old, now);
+    assert.deepEqual(others, []);
+    return text.replace('作業対象 api の設定が変わりました', '');
+  };
+  const allowed_paths = ['a'];
+  const fetched = (before: string[] | undefined, after: string[]) =>
+    changed({ source_paths: before, allowed_paths }, { source_paths: after, allowed_paths });
+  const whole = '（全件は、この対象の「実行の設定・変更範囲」）';
+
+  // 先頭の 3 件と件数が同じでも、入れ替わった 4 件目が分かる。
+  assert.equal(
+    fetched(['a', 'b', 'c', 'd'], ['a', 'b', 'c', 'e']),
+    `。取得範囲に加わった指定は e です。取得範囲からなくなった指定は d です。今の取得範囲は a、b、c ほか 1 件 です${whole}`,
+  );
+  const many = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  assert.equal(
+    fetched(['a', 'b', 'c'], many),
+    `。取得範囲に加わった指定は d、e、f、g、h です。今の取得範囲は a、b、c ほか 5 件 です${whole}`,
+  );
+  // 一度に多く加わっても長くせず、残りの件数と全件を読める場所を示す。
+  const dozens = Array.from({ length: 40 }, (_, index) => `n${index + 1}`);
+  assert.equal(
+    fetched(['a', 'b', 'c'], ['a', 'b', 'c', ...dozens]),
+    `。取得範囲に加わった指定は n1、n2、n3、n4、n5 ほか 35 件 です。今の取得範囲は a、b、c ほか 40 件 です${whole}`,
+  );
+  assert.match(
+    fetched(many, ['a', 'b', 'c', 'd']),
+    /^。取得範囲からなくなった指定は e、f、g ほか 1 件 です。今の取得範囲は a、b、c ほか 1 件 です/,
+  );
+  assert.match(
+    fetched(undefined, many),
+    /^。前の取得範囲はリポジトリ全体でした。今の取得範囲は a、b、c ほか 5 件/,
+  );
+  assert.match(
+    fetched(['a', 'b', 'c', 'd'], ['d', 'a', 'b', 'c']),
+    /^。取得範囲は並び順だけが変わりました。今の取得範囲は d、a、b ほか 1 件/,
+  );
+  // 親のパスに含まれる指定でも、書かれた違いとして示す。
+  assert.match(
+    fetched(['a', 'b', 'c', 'd'], ['a', 'b', 'c', 'd', 'a/x']),
+    /^。取得範囲に加わった指定は a\/x です。今の取得範囲は a、b、c ほか 2 件/,
+  );
+  // 全件を見せられる長さなら、今の範囲だけで足りる。
+  assert.equal(fetched(many, ['a', 'b', 'h']), '。今の取得範囲は a、b、h です');
+
+  const source_paths = many;
+  assert.equal(
+    changed({ source_paths, allowed_paths: ['a'] }, { source_paths, allowed_paths: ['a', 'b'] }),
+    '。今の変更範囲は a、b です',
+  );
+  assert.match(
+    changed(
+      { source_paths, allowed_paths: ['a', 'b', 'c'] },
+      { source_paths, allowed_paths: many.slice(0, 4) },
+    ),
+    /^。変更範囲に加わった指定は d です。今の変更範囲は a、b、c ほか 1 件 です（全件は、[^。]*）$/,
+  );
+  assert.equal(
+    changed({ source_paths: ['a'] }, { source_paths: ['a', 'b'] }),
+    '。今の取得範囲は a、b です。変更範囲も同じように変わりました',
+  );
+  // 範囲のほかの設定だけが変わったときは、範囲に触れない。
+  assert.equal(changed({ source_paths }, { source_paths, branch: 'next' }), '');
+
+  // リポジトリも替わったときは、変わらない側の範囲も添える。範囲が同じなら、場所の変更だけを示す。
+  const { repository } = targets.docs;
+  const moved = `作業対象 api のリポジトリが ${repository} に変わりました`;
+  assert.equal(
+    changed({ source_paths: ['a', 'b'], allowed_paths }, { repository, source_paths: ['a', 'b'] }),
+    `${moved}。今の取得範囲は a、b です。今の変更範囲は a、b です`,
+  );
+  assert.equal(
+    changed({ source_paths: ['a', 'b'], allowed_paths }, { repository, allowed_paths }),
+    `${moved}。今の取得範囲はリポジトリ全体です。今の変更範囲は a です`,
+  );
+  assert.equal(changed({ source_paths, allowed_paths }, { repository, source_paths, allowed_paths }), moved);
 });
 
 test('最初の画面に入力欄・送信・デモを出し、インラインのスタイルを使わない', () => {

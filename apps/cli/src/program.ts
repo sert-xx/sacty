@@ -9,6 +9,7 @@ import { runExtra } from './extra.js';
 import { HelpRequest, invalid } from './extra/arguments.js';
 import type { Sibling } from './launch.js';
 import { CommandOptions } from './options.js';
+import { checkOutstanding } from './outstanding.js';
 import { projectEdit } from './project-edit.js';
 import { projects } from './projects.js';
 import { RemoteClient } from './remote/client.js';
@@ -24,6 +25,8 @@ export interface Host {
   signal: AbortSignal;
   /** Adds no line break. */
   write: (text: string) => void;
+  /** Like write, but only for a person at the terminal and never a part of the output. */
+  remark: (text: string) => void;
   /** The whole standard input, up to the usual or the given number of bytes. */
   read: (limit?: number) => Promise<string>;
   /** Whether the output goes to a terminal. */
@@ -179,7 +182,11 @@ async function runLocal(name: string, args: readonly string[], globals: Globals,
   const paths = resolvePaths({ config, state, driver, dsn }, host.env);
   const output: OutputContext = { json: globals.json, signal: host.signal, write: host.write };
   if (name === 'check') {
-    await checkSettings(args, { paths, env: host.env }, output);
+    const options = new CommandOptions();
+    const outstanding = options.flag('outstanding');
+    options.parse(args);
+    const check = outstanding.value ? checkOutstanding : checkSettings;
+    await check({ paths, env: host.env }, output);
     return;
   }
   if (name === 'context') {
@@ -233,10 +240,10 @@ async function runRemote(
 
 function commandContext(
   { json }: Globals,
-  { interactive, read, signal, write }: Host,
+  { interactive, read, remark, signal, write }: Host,
   place: Pick<CommandContext, 'service' | 'catalog' | 'publishFrom' | 'remote'>,
 ): CommandContext {
-  return { ...place, creator: localCreator, interactive, json, read, signal, write };
+  return { ...place, creator: localCreator, interactive, json, read, remark, signal, write };
 }
 
 async function runCommand(name: string, args: readonly string[], context: CommandContext): Promise<void> {

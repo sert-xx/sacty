@@ -289,6 +289,28 @@ test('a granted target becomes a project at its default branch', async (t) => {
   assert.equal(asked.project.environments, undefined);
 });
 
+test('source paths limit every kind of work, and an error in them never opens the repository', async (t) => {
+  const host = await serveHttps(t);
+  const code = `repository: "${warehouse}", branch: main, checks: [[node, --test]]`;
+  const rows =
+    `  web: {${code}, source_paths: [src, test]}\n` +
+    `  narrow: {${code}, source_paths: [src, test], allowed_paths: [src/a.js]}\n` +
+    `  broken: {${code}, source_paths: [src], allowed_paths: [docs]}\n`;
+  await host.create('stock-context', [definition('{format: sacty-v1}'), targets(rows), rules]);
+  const config = settings(listed);
+  for (const mode of ['plan', 'ask'] as const) {
+    const scopes = async (target: string): Promise<(string[] | undefined)[]> => {
+      const { project } = accepted<ResolvedProject>(await resolve(config, { mode, target }));
+      return [project.source_paths, project.allowed_paths];
+    };
+    const sources = ['src', 'test'];
+    assert.deepEqual(await scopes('web'), [sources, sources], mode);
+    assert.deepEqual(await scopes('narrow'), [sources, ['src/a.js']], mode);
+    assertFault(await resolve(config, { mode, target: 'broken' }), 'invalid', 'source_paths の範囲内');
+  }
+  assert.deepEqual(await host.connections(), [registered]);
+});
+
 test('only a change that an orchestrator decides on carries its corrections', async (t) => {
   const host = await serveHttps(t);
   await host.create('stock-context', [definition('{format: sacty-v1}'), targets(web), rules]);

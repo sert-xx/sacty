@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -28,6 +28,15 @@ test('every kind of backend accepts its own fields', () => {
     { ...http, base_url: 'http://127.0.0.1:4781' },
   ] satisfies BackendFields[]) {
     assert.doesNotThrow(() => validateBackend(backend), JSON.stringify(backend));
+  }
+});
+
+test('the remote backends in the example can be uncommented and name a digest', async () => {
+  const text = await readFile(new URL('../../../../examples/sacty-v2.yaml', import.meta.url), 'utf8');
+  const { backends = {} } = parse(text.replace(/^ {2}# (?=(?:cluster|private):$| {2}[a-z_]+: \S+$)/gm, '  '));
+  assert.deepEqual(Object.keys(backends), ['local', 'cluster', 'private']);
+  for (const { image: used, kind } of Object.values(backends)) {
+    assert.equal(/^[^@]+@sha256:/.test(used), kind !== 'docker', kind);
   }
 });
 

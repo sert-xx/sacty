@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { ServerDriver } from '../src/server/address.js';
-import { initialize, isInterrupted, recognize, type Relation } from '../src/server/admission.js';
+import {
+  initialize,
+  isInterrupted,
+  recognize,
+  requireJournal,
+  type Relation,
+} from '../src/server/admission.js';
 import { definitions, markerProduct, markerTable, schemaVersion } from '../src/server/schema.js';
 import { drive, type Row } from '../src/sql.js';
 
@@ -57,8 +63,13 @@ interface Existing {
   version?: number;
 }
 
-/** Runs the first start against prepared answers and collects the statements that change something. */
-function start(driver: ServerDriver, existing: Existing, changes: string[] = []): string[] {
+/** Runs a start against prepared answers and collects the statements that change something. */
+function start(
+  driver: ServerDriver,
+  existing: Existing,
+  changes: string[] = [],
+  script = initialize,
+): string[] {
   const { relations, product, version } = existing;
   const answer = (sql: string): Row[] => {
     if (sql.includes('AS schema_name') && !sql.includes('relation_name')) return [{ schema_name: 'public' }];
@@ -75,7 +86,7 @@ function start(driver: ServerDriver, existing: Existing, changes: string[] = [])
     return [];
   };
   assert.equal(
-    drive(initialize(driver), ({ sql }) => ({ rows: answer(sql), changes: 0 })),
+    drive(script(driver), ({ sql }) => ({ rows: answer(sql), changes: 0 })),
     'public',
   );
   return changes;
@@ -92,6 +103,23 @@ test('creates everything once, and nothing in a journal of this version', () => 
     );
     const existing = { relations: complete(markerProduct), product: markerProduct, version: schemaVersion };
     assert.deepEqual(start(driver, existing), []);
+  }
+});
+
+test('a look at an existing journal never creates or completes one', () => {
+  const relations = complete(markerProduct);
+  for (const driver of drivers) {
+    const existing = { relations, product: markerProduct, version: schemaVersion };
+    assert.deepEqual(start(driver, existing, [], requireJournal), []);
+    for (const [found, code] of [
+      [[], 'absent'],
+      [relations.slice(0, 3), 'absent'],
+      [[relation('notes')], 'storage'],
+    ] as const) {
+      const changes: string[] = [];
+      assert.throws(() => start(driver, { relations: [...found] }, changes, requireJournal), { code });
+      assert.deepEqual(changes, []);
+    }
   }
 });
 

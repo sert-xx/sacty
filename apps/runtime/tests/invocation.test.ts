@@ -8,7 +8,7 @@ import type { ProviderName } from '@sacty/contracts/config';
 import type { Credential, Request } from '@sacty/contracts/job';
 
 import { baseEnv, type Invocation, prepare, SourceIndexError } from '../src/invocation.js';
-import { document, file, sample, secret } from './prompt/requests.js';
+import { decision, document, file, sample, secret } from './prompt/requests.js';
 
 const providers: ProviderName[] = ['claude', 'codex'];
 const login = JSON.stringify({ auth_mode: 'chatgpt', tokens: { access_token: secret } });
@@ -322,6 +322,37 @@ test('a consultation reads nothing but the frozen text', async (t) => {
       assert.equal(option(run, '--setting-sources'), '');
       assert.ok(run.args.includes('--strict-mcp-config'));
       assert.ok(!run.args.includes('--add-dir'));
+    }
+  }
+});
+
+test('every worker that reads a part of the repository learns that there can be more', async (t) => {
+  const parts = [
+    'リポジトリのうち source_paths の範囲だけです',
+    '使われていないと判断する根拠にしないでください',
+    '範囲が限られることだけを理由に、作業を止めたり、質問や保留にしたりしないでください',
+    'source_paths は変更の許可ではありません',
+  ];
+  const patch = '+a\n';
+  const requests = [
+    sample('respond', { mode: 'ask' }),
+    sample('plan'),
+    sample('replan'),
+    sample('implement'),
+    sample('observe', { lens: 'scope', patch }),
+    sample('review', { lens: 'scope', patch }),
+    decision(),
+  ];
+  for (const provider of providers) {
+    for (const base of requests) {
+      const whole: Request = { ...base, agent: { provider } };
+      const limited: Request = { ...whole, input: { ...whole.input, source_paths: ['src'] } };
+      const name = `${provider} ${base.stage}`;
+      const { input } = await start(t, limited);
+      for (const part of parts) assert.equal(input.split(part).length, 2, `${name}: ${part}`);
+      assert.ok(input.includes('"source_paths":["src"]'), name);
+      const unlimited = (await start(t, whole)).input;
+      assert.ok(!unlimited.includes('source_paths'), name);
     }
   }
 });

@@ -12,6 +12,8 @@ export interface CommandContext extends ExtraContext {
   publishFrom?: OperatorService['publishFrom'];
   /** A person reads the output on a terminal. Otherwise a patch has to stay byte for byte the same. */
   interactive: boolean;
+  /** Tells something to a person at the terminal, apart from the output. Adds no line break. */
+  remark: (text: string) => void;
 }
 
 export interface Command {

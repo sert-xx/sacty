@@ -8,7 +8,7 @@
     "node": ">=24.22.0"
   },
   "scripts": {
-    "build": "NEXT_TELEMETRY_DISABLED=1 next build && tsx scripts/postbuild.ts",
+    "build": "NEXT_TELEMETRY_DISABLED=1 next build && tsx scripts/postbuild.ts && tsx ../../scripts/node/write-notices.ts web",
     "typecheck": "NEXT_TELEMETRY_DISABLED=1 next typegen && tsc --noEmit",
     "lint": "eslint --max-warnings=0 .",
     "test": "tsx --test tests/*.test.ts",

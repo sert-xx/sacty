@@ -25,6 +25,19 @@ const byName = (pinned: Pinned): void => {
   pinned.backend.image = web.image;
 };
 
+/** What Git says about a registered project. */
+const definition: NonNullable<Pinned['definition']> = {
+  url: 'https://github.com/example/shop-context',
+  commit: 'c0ffee',
+  digest: 'd1',
+  definition: {
+    name: '在庫管理',
+    context: { format: 'sacty-v1', path: '.' },
+    base_environment: 'sacty-base',
+    targets: {},
+  },
+};
+
 /** An earlier task that has checked the same base. */
 async function proven({ draft, keep, pinned }: World): Promise<Baseline> {
   const task = draft({ id: 'earlier', state: 'delivered' });
@@ -65,15 +78,27 @@ test('a missing image waits for the operator, but an interruption changes nothin
   const deps = { ...world.deps, images: { ...world.deps.images, resolve } };
   const held = await prepare(deps, world.turn(task));
   assert.equal(held?.next.state, 'blocked');
-  assert.deepEqual(held?.next.problem, { code: 'environment', message: '指定イメージがありません' });
+  assert.equal(held?.next.problem?.code, 'environment');
+  const message = held?.next.problem?.message ?? '';
+  assert.match(message, /^作業環境 web の.*environments.*指定イメージがありません$/);
+  // The reference can name a private registry.
+  assert.ok(!message.includes(web.image));
   assert.equal(held?.next.environment?.resolved, undefined);
   assert.equal(held?.change.objects?.length ?? 0, 0);
   await assert.rejects(prepare(deps, world.turn(task), AbortSignal.abort()), { name: 'AbortError' });
 
   const question = world.draft({ stage: 'respond', environment: undefined });
-  const unanswered = await prepare(deps, world.turn(question));
-  assert.deepEqual([unanswered?.next.state, unanswered?.next.problem?.code], ['blocked', 'environment']);
-  assert.equal(unanswered?.next.base_image, undefined);
+  // Only a registered project has a base environment with a name.
+  const places: [pinned: Pinned, expected: RegExp][] = [
+    [world.pinned, /^基本イメージ（運用設定の backends の local）.*指定イメージがありません$/],
+    [{ ...world.pinned, definition }, /^基本の作業環境 sacty-base の.*environments.*backends の local/],
+  ];
+  for (const [pinned, expected] of places) {
+    const unanswered = await prepare(deps, world.turn(question, pinned));
+    assert.deepEqual([unanswered?.next.state, unanswered?.next.problem?.code], ['blocked', 'environment']);
+    assert.match(unanswered?.next.problem?.message ?? '', expected);
+    assert.equal(unanswered?.next.base_image, undefined);
+  }
 });
 
 test('the image of the backend is fixed before a choice or a task without an environment', async () => {
@@ -112,17 +137,7 @@ test('nothing is claimed about a tag that only another host can look up', async 
 test('a registered project waits for the operator instead of running on such a tag', async () => {
   const world = createWorld((pinned) => {
     pinned.backend = { kind: 'manager', workspace: 'task', image: 'worker:dev' };
-    pinned.definition = {
-      url: 'https://github.com/example/shop-context',
-      commit: 'c0ffee',
-      digest: 'd1',
-      definition: {
-        name: '在庫管理',
-        context: { format: 'sacty-v1', path: '.' },
-        base_environment: 'sacty-base',
-        targets: {},
-      },
-    };
+    pinned.definition = definition;
   });
   const question = world.draft({ stage: 'respond', environment: undefined });
   const held = await prepare(world.deps, world.turn(question));

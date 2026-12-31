@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { published, reviewPR } from './github.mjs';
-import { defaults, render, review } from './review.mjs';
+import { clean, defaults, render, review } from './review.mjs';
 import { skills } from './viewpoints.mjs';
 
 const help = [
@@ -9,6 +9,9 @@ const help = [
   '  --skills DIR  同梱の資料の代わりに使う、review-dispatch と review-execution があるディレクトリ',
   '  --pr URL [--issue NUMBER] [--include PATH ...] [--kind code|user-doc]',
   '  --published  Sacty v2 の -json publish または -json show の出力を標準入力から読みます。',
+  '  --feedback  --published の依頼で、公開前の人の指摘・回答も送ります。省略時に指摘があれば、送信前に止まります。',
+  '    内容は端末だけに表示します。CI や標準エラーの転送先には、件数と次の操作だけを出します。',
+  '    過去の成果を参照した依頼は、点検に由来するか判別できないことがあります。先に省略して確かめてください。',
   '  --also-issue NUMBER  同じリポジトリの別の依頼も対象に含めます。繰り返し指定できます。',
   '  --rule PATH  PR の基準コミットから規約を読みます。繰り返し指定できます。',
   '  PR・公開タスクを省略した場合は標準入力から JSON の kind, request, diff, sources を読みます。',
@@ -29,6 +32,7 @@ async function main() {
       skills: string,
       pr: string,
       published: flag,
+      feedback: flag,
       rule: { ...string, multiple: true },
       issue: string,
       'also-issue': { ...string, multiple: true },
@@ -53,6 +57,7 @@ async function main() {
   const local = v.pr === undefined && !v.published;
   if (
     v.skills === '' ||
+    (v.feedback && !v.published) ||
     (v.published && (v.pr !== undefined || v.issue !== undefined)) ||
     (local && (v.issue !== undefined || v['also-issue'] || v.include || v.rule || v.kind !== undefined))
   )
@@ -69,7 +74,7 @@ async function main() {
   const result = local
     ? await review({ snapshot, parallel, pack, independent: v.independent, signal })
     : await reviewPR({
-        ...(v.published ? published(data) : { url: v.pr, issue: v.issue }),
+        ...(v.published ? published(data, { feedback: v.feedback }) : { url: v.pr, issue: v.issue }),
         include: v.include,
         alsoIssues: v['also-issue'],
         rule: v.rule,
@@ -91,5 +96,10 @@ main().catch((e) => {
   }
   const message = /^[a-z_]+$/.test(e.message) ? e.message : 'input_or_provider_error';
   console.error('観点別レビューを実行できません。' + message + '（--help で入力を確認できます）');
+  // Some CI services attach a terminal to stderr and still keep it in a log.
+  // CI counts as soon as it is set, even to an empty value.
+  const attended = process.stderr.isTTY && process.env.CI === undefined;
+  const notice = (attended && e.preview) || e.notice;
+  if (notice) console.error(notice.map(clean).join('\n'));
   process.exitCode = 2;
 });

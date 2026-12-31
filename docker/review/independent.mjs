@@ -1,3 +1,4 @@
+import { feedbackGuide } from './feedback.mjs';
 import { choice, record, string, valid } from './runner.mjs';
 const schema = record({
   decision: choice('counterexample', 'uncertain', 'none'),
@@ -15,7 +16,8 @@ export function independentJob(
   snapshot,
   instruction = '変更全体を注意深く再レビューし、依頼を損なう問題や大切な既存の動作を壊す問題を探す。',
 ) {
-  const prompt = [common, instruction, JSON.stringify(snapshot)].join('\n\n');
+  const guide = snapshot.human_feedback ? [feedbackGuide] : [];
+  const prompt = [common, instruction, ...guide, JSON.stringify(snapshot)].join('\n\n');
   return { prompt, schema, model: 'gpt-6.1-sol' };
 }
 

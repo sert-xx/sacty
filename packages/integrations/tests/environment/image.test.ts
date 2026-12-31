@@ -46,7 +46,7 @@ test('a local tag is pinned to the ID of its content', async (t) => {
 });
 
 test('an image that cannot be confirmed is an error and is never replaced', async (t) => {
-  const missing = /指定イメージがありません/;
+  const missing = /指定イメージがありません.*代用しません.*再試行.*運用設定を直して/;
   const unavailable = /起動状態、権限を確認/;
   const invalid = /イメージ情報を確認できません/;
   const cases: [name: string, body: string, expected: RegExp][] = [

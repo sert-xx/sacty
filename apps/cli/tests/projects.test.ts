@@ -160,7 +160,8 @@ test('a preview explains the project and leads to a request for exactly this con
     `在庫管理（stock）\n${row('定義の Git の版', `${url}@bbbbbbbbbbbb`)}\n`,
     row('作業対象', '1 件'),
     row('  web', warehouse, 'main', '環境 nodejs、nodejs-playwright（先頭を優先）'),
-    '変更範囲 src、test　検証 node --test\n',
+    // A limit on changes alone does not limit what is fetched.
+    `${row('取得範囲 リポジトリ全体', '変更範囲 src、test', '検証 node --test')}\n`,
     row('コードを変えない依頼の作業環境', 'sacty-base'),
     row('規約', 'sacty-v1', '2 層（番号の順に重ねる）'),
     row('  層 1', 'sacty-default', 'Sacty v2 に付属（eeeeeeeeeeee）'),
@@ -311,6 +312,44 @@ test('a target that only lacks an environment is offered to questions', async ()
   includes(await output(['projects', 'stock'], showing(preview())), [
     'コードを読む場合だけ -target web を付けます',
   ]);
+});
+
+test('a target tells what is fetched apart from what may be changed', async () => {
+  const { definition } = preview();
+  const targets = {
+    web: { repository: warehouse, source_paths: ['src', 'test'], allowed_paths: ['src'] },
+    // Without its own list, the change follows what is fetched.
+    api: { repository: warehouse, source_paths: ['api'] },
+    docs: { repository: warehouse, source_paths: ['docs'] },
+  };
+  const limit = { code: 'forbidden' as const, message: '使える作業環境がありません' };
+  const shown = preview({ definition: { ...definition, targets }, read_only: { docs: limit } });
+  includes(await output(['projects', 'stock'], showing(shown)), [
+    `${row('取得範囲 src、test', '変更範囲 src')}\n`,
+    `${row('取得範囲 api', '変更範囲 api')}\n`,
+    // A question reads the code as well.
+    `${row('相談や調査だけに使えます', '取得範囲 docs')}\n`,
+  ]);
+});
+
+test('a long list of paths tells that it is cut and where all of it is', async () => {
+  const { definition } = preview();
+  const paths = Array.from({ length: 17 }, (_, i) => `packages/part-${i}/src`);
+  const web = { repository: warehouse, source_paths: paths, allowed_paths: ['packages/part-0/src'] };
+  const shown = preview({ definition: { ...definition, targets: { web } } });
+  const all = row('範囲の全件', '-json projects stock の definition.targets');
+  const text = await output(['projects', 'stock'], showing(shown));
+  assert.match(text, /取得範囲 packages\/part-0\/src、.*…（全 17 件）\u3000変更範囲 packages\/part-0\/src\n/);
+  includes(text, [`\n${all}\n`]);
+  const json = JSON.parse(await output(['-json', 'projects', 'stock'], showing(shown))) as ProjectPreview;
+  assert.deepEqual(json.definition.targets.web.source_paths, paths);
+
+  // Neither a short list nor a target that shows no paths needs the hint.
+  const fault = { code: 'forbidden' as const, message: '使えません' };
+  for (const other of [preview(), { ...shown, faults: { web: fault } }]) {
+    const plain = await output(['projects', 'stock'], showing(other));
+    assert.ok(!plain.includes('範囲の全件') && !plain.includes('（全 '), plain);
+  }
 });
 
 test('a target names the environments that a request can select, even if its definition has no list', async () => {

@@ -17,9 +17,9 @@ export class LocalDatabase implements Database {
   readonly #directory: string;
   readonly #db: DatabaseSync;
 
-  constructor(directory: string) {
-    this.#directory = prepareDirectory(directory);
-    this.#db = openJournal(this.#directory);
+  constructor(directory: string, existing = false) {
+    this.#directory = prepareDirectory(directory, existing);
+    this.#db = openJournal(this.#directory, existing);
   }
 
   async read<T>(script: Script<T>): Promise<T> {

@@ -99,6 +99,53 @@ test('a limit that no longer applies is told, but it is up to people', () => {
   }
 });
 
+test('what is fetched is told apart from what may be changed', () => {
+  const src = { source_paths: ['src'], allowed_paths: ['src'] };
+  const cases: [Partial<TargetDefinition>, Partial<TargetDefinition>, [string, RegExp][]][] = [
+    // More leaves the repository, although exactly the same may be changed.
+    [src, { allowed_paths: ['src'] }, [['loosened', /取得するのはリポジトリ全体です。今は src だけ/]]],
+    [src, { ...src, source_paths: ['src', 'docs'] }, [['loosened', /取得しない所（docs）も取得する/]]],
+    [{ allowed_paths: ['src'] }, src, [['lost', /取得する範囲が狭まります。取得するのは src です/]]],
+    // Without its own list, the change follows what is fetched.
+    [
+      { source_paths: ['src'] },
+      { source_paths: ['src', 'docs'] },
+      [
+        ['loosened', /取得しない所（docs）も/],
+        ['loosened', /変更できない所（docs）も/],
+      ],
+    ],
+    [
+      {},
+      { source_paths: ['src'] },
+      [
+        ['lost', /取得する範囲が狭まります/],
+        ['lost', /変更できる範囲が狭まります/],
+      ],
+    ],
+    [{ source_paths: ['src'] }, src, []],
+    // The list is cut after three paths, but never what is new in it.
+    [
+      { source_paths: ['a', 'b', 'c'], allowed_paths: ['a'] },
+      { source_paths: ['a', 'b', 'c', 'private'], allowed_paths: ['a'] },
+      [['loosened', /（private）.*a、b、c ほか 1 件/]],
+    ],
+  ];
+  for (const [before, after, expected] of cases) {
+    const { impacts, refusal } = judge(
+      { targets: { web: { repository: shop, ...before } } },
+      { targets: { web: { repository: shop, ...after } } },
+    );
+    assert.deepEqual(
+      impacts.map(({ kind }) => kind),
+      expected.map(([kind]) => kind),
+      JSON.stringify(after),
+    );
+    for (const [index, [, message]] of expected.entries()) assert.match(impacts[index].message, message);
+    assert.equal(refusal, undefined);
+  }
+});
+
 test('a check only counts as missing if nothing runs it any more', () => {
   const web = (parts: Partial<TargetDefinition>) => ({ web: { repository: shop, ...parts } });
   // The strict environment always runs it, so selecting it as well changes nothing.
@@ -143,6 +190,84 @@ test('a target that points to another repository says where the work goes', () =
   // The project could already change this one.
   const known = judge({ targets: both }, { targets: { ...both, web: { repository: depot, branch: 'next' } } });
   assert.deepEqual(kinds(known), ['changed', 'changed']);
+});
+
+test('a target that moves does not get around the limits of the other repository unnoticed', () => {
+  const audit = ['npm', 'audit'];
+  const limited = { repository: depot, source_paths: ['public'], checks: [unit] };
+  const move = (
+    from: Partial<TargetDefinition>,
+    to: Partial<TargetDefinition>,
+    others: Record<string, TargetDefinition> = { depot: limited },
+  ) => {
+    const before = { web: { repository: shop, ...from }, depot: limited };
+    const { impacts, refusal } = judge(
+      { targets: before },
+      { targets: { web: { repository: depot, ...to }, ...others } },
+    );
+    assert.equal(refusal, undefined);
+    return impacts.filter(({ target }) => target === 'web');
+  };
+
+  const open = move({}, { checks: [unit] });
+  assert.deepEqual([open.length, open[0].kind], [1, 'loosened']);
+  assert.match(open[0].message, /取得するのはリポジトリ全体です。変更できるのはリポジトリ全体です/);
+  assert.match(open[0].message, /変更後の Git を扱う今の対象では取得しない所も.*変更できない所も/);
+  // The limit counts as it is now, even if the same change removes or moves the other target.
+  assert.deepEqual(move({}, { checks: [unit] }, {}), open);
+  assert.deepEqual(move({}, { checks: [unit] }, { depot: { ...limited, repository: shop } }), open);
+
+  const [reading, ...rest] = move({}, { allowed_paths: ['public'], checks: [unit] });
+  assert.deepEqual([reading.kind, rest], ['loosened', []]);
+  assert.match(reading.message, /取得しない所も/);
+  assert.doesNotMatch(reading.message, /変更できない所も/);
+
+  // The paths of the two repositories are not compared with each other.
+  const inside = move({ source_paths: ['src'] }, { source_paths: ['public/api'], checks: [unit] });
+  assert.deepEqual([inside.length, inside[0].kind], [1, 'changed']);
+  assert.match(inside[0].message, /取得するのは public\/api です/);
+  assert.doesNotMatch(inside[0].message, /今の対象|絞っている/);
+
+  // Every missing check is told once, whichever of the two targets ran it.
+  const unchecked = move({ checks: [unit, audit] }, { source_paths: ['public/api'] });
+  assert.deepEqual(
+    unchecked.map(({ kind }) => kind),
+    ['loosened', 'loosened'],
+  );
+  assert.match(unchecked[0].message, /今の対象で必ず行う検証（npm test）を、この対象では行いません/);
+  assert.match(unchecked[1].message, /検証が減ります（npm audit）/);
+});
+
+test('a target that moves to an unknown repository without its limit is told', () => {
+  const move = (to: Partial<TargetDefinition>) =>
+    judge(
+      { targets: { web: { repository: shop, allowed_paths: ['src'] } } },
+      { targets: { web: { repository: depot, ...to } } },
+    );
+  const open = move({});
+  assert.deepEqual(kinds(open), ['loosened']);
+  assert.match(open.impacts[0].message, /絞っている範囲が、変更後の Git では全体になります/);
+  const limited = move({ allowed_paths: ['docs'] });
+  assert.deepEqual(kinds(limited), ['gained']);
+  assert.match(limited.impacts[0].message, /変更できるのは docs です$/);
+});
+
+test('a target only for questions does not hide the limits of the others', () => {
+  const read_only = { notes: fault('実行する検証がない', 'forbidden') };
+  const targets = {
+    web: { repository: shop },
+    depot: { repository: depot, allowed_paths: ['public'], checks: [unit] },
+    notes: { repository: depot, branch: 'next' },
+  };
+  // One of them moves, and the other one is new.
+  for (const name of ['web', 'all']) {
+    const after = { ...targets, [name]: { repository: depot } };
+    const { impacts } = judge({ targets, read_only }, { targets: after, read_only });
+    assert.deepEqual([impacts.length, impacts[0].kind, impacts[0].target], [1, 'loosened', name]);
+    assert.match(impacts[0].message, /変更できない所も.*（npm test）を、この対象では行いません/);
+    // Both of them fetch everything already.
+    assert.doesNotMatch(impacts[0].message, /取得しない所も/);
+  }
 });
 
 test('only what works now and would stop refuses the change', () => {
@@ -242,6 +367,13 @@ test('another target does not get around a limit unnoticed', () => {
   assert.equal(add({ repository: depot })?.kind, 'gained');
   assert.match(add({ ...web, allowed_paths: undefined })?.message ?? '', /今の対象では変更できない所も/);
   assert.match(add({ ...web, branch: 'next', checks: undefined })?.message ?? '', /npm test.*行いません/);
+  // It can also fetch more without a wider change.
+  const narrow = { ...web, source_paths: ['src'] };
+  const reading = judge({ targets: { web: narrow } }, { targets: { web: narrow, all: web } });
+  const more = reading.impacts.find(({ target }) => target === 'all');
+  assert.equal(more?.kind, 'loosened');
+  assert.match(more?.message ?? '', /今の対象では取得しない所も/);
+  assert.doesNotMatch(more?.message ?? '', /今の対象では変更できない所も/);
   // The same goes for an entry that could not be read until now.
   const repaired = add({ repository: shop }, { faults: { all: fault('branch が不正です') } });
   assert.equal(repaired?.kind, 'loosened');
@@ -282,7 +414,11 @@ test('a definition that nobody can read is replaced without a comparison', () =>
       ['changed', 'operator'],
     ],
   );
-  assert.match(impacts[1].message, /比べられません.*対象 web は、リポジトリ全体/);
+  // The limit on changes of the other one does not limit what is fetched.
+  assert.match(
+    impacts[1].message,
+    /比べられません.*対象 web、depot は、リポジトリ全体を取得します。対象 web は、リポジトリ全体を変更できます/,
+  );
 
   // One error after the other can be corrected.
   const still = outlook({ guidance: { fault: fault('規約のフォルダーがありません') } });

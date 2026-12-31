@@ -59,5 +59,26 @@ esac
   fi
 )
 export DEMO_API_KEY=synthetic-offline-demo-value
+
+# The only command a first start needs. The image comes from the files of this
+# directory. It is built again only if they differ, so a restart works offline.
+if [ "${1:-}" = start ]; then
+  shift
+  if ! node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 24 || (a === 24 && b >= 22) ? 0 : 1)' 2>/dev/null; then
+    echo 'Node.js 24.22 以降が必要です。node --version で確認してください。' >&2
+    exit 1
+  fi
+  if ! arch=$(docker version --format '{{.Server.Arch}}' 2>/dev/null); then
+    echo 'Docker に接続できません。Docker を起動してから、もう一度実行してください。' >&2
+    exit 1
+  fi
+  made=$(cat docker/Dockerfile docker/demo-cli.mjs docker/sacty-runtime docker/sacty-github bin/sacty-runtime | cksum | tr ' ' -)-$arch
+  if [ "$(docker image inspect --format '{{index .Config.Labels "sacty.demo"}}' sacty-v2-demo:dev 2>/dev/null || :)" != "$made" ]; then
+    echo 'デモ用の作業イメージを準備します。初回は Node.js のベースイメージを取得します。'
+    docker build --platform "linux/$arch" --target demo --label "sacty.demo=$made" -t sacty-v2-demo:dev -f docker/Dockerfile .
+  fi
+  echo '表示された URL をブラウザーで開いてください。Ctrl+C で止まり、同じコマンドで続きから再開します。'
+  set -- serve -listen "127.0.0.1:${DEMO_PORT:-4780}" "$@"
+fi
 if [ "$#" = 0 ]; then set -- serve; fi
 exec bin/sacty-v2 -config examples/sacty-v2.demo.yaml -state .local/demo/sacty-v2 "$@"

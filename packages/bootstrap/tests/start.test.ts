@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -64,6 +64,18 @@ test('a database on a server needs its secret but no directory', async (t) => {
     });
   }
   await isMissing(state);
+});
+
+test('a directory with only the settings of another product is refused and left alone', async (t) => {
+  const dir = await tempDir(t);
+  const config = join(dir, 'sacty-v2.yaml');
+  const state = join(dir, 'other');
+  await writeFile(config, settings);
+  await mkdir(state, { mode: 0o700 });
+  await writeFile(join(state, 'config.yaml'), 'gateway: {}\n');
+  await assert.rejects(openService({ config, state }), shows(/確認できないデータ.*空のディレクトリ/));
+  assert.deepEqual(await readdir(state), ['config.yaml']);
+  assert.equal(await readFile(join(state, 'config.yaml'), 'utf8'), 'gateway: {}\n');
 });
 
 test('a start that fails explains the reason and creates nothing', async (t) => {

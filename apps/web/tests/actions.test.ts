@@ -499,6 +499,16 @@ describe('差分を承認する前の注意', () => {
     }
   });
 
+  it('取得範囲を絞った依頼だけ、修正の後も、範囲の外は未確認と示す', () => {
+    const source_paths = ['src', 'test'];
+    const note = '<p>この依頼は取得範囲を絞っています。範囲の外での利用や影響は未確認です。</p>';
+    assert.equal(notes(detail({ source_paths })), note);
+    const revised = { summary: '変わったファイル 1 件' };
+    assert.ok(notes(detail({ source_paths }, { revised })).startsWith(note));
+    // 変更範囲だけを絞った依頼では、担当はリポジトリ全体を読める。
+    assert.equal(notes(detail({ input: { ...task().input, allowed_paths: ['src'] } })), '');
+  });
+
   it('検証の注意は 3 件まで開いて示し、比較できなかったものも数える', () => {
     const run = { candidate_id: 'candidate-a', digest: 'digest-a', scope: '' };
     const behavior = [

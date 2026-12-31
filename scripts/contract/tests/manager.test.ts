@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
@@ -37,10 +39,9 @@ case "$1 $2" in
 esac
 `;
 
+/** ソケットのパスには上限がある。ソースは深い場所にも展開されるので、その下には作らない。 */
 async function directory(t: TestContext): Promise<string> {
-  const local = path.join(root, '.local');
-  await mkdir(local, { recursive: true });
-  const created = await mkdtemp(path.join(local, 'mt.'));
+  const created = await mkdtemp(path.join(tmpdir(), 'sacty-'));
   t.after(() => rm(created, { recursive: true, force: true }));
   return created;
 }
@@ -123,6 +124,19 @@ test('独立した実装は、ほかの利用者も入れるディレクトリ�
   t.after(() => manager.abandon());
 
   await assert.rejects(manager.start(), /起動せずに終了/);
+});
+
+test('長すぎるソケットの指定は書き換えず、Manager を起動する前に直し方を示して断る', () => {
+  const socket = `/${'あ'.repeat(33)}/x.sock`;
+  const options = ['--import', 'tsx', 'scripts/contract/manager.ts', '--socket', socket, '--image', image];
+  const command = [process.execPath, '--eval', 'console.log("started")'];
+  const { status, stdout, stderr } = spawnSync(process.execPath, [...options, '--', ...command], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  assert.deepEqual({ status, stdout }, { status: 1, stdout: '' });
+  assert.match(stderr, /103 バイト.*--socket に.*0700/);
 });
 
 test('稼働中の Manager のソケットを、別の Manager の検査に使わない', async (t) => {

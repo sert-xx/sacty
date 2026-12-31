@@ -44,6 +44,7 @@ export function listLines(projects: readonly ProjectRow[]): string[] {
 export function previewLines(name: string, preview: ProjectPreview): string[] {
   const { commit, context, context_fault: fault, definition, url, warnings = [] } = preview;
   const targets = listTargets(preview);
+  const shortened = targets.some(shortensPaths);
   const { format } = definition.context;
   const guidance =
     context === undefined
@@ -58,6 +59,7 @@ export function previewLines(name: string, preview: ProjectPreview): string[] {
     row('定義の Git の版', `${url}@${shortDigest(commit)}`),
     '',
     ...targetLines(targets),
+    ...(shortened ? [row('範囲の全件', `-json projects ${name} の definition.targets`)] : []),
     row('コードを変えない依頼の作業環境', definition.base_environment),
     '',
     ...guidance,
@@ -114,7 +116,7 @@ function targetLines(targets: readonly Target[]): string[] {
     if (limit === undefined) return [row(`  ${name}`, ...describeTarget(definition, environments))];
     const { branch = '既定のブランチ', repository } = definition;
     return [
-      row(`  ${name}`, repository, branch, '相談や調査だけに使えます'),
+      row(`  ${name}`, repository, branch, '相談や調査だけに使えます', fetchedCell(definition)),
       row('    ほかの依頼に使えない理由', limit.message),
     ];
   });
@@ -122,17 +124,42 @@ function targetLines(targets: readonly Target[]): string[] {
 }
 
 function describeTarget(target: TargetDefinition, environments: string[] | undefined): string[] {
-  const { allowed_paths: paths, branch, checks = [], repository } = target;
+  const { allowed_paths, branch, checks = [], repository, source_paths } = target;
   const cells = [
     repository,
     branch ?? '既定のブランチ',
     environments === undefined
       ? '環境は許可されたものから選定'
       : `環境 ${brief(environments.join('、'))}（先頭を優先）`,
+    fetchedCell(target),
+    // Without its own list, everything that is fetched may be changed.
+    `変更範囲 ${describePaths(allowed_paths ?? source_paths)}`,
   ];
-  if (paths !== undefined) cells.push(`変更範囲 ${brief(paths.join('、'))}`);
   if (checks.length > 0) cells.push(`検証 ${brief(checks.map((check) => check.join(' ')).join(' / '))}`);
   return cells;
+}
+
+/** Always shown, or a limit on changes would look like a limit on what the AI receives. */
+function fetchedCell({ source_paths: paths }: TargetDefinition): string {
+  return `取得範囲 ${describePaths(paths)}`;
+}
+
+/** A cut list has its number, because it can end in the middle of a path. */
+function describePaths(paths: string[] | undefined): string {
+  if (paths === undefined) return 'リポジトリ全体';
+  const text = brief(paths.join('、'));
+  return isCut(paths) ? `${text}（全 ${paths.length} 件）` : text;
+}
+
+function isCut(paths: string[] = []): boolean {
+  const text = paths.join('、');
+  return brief(text) !== text;
+}
+
+/** Only for the paths that the line of the target shows. */
+function shortensPaths({ definition, fault, limit }: Target): boolean {
+  if (definition === undefined || fault !== undefined) return false;
+  return isCut(definition.source_paths) || (limit === undefined && isCut(definition.allowed_paths));
 }
 
 function requestLines(name: string, preview: ProjectPreview, targets: readonly Target[]): string[] {

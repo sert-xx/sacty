@@ -6,7 +6,13 @@ import { root } from '../bundle.js';
 
 const read = (name: string) => readFileSync(path.join(root, name), 'utf8');
 const guide = path.join('docs', 'guide.md');
-const documents = ['README.md', 'SECURITY.md', ...globSync(['docs/*.md', 'docker/images/*.md'], { cwd: root })];
+const documents = [
+  'README.md',
+  'README.en.md',
+  'SECURITY.md',
+  'START.md',
+  ...globSync(['docs/*.md', 'docker/images/*.md'], { cwd: root }),
+];
 
 /** 正規表現の最初の括弧に一致した文字列を、出てくる順に返す。 */
 const capture = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map(([, value]) => value);

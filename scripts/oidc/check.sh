@@ -27,11 +27,23 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
+compose() {
+  SACTY_IMAGE=sacty.invalid/check SACTY_SETTINGS_FILE=/dev/null SACTY_OIDC_SECRETS="$lab" \
+    SACTY_V2_PUBLIC_ORIGIN=$origin SACTY_OIDC_ISSUER=$issuer SACTY_OIDC_CLIENT_ID=$client \
+    docker compose --env-file /dev/null -f examples/oidc/compose.yaml "$@"
+}
 # The example must start the same image that is checked here.
-if ! SACTY_IMAGE=sacty.invalid/check SACTY_SETTINGS_FILE=/dev/null SACTY_OIDC_SECRETS="$lab" \
-  SACTY_V2_PUBLIC_ORIGIN=$origin SACTY_OIDC_ISSUER=$issuer SACTY_OIDC_CLIENT_ID=$client \
-  docker compose --env-file /dev/null -f examples/oidc/compose.yaml config --images | grep -Fxq "$proxy"; then
+if ! compose config --images | grep -Fxq "$proxy"; then
   echo "compose.yaml が $proxy を使いません。" >&2
+  exit 1
+fi
+# Compose has to accept the layer for the Manager on top of it. Nothing is started.
+if ! (
+  export SACTY_DB_DSN=check SACTY_AI=check SACTY_GITHUB_READ=check SACTY_TEAM_PROJECTS='{}'
+  export SACTY_MANAGER_DIR="$lab"
+  compose -f examples/oidc/manager.compose.yaml config --quiet
+); then
+  echo 'manager.compose.yaml を compose.yaml に重ねられません。' >&2
   exit 1
 fi
 

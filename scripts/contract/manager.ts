@@ -28,7 +28,9 @@ function parse(args: string[]) {
   if (!socket || !image) throw new Error(usage);
   const path = resolve(socket);
   if (Buffer.byteLength(path) > 103) {
-    throw new Error('ソケットの絶対パスが 103 バイトを超えます。浅い場所に展開してください');
+    throw new Error(
+      'ソケットの絶対パスが 103 バイトを超えます。--socket に短い専用ディレクトリ（0700）の下を指定してください',
+    );
   }
   return { socket: path, image, docker, command: positionals };
 }

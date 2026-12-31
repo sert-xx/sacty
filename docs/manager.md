@@ -72,9 +72,19 @@ node examples/manager/local.mjs .local/agent-manager/api.sock sacty-v2-demo:dev
 
 | 操作 | Manager の運用設定に必要なもの |
 |---|---|
-| `projects` に書いたプロジェクトの取得 | この Manager を使う `source: github` のプロジェクトに、同じ `github`。`source.paths` は `source_paths` と順序まで一致させる |
-| URL で登録したプロジェクトの作業対象の取得 | `git_access.repositories` に作業対象の URL。`source.paths` は指定できず、全体を取得する。`projects` で同じリポジトリの `source_paths` を絞っていると取得できない |
+| `projects` に書いたプロジェクトの取得 | この Manager を使う `source: github` のプロジェクトに、同じ `github`。取得できる範囲は下の表のとおり |
+| URL で登録したプロジェクトの作業対象の取得 | `git_access.repositories` に作業対象の URL。`projects` に同じリポジトリがあれば、その `source_paths` にも従う |
 | 公開 | `-publish` と、この Manager を使う `source: github` のプロジェクトに、同じ `github` と `branch`。**`git_access.repositories` だけでは公開できない** |
+
+取得する範囲（`source.paths`）は、作業対象の `source_paths` で決まり、省くと全体です。Manager は、運用設定が許す範囲と照合し、合わなければ取得を始めずに `403 access` を返します。
+
+| 同じリポジトリの、この Manager を使う `source: github` のプロジェクト | 取得できる範囲 |
+|---|---|
+| `source_paths` を書いたものだけがある | 書いた内容と順序まで同じ指定だけ。その一部や全体は、`git_access.repositories` にあっても断る |
+| `source_paths` のないものがある | 全体と、その中の一部 |
+| ない | `git_access.repositories` にあれば、全体と、その中の一部。なければ取得できない |
+
+**公開のために `source_paths` のないプロジェクトを足すと、そのリポジトリ全体の取得も許します。** 範囲を絞った別のプロジェクトがあっても変わりません。取得も絞るなら、同じリポジトリのプロジェクトすべてに `source_paths` を書き、作業対象の指定と順序までそろえます。範囲の違う作業対象があれば、プロジェクトを分けます。
 
 URL で登録したプロジェクトから公開するときの書き方は、[Manager から PR を作る](git-project.md#manager-から-pr-を作る)にあります。
 
@@ -155,7 +165,7 @@ URL で登録したプロジェクトから公開するときの書き方は、[
 
 ローカルの入力だけを扱う実装では不要です。その場合、`spec.remote: true` の `ensure` には `403 access` を返し、`inspect` と `remove` は未登録のイメージと同じ扱いにします。
 
-- **取得**：`spec.remote: true` の環境は、`local` の代わりに `github-stdin` を指定して起動します。最初の `load` に Runtime が `need_bootstrap` を返したら、同じ JSON に `bootstrap`（トークンの base64）を足して送り直します。Runtime は認証を環境に残しません。取得済みなら、認証なしで同じ `manifest` を返します。
+- **取得**：`spec.remote: true` の環境は、`local` の代わりに `github-stdin` を指定して起動します。最初の `load` に Runtime が `need_bootstrap` を返したら、同じ JSON に `bootstrap`（トークンの base64）を足して送り直します。Runtime は認証を環境に残しません。取得済みなら、認証なしで同じ `manifest` を返します。`source.paths` は取得する範囲です。落とすとリポジトリ全体を読むので、許可と照合したうえで、変えずに渡してください。
 - **公開**：新しいコンテナで `/usr/local/bin/sacty-github --github-stdin` を実行します。標準入力には `publication` の項目と `bootstrap` を一つの JSON で渡します。こちらの `bootstrap` は base64 にしないトークンです。標準出力の 40 桁の SHA を `head` として返します。
 
 公開に失敗し、その理由を証明できた場合だけ、コマンドは終了コード 1 で次の JSON を標準出力に書きます。Manager は対応する符号を返せます。
@@ -178,16 +188,17 @@ URL で登録したプロジェクトから公開するときの書き方は、[
 | 標準版と独立実装の動作 | `make manager-test` | 上記と Git、手元の Docker |
 | 標準版と使い捨ての Kubernetes | `make demo-setup` の後に `sh scripts/test-kubernetes.sh` | 上記と kind、kubectl。[詳細](cloud.md#手元の-kind-で確かめる) |
 
-下の二つで使う [検収試験](../scripts/contract/manager.ts) は Manager API だけを使い、外から実装を確かめます。実際に一時環境を作って破棄します。送るのは合成データだけで、外部サービスや実認証は使いません。設定とソケットは `.local` の一時ディレクトリに作り、利用者の設定や認証は Manager に渡しません。
+下の二つで使う [検収試験](../scripts/contract/manager.ts) は Manager API だけを使い、外から実装を確かめます。実際に一時環境を作って破棄します。送るのは合成データだけで、外部サービスや実認証は使いません。Manager の設定とソケットは `/tmp` の下の専用ディレクトリに作り、終わると消します。ソースを深い場所に展開しても、ソケットのパスは上限を超えません。利用者の設定や認証は Manager に渡しません。
 
-自分の実装には、起動コマンドを `--` の後に指定します。ソケットは専用ディレクトリ（0700）に置き、`/usr/local/bin/node` が入ったワーカーのイメージを登録してください。次は独立実装の例です。
+自分の実装には、起動コマンドを `--` の後に指定します。ソケットは短い専用ディレクトリ（0700）に置き、`/usr/local/bin/node` が入ったワーカーのイメージを登録してください。次は独立実装の例です。
 
 ```sh
 make demo-setup
-mkdir -p -m 700 .local/manager-contract
+dir=$(mktemp -d /tmp/sacty-contract.XXXXXXXX)
 node --import tsx scripts/contract/manager.ts \
-  --socket .local/manager-contract/api.sock --image sacty-v2-demo:dev --docker \
-  -- node examples/manager/local.mjs .local/manager-contract/api.sock sacty-v2-demo:dev
+  --socket "$dir/api.sock" --image sacty-v2-demo:dev --docker \
+  -- node examples/manager/local.mjs "$dir/api.sock" sacty-v2-demo:dev
+rmdir "$dir"
 ```
 
 確認するのは次の点です。

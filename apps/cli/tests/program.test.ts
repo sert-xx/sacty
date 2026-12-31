@@ -18,7 +18,7 @@ test('the help and the version need no settings', async () => {
     assert.equal(started.opened.length, 0);
   }
   for (const args of [['version'], ['-version'], ['--version']]) {
-    assert.equal(await output(args, {}, { env }), 'sacty-v2 2.0.0-dev\n');
+    assert.equal(await output(args, {}, { env }), 'sacty-v2 2.0.0-rc.1\n');
   }
 });
 

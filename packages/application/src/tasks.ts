@@ -130,15 +130,7 @@ export function openTasks(store: TaskStore): Tasks {
     },
 
     async list(limit) {
-      return (await store.list(limit)).map((record) => {
-        if ('damaged' in record) return record;
-        try {
-          return restore(record).task;
-        } catch (error) {
-          if (error instanceof DamagedTaskError) return error.task;
-          throw error;
-        }
-      });
+      return (await store.list(limit)).map(readEntry);
     },
 
     async create({ key, input_hash }, task, { event, objects, page }) {
@@ -172,6 +164,17 @@ export function openTasks(store: TaskStore): Tasks {
 
     pinned: (task) => read(task, pinName(task), task.pin_digest),
   };
+}
+
+/** One entry among others. A damaged task is named instead of left out. */
+export function readEntry(record: TaskRecord | DamagedTask): Task | DamagedTask {
+  if ('damaged' in record) return record;
+  try {
+    return restore(record).task;
+  } catch (error) {
+    if (error instanceof DamagedTaskError) return error.task;
+    throw error;
+  }
 }
 
 /** What a later change can never alter, whoever makes it. Only `save` adds an operation to the others. */

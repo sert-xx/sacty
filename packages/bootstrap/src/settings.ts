@@ -6,6 +6,7 @@ import { readPricing } from '@sacty/config/pricing';
 import { readRegistry, type Registry } from '@sacty/config/registry';
 import type { Config } from '@sacty/contracts/config';
 import type { PriceList, Pricing } from '@sacty/contracts/pricing';
+import { defaultBaseEnvironment } from '@sacty/contracts/project';
 
 import type { StartOptions } from './paths.js';
 
@@ -55,6 +56,7 @@ export async function loadSettings(
       ...describeUnusedGuidance(config),
       ...describeUnusedChecks(config),
       ...describeUnusedProposals(config),
+      ...describeBaseImage(config),
       ...describeReplacedPrices(config.pricing),
       ...describeGaps(config, file === undefined),
     ],
@@ -180,6 +182,24 @@ function describeReplacedPrices({ backends = {}, common, edition }: Pricing): st
   const listed = places.map(([place, models]) => `${place}（${models}）`).join('、');
   return [
     `費用の計算に、運用者が指定した単価を使います。${listed}。指定のない項目は、内蔵の ${edition} 版の単価です`,
+  ];
+}
+
+/**
+ * Written environments replace the standard ones, but the standard backend keeps
+ * its image. On a host where another program owns that name, the tasks without an
+ * environment would start in the image of that program instead of reporting that
+ * their own is missing.
+ */
+function describeBaseImage({ backends, defaults, environments, registrations = {} }: Config): string[] {
+  const name = defaultBaseEnvironment;
+  if (Object.keys(registrations).length === 0) return [];
+  if (environments === undefined || Object.hasOwn(environments, name)) return [];
+  // The operator has written any other backend, and with it the image to use.
+  const image = standardConfig().backends?.[defaults.backend]?.image;
+  if (image === undefined || backends?.[defaults.backend]?.image !== image) return [];
+  return [
+    `運用設定の environments に ${name} がないため、コードを変えない依頼と作業環境の選択には、標準の ${image} を使います（プロジェクトが別の作業環境を指定した場合を除く）。別の名前で用意したか、この名前をほかの製品が使っているなら、environments に ${name} を加えて image を指定し、再起動してください`,
   ];
 }
 

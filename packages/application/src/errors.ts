@@ -50,6 +50,7 @@ const storeKinds: Readonly<Record<StoreErrorCode, FailureKind>> = {
   database: 'unavailable',
   address: 'unavailable',
   directory: 'unavailable',
+  absent: 'unavailable',
   storage: 'unavailable',
 };
 

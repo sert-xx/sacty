@@ -7,7 +7,6 @@ import {
   mkdtempSync,
   openSync,
   readdirSync,
-  readSync,
   rmSync,
   type Stats,
 } from 'node:fs';
@@ -18,7 +17,10 @@ import { pathToFileURL } from 'node:url';
 import { StoreError } from '@sacty/contracts/store';
 
 const databaseFile = 'sacty-v2.db';
+/** SQLite adds these files next to a database. */
+const suffixes = ['-wal', '-shm', '-journal'];
 const stagingPrefix = '.create-';
+const stagedFiles: ReadonlySet<string> = new Set(['', ...suffixes].map((suffix) => databaseFile + suffix));
 
 // Written to the file header when the file is created. Existing data is
 // recognized by these values. Increase the format whenever stored data changes
@@ -43,23 +45,26 @@ const tables = `
     PRIMARY KEY(task,name));
   CREATE INDEX objects_by_name ON objects(name,task);`;
 
-export function prepareDirectory(directory: string): string {
+/** With `existing`, a missing directory is reported instead of created. */
+export function prepareDirectory(directory: string, existing: boolean): string {
   if (!directory) throw new StoreError('directory');
   const path = resolve(directory);
-  mkdirSync(path, { recursive: true, mode: 0o700 });
+  if (!existing) mkdirSync(path, { recursive: true, mode: 0o700 });
+  else if (find(path) === undefined) throw new StoreError('absent');
   const info = lstatSync(path);
   if (!info.isDirectory() || (info.mode & 0o077) !== 0) throw new StoreError('directory');
   return path;
 }
 
 /**
- * Starts a journal in a directory without one, or continues a journal of this
- * format. Anything else is refused before SQLite could write to it, recover it
- * or add a file next to it.
+ * Starts a journal in an empty directory, unless only an existing one is
+ * wanted, or continues a journal of this format. Anything else is refused before
+ * SQLite could write to it, recover it or add a file next to it.
  */
-export function openJournal(directory: string): DatabaseSync {
+export function openJournal(directory: string, existing: boolean): DatabaseSync {
   const path = join(directory, databaseFile);
   if (inspect(path) === 'unused') {
+    if (existing) throw new StoreError('absent');
     create(path);
     if (inspect(path) === 'unused') throw new StoreError('storage');
   }
@@ -102,7 +107,7 @@ function find(path: string): Stats | undefined {
 function inspect(path: string): 'unused' | 'journal' {
   // Look at the database last. Other processes may be creating it, and SQLite
   // adds the other files only next to an existing database.
-  const beside = ['-wal', '-shm', '-journal'].map((suffix) => find(path + suffix));
+  const beside = suffixes.map((suffix) => find(path + suffix));
   const main = find(path);
   // Through a link, SQLite would change a file that is kept elsewhere. Links in
   // the parent path are fine: /tmp is one on macOS.
@@ -113,8 +118,10 @@ function inspect(path: string): 'unused' | 'journal' {
   if (main === undefined) {
     // SQLite would delete a WAL without a database, although it may hold somebody's last changes.
     if (beside.some((info) => info !== undefined)) throw new StoreError('storage');
-    if (hasOtherDatabase(dirname(path))) throw new StoreError('storage');
-    return 'unused';
+    if (isVacant(dirname(path))) return 'unused';
+    // Another process may have completed the database since we looked for it.
+    if (find(path) === undefined) throw new StoreError('storage');
+    return inspect(path);
   }
   if (!isRecognized(path)) throw new StoreError('storage');
   if (main.nlink > 1) {
@@ -153,24 +160,27 @@ function matches(path: string, unfinished: boolean): boolean {
   }
 }
 
-/** Refuses to start among the data of another product or version, whatever name its database has. */
-function hasOtherDatabase(directory: string): boolean {
-  const magic = 'SQLite format 3\0';
-  const head = Buffer.alloc(magic.length);
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    // Another process may be creating our files at this moment. They have been checked by name.
-    if (!entry.isFile() || entry.name.startsWith(databaseFile)) continue;
-    const path = join(directory, entry.name);
-    // The lock file of a scheduler is empty. Opening it here could drop its lock.
-    if ((find(path)?.size ?? 0) < magic.length) continue;
-    const file = openSync(path, 'r');
-    try {
-      if (readSync(file, head) === magic.length && head.toString('latin1') === magic) return true;
-    } finally {
-      closeSync(file);
-    }
+/**
+ * Whatever is in the directory may belong to another product or version, even
+ * without a database. No file is opened to find out. Only the creations of other
+ * processes, running or interrupted, do not count.
+ */
+function isVacant(directory: string): boolean {
+  return readdirSync(directory, { withFileTypes: true }).every(
+    (entry) =>
+      entry.isDirectory() && entry.name.startsWith(stagingPrefix) && isStaging(join(directory, entry.name)),
+  );
+}
+
+function isStaging(directory: string): boolean {
+  try {
+    return readdirSync(directory, { withFileTypes: true }).every(
+      (entry) => entry.isFile() && stagedFiles.has(entry.name),
+    );
+  } catch (error) {
+    // The process that created it has removed it since.
+    return error instanceof Error && 'code' in error && error.code === 'ENOENT';
   }
-  return false;
 }
 
 /**

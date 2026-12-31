@@ -1,5 +1,6 @@
 import type { Backend, Config, Environment, Project } from '@sacty/contracts/config';
 import type { Option } from '@sacty/contracts/job';
+import { definitionFiles } from '@sacty/contracts/project';
 import type { ContextSnapshot, NewInput, Survey } from '@sacty/contracts/task';
 import { lookup } from '@sacty/domain/policy/shape';
 import {
@@ -198,29 +199,25 @@ export async function findEnvironments(
 }
 
 /**
- * Only source paths let GitHub list a very large repository in parts. The
- * settings can state them, but a definition in Git cannot, so the advice differs.
+ * Only source paths let GitHub list a very large repository in parts. Who can
+ * state them depends on where the project is defined.
  */
 function tooLarge(name: string, { project, registered }: Place, cause: Error): ApplicationError {
-  const sentences = [cause.message];
+  const narrowed = project.source_paths !== undefined;
+  const paths = narrowed
+    ? 'source_paths を、さらに小さいフォルダーやファイルに分けて書き'
+    : 'source_paths に、変更するコード、テスト、依存の定義を含むフォルダーやファイルだけを書き';
+  const sentences = [
+    cause.message,
+    registered === undefined
+      ? `運用者が運用設定の projects.${name}.${paths}、再起動してください。Manager を使う場合は、その運用設定も同じにします`
+      : `プロジェクトの編集者が、登録した Git の ${definitionFiles.repositories} で、対象 ${registered.target} の ${paths}、既定ブランチに反映してください`,
+    narrowed
+      ? 'それでも同じ表示になるなら、途中のフォルダーの直下に項目が多すぎるため、その場所は扱えません'
+      : 'allowed_paths や依頼の変更範囲を絞っても進めません',
+  ];
   if (registered !== undefined) {
-    sentences.push(
-      'Git の URL で登録したプロジェクトでは、リポジトリ全体の一覧が必要です。allowed_paths や依頼の変更範囲を絞っても進めません',
-      'コードを読まない相談や調査は、対象を指定せずに依頼できます',
-      'コードを扱うなら、運用者が運用設定の projects に、登録とは別の名前で source: github と source_paths を指定した対象を用意し、その名前で依頼してください。登録した Git の規約は、その対象には効きません',
-      // The first project in the settings would replace the registrations and the standard environments.
-      '今の運用設定に projects がなければ、そこには加えず、別の運用設定と別の -state で動かしてください。加えると、登録と標準の作業環境が使われなくなります',
-    );
-  } else if (project.source_paths === undefined) {
-    sentences.push(
-      `運用者が運用設定の projects.${name}.source_paths に、変更するコード、テスト、依存の定義を含むフォルダーやファイルだけを書き、再起動してください。Manager を使う場合は、その運用設定も同じにします`,
-      'allowed_paths や依頼の変更範囲を絞っても進めません',
-    );
-  } else {
-    sentences.push(
-      `運用者が運用設定の projects.${name}.source_paths を、さらに小さいフォルダーやファイルに分けて書き、再起動してください。Manager を使う場合は、その運用設定も同じにします`,
-      'それでも同じ表示になるなら、途中のフォルダーの直下に項目が多すぎるため、その場所は扱えません',
-    );
+    sentences.push('コードを読まない相談や調査は、対象を指定せずに依頼できます');
   }
   return new ApplicationError('scope', sentences.join('。'), { cause });
 }

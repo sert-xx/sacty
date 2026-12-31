@@ -9,9 +9,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { maxManagerRequest, PublicationError, type PublicationRejection } from '@sacty/contracts/backend';
 import { rejectionStatus } from '@sacty/execution/http/messages';
 
+import { managerAccess } from '../src/access.js';
 import { createManagerServer, createProbeServer } from '../src/server.js';
 import type { ManagerService } from '../src/service.js';
-import { project, publication, service, spec, target } from './support.js';
+import { commit, config, project, publication, service, spec, target } from './support.js';
 
 const headers = ['Host: kouba.local', 'X-Kouba-Protocol: 2', 'Content-Type: application/json'];
 const body = JSON.stringify({ spec });
@@ -151,6 +152,39 @@ test('a body outside the contract starts nothing', async (t) => {
     assert.match(await send(port, item), /^HTTP\/1\.1 400 [^]*\r\n\r\n\{"error":"invalid"\}$/);
   }
   assert.deepEqual(calls, []);
+});
+
+test('a part of a listed repository is loaded as requested, but not published', async (t) => {
+  const loaded: unknown[] = [];
+  const entry = { digest: 'd'.repeat(64), lines: 1, bytes: 1 };
+  const manifest = { commit, entries: { 'src/a': entry } };
+  const git_access = { repositories: ['https://github.com/example/warehouse.git'] };
+  const manager = service({
+    access: managerAccess(config({ git_access }), 'manager'),
+    publisher: async () => assert.fail('unexpected publication'),
+    target: target({
+      load: async (_spec, source) => {
+        loaded.push(source);
+        return manifest;
+      },
+    }),
+  });
+  const port = await start(t, manager);
+  const source = { commit, github: 'example/warehouse', paths: ['src'], files: null };
+  const load = (change: object): Promise<string> => {
+    const content = { spec: { ...spec, remote: true }, source: { ...source, ...change } };
+    return send(port, { line: 'POST /v2/load HTTP/1.1', body: JSON.stringify(content) });
+  };
+  assert.match(await load({}), /^HTTP\/1\.1 200 /);
+  for (const paths of [[], ['src', 'src'], ['./src'], ['src/'], ['../src'], ['/src'], ['.env']]) {
+    assert.match(await load({ paths }), /^HTTP\/1\.1 400 /, JSON.stringify(paths));
+  }
+  assert.match(await load({ github: 'example/other' }), /^HTTP\/1\.1 403 /);
+  assert.deepEqual(loaded, [source]);
+
+  const content = JSON.stringify({ publication: { ...publication, github: source.github } });
+  const published = await send(port, { line: 'POST /v2/publish HTTP/1.1', body: content });
+  assert.match(published, /^HTTP\/1\.1 422 [^]*\{"error":"unwritten"\}$/);
 });
 
 test('an unknown failure exposes nothing', async (t) => {

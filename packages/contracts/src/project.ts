@@ -40,7 +40,9 @@ export interface TargetDefinition {
   branch?: string;
   /** Preferred ones first. If omitted, all permitted ones in the order of the settings. */
   environments?: string[];
-  /** Paths that may be edited. The whole repository if omitted. */
+  /** Paths that may be read and sent. The whole repository if omitted. */
+  source_paths?: string[];
+  /** Paths that may be edited, all of them readable. Everything that may be read if omitted. */
   allowed_paths?: string[];
   /** Selects from the checks that the operator has registered. It cannot introduce a command. */
   checks?: string[][];

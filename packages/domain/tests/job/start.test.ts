@@ -60,6 +60,9 @@ test('what depends on the files is left to the runtime', () => {
   assert.deepEqual(stopped('claude', rule('Glob'), {}), ['implement']);
   assert.equal(needsFiles(worker('claude', 'review', [], {})), false);
   assert.equal(needsFiles(worker('claude', 'review', [])), true);
+  for (const stage of ['plan', 'replan', 'implement'] as const) {
+    assert.equal(needsFiles(worker('claude', stage, [], {})), true, stage);
+  }
 });
 
 /** The stages that the other CLI can take over from this one. */

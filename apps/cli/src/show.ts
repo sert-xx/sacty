@@ -4,6 +4,7 @@ import type { Command, CommandContext } from './command.js';
 import { invalid, splitTask } from './extra/arguments.js';
 import { printJson, printLines } from './extra/output.js';
 import { CommandOptions } from './options.js';
+import { scopeLines } from './show/approval.js';
 import { costLines } from './show/costs.js';
 import { detailLines } from './show/detail.js';
 import { changeLines, guidanceLines } from './show/guidance.js';
@@ -44,8 +45,15 @@ export const show: Command = {
       return;
     }
     const detail = await service.detail(id, signal);
-    if (context.json || context.remote) printJson(context, detail);
-    else printLines(context, detailLines(detail, await currentConfig(context)));
+    if (!context.json && !context.remote) {
+      printLines(context, detailLines(detail, await currentConfig(context)));
+      return;
+    }
+    printJson(context, detail);
+    if (context.json) return;
+    // The JSON alone does not tell a person what an approval leaves open.
+    const notes = scopeLines(detail, '範囲は JSON の task.source_paths');
+    if (notes.length > 0) printLines({ ...context, write: context.remark }, notes);
   },
 };
 

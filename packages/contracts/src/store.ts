@@ -75,6 +75,9 @@ const messages = {
   address:
     '保存先の接続文字列を解釈できません。接続先、利用者、DB 名と、対応している項目だけを指定してください',
   directory: '状態の保存先には権限 0700 の専用ディレクトリを使用してください',
+  // An empty place says nothing about the tasks that somebody is looking for.
+  absent:
+    '指定した保存先に Sacty v2 の履歴がありません。新しい履歴は作っていません。-state、-config、-driver、-dsn-ref と SACTY_V2_ で始まる環境変数が、serve を動かしたときと同じか確認してください',
   // Existing data was left alone, not lost.
   storage:
     '保存先に、この版が作成したと確認できないデータがあります。内容は変更していません。新しく始める場合は、ほかと共有しない空のディレクトリまたは DB を指定してください。使用中の保存先の場合は、版の違い、リンク、破損を確認してください',
@@ -191,12 +194,24 @@ export interface ProposalRecords {
   find(references: readonly string[]): Promise<ProposalRecord[]>;
 }
 
-/** Also keeps what belongs to no task. */
+/** Also keeps what belongs to no task, and can be read from one end to the other. */
 export interface OpenedStore extends Store {
   readonly proposalRecords: ProposalRecords;
+  /**
+   * The tasks whose ID follows the given one, in the order of their IDs. Begin
+   * with '' and go on after the last ID until nothing is left. Unlike `list`,
+   * this reaches every task, and never holds more than `limit` of them.
+   */
+  scan(after: string, limit: number): Promise<(TaskRecord | DamagedTask)[]>;
+  /** How often tasks have been saved so far. The same number twice means that none has changed in between. */
+  saves(): Promise<number>;
 }
 
-export type StoreOptions =
+export type StoreOptions = (
   | { driver: 'sqlite'; directory: string }
   /** `dsn` is the resolved connection string, not a reference to it. */
-  | { driver: 'postgres' | 'mysql'; dsn: string };
+  | { driver: 'postgres' | 'mysql'; dsn: string }
+) & {
+  /** Only opens what is there. Rejects with `absent`, and creates nothing, if there is no journal. */
+  existing?: boolean;
+};

@@ -1,0 +1,25 @@
+# Add this after compose.yaml to work with a Manager on the same Linux host. It
+# gives Sacty what the settings in sacty-v2.yaml refer to. The login proxy gets
+# none of it, and no container can control Docker. See docs/oidc-docker.md.
+services:
+  sacty:
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    environment:
+      SACTY_DB_DSN: ${SACTY_DB_DSN:?set the connection string of the shared database}
+      SACTY_AI: ${SACTY_AI:?set the credential of the AI service}
+      # The name differs outside, so that a GH_TOKEN with more rights in the shell
+      # of the operator is never passed on by accident.
+      GH_TOKEN: ${SACTY_GITHUB_READ:?set a GitHub token that can only read}
+      # Also renamed. A command line started from the same shell would read
+      # SACTY_PROJECTS_JSON and use these projects instead of its own.
+      SACTY_PROJECTS_JSON: ${SACTY_TEAM_PROJECTS:?set the names and Git URLs of the projects}
+    volumes:
+      # The directory instead of the socket, which every start of the Manager
+      # replaces. Sacty requires that SACTY_UID owns it. Connecting works without
+      # a right to write here.
+      - type: bind
+        source: ${SACTY_MANAGER_DIR:?set the absolute path of the directory with the Manager socket}
+        target: /etc/manager
+        read_only: true
+        bind: { create_host_path: false }

@@ -60,6 +60,7 @@ test('the content is not inlined if anything else may be needed', () => {
     ['knowledge', (r) => (r.context.knowledge = { note: document('read on demand') })],
     ['other provider', (r) => (r.agent = { provider: 'codex' })],
     ['planning', (r) => (r.stage = 'plan')],
+    ['planning again', (r) => (r.stage = 'replan')],
     ['binary', (r) => (r.files['src/bin'] = file(Uint8Array.of(0)))],
     ['invalid text', (r) => (r.files['src/bin'] = file(Uint8Array.of(0xff)))],
     ['long', (r) => (r.files['src/extra'] = file('a'.repeat(4096)))],

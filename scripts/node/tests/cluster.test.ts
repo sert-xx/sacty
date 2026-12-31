@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -12,8 +13,11 @@ const recordCall = 'echo "${0##*/} $*" >>"$LOG"';
 const recordTarget = 'echo "${0##*/} $SACTY_TEST_KUBE_CONTEXT $KUBECONFIG" >>"$LOG"';
 
 async function laboratory(t: TestContext) {
-  const base = await mkdtemp(path.join(tmpdir(), 'sacty-cluster-test-'));
-  t.after(() => rm(base, { recursive: true, force: true }));
+  const directory = await mkdtemp(path.join(tmpdir(), 'sacty-cluster-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  // ソースは、ソケットのパスの上限より深い場所にも展開される。
+  const base = path.join(directory, '深い展開先'.repeat(8));
+  await mkdir(base);
   const log = path.join(base, 'log');
   for (const name of ['bin', 'scripts', 'tools', '.kube']) await mkdir(path.join(base, name));
   const program = (name: string, ...lines: string[]): Promise<void> =>
@@ -70,7 +74,10 @@ for (const arch of ['arm64', 'amd64']) {
       'test-service.sh kind-NAME DIR/kubeconfig',
       'kind delete cluster --name NAME --kubeconfig DIR/kubeconfig',
     ]);
-    assert.ok(calls.some((line) => /^node .*scripts\/contract\/manager\.ts .* -backend cluster$/.test(line)));
+    const contract = /^node .*scripts\/contract\/manager\.ts --socket (\S+) .* -backend cluster$/m;
+    const [, socket = ''] = contract.exec(calls.join('\n')) ?? [];
+    assert.ok(socket !== '' && Buffer.byteLength(socket) <= 103, `ソケット: ${socket}`);
+    assert.equal(existsSync(path.dirname(socket)), false);
     assert.deepEqual(await remaining(), []);
   });
 }

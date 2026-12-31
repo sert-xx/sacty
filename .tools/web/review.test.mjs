@@ -1,14 +1,17 @@
 // Runs offline with a synthetic provider. No model or GitHub is used, and a script stands in for Codex.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import { feedbackGuide } from '../../docker/review/feedback.mjs';
 import { decide } from '../../docker/review/filter.mjs';
 import { published, reviewPR } from '../../docker/review/github.mjs';
-import { defaults, review } from '../../docker/review/review.mjs';
+import { defaults, render, review } from '../../docker/review/review.mjs';
 import { codex, digest, record } from '../../docker/review/runner.mjs';
 import { bundled, lensJob, skills } from '../../docker/review/viewpoints.mjs';
 
@@ -231,6 +234,334 @@ test('PR の記録に依頼の出所を残し、その依頼だけを担当に�
   }
 });
 
+// The shape of `-json show` after a proposal, its approval, a later request and an answer.
+const later = [
+  { revision: 9, question: '修正の依頼', answer: '青も直して' },
+  { revision: 13, question: '青の位置を変えますか', answer: 'そのままで' },
+];
+const told = [
+  { revision: 3, kind: 'revise', detail: '修正を依頼しました。案は赤だけにして' },
+  { revision: 5, kind: 'approve', detail: '提案を承認しました' },
+  { revision: 9, kind: 'revise', detail: '修正を依頼しました。青も直して' },
+  { revision: 13, kind: 'answer', detail: '回答を受け、同じ版の総合判断だけをやり直します。そのままで' },
+];
+const shown = (changes = {}, history = told) => ({
+  task: {
+    state: 'published',
+    revision: 20,
+    github: 'example/stock',
+    published_url: 'https://github.com/example/stock/pull/7',
+    base: 'a'.repeat(40),
+    agent_names: { decide: 'judge' },
+    acts: [{ revision: 9, by: { source: 'local', id: 'operator-id' } }],
+    input: { title: '表示の色', request: '赤の表示を直す', criteria: ['赤を表示する'] },
+    brief: { goal: '赤を直す', criteria: ['赤を表示する'], excludes: ['青は対象外'] },
+    candidate: { paths: ['src/stock.mjs'] },
+    answers: {
+      'decision-00000012': later[1],
+      'direction-00000008': later[0],
+      'direction-00000002': { revision: 3, question: '修正の依頼', answer: '案は赤だけにして' },
+    },
+    ...changes,
+  },
+  history,
+});
+const feedbackOf = (record) => published(record, { feedback: true }).publication.feedback;
+
+test('承認後の指摘と回答だけを時系列で取り出し、選ぶまで渡さない', () => {
+  assert.deepEqual(feedbackOf(shown()), { statements: later, criteria_revisions: [] });
+  assert.throws(
+    () => published(shown()),
+    ({ message, preview }) => {
+      const text = preview.join('\n');
+      return (
+        message === 'feedback_not_selected' &&
+        text.includes('--feedback') &&
+        later.every(({ question, answer }) => text.includes(question) && text.includes(answer)) &&
+        !text.includes('案は赤だけにして')
+      );
+    },
+  );
+  // A direction about the draft alone asks for nothing new.
+  const { 'direction-00000002': draft } = shown().task.answers;
+  const settled = shown({ answers: { 'direction-00000002': draft } }, told.slice(0, 2));
+  assert.equal(published(settled).publication.feedback, undefined);
+});
+
+test('条件の訂正は番号と時期だけを添え、訂正に使った回答を重ねて渡さない', () => {
+  const after = '赤を濃く表示する';
+  const { answers } = shown().task;
+  const record = shown(
+    {
+      amendments: [{ revision: 11, number: 1, before: '赤を表示する', after }],
+      answers: { ...answers, 'unmet-00000010': { revision: 11, question: '未実施の作業', answer: after } },
+    },
+    [...told, { revision: 11, kind: 'amend', detail: '条件 1 を変更しました。赤を表示する → ' + after }],
+  );
+  assert.deepEqual(feedbackOf(record), {
+    statements: later,
+    criteria_revisions: [{ number: 1, revision: 11 }],
+  });
+  assert.deepEqual(published(record, { feedback: true }).publication.request.criteria, [after]);
+});
+
+test('統括がない依頼では、差し替え前の指示と最新の指示を伝えた順に戻す', () => {
+  const history = [
+    { revision: 5, kind: 'approve', detail: '提案を承認しました。赤から始める' },
+    { revision: 8, kind: 'revise', detail: '修正を依頼しました。青も直して' },
+    { revision: 10, kind: 'answer', detail: '回答を受け、判断を保留した観点だけを確認します。そのままで' },
+    { revision: 12, kind: 'revise', detail: '修正を依頼しました。余白も戻して' },
+  ];
+  const record = shown(
+    {
+      agent_names: { review: 'reviewer' },
+      guidance: '余白も戻して',
+      answers: {
+        plan: { question: 'どの色からですか', answer: '赤から始める' },
+        acceptance: { question: '位置が不明', answer: 'そのままで' },
+        // The stored revision is the one that replaced the direction.
+        'direction-00000011': { revision: 12, question: '以前の指示', answer: '青も直して' },
+      },
+    },
+    history,
+  );
+  assert.deepEqual(
+    feedbackOf(record).statements.map(({ revision, answer }) => [revision, answer]),
+    [
+      [5, '赤から始める'],
+      [8, '青も直して'],
+      [10, 'そのままで'],
+      [12, '余白も戻して'],
+    ],
+  );
+});
+
+const heads = {
+  approve: '提案を承認しました',
+  revise: '修正を依頼しました',
+  answer: '回答を受け、判断を保留した観点だけを確認します',
+  resume: '未完了の工程から再開します',
+};
+// A task without an orchestrator. Each event is a revision, its action and the words of the person.
+const unled = (answers, guidance, events) =>
+  shown(
+    { agent_names: { review: 'reviewer' }, answers, guidance },
+    events.map(([revision, kind, words]) => ({
+      revision,
+      kind,
+      detail: heads[kind] + (words ? '。' + words : ''),
+    })),
+  );
+const timeline = (record) =>
+  feedbackOf(record).statements.map(({ revision, question, answer }) => [revision, question, answer]);
+
+test('統括がない依頼では、同じ返答をそれぞれの質問に答えた時点に結び付ける', () => {
+  const plan = { question: '赤だけですか', answer: 'はい' };
+  const place = { question: '位置は同じですか', answer: 'はい' };
+  const agreed = [5, 'approve', 'はい'];
+  const blue = [8, 'revise', '青も直して'];
+
+  // The approval must not become newer than the request that widens it.
+  const same = unled({ plan, acceptance: place }, '青も直して', [agreed, blue, [11, 'answer', 'はい']]);
+  assert.deepEqual(timeline(same), [
+    [5, '赤だけですか', 'はい'],
+    [8, '修正の依頼', '青も直して'],
+    [11, '位置は同じですか', 'はい'],
+  ]);
+
+  // A stored direction has a revision, and so has every answer after it.
+  const direction = { revision: 12, question: '以前の指示', answer: 'はい' };
+  const space = { ...place, question: '余白は必要ですか', revision: 16 };
+  const replaced = unled(
+    { acceptance: place, 'direction-00000011': direction, scope: space },
+    '余白も\n戻して',
+    [
+      [5, 'approve'],
+      [8, 'revise', 'はい'],
+      [10, 'answer', 'はい'],
+      [12, 'revise', '余白も\n戻して'],
+      // The form of a resumed task sends the direction back unchanged.
+      [14, 'resume', '余白も\n戻して'],
+      [16, 'answer', 'はい'],
+    ],
+  );
+  assert.deepEqual(timeline(replaced), [
+    [8, '修正の依頼', 'はい'],
+    [10, '位置は同じですか', 'はい'],
+    [12, '修正の依頼', '余白も\n戻して'],
+    [16, '余白は必要ですか', 'はい'],
+  ]);
+
+  // Another answer that only ends with the same words is no second match.
+  const longer = { question: '色はどうしますか', answer: '青は薄く。はい' };
+  const distinct = unled({ acceptance: place, scope: longer }, undefined, [
+    [5, 'approve'],
+    [8, 'answer', 'はい'],
+    [10, 'answer', '青は薄く。はい'],
+  ]);
+  assert.deepEqual(timeline(distinct), [
+    [8, '位置は同じですか', 'はい'],
+    [10, '色はどうしますか', '青は薄く。はい'],
+  ]);
+});
+
+test('同じ修正をもう一度依頼した場合は、依頼し直した時点も残す', () => {
+  const back = { question: '青も対象ですか', answer: '赤だけに戻して' };
+  const again = unled({ acceptance: back }, '青も直して', [
+    [5, 'approve'],
+    [8, 'revise', '青も直して'],
+    [10, 'answer', '赤だけに戻して'],
+    [12, 'revise', '修正先\u3000src/stock.mjs。青も直して'],
+  ]);
+  const asked = ['修正の依頼', '青も直して'];
+  assert.deepEqual(timeline(again), [
+    [8, ...asked],
+    [10, '青も対象ですか', '赤だけに戻して'],
+    [12, ...asked],
+  ]);
+  const repeated = { revision: 15, kind: 'revise', detail: '修正を依頼しました。青も直して' };
+  assert.deepEqual(timeline(shown({}, [...told, repeated])).at(-1), [15, ...asked]);
+});
+
+test('統括がない依頼で、回答の欠けか順序の不明があれば中身を出さずに止める', () => {
+  const yes = (question) => ({ question, answer: 'はい' });
+  const approved = [5, 'approve'];
+  for (const [answers, events] of [
+    // The second answer to the same lens has replaced the first one.
+    [{ acceptance: yes('余白も戻しますか') }, [approved, [8, 'answer', '青も直して'], [10, 'answer', 'はい']]],
+    [{ acceptance: yes('余白も戻しますか') }, [approved, [8, 'answer', 'はい'], [10, 'answer', 'はい']]],
+    // Nothing tells which of the two lenses was answered first.
+    [
+      { acceptance: yes('余白も戻しますか'), scope: yes('青も直しますか') },
+      [approved, [8, 'answer', 'はい'], [10, 'answer', 'はい']],
+    ],
+    [undefined, [approved, [8, 'answer', '青も直して']]],
+  ]) {
+    const record = unled(answers, undefined, events);
+    for (const feedback of [false, true])
+      assert.throws(
+        () => published(record, { feedback }),
+        ({ message, notice, preview }) => {
+          const text = notice.join('\n');
+          const absent = ['はい', '青も直して', '余白も戻しますか'];
+          return (
+            message === 'feedback_unclear' &&
+            preview === undefined &&
+            text.includes('まだ何も送信していません') &&
+            absent.every((word) => !text.includes(word))
+          );
+        },
+      );
+  }
+});
+
+test('指摘の欠けや矛盾、共有できない依頼を推測で補わない', () => {
+  const { answers } = shown().task;
+  const without = (key) => Object.fromEntries(Object.entries(answers).filter(([name]) => name !== key));
+  for (const [record, message] of [
+    [shown().task, 'feedback_needs_show'],
+    [shown({}, told.slice(0, 3)), 'invalid_feedback'],
+    [shown({}, [told[0], ...told.slice(2)]), 'invalid_feedback'],
+    [shown({ answers: without('direction-00000008') }), 'invalid_feedback'],
+    [shown({ answers: undefined }), 'invalid_feedback'],
+    [shown({ answers: { ...answers, 'direction-00000014': { answer: '' } } }), 'invalid_feedback'],
+    [shown({ internal_mode: 'plan' }), 'feedback_private'],
+  ])
+    assert.throws(() => feedbackOf(record), { message });
+  // Only answers after this revision may be shared.
+  assert.deepEqual(feedbackOf(shown({ private_through: 9 })).statements, [later[1]]);
+});
+
+test('点検を扱った記録があれば止め、参照元しか分からない依頼は送る前の確認を促す', () => {
+  // A corrected kind has cleared the internal mode of the task, but not its history.
+  for (const kind of ['inspection_context', 'inspected']) {
+    const record = shown({}, [{ revision: 2, kind, detail: '点検の記録' }, ...told]);
+    for (const feedback of [false, true])
+      assert.throws(() => published(record, { feedback }), { message: 'feedback_private' });
+  }
+
+  // A reference can also be a research, so it neither blocks the choice nor is sent.
+  const { input } = shown().task;
+  const derived = shown({ input: { ...input, from: ['origin@4'] } });
+  assert.deepEqual(feedbackOf(derived), { statements: later, criteria_revisions: [] });
+  assert.ok(!JSON.stringify(published(derived, { feedback: true })).includes('origin@4'));
+  for (const [record, doubted] of [
+    [derived, true],
+    [shown(), false],
+  ])
+    assert.throws(
+      () => published(record),
+      ({ message, notice, preview }) => {
+        const [logged, displayed] = [notice.join('\n'), preview.join('\n')];
+        return (
+          message === 'feedback_not_selected' &&
+          [logged, displayed].every((text) => text.includes('判別できない') === doubted) &&
+          displayed.includes('origin@4') === doubted &&
+          !logged.includes('origin@4')
+        );
+      },
+    );
+});
+
+test('各観点、独立した読み手、選別担当に同じ指摘と読み方を渡す', async () => {
+  const long = '青も直して' + 'と余白'.repeat(390);
+  const answers = {
+    ...shown().task.answers,
+    'direction-00000015': { revision: 16, question: '修正の依頼', answer: long },
+  };
+  const record = shown({ answers }, [
+    ...told,
+    { revision: 16, kind: 'revise', detail: '修正を依頼しました。' + long },
+  ]);
+  const path = 'src/stock.mjs';
+  const replies = {
+    pr: JSON.stringify({
+      headRefOid: 'b'.repeat(40),
+      baseRefOid: 'a'.repeat(40),
+      title: '表示の色',
+      body: '本文',
+      changedFiles: 1,
+      files: [{ path, additions: 1, deletions: 1 }],
+    }),
+    api: 'diff --git a/' + path + ' b/' + path + '\n' + snapshot().diff,
+  };
+  const quote = { ...group, requirement: '青も直して' };
+  const prompts = {};
+  const result = await reviewPR({
+    ...published(record, { feedback: true }),
+    pack: skills(undefined, ['C-1']),
+    independent: true,
+    read: async ([command]) => replies[command],
+    invoke: async (job) => {
+      const { groups, decision } = job.schema.properties;
+      const role = groups ? 'selection' : decision ? 'independent' : 'lens';
+      prompts[role] = job.prompt;
+      const none = { decision: 'none', scenario: '', expected: '', actual: '', reason: '', source: '' };
+      const lens = passed('C-1', { status: 'changes_required', findings: [finding] });
+      return { input: digest(job), answer: { selection: { groups: [quote] }, independent: none, lens }[role] };
+    },
+  });
+  assert.deepEqual(Object.keys(prompts).sort(), ['independent', 'lens', 'selection']);
+  for (const [role, prompt] of Object.entries(prompts)) {
+    assert.ok(prompt.includes(feedbackGuide), role);
+    // A long statement is never shortened, and nothing private or replaced is added.
+    for (const { answer } of [...later, { answer: long }]) assert.ok(prompt.includes(answer), role);
+    for (const absent of ['案は赤だけにして', 'operator-id']) assert.ok(!prompt.includes(absent), role);
+  }
+  assert.deepEqual(result.groups, [quote]);
+  assert.equal(result.pr.feedback, 3);
+  assert.match(render(result), /指摘・回答 3件を資料に含めました/);
+});
+
+test('AI の質問を要求の根拠にせず、指摘がない入力には読み方を加えない', () => {
+  const given = { ...snapshot(), human_feedback: { statements: later, criteria_revisions: [] } };
+  const check = (requirement) => decide(given, issues, { groups: [{ ...group, requirement }] })[0].action;
+  assert.equal(check('青も直して'), 'fix');
+  assert.equal(check('青の位置を変えますか'), 'check');
+  const pack = skills(undefined, ['C-1']);
+  assert.ok(!lensJob(pack, 'C-1', snapshot()).prompt.includes(feedbackGuide));
+});
+
 test('PR のファイル一覧に予約名があれば、差分を読まず担当にも送らない', async () => {
   const attempt = async (path, message) => {
     const files = ['src/stock.mjs', path].map((name) => ({ path: name, additions: 1, deletions: 1 }));
@@ -317,4 +648,37 @@ test('CLI は --skills の省略時だけ同梱の資料を使う', async () => 
   assert.match(await cli('--skills', join(bundled, 'missing')), /input_or_provider_error/);
   assert.match(await cli('--skills', ''), /invalid_arguments/);
   assert.match(await cli('--views', 'D-1'), /invalid_viewpoint/);
+  assert.match(await cli('--feedback'), /invalid_arguments/);
+});
+
+test('CLI は未選択の指摘を端末だけに表示し、外部の CLI を起動せずに止まる', (t) => {
+  const bin = mkdtempSync(join(tmpdir(), 'review-test-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  for (const name of ['gh', 'codex'])
+    writeFileSync(join(bin, name), `#!/bin/sh\n: > '${bin}/called'\nexit 1\n`, { mode: 0o700 });
+  const run = (args, { terminal = false, env = {} } = {}) => {
+    const script = fileURLToPath(new URL('../../docker/review/cli.mjs', import.meta.url));
+    // The output is always a pipe. The preload only makes it claim to be a terminal.
+    const preload = terminal ? ['--import', 'data:text/javascript,process.stderr.isTTY=true'] : [];
+    const options = { input: JSON.stringify(shown()), env: { PATH: bin, ...env }, encoding: 'utf8' };
+    return spawnSync(process.execPath, [...preload, script, '--published', '--json', ...args], options);
+  };
+  const words = later.flatMap(({ question, answer }) => [question, answer]);
+  for (const [options, visible] of [
+    [{}, []],
+    [{ terminal: true }, words],
+    // Only a missing CI means that a person is there, so no value of it shows the words.
+    ...['', 'false', 'true'].map((CI) => [{ terminal: true, env: { CI } }, []]),
+  ]) {
+    const { status, stdout, stderr } = run([], options);
+    assert.deepEqual([status, stdout], [2, '']);
+    for (const part of ['feedback_not_selected', '2件', 'まだ何も送信していません', '--feedback'])
+      assert.ok(stderr.includes(part), part);
+    const seen = words.filter((word) => stderr.includes(word));
+    assert.deepEqual(seen, visible);
+    assert.ok(!readdirSync(bin).includes('called'));
+  }
+  // The explicit choice gets past the stop and reaches the read of the PR.
+  assert.ok(!run(['--feedback']).stderr.includes('feedback_not_selected'));
+  assert.ok(readdirSync(bin).includes('called'));
 });

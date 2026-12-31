@@ -1,12 +1,16 @@
 name: Check Sacty v2
 on:
+  # A pull request to main is only told to choose v2.
   pull_request:
-    branches: [v2]
+    branches: [v2, main]
+  # GitHub offers the manual start only for a workflow on the default branch, and
+  # that is main. So a push to v2-candidate starts the slow tests as well.
   push:
-    branches: [v2]
+    branches: [v2, v2-candidate]
   workflow_dispatch:
 
-# No job needs a secret or writes to the repository.
+# No job needs a secret or writes to the repository. A release is made by a
+# person, see RELEASING.md.
 permissions:
   contents: read
 
@@ -16,6 +20,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      # Sacty v1 is updated with git pull origin main. With v2 on main, that would
+      # replace v1 without a question.
+      - if: github.base_ref == 'main'
+        run: |
+          echo '::error::Send Sacty v2 changes to the v2 branch, main is Sacty v1. / v2 の変更は v2 ブランチに送ってください。main は v1 です。See CONTRIBUTING.md'
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -29,17 +39,19 @@ jobs:
             .tools/web/package-lock.json
       # This includes the tests of every script and of the OIDC example.
       - run: make check
+      # Build both archives and check them. They are not kept or published.
+      - run: make dist dist-check
       - run: make web-check
       - run: node --test .tools/web/review.test.mjs .tools/web/smoke.test.mjs
       - run: make ui-test
       - run: make review-cycle-test
       - run: make learning-test
 
-  # Slow tests, started by hand. Images, databases and the cluster stay on the
-  # runner and end with it. Nothing is pushed.
+  # Slow tests, started by a person for a release candidate. Images, databases and
+  # the cluster stay on the runner and end with it. Nothing is pushed.
   extended:
     name: extended (${{ matrix.name }})
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/v2-candidate'
     needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -50,6 +62,19 @@ jobs:
           # Only a disposable machine should run a container out of memory.
           - name: containers
             run: SACTY_TEST_OOM=1 make integration
+          - name: handover
+            run: make handover-test
+          # The first use from the ready archive alone. Then a recipient of the
+          # source, who has no Git history, checks it and packs it again. The
+          # folder is deeper than the longest path of a Unix socket.
+          - name: distribution
+            run: |
+              folder="$RUNNER_TEMP/ソケットのパスの上限より深い場所に/ソースの配布物だけを展開した利用者の検査"
+              mkdir -p "$folder"
+              make dist dist-check dist-demo-test
+              tar -xzf dist/sacty-v2-*-source.tar.gz -C "$folder"
+              cd "$folder"/sacty-v2-*-source
+              make check dist dist-check
           - name: databases
             run: make storage-test socket-test
           - name: images
