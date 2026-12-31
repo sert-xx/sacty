@@ -5,6 +5,7 @@ import { contexts } from './contexts.mjs';
 import { correction } from './correction.mjs';
 import { delivery } from './delivery.mjs';
 import { decision, examples, knowledge, preparation } from './knowledge.mjs';
+import { language } from './language.mjs';
 import { list } from './list.mjs';
 import { proposal } from './proposal.mjs';
 import { inspection, page } from './publish.mjs';
@@ -42,6 +43,8 @@ export const scenarios = [
   // The change of this task waits for its approval, also after a new condition.
   { run: list, needs: ['examples'], input: (done) => ({ ready: done.examples }) },
   { run: reconnect, needs: ['delivery'], input: (done) => ({ task: done.delivery }) },
+  // The one before signs out, so this one can begin without a connection.
+  { run: language, needs: ['delivery', 'reconnect'], input: (done) => ({ task: done.delivery }) },
 ];
 
 /**

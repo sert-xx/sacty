@@ -18,7 +18,8 @@ jobs:
   # Every pull request, starting with the steps that need no container.
   checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Most of this is make ui-test, which covers Japanese and English.
+    timeout-minutes: 40
     steps:
       # Sacty v1 is updated with git pull origin main. With v2 on main, that would
       # replace v1 without a question.

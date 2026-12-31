@@ -31,7 +31,7 @@ export async function reconnect(tools, { task }) {
   app.token = app.nextToken;
   await app.launch(new URL(origin).host);
   assert.equal(app.origin, origin);
-  await ui.see('Sacty v2 に接続');
+  await ui.see('Sacty に接続');
   await ui.gone(title);
   assert.deepEqual(await ui.run('traces', token), []);
   await ui.fill('接続トークン', 'incorrect');
@@ -57,7 +57,7 @@ export async function reconnect(tools, { task }) {
   await ui.click(app.creator.name);
   await ui.dialog('接続');
   await ui.click('ログアウト');
-  await ui.see(['Sacty v2 に接続', 'ログアウトしました。']);
+  await ui.see(['Sacty に接続', 'ログアウトしました。']);
   await ui.gone(title);
   assert.equal(await ui.task(), '');
   assert.deepEqual(await ui.run('traces', app.token), []);

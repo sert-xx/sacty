@@ -23,6 +23,8 @@ import { pageServer } from '../pages.mjs';
 const stock = resolve('.local/demo/stock');
 const secret = () => randomBytes(24).toString('hex');
 
+// Nobody builds the image of node-absent, and no image is ever pulled. A task that got this first
+// candidate instead of the one that a person named could not start.
 const projects = (pages) => `  warehouse-examples:
     path: ../../.local/demo/stock
     branch: main
@@ -46,7 +48,7 @@ ${pages}    path: ../../.local/demo/stock
       - { check: 2, title: Node.js の起動, scope: 開発環境の実行コマンド, impact: 動作を再現できません。 }
       - { check: 3, title: 未設定の依存管理基準, scope: 模擬検査, impact: 版の再現性に影響します。 }
   warehouse:
-    environments: [node-trial]
+    environments: [node-absent, node-trial]
     path: warehouse
     branch: main
     source_paths: [src, test]
@@ -55,6 +57,7 @@ ${pages}    path: ../../.local/demo/stock
       - [node, --version]
       - [node, -e, 'process.exit(2)']
 environments:
+  node-absent: {image: "sacty-v2-demo-absent:dev", requires: [src/stock.mjs]}
   node-trial: {image: "sacty-v2-demo:dev", requires: [src/stock.mjs]}
   node-samples:
     image: sacty-v2-demo:dev

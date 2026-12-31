@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 
 export async function connect({ app, ui }) {
   await ui.visit(app.origin + '/');
-  await ui.see('Sacty v2 に接続');
+  await ui.until('接続の欄が出ません。', async () => ((await ui.count('#connect')) ? '' : '読み込み中'));
+  // Until a person chooses, the browser decides. The scenarios read the page in Japanese.
+  await ui.speaks('browser');
+  await ui.language('ja');
+  await ui.visit(app.origin + '/');
+  await ui.speaks('ja');
+  await ui.see('Sacty に接続');
   await ui.focused('接続トークン');
   await ui.screens('connect');
   await ui.fill('接続トークン', 'incorrect');
@@ -18,7 +24,7 @@ export async function connect({ app, ui }) {
   await ui.screens('start');
 
   await ui.click('操作ヒント');
-  await ui.dialog('Sacty v2 の使い方');
+  await ui.dialog('Sacty の使い方');
   await ui.screens('help');
   await ui.escape();
   await ui.focused('操作ヒント');

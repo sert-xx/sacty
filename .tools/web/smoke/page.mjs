@@ -81,8 +81,8 @@ export function pageTools() {
     }
   };
 
-  const structure = (issues) => {
-    if (document.documentElement.lang !== 'ja') issues.push('文書の言語がありません');
+  const structure = (issues, lang) => {
+    if (document.documentElement.lang !== lang) issues.push(`文書の言語が ${lang} ではありません`);
     if (!tidy(document.title)) issues.push('文書の題名がありません');
     if (list(document, 'main').length !== 1) issues.push('main が 1 つではありません');
     const dialog = dialogs().at(-1);
@@ -176,6 +176,8 @@ export function pageTools() {
         disabled: el.matches(':disabled'),
         valid: el.checkValidity(),
         options: [...(el.options ?? [])].map((option) => option.value),
+        // What a closed list shows. The value alone does not tell what a person reads.
+        text: tidy(el.selectedOptions?.[0]?.text),
       };
     },
     missing(parts, within) {
@@ -211,12 +213,60 @@ export function pageTools() {
         Object.values({ ...places[name] }).some((value) => String(value).includes(secret)),
       );
     },
-    audit() {
+    audit(lang) {
       const issues = [];
-      structure(issues);
+      structure(issues, lang);
       names(issues);
       overflow(issues);
       return issues;
+    },
+    /** The choice that the page offers, and the language that it says it is written in. */
+    language: () => ({
+      choice: document.querySelector('#language')?.value,
+      lang: document.documentElement.lang,
+    }),
+    /** What a page without a choice has to use: the first of the two that the browser prefers, or English. */
+    preferred: () =>
+      window.navigator.languages
+        .map((tag) => tag.toLowerCase().split('-')[0])
+        .find((name) => ['ja', 'en'].includes(name)) ?? 'en',
+    /** The name of the only match, for a field whose wording depends on the language. */
+    called(selector, within) {
+      const [el, ...more] = matching('css', selector, within);
+      return el && !more.length ? named(el) : '';
+    },
+    /**
+     * Japanese on the English page, in text, options and descriptions. Data keeps its own language.
+     * What is left after taking it away is wording that nobody translated. The titles of other tasks
+     * are data in one place only: as the whole tooltip of the button that leads to the next task.
+     * Anywhere else the same words may be wording of the page, so they still count.
+     */
+    untranslated(data, within, titles = []) {
+      const japanese = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
+      const known = data
+        .map(tidy)
+        .filter((value) => japanese.test(value))
+        .sort((a, b) => b.length - a.length);
+      const root = scope(within);
+      const found = within ? [] : [document.title];
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const parent = walker.currentNode.parentElement;
+        // The options of a closed list are not drawn, but a person reads them on opening it.
+        const drawn = shown(parent.closest('select') ?? parent);
+        if (drawn && !parent.closest('body [lang=ja]')) found.push(walker.currentNode.data);
+      }
+      const others = titles.map(tidy);
+      const quotes = (el, name) =>
+        name === 'title' && el.id === 'next-attention' && others.includes(tidy(el.getAttribute(name)));
+      const attributes = ['aria-label', 'title', 'placeholder'];
+      for (const el of list(root, attributes.map((name) => `[${name}]`).join())) {
+        if (!shown(el)) continue;
+        const own = attributes.filter((name) => !quotes(el, name));
+        found.push(...own.map((name) => el.getAttribute(name)));
+      }
+      const rest = found.map((text) => known.reduce((left, value) => left.replaceAll(value, ''), tidy(text)));
+      return [...new Set(rest.filter((text) => japanese.test(text)))];
     },
     /** Keeps the page from noticing what others change, until restore. */
     holdReads: () => hold(false),
@@ -232,7 +282,21 @@ export function pageTools() {
         return new Response(body, { headers: { 'Content-Type': 'application/json' } });
       };
     },
-    /** Ends all of these. Returns how the server answered each action while reads had to wait. */
+    /** Notes whatever the page sends, until restore. Nothing is held back or changed. */
+    watchWrites() {
+      const fetch = real();
+      const sent = [];
+      window.smokeHold = { release: () => {}, replies: sent };
+      window.fetch = (...args) => {
+        const { method = 'GET', body = 'null' } = args[1] ?? {};
+        if (method !== 'GET') sent.push({ path: pathOf(args[0]), body: JSON.parse(body) });
+        return fetch(...args);
+      };
+    },
+    /**
+     * Ends all of these. Returns how the server answered each action while reads had to wait, or what
+     * the page has sent while it was watched.
+     */
     restore() {
       window.fetch = real();
       window.smokeHold?.release();

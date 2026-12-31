@@ -106,6 +106,8 @@ export async function openBrowser({ origin, out, secrets }) {
   }
   const capture = (name) => call('take_screenshot', { filename: name + '.png', type: 'png' });
   const all = (parts) => (Array.isArray(parts) ? parts : [parts]);
+  // What every screen has to say it is written in.
+  let speaking = 'ja';
 
   // Without a place, names and text refer to the open dialog or the whole page.
   const ui = {
@@ -113,6 +115,11 @@ export async function openBrowser({ origin, out, secrets }) {
     until,
     capture,
     visit: (url) => call('navigate', { url }),
+    /** Loads the page anew. Its errors are checked first, in case the browser only keeps those of the last load. */
+    async reload(url) {
+      await ui.quiet();
+      await ui.visit(url);
+    },
     key: (key) => call('press_key', { key }),
     resize: (size) => call('resize', sizes[size]),
     click: (name, within) => press('button', name, within),
@@ -142,6 +149,30 @@ export async function openBrowser({ origin, out, secrets }) {
       });
       await call('select_option', { target, values: [value] });
     },
+    /** Chooses ja, en or browser. The name of the control changes with it, so its place finds it. */
+    async language(choice) {
+      await mark('css', '#language');
+      await call('select_option', { target, values: [choice] });
+      await ui.speaks(choice);
+    },
+    /** Waits for a language that is chosen already, such as after a reload. */
+    async speaks(choice) {
+      speaking = choice === 'browser' ? await run('preferred') : choice;
+      await until(`表示言語が ${choice} になりません。`, async () => {
+        const now = await run('language');
+        return now.choice === choice && now.lang === speaking ? '' : JSON.stringify(now);
+      });
+    },
+    /**
+     * Fails on Japanese in the English page, except in the data that the page only quotes. The titles
+     * are those that the button to the next task may show as its tooltip.
+     */
+    translated: (data = [], within, titles = []) =>
+      until(
+        '英語になっていない文言があります。',
+        async () => (await run('untranslated', data, within, titles)).join('\n'),
+        3000,
+      ),
 
     read: (selector, within) => run('read', selector, within),
     count: (selector, within) => run('count', selector, within),
@@ -214,9 +245,10 @@ export async function openBrowser({ origin, out, secrets }) {
       }),
     task: async () => (await run('state')).task,
 
-    /** Checks names, focus, structure and overflow, then keeps an image. */
+    /** Checks the language, names, focus, structure and overflow, then keeps an image. */
     async screen(name) {
-      await until(`${name} の表示に問題があります。`, async () => (await run('audit')).join('\n'), 3000);
+      const problems = async () => (await run('audit', speaking)).join('\n');
+      await until(`${name} の表示に問題があります。`, problems, 3000);
       await capture(name);
     },
     /** With a kind and a name in top, the images begin at that control. */

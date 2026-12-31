@@ -66,13 +66,32 @@ async function approve({ ui, steps }) {
   await ui.toggle(parallel);
   await ui.gone('編集して承認');
   await ui.fill(question, reply);
-  await ui.fill('目的', '超過した出庫でも残数の表示を 0 に保つ。');
+  const goal = '超過した出庫でも残数の表示を 0 に保つ。';
+  await ui.fill('目的', goal);
   const criteria = ['在庫を超える出庫では 0 と表示する。', '在庫と出庫が同数なら 0、未満なら差を表示する。'];
   await ui.fill('受け入れ条件', criteria.join('\n'));
-  await ui.fill('変更方針', '残数に下限を設ける。<em>見本</em>');
+  const approach = '残数に下限を設ける。<em>見本</em>';
+  await ui.fill('変更方針', approach);
+  await switchLanguage(ui, [goal, criteria.join('\n'), approach]);
   await ui.screens('proposal-edit');
   await steps.submit('編集して承認');
   await ui.status(states.ready);
+}
+
+/** Closing the dialog loses the edits, so it has to stay open with all of them, in English and back in Japanese. */
+async function switchLanguage(ui, edits) {
+  const turns = [
+    ['表示言語', 'en', 'Approve plan', ['Goal', 'Acceptance criteria', 'Approach']],
+    ['Display language', 'ja', '提案を承認', ['目的', '受け入れ条件', '変更方針']],
+  ];
+  for (const [control, language, title, labels] of turns) {
+    await ui.choose(control, language);
+    await ui.speaks(language);
+    await ui.dialog(title);
+    // The question is data, so its field has the same name in both languages.
+    await ui.holds(question, reply);
+    for (const [index, label] of labels.entries()) await ui.holds(label, edits[index]);
+  }
 }
 
 /** The original records can be found, and rejecting a judgment stops the delivery. */

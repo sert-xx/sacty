@@ -1,6 +1,6 @@
 // Registered environments, measured examples, and what a project keeps in Git.
 import assert from 'node:assert/strict';
-import { work } from './browser.mjs';
+import { confirmRun, words as environmentWords, pickEnvironment, sendPicked } from './environment.mjs';
 import { states } from './tasks.mjs';
 
 const comparison = '検証 2 の動作比較 3 例中 1 例に変化';
@@ -8,14 +8,21 @@ const outgoing = '[aria-label="Git に送る差分"]';
 const secret = '個別記号ABC123';
 const rule = '残数が負なら <b>0</b> と表示する。';
 
-export async function preparation({ ui, steps }) {
+/** The project permits two environments. A person names the second one, and only that one is used. */
+export async function preparation(tools) {
+  const { app, ui, steps } = tools;
   await steps.begin();
   await steps.compose({ project: 'warehouse', kind: 'prepare' });
   await ui.see('AI も呼び出しません。');
   await ui.absent('field', '何を実現したいですか');
-  await steps.send('実装前の作業環境を確認');
-  await ui.see('変更前の検証に失敗あり · node-trial', undefined, work);
+  const picked = await pickEnvironment(tools, 'warehouse', 'node-trial');
+  const id = await sendPicked(tools, '実装前の作業環境を確認', picked);
+  // The page already shows the outcome of the checks while their container is being removed.
+  await ui.status(states.delivered);
+  await ui.see('変更前の検証に失敗あり · node-trial');
+  await ui.see([environmentWords.requested, picked.image], '#pane');
   await ui.screens('preparation');
+  confirmRun(await app.detail(id), picked);
 }
 
 /** The comparison informs a person. It is no judgment and suggests no condition. */
