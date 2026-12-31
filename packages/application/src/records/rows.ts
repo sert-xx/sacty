@@ -95,6 +95,7 @@ function rowOf(task: Task, now: number): TaskRow {
   if (task.pr_first === true) {
     row.pr_first = true;
     if (task.pr_status !== undefined) row.pr_status = task.pr_status;
+    if (replacesPublished(task)) row.pr_updated = true;
     if (task.problem !== undefined) row.problem = { code: task.problem.code };
   }
   if (outputs.length > 0) {
@@ -104,4 +105,13 @@ function rowOf(task: Task, now: number): TaskRow {
     );
   }
   return row;
+}
+
+/**
+ * Whether the published commit follows another published one. Every revision removes
+ * `pr_head` until GitHub has shown its version, so a revision in progress does not count.
+ * One that brings back the published content keeps the commit, and does not count either.
+ */
+function replacesPublished({ pr_head: head, pr_previous: previous }: Task): boolean {
+  return head !== undefined && previous !== undefined && head !== previous;
 }

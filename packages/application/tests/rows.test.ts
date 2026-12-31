@@ -37,9 +37,46 @@ test('a row tells how far a change that is decided on GitHub has come, without t
   assert.ok(!('pr_status' in unseen.row) && !('problem' in unseen.row));
 });
 
+test('a row only tells of an update once another version is confirmed in the pull request', async () => {
+  const updated: Partial<Task> = {
+    state: 'published',
+    pr_first: true,
+    pr_head: 'c0ffee2',
+    pr_previous: 'c0ffee1',
+    pr_status: 'open',
+  };
+  const { row, json } = await rowOf(updated);
+  assert.equal(row.pr_updated, true);
+  assert.doesNotMatch(json, /c0ffee/);
+
+  const others: Record<string, Partial<Task>> = {
+    'the first version': { pr_previous: undefined },
+    'the same content again': { pr_head: 'c0ffee1' },
+    'a revision in progress': { state: 'running', pr_head: undefined, pr_status: undefined },
+    'a commit that is not confirmed': { pr_head: undefined, pr_status: 'changed' },
+    'an approval here': { pr_first: undefined },
+  };
+  for (const [name, changes] of Object.entries(others)) {
+    assert.ok(!('pr_updated' in (await rowOf({ ...updated, ...changes })).row), name);
+  }
+});
+
+test('the older tasks tell of an update as well', async () => {
+  const changes: Partial<Task> = { state: 'published', pr_first: true, pr_head: 'b2', pr_previous: 'a1' };
+  const task: Task = { ...newTask({ id: 'a' }), revision: 1, created: 0, updated: 0, ...changes };
+  const older = listOlder({
+    tasks: { get: async () => ({ task, key: 'a', input_hash: 'a' }) } as unknown as Dependencies['tasks'],
+    store: { positions: async () => [{ id: 'a', updated: 0 }] } as unknown as Dependencies['store'],
+    now: () => 0,
+  });
+  const [row] = (await older(undefined, undefined)).rows;
+  assert.ok('title' in row);
+  assert.equal(row.pr_updated, true);
+});
+
 test('the row of every other task stays as it was', async () => {
   const { row } = await rowOf({ state: 'approved', stage: 'decide', problem });
-  for (const field of ['pr_first', 'pr_status', 'problem']) assert.ok(!(field in row), field);
+  for (const field of ['pr_first', 'pr_status', 'pr_updated', 'problem']) assert.ok(!(field in row), field);
 });
 
 test('the row of a review quotes neither a post nor what the review says', async () => {

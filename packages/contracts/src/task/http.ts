@@ -39,10 +39,18 @@ export interface TaskRow {
   reworks: number;
   /** Absent if the task has no recorded creator. */
   created_by?: Creator;
-  /** A person decides about the change on GitHub, and not here. The two fields below need it. */
+  /** A person decides about the change on GitHub, and not here. The three fields below need it. */
   pr_first?: true;
   /** What the last look at the pull request has shown. Absent until then. */
   pr_status?: PullRequestStatus;
+  /**
+   * The published version has replaced another one in the same pull request. It tells
+   * neither who wanted that nor what has changed, and nothing about the present state of
+   * the pull request. Its absence proves no first version: a revision can bring back the
+   * published content, its commit can still be unconfirmed, and an earlier service never
+   * tells.
+   */
+  pr_updated?: true;
   /** Tells a draft that is still to come from one that needs a person. Never the message. */
   problem?: Pick<Problem, 'code'>;
   /** The same as in the detail. Absent from an earlier service. */
