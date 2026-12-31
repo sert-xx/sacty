@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { BrandMark } from '@/components/brand-mark';
 import { classes } from './model';
 import type { Connection } from './store';
 
@@ -12,15 +13,7 @@ const marks: Record<Connection | 'locked', { label: string; dot: string }> = {
 function Brand() {
   return (
     <>
-      <svg aria-hidden="true" viewBox="0 0 40 40" fill="none" className="size-7 shrink-0 text-primary">
-        <rect x="1" y="1" width="38" height="38" rx="11" fill="currentColor" />
-        <path
-          d="M27.5 13.5C26 10.8 23.4 9.5 20 9.5c-4.2 0-7.2 2-7.2 5.2 0 7.2 14.6 3.4 14.6 10.8 0 3.2-3.1 5-7.4 5-3.5 0-6.2-1.4-7.7-4.2"
-          className="stroke-primary-foreground"
-          strokeWidth="4.5"
-          strokeLinecap="round"
-        />
-      </svg>
+      <BrandMark className="size-7 shrink-0" />
       <span className="text-base font-semibold whitespace-nowrap">Sacty v2</span>
     </>
   );

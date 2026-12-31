@@ -94,7 +94,7 @@ test('the manager serves its socket until it is stopped', async (t) => {
     ...silent,
     info: ready.resolve,
   });
-  assert.equal(await Promise.race([ready.promise, running]), `Sacty v2 Manager ${socket}`);
+  assert.equal(await Promise.race([ready.promise, running]), `Sacty Manager ${socket}`);
   assert.equal((await lstat(join(socket, '..'))).mode & 0o777, 0o700);
 
   // Refused before Docker is used.

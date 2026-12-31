@@ -74,7 +74,7 @@ async function serve(
     const bound = await listener.listen(access.address);
     // A name such as localhost can lead to another address.
     if (access.mode !== 'service') checkLoopback(bound.host);
-    info(`Sacty v2 ${access.url(bound)}`);
+    info(`Sacty ${access.url(bound)}`);
     for (const notice of [...notices, ...drafts]) info(notice);
     working = work(service, stop);
     await Promise.race([working, listener.failed, aborted(stop)]);

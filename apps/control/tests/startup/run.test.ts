@@ -107,7 +107,7 @@ function start(t: TestContext, setup: Setup = {}): Running {
     createHandler: setup.createHandler ?? createHandler,
     info: (line) => {
       lines.push(line);
-      if (lines.length === 1) shown.resolve(new URL(line.replace('Sacty v2 ', '')));
+      if (lines.length === 1) shown.resolve(new URL(line.replace('Sacty ', '')));
     },
   });
   done.catch(() => undefined);
@@ -149,6 +149,7 @@ test('a registration that cannot be used is explained, but the console starts', 
   const running = start(t, { notices });
   assert.equal(await (await ask(await running.url)).text(), 'local true');
   // The URL stays the first line, because a person or a script looks for it there.
+  assert.match(running.lines.join('\n'), /^Sacty http:\/\/127\.0\.0\.1:[1-9]\d*\/#key=/);
   assert.deepEqual(running.lines.slice(1), notices);
   running.stop.abort();
   await running.done;

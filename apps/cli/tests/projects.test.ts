@@ -197,7 +197,7 @@ test('a preview explains the project and leads to a request for exactly this con
     `${row('取得範囲 リポジトリ全体', '変更範囲 src、test', '検証 node --test')}\n`,
     row('コードを変えない依頼の作業環境', 'sacty-base'),
     row('規約', 'sacty-v1', '2 層（番号の順に重ねる）'),
-    row('  層 1', 'sacty-default', 'Sacty v2 に付属（eeeeeeeeeeee）'),
+    row('  層 1', 'sacty-default', 'Sacty に付属（eeeeeeeeeeee）'),
     row('  層 2', `${url}//guide`, 'bbbbbbbbbbbb'),
     row('採用', '規約 1 件', 'スキル 1 件（count）'),
     // One line for each kind. The sources and reasons are in the full list.
@@ -484,7 +484,7 @@ test('the composition of the guidance has its own option', async () => {
   const text = await output(['projects', 'stock', '-context'], methods);
   includes(text, [
     row('新しい依頼で使う規約', guidance.digest),
-    row('  版', 'Sacty v2 に付属（eeeeeeeeeeee）'),
+    row('  版', 'Sacty に付属（eeeeeeeeeeee）'),
     `${row(`層 ${url}//guide`, '適用先は全工程')}\n${row('  Git の版', `refs/heads/main → ${commit}`)}\n`,
     row('  サブモジュール', 'guide/skills', `https://github.com/example/skills.git@${commit}`),
     row('不採用', 'count', 'child', '前の層が名前を保護しているため不採用（base）'),

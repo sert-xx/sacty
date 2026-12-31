@@ -57,7 +57,7 @@ export async function runManager(
   try {
     await listen(server, address);
     if (options.healthPort !== undefined) await listenForProbes(probe, options.healthPort);
-    output.info(`Sacty v2 Manager ${address.kind === 'socket' ? address.path : address.host}`);
+    output.info(`Sacty Manager ${address.kind === 'socket' ? address.path : address.host}`);
     if (options.publish && backend instanceof KubernetesBackend) {
       await reapPublishers(backend, signal, output);
     } else if (!signal.aborted) {

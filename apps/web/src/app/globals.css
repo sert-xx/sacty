@@ -53,19 +53,19 @@
   color-scheme: light dark;
 
   --background: #ffffff;
-  --foreground: #263632;
-  --heading: #17231f;
-  --muted: #f3f6f4;
-  --muted-foreground: #5a6b67;
-  --primary: #126653;
+  --foreground: #16181d;
+  --heading: #16181d;
+  --muted: #f3f4f6;
+  --muted-foreground: #4b5160;
+  --primary: #3442c4;
   --primary-foreground: #ffffff;
-  --secondary: #e9efec;
-  --secondary-foreground: #263632;
-  --accent: #e7f2ec;
-  --accent-foreground: #0e4a3d;
+  --secondary: #f1f2f4;
+  --secondary-foreground: #16181d;
+  --accent: #eef0fb;
+  --accent-foreground: #2e3aa8;
   --popover: #ffffff;
-  --popover-foreground: #263632;
-  --overlay: #26363240;
+  --popover-foreground: #16181d;
+  --overlay: #16181d40;
   --success: #0e7049;
   --success-subtle: #eaf6ef;
   --info: #1f6390;
@@ -74,27 +74,28 @@
   --warning-subtle: #fdf6ec;
   --destructive: #ab363c;
   --destructive-subtle: #fbeff0;
-  --border: #dfe7e4;
-  --input: #80938c;
-  --placeholder: #687874;
-  --ring: #478f80;
+  --border: #e6e8ec;
+  --input: #838998;
+  --placeholder: #6b7180;
+  --ring: #3442c4;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #121816;
-    --foreground: #dbe5e1;
-    --heading: #e7eeeb;
-    --muted: #1b2421;
-    --muted-foreground: #a3b4ae;
-    --primary: #77b5a3;
-    --primary-foreground: #0c1f19;
-    --secondary: #26312d;
-    --secondary-foreground: #dbe5e1;
-    --accent: #1c3029;
-    --accent-foreground: #a9dcca;
-    --popover: #161d1b;
-    --popover-foreground: #dbe5e1;
+    --background: #0f1115;
+    --foreground: #e8eaf0;
+    --heading: #e8eaf0;
+    --muted: #1d212a;
+    --muted-foreground: #bcc2ce;
+    /* リンクなどの小さい文字にも使うため、面の上でも読めるよう ring より明るくする。 */
+    --primary: #7c86ff;
+    --primary-foreground: #0f1115;
+    --secondary: #232733;
+    --secondary-foreground: #e8eaf0;
+    --accent: #232a4d;
+    --accent-foreground: #c3caff;
+    --popover: #171a21;
+    --popover-foreground: #e8eaf0;
     --overlay: #00000099;
     --success: #7cc9a0;
     --success-subtle: #16291f;
@@ -104,10 +105,10 @@
     --warning-subtle: #2c2418;
     --destructive: #f19a98;
     --destructive-subtle: #301d1d;
-    --border: #2b3733;
-    --input: #667a73;
-    --placeholder: #93a59f;
-    --ring: #8fcbb9;
+    --border: #2a2f3a;
+    --input: #666d7d;
+    --placeholder: #858b9a;
+    --ring: #5b6cff;
   }
 }
 

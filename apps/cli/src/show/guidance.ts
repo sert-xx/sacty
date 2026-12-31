@@ -145,7 +145,7 @@ function placeOf({ directory, github, name, origin, url }: ContextVersion): stri
 
 /** Only the digest identifies a layer that comes from no commit. */
 function uncommitted({ digest, origin }: ContextVersion): string {
-  return `${origin === 'builtin' ? 'Sacty v2 に付属' : '読み取った時の内容'}（${shortDigest(digest)}）`;
+  return `${origin === 'builtin' ? 'Sacty に付属' : '読み取った時の内容'}（${shortDigest(digest)}）`;
 }
 
 function compositionLines(summary: GuidanceSummary, show: (group: Group) => string[]): string[] {

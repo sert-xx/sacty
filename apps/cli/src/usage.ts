@@ -1,7 +1,7 @@
 /** The same as in the package.json of the root, which names the release. */
 export const productVersion = '2.0.0-rc.1';
 
-export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を受け取る
+export const usage = `Sacty  調査・企画・開発を依頼し、成果を受け取る
 
   sacty-v2 [-config sacty-v2.yaml] [-state DIR] [-driver sqlite|postgres|mysql] [-dsn-ref env:NAME] [-json] <command>
   sacty-v2 -server URL -access-ref env:NAME [-admin-ref env:NAME] <command>

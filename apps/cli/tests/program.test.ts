@@ -22,6 +22,12 @@ test('the help and the version need no settings', async () => {
   }
 });
 
+test('the help names the product without a release, but keeps the name of the command', () => {
+  assert.match(usage, /^Sacty {2}\S/);
+  assert.doesNotMatch(usage, /Sacty v2/);
+  assert.match(usage, /^ {2}sacty-v2 \[-config sacty-v2\.yaml\]/m);
+});
+
 test('the help covers every command and nothing that was retired', async () => {
   const names =
     'check projects project-edit convert-v1 survey prepare context context-edit serve work bridge manager catalog version create list show artifact sharing redirect page-preview page-publish page-reconcile page-release decisions logs recall feedback learn knowledge history diff patch approve revise replan amend recheck answer pause resume retry cleanup cancel accept publish reconcile';

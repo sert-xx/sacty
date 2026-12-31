@@ -4,6 +4,7 @@ import test from 'node:test';
 import { cn } from 'cn';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { BrandMark } from '@/components/brand-mark';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,6 +29,18 @@ test('shadcn/ui で追加する部品も、今の部品と同じ cn を使う', 
 test('入力欄とバッジは、渡した属性と内容を出力する', () => {
   assert.match(renderToStaticMarkup(createElement(Input, { id: 'title', required: true })), /id="title"/);
   assert.match(renderToStaticMarkup(createElement(Badge, { variant: 'outline' }, '確認待ち')), /確認待ち/);
+});
+
+test('画面のマークは、ファビコンと同じ形と色で、読み上げない', async () => {
+  const shapes = (svg: string) => [
+    /viewBox="[^"]*"/.exec(svg)?.[0],
+    ...[...svg.matchAll(/<(?:rect|path|circle)\b[^>]*?(?=\/?>)/g)].map(([shape]) => shape.trim()),
+  ];
+  const icon = await readFile(new URL('../public/brand.svg', import.meta.url), 'utf8');
+  const mark = renderToStaticMarkup(createElement(BrandMark, { className: 'size-7' }));
+  assert.equal(shapes(icon).length, 5);
+  assert.deepEqual(shapes(mark), shapes(icon));
+  assert.match(mark, /^<svg [^>]*aria-hidden="true"[^>]*class="size-7"/);
 });
 
 function luminance(hex: string): number {
@@ -70,6 +83,7 @@ test('文字と背景の組み合わせは、明色と暗色の両方で WCAG AA
   const [light, dark] = await themes();
   const pairs = [
     ['foreground', 'background'],
+    ['foreground', 'muted'],
     ['heading', 'background'],
     ['heading', 'popover'],
     ['muted-foreground', 'background'],
@@ -99,8 +113,26 @@ test('入力欄の輪郭とフォーカスの色は、明色と暗色の両方�
   const [light, dark] = await themes();
   const pairs = ['input', 'ring'].flatMap((line) => [
     [line, 'background'],
+    [line, 'muted'],
     [line, 'popover'],
   ]);
   assertContrast(light, pairs, 3, '明色');
   assertContrast(dark, pairs, 3, '暗色');
+});
+
+test('主ボタンの文字は、ポインターを重ねて背景が 90% の濃さになっても読める', async () => {
+  const channels = (hex: string) => [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16));
+  const [light, dark] = await themes();
+  for (const [theme, colors] of Object.entries({ 明色: light, 暗色: dark })) {
+    for (const surface of ['background', 'popover']) {
+      const below = channels(colors.get(surface) ?? '');
+      const mixed = channels(colors.get('primary') ?? '').map((value, index) =>
+        Math.round(value * 0.9 + below[index] * 0.1)
+          .toString(16)
+          .padStart(2, '0'),
+      );
+      const hovered = new Map([...colors, ['hovered', `#${mixed.join('')}`]]);
+      assertContrast(hovered, [['primary-foreground', 'hovered']], 4.5, `${theme}（${surface}）`);
+    }
+  }
 });

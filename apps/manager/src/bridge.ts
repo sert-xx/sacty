@@ -38,7 +38,7 @@ export async function runBridge(
     signal,
   });
   try {
-    info(`Sacty v2 bridge ${await listen(server, options.address)}`);
+    info(`Sacty bridge ${await listen(server, options.address)}`);
     if (!signal.aborted) await once(signal, 'abort');
   } finally {
     await close(server);

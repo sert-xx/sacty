@@ -31,7 +31,7 @@ test('別の場所に作った別名から起動しても、同じ配布物の v
   const options = { cwd: home, env: { HOME: home, PATH } };
   for (const file of [program, alias]) {
     assert.match((await run(file, ['version'], options)).stdout, /^sacty-v2 \d+\.\d+\.\d+\S*\n$/);
-    assert.match((await run(file, ['help'], options)).stdout, /^Sacty v2 /);
+    assert.match((await run(file, ['help'], options)).stdout, /^Sacty {2}調査/);
     // 旧版だけにあるコマンドを、別の動作に読み替えない。
     await assert.rejects(run(file, ['up'], options), {
       code: 1,

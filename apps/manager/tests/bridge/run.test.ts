@@ -106,7 +106,7 @@ test('the bridge serves its address until it is stopped', async (t) => {
   const options = parseBridgeArguments([...base, '-listen', '127.0.0.1:0']);
   const running = runBridge(config({ backends: { local: docker } }), options, stop.signal, ready.resolve);
   const line = String(await Promise.race([ready.promise, running]));
-  const [, address = ''] = /^Sacty v2 bridge (127\.0\.0\.1:[1-9][0-9]*)$/.exec(line) ?? [];
+  const [, address = ''] = /^Sacty bridge (127\.0\.0\.1:[1-9][0-9]*)$/.exec(line) ?? [];
   assert.notEqual(address, '', line);
 
   // Both are refused before Docker is used.
@@ -128,7 +128,7 @@ test('the bridge starts with the arguments that its help shows', async (t) => {
   const args = ['-config', file, ...base, '-listen', '127.0.0.1:0'];
   assert.ok(isBridge(args));
   const running = startBridge(args, stop.signal, ready.resolve);
-  assert.match(String(await Promise.race([ready.promise, running])), /^Sacty v2 bridge 127\.0\.0\.1:[1-9]/);
+  assert.match(String(await Promise.race([ready.promise, running])), /^Sacty bridge 127\.0\.0\.1:[1-9]/);
   stop.abort();
   await running;
 });

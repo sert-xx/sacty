@@ -138,7 +138,7 @@ export async function prepare() {
       });
       const lines = createInterface({ input: service.stdout });
       const [line] = await once(lines, 'line', { signal: AbortSignal.timeout(20_000) });
-      const origin = line.match(/^Sacty v2 (http:\/\/127\.0\.0\.1:\d+)\/$/)?.[1];
+      const origin = line.match(/^Sacty (http:\/\/127\.0\.0\.1:\d+)\/$/)?.[1];
       assert(origin, '起動時の接続先を確認できません。');
       app.origin = origin;
     },
