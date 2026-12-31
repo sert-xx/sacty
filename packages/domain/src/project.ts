@@ -42,7 +42,14 @@ export {
   validComparison,
   withdrawal,
 } from './project/grant.js';
-export { demoImage, incompatibility, isImmutable, runningSettings, usesBaseImage } from './project/image.js';
+export {
+  demoImage,
+  incompatibility,
+  isImmutable,
+  labelImage,
+  runningSettings,
+  usesBaseImage,
+} from './project/image.js';
 export {
   coversInspections,
   inspectionCommands,

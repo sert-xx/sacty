@@ -7,12 +7,13 @@ import { resolveEnvironment } from '@sacty/domain/project';
 
 import { ApplicationError, checkInput } from '../errors.js';
 import { confirmDirect, isRegistered, openProject } from '../projects.js';
+import { confirmRun } from '../runs.js';
 import type { Dependencies } from '../service.js';
 import { findProject, selectPlace, type Place } from './environments.js';
 
 /** A request together with the only place where its work may happen. */
 export interface Opened {
-  /** Has the target and the number of an issue, but no longer the URL or the preview that led to them. */
+  /** Has the target and the number of an issue, but no longer the URL or what only confirmed them. */
   input: NewInput;
   place: Place;
 }
@@ -42,6 +43,8 @@ export async function openRequest(
     // First, because the name can have stood for a registered project with targets before.
     confirmDirect(config, input, direct);
     const settled = settingsInput(input, direct);
+    // Before the selection, because whoever was shown a backend could still use it then.
+    confirmRun(config, input, direct);
     return { input: settled, place: selectPlace(config, settled) };
   }
 
@@ -54,8 +57,10 @@ export async function openRequest(
     issue,
     issue_url: undefined,
     preview: undefined,
+    run: undefined,
     target,
   });
+  confirmRun(config, input, project, registered);
   // The name stands for this project only, even if the settings have one of the same name.
   const place = selectPlace({ ...config, projects: { [name]: project } }, settled);
   return { input: settled, place: { ...place, registered } };
@@ -65,7 +70,7 @@ export async function openRequest(
 function settingsInput(input: NewInput, project: Project): NewInput {
   const { issue_url, target } = input;
   if (target !== undefined) throw new ApplicationError('scope', messages.selector);
-  const settled = compact<NewInput>({ ...input, preview: undefined });
+  const settled = compact<NewInput>({ ...input, preview: undefined, run: undefined });
   if (issue_url === undefined) return settled;
   const { github, number } = checkInput(() => parseIssueUrl(issue_url));
   if (github.toLowerCase() !== issueRepository(project).toLowerCase()) {

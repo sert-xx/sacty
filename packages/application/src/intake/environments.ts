@@ -88,7 +88,13 @@ export function selectContext(
 }
 
 /** Why no environment of this backend can get the code. Only a shared one can fetch it by itself. */
-export function fetchProblem({ project, backend }: Pick<Place, 'project' | 'backend'>): string | undefined {
+export function fetchProblem({
+  project,
+  backend,
+}: {
+  project: Pick<Project, 'source'>;
+  backend: Pick<Backend, 'workspace'>;
+}): string | undefined {
   if (project.source !== 'github' || backend.workspace === 'task') return undefined;
   return 'GitHub から取得する対象には、workspace: task の実行先が必要です。別の実行先を選ぶか、運用者に設定を確認してください';
 }

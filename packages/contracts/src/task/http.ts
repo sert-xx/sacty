@@ -93,6 +93,59 @@ export interface DamagedTask {
   damaged: string;
 }
 
+/**
+ * What can be shown of the image that the settings name. Neither the registry nor
+ * the path in it is part of it. It never tells which content has really run: a
+ * task fixes that later, as `resolved` of its environment or as its `base_image`.
+ */
+export interface ImageLabel {
+  /** The last part of the name. Absent if the settings only give the ID of the image. */
+  name?: string;
+  tag?: string;
+  /**
+   * The first 12 digits of the digest. Only if the settings fix the content.
+   * Without it, the tag can stand for other content once a task is prepared.
+   */
+  digest?: string;
+}
+
+export interface RunImage extends ImageLabel {
+  /** Covers this image and its backend. A new request can repeat it as `run`. */
+  preview: string;
+}
+
+/**
+ * What the settings offer for one choice of code on one backend. Whether an
+ * environment suits the code is only decided by a survey or a request.
+ */
+export type RunChoice =
+  | {
+      /**
+       * Covers the backend, the base image and the environments below with their order
+       * and their images. A new request can repeat it as `run`.
+       */
+      preview: string;
+      /**
+       * For every step without an environment, including the choice of one. Absent if
+       * the settings do not tell the content. For a registered project, this backend
+       * then refuses each request with such a step.
+       */
+      base?: RunImage;
+      /** By name. The order of preference is that of the list of names, not of this table. */
+      environments: Record<string, RunImage>;
+      /** Why the other permitted environments cannot be used here, by name. */
+      missing?: Record<string, string>;
+      problem?: never;
+    }
+  | {
+      /** Why no request for this code can use the backend. */
+      problem: string;
+      preview?: never;
+      base?: never;
+      environments?: never;
+      missing?: never;
+    };
+
 export interface CatalogProject {
   /**
    * Covers where the code is read, which parts may be read and changed, and where a
@@ -115,6 +168,8 @@ export interface CatalogProject {
   pr_first?: true;
   contexts: string[];
   backends: string[];
+  /** By the name of each permitted backend. Absent from an earlier service. */
+  runs?: Record<string, RunChoice>;
   source_paths: string[];
   allowed_paths: string[];
   /** Zero for no limit, like max_lines. */
@@ -192,6 +247,13 @@ export interface ProjectPreview extends FixedDefinition {
    * backend is only decided by a survey or a request.
    */
   environments?: Record<string, string[]>;
+  /**
+   * For work without a target, by the name of the backend. The confirmed preview
+   * does not cover it, like the next field. Absent from an earlier service.
+   */
+  runs?: Record<string, RunChoice>;
+  /** The same for every target that is not among the faults, by its name and then by backend. */
+  target_runs?: Record<string, Record<string, RunChoice>>;
   /**
    * The targets whose verified change becomes a draft before anybody approves it,
    * and the repository that receives it, as owner/name. Absent without any.

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { identifyDirect } from '@sacty/application/projects';
+import { describeRuns } from '@sacty/application/runs';
 import { standardConfig } from '@sacty/config/load';
 import type { Config, Project } from '@sacty/contracts/config';
 
@@ -93,6 +94,7 @@ test('the catalog contains the choices, with the defaults filled in', () => {
     github: '',
     contexts: ['child', 'plain', 'team'],
     backends: ['local', 'shared'],
+    runs: describeRuns(config, config.projects.app),
     source_paths: [],
     allowed_paths: [],
     max_files: 12,
@@ -113,6 +115,7 @@ test('a project on GitHub offers only the backends that can fetch it', () => {
     pr_first: true,
     contexts: ['team'],
     backends: ['shared'],
+    runs: describeRuns(config, config.projects.remote),
     source_paths: ['src'],
     allowed_paths: ['src/app'],
     max_files: 0,

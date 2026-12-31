@@ -100,7 +100,10 @@ export function createIntake(deps: IntakeDependencies): Intake {
     }
   }
 
-  /** An issue is one request, whatever the options are that it is handed in with. */
+  /**
+   * An issue is one request, whatever the options are that it is handed in with.
+   * What `sameIssue` compares is refused instead of being ignored.
+   */
   async function createFromIssue(
     input: NewInput,
     request: string,
@@ -195,11 +198,12 @@ function checkKey(key: string): void {
 }
 
 /**
- * Who could receive the work is no part of the request. An accepted task keeps
- * the connections of its intake, so a repetition may find it after they changed.
+ * Who could receive the work and which images were shown is no part of the
+ * request. An accepted task keeps the connections and the images of its intake, so
+ * a repetition may find it after they changed.
  */
 function contentHash(request: object): string {
-  return digest({ ...request, recipients: undefined });
+  return digest({ ...request, recipients: undefined, run: undefined });
 }
 
 /** Whoever was shown the recipients has agreed to these only, and in this order. */
@@ -261,10 +265,12 @@ function isReplaced({ definition, input }: Task, { config, git }: Settings): boo
 
 /**
  * Two projects can share a repository, but not the data of a task. Another
- * target or other sources would look like a successful change of the existing task.
+ * target, other sources or another environment would look like a successful
+ * change of the existing task.
  */
-function sameIssue(task: Task, { project, target, from }: NewInput): Task {
+function sameIssue(task: Task, request: NewInput): Task {
   const { input } = task;
+  const { environment, from, project, target } = request;
   if (
     input.project !== project ||
     (target !== undefined && target !== input.target) ||
@@ -275,5 +281,26 @@ function sameIssue(task: Task, { project, target, from }: NewInput): Task {
       'この Issue は、プロジェクト、対象、参照する成果のいずれかが異なる依頼として登録されています',
     );
   }
+  if (environment !== undefined && !runsIn(task, request)) {
+    const advice = isCanceled(task)
+      ? 'その依頼は取り消されているため、続けられません'
+      : 'その依頼を続けるなら、作業環境の指定を外してください';
+    throw new ApplicationError(
+      'conflict',
+      `この Issue には、作業環境 ${environment} での実行に決まっていない依頼 ${task.id} が既にあり、指定した作業環境と実行先は反映されません。${advice}。指定した作業環境で進めるなら、Issue を指定せずに内容を書いて依頼してください`,
+    );
+  }
   return task;
+}
+
+/** Nothing starts such a task again, not even while its last attempt is still being removed. */
+function isCanceled({ after, state }: Task): boolean {
+  return state === 'canceled' || after === 'canceled';
+}
+
+/** Until an agent has chosen, the name in the task is only the first candidate. */
+function runsIn({ input, stage }: Task, { backend, environment }: NewInput): boolean {
+  // One name can stand for another image on another backend.
+  const elsewhere = backend !== undefined && backend !== input.backend;
+  return stage !== 'choose' && !elsewhere && input.environment === environment;
 }

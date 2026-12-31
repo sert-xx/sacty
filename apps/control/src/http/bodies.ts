@@ -43,6 +43,7 @@ export const isNewInput = exact<NewInput>(
     target: text,
     issue_url: text,
     preview: text,
+    run: text,
     recipients: isRecipients,
   },
 );

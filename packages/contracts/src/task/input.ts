@@ -67,6 +67,12 @@ export interface Selector {
    */
   preview?: string;
   /**
+   * Repeats the digest of what a person was shown about the backend and its images:
+   * that of a `RunChoice`, or of the only image in it that the request can use. It
+   * selects and permits nothing: the request is refused if this has changed since.
+   */
+  run?: string;
+  /**
    * Repeats the recipients that a person was shown, unless a preview covers them.
    * It selects none of them: the request is refused if they differ now.
    */

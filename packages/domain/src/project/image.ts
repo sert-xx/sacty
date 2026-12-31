@@ -1,5 +1,5 @@
 import type { Backend, Environment } from '@sacty/contracts/config';
-import type { EnvironmentImage, Pinned, Task } from '@sacty/contracts/task';
+import type { EnvironmentImage, ImageLabel, Pinned, Task } from '@sacty/contracts/task';
 
 const imageId = /^sha256:[0-9a-f]{64}$/;
 const registryDigest = /^[^@]+@sha256:[0-9a-f]{64}$/;
@@ -17,6 +17,23 @@ export function incompatibility(
 /** Whether the ID always means the same content, so that evidence can be reused. */
 export function isImmutable({ id }: Pick<EnvironmentImage, 'id'>): boolean {
   return imageId.test(id) || registryDigest.test(id);
+}
+
+/**
+ * What a person can tell an image by, with the whole digest. It leaves out the
+ * registry and the path, and gives nothing for a reference that it cannot read.
+ */
+export function labelImage(image: string): ImageLabel {
+  if (imageId.test(image)) return { digest: image.slice('sha256:'.length) };
+  const [reference, content] = image.split('@sha256:');
+  // Whatever else stands before such a sign could be a login.
+  if (reference.includes('@') || (content !== undefined && !registryDigest.test(image))) return {};
+  const [name, tag] = reference.slice(reference.lastIndexOf('/') + 1).split(':');
+  return {
+    ...(name !== '' && { name }),
+    ...(tag !== undefined && tag !== '' && { tag }),
+    ...(content !== undefined && { digest: content }),
+  };
 }
 
 /** Whether the current stage runs in the image of the backend instead of that of an environment. */

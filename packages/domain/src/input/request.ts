@@ -29,6 +29,7 @@ const isNewInput = shape<NewInput>(
     target: text,
     issue_url: text,
     preview: text,
+    run: text,
     recipients: recipientTexts,
   },
 );
@@ -77,6 +78,7 @@ export function validateNewInput(value: unknown): NewInput {
     issue_url: issue_url || undefined,
     target: registered(value.target, '作業対象'),
     preview: confirmed(value.preview),
+    run: confirmed(value.run),
     recipients: shown(value.recipients),
     criteria,
     lenses,

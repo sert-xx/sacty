@@ -17,7 +17,8 @@ import { recipientsOf } from '@sacty/domain/recipients';
 import { ApplicationError, callPort } from './errors.js';
 import { packBackends } from './pack.js';
 import { permitsDrafts } from './permission.js';
-import type { Projects, ResolvedProject, TargetAccess } from './ports.js';
+import type { ProjectReading, Projects, ResolvedProject, TargetAccess } from './ports.js';
+import { describeTargetRuns } from './runs.js';
 
 interface ProjectsPort {
   projects: Projects;
@@ -67,10 +68,29 @@ export async function previewProject(
     faults: Object.keys(faults).length === 0 ? undefined : faults,
     read_only: Object.keys(read_only).length === 0 ? undefined : read_only,
     environments: Object.keys(environments).length === 0 ? undefined : environments,
+    ...runsOf(config, reading, snapshot),
     context: snapshot && describe(snapshot),
     context_fault: guidance.fault,
   });
   return { preview, warnings: [...warnings, ...layerNotices(snapshot?.record, snapshot?.versions)] };
+}
+
+/** Has digests of its own, so that another image does not ask again about the whole project. */
+function runsOf(
+  config: Config,
+  reading: ProjectReading,
+  snapshot: ContextSnapshot | undefined,
+): Pick<ProjectPreview, 'runs' | 'target_runs'> {
+  const { definition, faults } = reading;
+  const defined = { definition, access: reading, snapshot };
+  const targets = Object.keys(definition.definition.targets).filter((name) => !Object.hasOwn(faults, name));
+  return {
+    runs: describeTargetRuns(config, defined, undefined),
+    target_runs:
+      targets.length === 0
+        ? undefined
+        : Object.fromEntries(targets.map((name) => [name, describeTargetRuns(config, defined, name)])),
+  };
 }
 
 /** Follows from the settings of the operator, so a change of it leaves the definition as it was. */

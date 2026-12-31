@@ -1,5 +1,6 @@
 import { permitsDrafts } from '@sacty/application/permission';
 import { identifyDirect } from '@sacty/application/projects';
+import { describeRuns } from '@sacty/application/runs';
 import { profile } from '@sacty/config/load';
 import type { Backend, Config, Project } from '@sacty/contracts/config';
 import type {
@@ -75,6 +76,7 @@ function describeProject(name: string, project: Project, config: Config): Catalo
     ...(drafts && { pr_first: true as const }),
     contexts: project.contexts?.length ? project.contexts : names(contexts),
     backends: project.backends?.length ? project.backends : usable,
+    runs: describeRuns(config, project),
     source_paths: project.source_paths ?? [],
     allowed_paths: project.allowed_paths ?? [],
     max_files: project.max_files,
