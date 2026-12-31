@@ -1,14 +1,14 @@
-# Sacty v2
+# Sacty
 
 [日本語](README.md)
 
-Ask for work in plain language from a web console, a CLI or a GitHub issue. Sacty v2 handles research, planning, page drafts, inspections and development. Development ends in a tested and reviewed **Git patch or draft pull request**. You decide what to do with the result, and nothing is merged automatically. It runs on your own machine with Docker.
+Ask for work in plain language from a web console, a CLI or a GitHub issue. Sacty handles research, planning, page drafts, inspections and development. Development ends in a tested and reviewed **Git patch or draft pull request**. You decide what to do with the result, and nothing is merged automatically. It runs on your own machine with Docker.
 
 **2.0.0-rc.1 is an unpublished release candidate.** There is no archive to download and no work image to pull yet.
 
-The console, the CLI messages and the other documents are in Japanese. This page quotes the Japanese labels that you need and explains each one.
+The console is available in English and Japanese. The [user guide](docs/user/README.en.md) and the [product specification](docs/spec/README.en.md) are in English too. The CLI messages, the results that the AI writes and the detailed documents are in Japanese.
 
-[Try the demo](#try-the-demo) · [Before you use a real project](#before-you-use-a-real-project) · [Use a real project](#use-a-real-project) · [Coming from v1.31.0](#coming-from-v1310) · [Build from source](#build-from-source)
+[Try the demo](#try-the-demo) · [Before you use a real project](#before-you-use-a-real-project) · [Use a real project](#use-a-real-project) · [Coming from v1.31.0](#coming-from-v1310) · [Documentation](#documentation) · [Build from source](#build-from-source)
 
 ## Try the demo
 
@@ -30,25 +30,31 @@ make demo
 ```
 
 1. Open the `http://127.0.0.1:4780/#key=…` URL that the terminal prints. Do not share it.
-2. Choose **在庫表示のデモを試す** (try the stock demo), leave the form as it is and press **依頼する** (send the request).
-3. When the change is ready, open **差分を見る** (view the diff) to see the one changed line. **検証・判断** (checks and decision) shows the test results and why a review comment was dismissed.
-4. Press **差分を承認** (approve the diff), then **パッチを保存** (save the patch).
+2. Choose **Try the inventory demo**, leave the form as it is and press **Submit task**. The example text is in Japanese.
+3. When the change is ready, open **View diff** to see the one changed line. **Checks and decisions** shows the test results and why a review comment was dismissed.
+4. Press **Approve changes**, then **Save patch**.
 
-Press Ctrl+C to stop, and run the same command to resume. Your requests and results are kept, but the URL changes with every start. If the port is in use, run `DEMO_PORT=4790 sh demo.sh` or `make demo DEMO_PORT=4790`.
+Press Ctrl+C to stop, and run the same command to resume. Your tasks and results are kept, but the URL changes with every start. If the port is in use, run `DEMO_PORT=4790 sh demo.sh` or `make demo DEMO_PORT=4790`.
+
+### Choose the language
+
+The console follows the language order of your browser. If that lists neither English nor Japanese, the console is in English. To choose yourself, open **Display language** at the top and select **Use browser language**, **日本語** or **English**. This also works before you connect. The choice is saved in this browser, and switching keeps your input, the open task and the connection.
+
+Only the text of the console changes. Your requests, the results, logs and reasons that the server returns are not translated. The AI is told to write in Japanese, whichever language you choose.
 
 ### Send a change back
 
-In this example you decide halfway through what happens to stock that is already negative. Open **新しい依頼** (new request), fill in the form as follows and press **依頼する**. The demo recognizes only this Japanese text, so copy it as it is.
+In this example you decide halfway through what happens to stock that is already negative. Open **New task**, fill in the form as follows and press **Submit task**. The demo recognizes only this Japanese text, so copy it as it is.
 
-| Field | Value |
+| Where | Value |
 |---|---|
-| **何を実現したいですか** (what do you want?) | `負の在庫を修正で決める` (decide about negative stock in a correction) |
-| **種類** (kind) | Select **ほかの種類** (other kinds), then **開発 · 直接実装（条件が必要）** (development, implement directly) under **種類を指定** (choose a kind) |
-| **受け入れ条件** (acceptance criteria) | `出庫超過の表示は 0 にする` (show 0 when more is shipped than in stock) |
+| The text box at the top | `負の在庫を修正で決める` (decide about negative stock in a correction) |
+| Type of task | Select the last type in the list. In the menu that opens, choose development with direct implementation |
+| **Acceptance criteria** | `出庫超過の表示は 0 にする` (show 0 when more is shipped than in stock) |
 
-1. The work stops with a question: should 0 also be the minimum when the stock was already negative? Press **修正を依頼** (request changes) and send `いいえ。負の在庫は元の計算を残してください。` (No. Keep the original calculation for negative stock.)
-2. The diff changes, and the tests and reviews run again. **修正の確認** (check the correction) shows your comment next to the changed file.
-3. Press **差分を承認** and **パッチを保存**. If you request changes after an approval, the approval is withdrawn and you have to approve again.
+1. The work stops with a question: should 0 also be the minimum when the stock was already negative? Press **Request changes** and send `いいえ。負の在庫は元の計算を残してください。` (No. Keep the original calculation for negative stock.)
+2. The diff changes, and the tests and reviews run again. **Review of requested changes** shows your comment next to the changed file.
+3. Press **Approve changes** and **Save patch**. If you request changes after an approval, the approval is withdrawn and you have to approve again.
 
 The simulated AI only tells answers starting with "はい" (yes) from those starting with "いいえ" (no). Any other comment leaves the diff as it is.
 
@@ -60,8 +66,8 @@ A patch is never applied for you. In another terminal, go to the directory where
 git clone -b main .local/demo/stock .local/demo/trial
 cd .local/demo/trial
 node --test   # one test fails before the patch
-git apply --check ~/Downloads/sacty-v2-xxxxxxxx.patch
-git apply ~/Downloads/sacty-v2-xxxxxxxx.patch
+git apply --check ~/Downloads/sacty-xxxxxxxx.patch
+git apply ~/Downloads/sacty-xxxxxxxx.patch
 node --test   # all three tests pass after it
 ```
 
@@ -89,9 +95,9 @@ The demo keeps its own repository and history in `.local/demo` below the directo
 | Develop on a GitHub repository | In addition, **writes each result that passes to GitHub as a draft pull request.** Afterwards it reads the CI and the comments, and reviews the pull request with AI | Write access to that repository | The CI that it starts, and the AI that reviews and corrects it |
 
 - **List only providers that may receive your code under `providers`.** If you list both Codex CLI and Claude Code, the second one can receive it too.
-- **担当と費用** (agents and cost) in the **履歴** (history) tab shows which AI ran and an estimate at standard API prices. It is not your bill.
-- Start with a small research request. Research, planning and inspections write nothing to GitHub. **Development on a GitHub repository creates a [draft pull request](#approve-on-github) without waiting for you to approve the diff.** If you do not want that, read [how to stop it](docs/settings.md#書き込みを止める) (Japanese) first. Nothing is merged automatically.
-- Anyone who can connect to the console can approve every request. A login identifies people, but does not separate their permissions.
+- **Agents and costs** in the **History** tab shows which AI ran and an estimate at standard API prices. It is not your bill.
+- Start with a small research task. Research, planning and inspections write nothing to GitHub. **Development on a GitHub repository creates a [draft pull request](#approve-on-github) without waiting for you to approve the diff.** If you do not want that, read [how to stop it](docs/settings.md#書き込みを止める) (Japanese) first. Nothing is merged automatically.
+- Anyone who can connect to the console can approve every task. A login identifies people, but does not separate their permissions.
 - Use it for repositories that a trusted operator manages. The AI container receives the code and short-lived credentials. See the [trust boundaries](SECURITY.md) (Japanese).
 
 ## Use a real project
@@ -163,15 +169,15 @@ bin/sacty-v2 projects stock
 bin/sacty-v2 serve
 ```
 
-1. In the output of `projects stock`, fix everything listed under "要対応" (action needed). Make sure that "AI の送信先" (AI recipients) names only providers that may receive your code. No AI has been called so far.
-2. Open the URL that the last command prints and write what you want to know in **何を実現したいですか**. Choose `stock` under **プロジェクト** (project) and `web` under **作業対象** (the code to work on). Research without a 作業対象 does not read any code. Under **種類**, select **ほかの種類** and then **調査のみ** (research only). Press **依頼する**.
-3. When the research arrives, press **開発の依頼を用意** (prepare a development request) above it. This opens a form that refers to the research and has the kind **開発 · 提案を先に承認** (approve a proposal first). Nothing is sent until you describe the change and press **依頼する**. To start with development, choose this kind yourself.
-4. After you edit and approve the proposal, the work goes on to implementation, checks and review. If it passes, you get a draft pull request.
-5. Press **GitHub で PR を開く** (open the pull request on GitHub), and read the diff and the CI results there. Send changes back with **修正を依頼** in Sacty v2 or with a comment on GitHub. When you are satisfied, mark the pull request as ready and merge it. While `serve` is running, it finds the merge and completes the request.
+1. The CLI answers in Japanese. In the output of `projects stock`, fix everything listed under "要対応" (action needed). Make sure that "AI の送信先" (AI recipients) names only providers that may receive your code. No AI has been called so far.
+2. Open the URL that the last command prints, press **New task** if the form is not open yet, and write what you want to know in the text box at the top. Choose `stock` under **Project** and `web` under **Repository**. Research without a repository does not read any code. For the type of task, select the last one in the list and then **Research only**. Press **Submit task**.
+3. When the research arrives, press **Prepare development task** above it. This opens a form that refers to the research and has the type **Development · approve the plan first**. Nothing is sent until you describe the change and press **Submit task**. To start with development, choose this type yourself. **Environment (image)** shows what the work will run in. It is selected automatically unless you choose one, and `nodejs` is the only candidate in this example.
+4. After you edit and approve the plan, the work goes on to implementation, checks and review. If it passes, you get a draft pull request.
+5. Press **Open PR on GitHub**, and read the diff and the CI results there. Send changes back with **Request changes** in Sacty or with a comment on GitHub. When you are satisfied, mark the pull request as ready and merge it. While `serve` is running, it finds the merge and completes the task.
 
-When you come back, start with the requests under **確認待ち** (waiting for you) in the list. The list first loads the 500 requests that changed last, and search and filters cover only what is loaded. **さらに古い依頼を読み込む** (load older requests) above the list adds more. Text that you have not sent is lost when you reload the page or connect with another token. If the console cannot tell whether a request was registered, look for it in the list first. If it is not there, go back to **新しい依頼** and press **同じ内容で送り直す** (send the same content again), which never creates a second request.
+When you come back, start with the tasks under **Needs attention** in the list. The list first loads the 500 tasks that changed last, and search and filters cover only what is loaded. **Load older tasks** above the list adds more. Text that you have not sent is lost when you reload the page or connect with another token. If the console cannot tell whether a task was registered, look for it in the list first. If it is not there, go back to **New task** and send the same content again with the button below the form. That never creates a second task.
 
-The default kind is **依頼文から自動で選ぶ** (choose from the text). For a project registered by URL, a proposal that comes from it cannot be approved, and development needs a new request.
+The default type is **Choose automatically from the request**. For a project registered by URL, a plan that comes from it cannot be approved, and development needs a new task.
 
 ### Approve on GitHub
 
@@ -183,22 +189,26 @@ If the code is on GitHub, as in the example above, the result of development arr
 | A repository with `github` under `projects` in `sacty-v2.yaml` | Draft pull request, automatically |
 | A repository without a destination on GitHub, and the demo | Patch |
 
-- The draft pull request is created as soon as the checks and the review pass. **CI can run on the change before anyone has read it.** You still approve proposals in Sacty v2, but a direct implementation has none.
-- **As long as the pull request is a draft, `serve` or `work` also reads its CI and comments while running, and reviews it.** Only corrections that prove necessary are made. They are checked again and added to the same pull request. This costs AI usage and starts the CI again. Both `show ID` and the **概要** (overview) tab show what was read, what was found and what is left to you. See [what is reviewed and corrected](docs/guide.md#pr-を作った後の自動レビュー) (Japanese).
-- Only comments on the current version by people who can write to the repository are used, and only as information. If something has to change, write it in **修正を依頼**.
-- Only the merge of the published version counts as the approval. An approving review does not. The merge is found automatically. To check at once, or if nothing was running, press **マージ状態を確認** (check the merge status) or run `reconcile ID -rev N`. On a narrow screen, the button can be under **ほかの操作** (other actions). **GitHub で PR を開く** only opens the page.
-- While you see **修正候補・未反映** (correction proposed, not in the pull request yet), **a merge completes the request without that correction.** Wait for the automatic correction, or read the reasons in the **概要** tab and decide.
-- **修正を依頼** (request changes) updates the same pull request while it is an open draft that nobody else has changed. Otherwise nothing is written, and the request stops with the reason.
-- **To stop writing to GitHub**, remove the write access of your `gh` account to that repository. No pull request is created then, and you take the result as a patch. To stop using the repository altogether, remove it from `git_access`. Read [the steps and what happens to accepted requests](docs/settings.md#書き込みを止める) (Japanese) first.
-- **If your settings still have `pr_first`**, remove it. The setting is retired, and Sacty v2 does not start while it is there. Accepted requests keep the way in which they are approved. See [how to migrate](docs/settings.md#pr_first-を使っていた場合) (Japanese).
+- The draft pull request is created as soon as the checks and the review pass. **CI can run on the change before anyone has read it.** You still approve plans in Sacty, but a direct implementation has none.
+- **As long as the pull request is a draft, `serve` or `work` also reads its CI and comments while running, and reviews it.** Only corrections that prove necessary are made. They are checked again and added to the same pull request. This costs AI usage and starts the CI again. Both `show ID` and the **Overview** tab show what was read, what was found and what is left to you. See [what is reviewed and corrected](docs/guide.md#pr-を作った後の自動レビュー) (Japanese).
+- Only comments on the current version by people who can write to the repository are used, and only as information. If something has to change, write it in **Request changes**.
+- Only the merge of the published version counts as the approval. An approving review does not. The merge is found automatically. To check at once, or if nothing was running, press **Check merge status** or run `reconcile ID -rev N`. On a narrow screen, the button can be under **More actions**. **Open PR on GitHub** only opens the page.
+- While you see **Proposed fix · not applied**, **a merge completes the task without that correction.** Wait for the automatic correction, or read the reasons in the **Overview** tab and decide.
+- **Request changes** updates the same pull request while it is an open draft that nobody else has changed. Otherwise nothing is written, and the task stops with the reason.
+- **To stop writing to GitHub**, remove the write access of your `gh` account to that repository. No pull request is created then, and you take the result as a patch. To stop using the repository altogether, remove it from `git_access`. Read [the steps and what happens to accepted tasks](docs/settings.md#書き込みを止める) (Japanese) first.
+- **If your settings still have `pr_first`**, remove it. The setting is retired, and Sacty does not start while it is there. Accepted tasks keep the way in which they are approved. See [how to migrate](docs/settings.md#pr_first-を使っていた場合) (Japanese).
 
-Read [where pull requests go and what to consider](docs/settings.md#pr-を作る先と止め方) (Japanese) before your first development request.
-
-More in Japanese: [Git projects and rules](docs/git-project.md) · [a repository on your machine](docs/local-project.md) · [operation and recovery](docs/guide.md) · [settings](docs/configuration.md) · [login with OIDC](docs/oidc.md)
+Read [where pull requests go and what to consider](docs/settings.md#pr-を作る先と止め方) (Japanese) before your first development task.
 
 ## Coming from v1.31.0
 
-Sacty v2 is a separate program. The command is `sacty-v2`, the data is in `~/.sacty-v2`, and neither settings nor history are carried over. Keep the settings, data and database of v1.31.0 as they are, and never point v2 at them. The guide to [running both, switching and going back](docs/coexist-v1.md) (Japanese) also lists what cannot move yet.
+This is a separate program from v1.31.0. The command is `sacty-v2`, the data is in `~/.sacty-v2`, and neither settings nor history are carried over. The product is called Sacty, and the `v2` in the names of the command, the archives and the data directory keeps the two apart. Keep the settings, data and database of v1.31.0 as they are, and never point `sacty-v2` at them. The guide to [running both, switching and going back](docs/coexist-v1.md) (Japanese) also lists what cannot move yet.
+
+## Documentation
+
+- [User guide](docs/user/README.en.md): submit tasks, review and receive results, and recover when something stops
+- [Product specification](docs/spec/README.en.md): what Sacty does, and what it leaves to you
+- [All documents](docs/README.md#english): setup, operation and internals, mostly in Japanese
 
 ## Build from source
 

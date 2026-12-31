@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { root } from '../../node/bundle.js';
+import { linksOf } from '../../node/tests/documents.js';
 import { archive, type Entry } from '../archive.js';
 import {
   archiveName,
@@ -137,16 +138,38 @@ test('画面のビルドが読む利用条件の原文は、すべてソース�
 
 const read = (name: string): string => readFileSync(path.join(root, name), 'utf8');
 /** すぐ使える配布物に入る資料。 */
-const documents = globSync(['*.md', 'docs/*.md', 'docker/images/*.md'], { cwd: root }).filter(isReadyFile);
+const documents = globSync(['*.md', 'docs/*.md', 'docs/{spec,user}/*.md', 'docker/images/*.md'], {
+  cwd: root,
+}).filter(isReadyFile);
+
+// ソースの配布物には、配布できないもの以外をすべて入れる。
+test('日英の入口と図版は、すぐ使える配布物とソースの配布物の両方に入る', () => {
+  const entries = [
+    'README.md',
+    'README.en.md',
+    'docs/README.md',
+    'docs/spec/README.md',
+    'docs/spec/README.en.md',
+    'docs/user/README.md',
+    'docs/user/README.en.md',
+  ];
+  for (const name of entries) assert.ok(documents.includes(name), name);
+  for (const file of [...entries, 'docs/images/list.en.png', 'docs/user/list.webp']) {
+    assert.ok(isReadyFile(file), file);
+    assert.deepEqual(findForbidden([file]), []);
+  }
+});
 
 // ソースコードを指すリンクだけは、ソースの配布物で開くと START.md で案内している。
 test('すぐ使える配布物の資料は、同梱したファイルかソースコードだけを指す', () => {
   assert.ok(documents.includes('START.md'));
   for (const name of documents) {
-    for (const [, link] of read(name).matchAll(/\]\(([^)\s#]+)[^)\s]*\)/g)) {
-      if (/^[a-z]+:/.test(link)) continue;
-      const target = path.posix.join(path.posix.dirname(name), link);
+    for (const link of linksOf(read(name))) {
+      const [file] = link.split('#');
+      if (!file || /^[a-z]+:/.test(link)) continue;
+      const target = path.posix.join(path.posix.dirname(name), file);
       assert.ok(isReadyFile(target) || /^(apps|packages|scripts)\//.test(target), `${name}: ${link}`);
+      assert.deepEqual(findForbidden([target]), [], `${name}: ${link}`);
     }
   }
 });
@@ -211,6 +234,7 @@ test('CommonJS を指定した package.json の下に展開しても、プログ
 test('非公開の資料、作業データ、秘密を置くファイルを見つける', () => {
   const unwanted = [
     'docs/pbi/a.md',
+    'docs/pbi/language/screen.png',
     '.local/a',
     'a/node_modules/b',
     '.env',

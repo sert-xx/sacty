@@ -1,4 +1,6 @@
-# Sacty v2 の設計
+# Sacty の設計
+
+現行版の構成と仕様の概要です。使い方は[利用ガイド](guide.md)、実行先との契約は[工程別の実行 API](runtime.md) と [Agent Manager API](manager.md) にあります。
 
 依頼の受付から納品までを、1 つのタスク ID で追います。制御側がタスクの状態と証拠を保存し、AI と検証コマンドは、制御側とは別の実行環境で動きます。[検証中に通信できるか](configuration.md#検証中の通信)は実行先の設定で変わります。AI の報告は判断の材料です。状態を進めるのは、制御側の規則と人の操作だけです。
 
@@ -51,7 +53,7 @@
 | `store`、`proposalRecords` | `storage`。SQLite、PostgreSQL、MySQL |
 | `execution` | `execution`。Docker、Kubernetes、Manager、[工程別の HTTP API](runtime.md) |
 | `sources`、`diff` | 手元の Git は `system`、GitHub は `integrations` |
-| `images`、`contexts`、`projects`、`definitions`、`github`、`pages` | `integrations` |
+| `images`、`statedVersions`、`contexts`、`projects`、`definitions`、`github`、`pages` | `integrations` |
 | `settings`、`secrets`、`compareDecisions` | `config`。設定は起動時に一度だけ読む |
 
 ポートの実装は、秘密や外部コマンドの生の出力を含まない、人が読める文でエラーを返します。
@@ -91,21 +93,122 @@ queued ──試行を予約──▶ running ──結果を採用──▶ cle
 
 | 状態 | 人が決めること | 主な操作 |
 |---|---|---|
-| `proposal` | 提案どおりに始めるか | `approve`、`revise` |
+| `proposal` | 提案どおりに始めるか | `approve`、`revise`。相談から届いた提案では `revise` の代わりに `redirect`。`approve` できない提案もある |
+| `paused` | 再開するか | `resume` |
 | `blocked` | 質問への回答、検証の追加、[失敗への対応](guide.md#停止したとき) | 理由に応じて `answer`、`recheck`、`retry`、`revise`、`cleanup` |
-| `ready` | 検証済みの版を受け入れるか | `accept`、`revise` |
-| `approved` | パッチをどう使うか。[以前の方式の依頼](guide.md#以前の方式で受け付けた依頼)なら、GitHub に公開するか | 以前の方式なら `publish` |
+| `ready` | 検証済みの版を受け入れるか。PR 方式では、自動の公開に失敗したときの対応 | `accept`、`revise`。PR 方式は `publish`、`revise` |
+| `approved` | パッチをどう使うか。GitHub の宛先がある[以前の方式の依頼](guide.md#以前の方式で受け付けた依頼)なら、公開するか | 宛先があれば `publish`。直すなら `revise` |
 | `publishing` | 公開できたか不明なときの照合 | `reconcile` |
 | `published`（PR 方式） | 発行した版を GitHub でマージするか、直すか | `reconcile`、`revise` |
+
+表は主な操作です。今できる操作は、詳細の `actions` がすべて示します。
+
+**承認は、進め方と差分の 2 つに分かれます。** 進め方は `proposal` での `approve` です。差分は、PR 方式なら発行した版の GitHub でのマージ、それ以外なら `accept` です。CI の成功、GitHub のレビューでの承認、一覧の `pull_ready` は、差分の承認に数えません。
 
 - 操作には、人が見たタスクの更新番号（`revision`）を添えます。タスクが先に変わっていれば競合になり、何も変更しません。
 - 人の操作と結果の採用が重なった場合は、先に保存した方が有効です。採用が後なら保存せず、新しい状態を読み直します。
 - 実行環境が残っているときの `pause` と `cancel` は、停止の要求だけを保存します。環境は進行役が片付けます。
 - 停止と片付け以外の操作では、現在の設定でも許可されているかを確かめます。
 - `accept` と `publish` の直前に、検証、判断、差分を保存済みの原本と照合します。
-- GitHub の宛先がある開発は、[PR 方式](guide.md#pr-方式で受け取る)で受け付けます。この方式の依頼に `accept` と `approved` はありません。`ready` になると進行役が公開し、`published` の間は PR を読みます。発行した版のマージは、進行役か人の `reconcile` が確かめます。修正が止まっている間は、前に発行した版がマージされたかだけを読み、修正版の承認には数えません。
+- GitHub の宛先がある開発は、[PR 方式](guide.md#pr-方式で受け取る)で受け付けます。資料だけのプロジェクト、点検、環境の準備、デモ用のイメージを使う依頼は対象外です。方式は受付時に決まり、後から変わりません。この方式の依頼に `accept` と `approved` はありません。`ready` になると進行役が公開し、`published` の間は PR を読みます。発行した版のマージは、進行役か人の `reconcile` が確かめます。修正が止まっている間は、前に発行した版がマージされたかだけを読み、修正版の承認には数えません。
 - 進行役は、PR が下書きの間、発行した版を、上と同じ 3 観点と総合判断で[もう一度レビュー](guide.md#pr-を作った後の自動レビュー)します。このときの観点は 1 つずつ順に調べます。結果は公開の根拠と分けて保存し、公開前の検証、報告、判断、人の回答は書き換えません。採用した問題は別に残し、修正後の総合判断が[すべてに答える](corrections.md#pr-の自動修正で採用した問題)まで合格にしません。
 - GitHub を読めなければ、前の記録を残して失敗と印を付け、間隔を空けて読み直します。読めなかったことを、投稿がないことや CI の成功とは扱いません。
+
+## 制御側の HTTP API
+
+画面、遠隔 CLI、自分のツールは、同じ API を使います。ここでは使い方の要点だけを示します。経路と項目は、次のソースが正本です。
+
+| 知りたいこと | 正本 |
+|---|---|
+| 経路とメソッド | [`routes.ts`](../apps/control/src/http/routes.ts) |
+| 要求の本文で送れる項目 | [`bodies.ts`](../apps/control/src/http/bodies.ts)。意味は [`input.ts`](../packages/contracts/src/task/input.ts) |
+| 一覧、選択肢、プロジェクトの確認の応答 | [`http.ts`](../packages/contracts/src/task/http.ts) |
+| 詳細の応答 | [`detail.ts`](../packages/contracts/src/task/detail.ts) |
+| 過去の判断と検証の記録を読む応答 | [`journal.ts`](../packages/contracts/src/task/journal.ts) の `Journal` |
+| 認証と接続元の検査 | [`identity.ts`](../apps/control/src/identity.ts) |
+
+**認証**は[起動方法](#2-種類の起動方法)で違います。接続トークンを渡すヘッダーは、手元の `serve` では `Authorization: Bearer`、固定の共有トークンを使うサービスでは [`X-Kouba-Token`](cloud.md#起動と検収) です。[OIDC でログインする構成](oidc.md)はログインした人の要求だけを通し、接続トークンを付けると拒否します。`/api/admin/` には、どの構成でも管理用トークンの `X-Kouba-Admin` も要ります。トークンは、URL やコマンドの引数に書かないでください。
+
+**互換性**を示す通信用の版番号は、この API にはありません。制御側と遠隔 CLI は[製品の版をそろえます](manager.md#版をそろえて更新する)。
+
+- 応答には任意の項目が増えることがあります。知らない項目は無視し、項目がないことを「該当なし」や成功とみなさないでください。
+- 要求の本文に知らない項目があると、無視せずに 400 で断ります。
+
+**失敗**の本文は `{ "error": "人が読む説明" }` です。`X-Sacty-Error: 1` が付いていなければ、Sacty ではなく手前のプロキシなどの応答です。プログラムでは、説明の文ではなく HTTP の状態で判断してください。
+
+| HTTP | 意味 | 次にすること |
+|---|---|---|
+| 400、413、415 | 入力か、選んだ対象を受け付けない | 内容を直す |
+| 401、403 | 認証か接続元が違う | 接続方法を確かめる |
+| 404 | 対象か経路がない | ID と版を確かめる |
+| 409 | 更新番号、確認値、依頼キーが今の内容と合わない。[同じ Issue の依頼](#同じ-issue-の依頼)と指定が合わない。または、今の状態ではできない操作 | 理由を読む。内容が変わっていれば読み直し、人が確かめてから送る |
+| 412 | [`If-Sacty-Actor`](oidc.md) で示した人と、ログイン中の人が違う | 画面を読み込み直す |
+| 500、503、504、応答なし | 処理されたか分からない | 受付は同じ `Idempotency-Key` と内容で送り直す。操作は詳細を読み直す |
+
+### 依頼の受付
+
+1. `GET /api/catalog` で、選べるものを読みます。`projects` は運用設定に書いたプロジェクト、`registered` は [Git の URL で登録した](settings.md#git-の-url-で登録する)プロジェクトです。後者の作業対象などは `GET /api/projects/{名前}/preview` で読みます。
+2. `POST /api/tasks` に `project` と、`title`（本文は `request`）、`issue`、`issue_url` のどれか 1 つを送ります。ほかの選択は省略でき、制御側が許可の範囲で決めます。許可の外を指定すると、別のものに替えずに断ります。
+
+| 項目 | 規則 |
+|---|---|
+| `Idempotency-Key`（ヘッダー） | 同じ人が同じ内容を送り直すと、登録済みの依頼を返す。内容が違えば 409。`recipients` と `run` だけの違いは、同じ内容とみなす。省くと、毎回新しい依頼になる |
+| `issue`、`issue_url` | 依頼キーが違っても、同じ Issue なら登録済みの依頼を返す。[断る場合と例外](#同じ-issue-の依頼)がある |
+| `preview` | 人が確認した内容の確認値。`projects` のものは `GET /api/catalog`、`registered` のものは `GET /api/projects/{名前}/preview` の応答にある `preview`。[照合する内容](settings.md#確認した後の変更を見つける)が変わっていれば 409 |
+| `recipients` | 人が確認した AI の送信先。`projects` の確認値は送信先を含まないので、合わせて送る。今と違えば 409 |
+| `run` | 人が確認した実行先とイメージの確認値。[読む場所と送る値](#実行先とイメージの確認)は下にある。今と違えば 409 |
+
+`preview`、`recipients`、`run` は、省くと照合しません。どれも確認した内容との一致を確かめるだけで、選択や許可には使いません。
+
+#### 同じ Issue の依頼
+
+登録済みの依頼は、取り消した後も同じ Issue の依頼として返します。次の場合は違います。
+
+| 送った内容 | 結果 |
+|---|---|
+| `project` が違う。または、指定した `target` か `from` が違う | 409 |
+| `environment` を指定したが、登録済みの依頼がその作業環境に決まっていない。または、一緒に指定した `backend` が違う | 409。読み直しても変わらない。その依頼を続けるなら `environment` を省く。取り消した依頼と取り消し中の依頼は、省いて返っても続けられない。その場合と、指定した作業環境で進める場合は、Issue を使わずに内容を書いて依頼する |
+| 同じ登録名の Git の URL が変わり、前の依頼は取り消し済みで、公開を始めていない | 新しい依頼として受け付ける |
+| 同じ登録名の Git の URL が変わり、前の依頼がそれ以外の状態 | 409。前の依頼に合わせた続け方を示す |
+
+`backend` だけを変えても、登録済みの依頼を返します。依頼の実行先は変わりません。
+
+#### 実行先とイメージの確認
+
+依頼が動く実行先とイメージは、送る前に読めます。値は設定だけから作り、Git のコードやレジストリは調べません。
+
+| 依頼するもの | 読む値 |
+|---|---|
+| 運用設定の `projects` に書いたプロジェクト | `GET /api/catalog` の `projects[名前].runs[実行先]` |
+| 登録したプロジェクトで、作業対象を使う | `GET /api/projects/{名前}/preview` の `target_runs[対象][実行先]` |
+| 登録したプロジェクトで、作業対象を使わない | 同じ応答の `runs[実行先]` |
+
+どれも同じ形です。
+
+| 項目 | 意味 |
+|---|---|
+| `problem` | この実行先では依頼を受け付けない理由。あるときは、ほかの項目がない |
+| `base` | 作業環境を使わない工程のイメージ。なければ、設定からは内容が分からない。登録したプロジェクトでは、この工程がある依頼を受け付けない |
+| `environments` | 使える作業環境のイメージを名前で引く表。優先順は、プロジェクトか対象の `environments` の一覧に従う |
+| `missing` | 許可されていても、この実行先では使えない作業環境と、その理由 |
+| `preview` | 実行先、`base`、`environments` とその優先順の全体を表す確認値 |
+
+イメージには `name`、`tag`、`digest`（先頭 12 桁）と、それぞれの確認値 `preview` があります。レジストリの場所は返しません。`digest` がなければ内容は未確定で、受付後の準備で固定し、詳細の `environment.resolved` か `base_image` に記録します。
+
+`run` には、人に見せたものの確認値を 1 つ入れます。
+
+| 依頼 | `run` の値 |
+|---|---|
+| `environment` を指定する | `environments[作業環境].preview` |
+| 作業環境を使わない。`environments` のないプロジェクトと、登録したプロジェクトでの相談、調査、企画、ページの作成 | `base.preview`。`base` がなければ `preview` |
+| 作業環境を自動で決める | `preview` |
+
+- 全体の `preview` は、どの依頼でも使えます。その場合は、依頼で使わない作業環境の変更でも 409 になります。
+- `backend` を省いた依頼では、既定の実行先が替わったことも見つけます。
+- 409 の後は読み直し、人が変更点を確かめてから、新しい値で送ります。
+- 同じタグの中身の差し替えと、レジストリの場所だけの変更は[見つけられません](environments.md#依頼する前に見えるイメージ)。
+- コードに合うかは分かりません。`GET /api/projects/{名前}/survey` で調べるか、受付時の判断に任せます。
+- `runs` も `target_runs` もない応答は、以前の版のサービスです。`run` を付けずに送ってください。
 
 ### 一覧と状況の API
 
@@ -115,8 +218,6 @@ queued ──試行を予約──▶ running ──結果を採用──▶ cle
 |---|---|
 | `GET /api/tasks` | 更新が新しい順の配列。最大 500 件。定期的に読むのはこれだけにする |
 | `GET /api/older-tasks` | それより前の `{ "rows": […], "next": { "updated": …, "id": "…" } }`。人が求めたときだけ読む |
-
-認証は[起動方法](#2-種類の起動方法)で違います。接続トークンを渡すヘッダーは、手元の `serve` では `Authorization: Bearer`、固定の共有トークンを使うサービスでは [`X-Kouba-Token`](cloud.md#起動と検収) です。[OIDC でログインする構成](oidc.md)はログインした人の要求だけを通し、接続トークンを付けると拒否します。トークンは、URL やコマンドの引数に書かないでください。
 
 次は、`/api/tasks` の最後の行より前から、人を待つ依頼を探す要求です。`updated` と `id` は、最後の行の値に替えます。
 
@@ -133,11 +234,47 @@ GET /api/older-tasks?updated=1767139200000&id=ID&group=attention
 
 行と詳細（`GET /api/tasks/{id}`）の `standing` は、今の状況を `{ "group": "attention", "code": "proposal" }` の形で示します。`code` の一覧と意味は [`standing.ts`](../packages/contracts/src/task/standing.ts) にあります。
 
+| `group` | 意味 | 主な `code` |
+|---|---|---|
+| `attention` | 人の回答、確認、対処を待つ | `proposal`、`question`、`change_ready`、`pull_ready`、`failed`、`publish_unconfirmed` |
+| `active` | 自動で進む | `working`、`publishing`、`pull_reviewing`、`revising` |
+| `result` | 結果が出た。成功とは限らない | `delivered`、`merged`、`approved`、`published` |
+| `closed` | 成果なしで終わった | `canceled`、`pull_closed` |
+
 - 区分には必ず `group` を使います。`pull_fix` のように、同じ `code` でも自動で進むか人を待つかで `group` が変わるものがあります。知らない `code` も `group` で扱います。
 - `standing` がなければ、以前の版のサービスか壊れたタスクです。どちらも成功とみなさないでください。
-- 成果が届いたのは `delivered`、発行した版のマージを確かめたのは `merged` だけです。`pull_ready` は人の確認を待つ状態で、承認やマージの許可ではありません。
+- 成果が届いたのは `delivered`、発行した版のマージを確かめたのは `merged` だけです。`approved` は Sacty での承認、`published` は以前の方式での公開までを示し、マージされたかは分かりません。`pull_ready` は人の確認を待つ状態で、承認やマージの許可ではありません。
 - 行の `pr_updated: true` は、発行した版が、同じ PR に前に発行した版と違うことを確かめた印です。人の依頼か自動修正か、何が直ったか、PR が今もその版かは示しません。前と同じ内容に戻った版、コミットを確かめる前の版、以前の版のサービスでは付かないので、印がないことを初回とみなさないでください。
 - できる操作は `standing` から推測せず、詳細の `actions` で決めます。参照元が使えなくなったことは一覧では分からないので、詳細の `source_warning` を優先します。
+
+### 修正の比較と仮の値
+
+次の 2 つは、元の記録や文を変えずに、読み違えを防ぐために添える任意の項目です。
+
+**詳細の `revised.facts`** は、最後に修正を依頼した時の版と、今の版との比較です。同じ内容の日本語の文が `summary` にあり、日本語の画面と CLI はその文を示します。英語の画面は、`summary` を翻訳せずに `facts` とファイルの件数から文を作り、知らない値があれば `summary` をそのまま示します。人が次にすることは[戻ってきた差分を確かめる](guide.md#戻ってきた差分を確かめる)にあります。
+
+| 値 | 読み方 |
+|---|---|
+| `comparison: "unknown"` | 版の原本を確認できず、比較できない。変更なしという意味ではない。`changed`、`dropped`、`checks` も付かないので、差分全体を確かめる |
+| `checks: "kept"` | 検証を実行し直さず、依頼前の結果を再利用している。`renewed` は、依頼後に実行したことを示す。どちらも合格したという意味ではない |
+| `restored` | 今の版が、もっと前に修正を依頼した時の版と同じ内容に戻っている。値はその依頼の更新番号。その時の指摘が残っていないか確かめる |
+
+**記録の `provisional`** は、`POST /api/tasks/{id}/recall` の応答のうち、まだ仮の値である項目の名前です。作業環境を選ぶまで、`environment` と `context` には先頭の候補の値が入ることがあります。その値は変えずに印だけを付け、画面は日英とも、未選択か仮の規約だと示します。`context` の印は、`context_digest` と `context_versions` にも及びます。選べずに止まった依頼にも付きます。表示の例は[以前の判断を調べる](learning.md)にあります。
+
+**以前の版のサービス**は、これらを返さないことがあります。`facts` がなければ、英語の画面でも `summary` を日本語のまま示します。`provisional` がなければ、画面と CLI の記録では、仮の値を決まった値と見分けられません。印がないことだけで決まったとみなさず、詳細の `task.stage` が `choose` なら、まだ選ばれていないと扱ってください。
+
+## 画面の言語
+
+画面の文言は、日本語と英語の対で[画面のソース](../apps/web/src/lib/locale.ts)に持ちます。切り替えはブラウザの中だけで行い、制御側には何も送りません。API の値、保存する内容、AI への指示は、言語によって変わりません。
+
+| 項目 | 動作 |
+|---|---|
+| 既定 | ブラウザの言語の優先順で、先にある日本語か英語。どちらもなければ英語、言語が分からなければ日本語 |
+| 保存先 | ブラウザの `localStorage` の `sacty-language`。`ja` か `en` だけを入れ、「ブラウザに合わせる」を選ぶと消す |
+| 効く範囲 | 同じブラウザの、同じ接続先（ポートも含む）。保存できないブラウザでは、ページを開いている間だけ |
+| 訳さないもの | 依頼、成果、規約、差分、ログと、サービスが返した理由やエラーの文。[修正の比較](#修正の比較と仮の値)は、文と一緒に返る値から英語の文を作る |
+
+静的に配信する HTML は日本語です。英語の利用者にも、読み込みの直後だけ日本語が見えることがあります。使い方は[画面の言語を選ぶ](guide.md#画面の言語を選ぶ)にあります。
 
 ## 保存と同時実行
 
@@ -162,7 +299,7 @@ GET /api/older-tasks?updated=1767139200000&id=ID&group=attention
 | ほかに進行役がいるとき | 2 つ目の `serve` と `work` はエラーで終わる | 待機し、空いたら引き継ぐ。`work -drain` は終わる |
 | 実行権を失ったとき | プロセスの終了時だけなので、該当なし | 処理を中断し、進行役としての保存を拒否する |
 
-実行先や AI の応答を待つ間、タスクのトランザクションは開いたままにしません。Sacty v2 の形式だと確認できないデータがある保存先では、内容を変えずに起動を止めます。
+実行先や AI の応答を待つ間、タスクのトランザクションは開いたままにしません。この版の形式だと確認できないデータがある保存先では、内容を変えずに起動を止めます。
 
 ## 2 種類の起動方法
 
@@ -174,7 +311,7 @@ GET /api/older-tasks?updated=1767139200000&id=ID&group=attention
 | 入口 | ループバックだけ | 信頼できる HTTPS の入口の後ろ |
 | 認証 | 起動ごとに作るトークン。固定もできる | 固定の共有トークン、または利用者を識別する [OIDC プロキシ](oidc.md) |
 | 保存先 | 既定は `~/.sacty-v2` の SQLite | [共有 DB](configuration.md#履歴と成果を保存する) が必須 |
-| CLI | 同じ保存先を直接開く | `-server` で HTTP API に接続する |
+| CLI | 同じ保存先を直接開く | `-server` で HTTP API に接続する。パッチの取得やページの公開は画面で行う |
 
 `sacty-v2 serve` は子プロセスを作らず、同じプロセスのまま `sacty-control` に切り替わります。画面が不要なら `sacty-v2 work` で進行役だけを動かせます。
 
@@ -203,6 +340,9 @@ GET /api/older-tasks?updated=1767139200000&id=ID&group=attention
 |---|---|
 | 合否、できる操作、入力の規則 | `packages/domain/src` |
 | 工程の順序、再試行、結果の採用 | `packages/application/src/engine` |
+| 依頼の受付と、確認値の照合 | `packages/application/src/intake`、`packages/application/src/projects.ts`、`packages/application/src/runs.ts` |
+| 画面の文言と言語 | `apps/web/src/features` と `apps/web/src/lib/locale.ts` |
+| 一覧の行と状況の区分 | `packages/application/src/records` |
 | 人の操作と公開 | `packages/application/src/decisions` |
 | 公開した PR の確認と自動レビューの開始 | `packages/application/src/pulls` |
 | DB の対応 | [`contracts/src/store.ts`](../packages/contracts/src/store.ts) と `packages/storage` |

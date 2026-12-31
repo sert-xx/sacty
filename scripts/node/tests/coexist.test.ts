@@ -150,7 +150,7 @@ test('切り替えでは、取り込みを止めて待ち、残ったタスク�
 
 // シェルに残すと、そこから起動する v1.31.0 にも渡る。起動用のファイルの中だけなら渡らない。
 test('登録ファイルの指定を、シェルに残すようには案内しない', () => {
-  const documents = globSync(['README*.md', 'docs/*.md'], { cwd: root });
+  const documents = globSync(['README*.md', 'docs/*.md', 'docs/{spec,user}/*.md'], { cwd: root });
   assert.ok(documents.includes(path.join('docs', 'git-project.md')));
   for (const name of documents) {
     const text = read(name).replace(/^#!\/bin\/sh\n[^]*?^```$/gm, '');

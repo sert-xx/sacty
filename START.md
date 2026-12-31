@@ -11,7 +11,9 @@ bin/sacty-v2 version
 sh demo.sh
 ```
 
-初回だけ、Node.js のベースイメージを取得してデモ用の作業イメージを作ります。表示された URL を開いた後の操作は [README](README.md#まず試す) にあります。Ctrl+C で止め、同じコマンドで続きから再開します。
+初回だけ、Node.js のベースイメージを取得してデモ用の作業イメージを作ります。表示された URL を開いた後の操作は [README](README.md#まず試す) にあります。画面の言語は、上部の **表示言語** で日本語と英語から選べます。Ctrl+C で止め、同じコマンドで続きから再開します。
+
+デモの後は、[利用者ガイド](docs/user/README.md)か[資料の目次](docs/README.md)に進んでください。
 
 - **中身を確かめる**　`RELEASE.json` に、版、元のコミット、全ファイルの SHA-256 があります。
 - **消す**　デモを止め、展開したディレクトリを削除します。イメージは `docker image rm sacty-v2-demo:dev` で消します。
@@ -42,7 +44,9 @@ bin/sacty-v2 version
 sh demo.sh
 ```
 
-The first start downloads the Node.js base image and builds the demo work image. Open the printed URL and follow the [README](README.en.md). Stop with Ctrl+C, and run the same command to continue.
+The first start downloads the Node.js base image and builds the demo work image. Open the printed URL and follow the [README](README.en.md#try-the-demo). You can switch the console between English and Japanese under **Display language** at the top. The messages in the terminal are in Japanese. Stop with Ctrl+C, and run the same command to continue.
+
+After the demo, go on to the [user guide](docs/user/README.en.md) or the [list of documents](docs/README.md#english).
 
 - **Check the contents**　`RELEASE.json` lists the version, the source commit and the SHA-256 of every file.
 - **Remove**　Stop the demo and delete the extracted directory. Remove the image with `docker image rm sacty-v2-demo:dev`.

@@ -5,90 +5,165 @@ import { test } from 'node:test';
 import { parseConfig } from '@sacty/config/load';
 import { canPublish, managerAccess } from '../../../apps/manager/src/access.js';
 import { parseArguments } from '../../../apps/manager/src/arguments.js';
+import { findForbidden, isReadyFile } from '../../release/contents.js';
 import { root } from '../bundle.js';
+import { boldNames, capture, documents, headingsOf, imagesOf, languageOf, linksOf } from './documents.js';
+import { missing, uncited } from './screen.js';
 
 const read = (name: string) => readFileSync(path.join(root, name), 'utf8');
 const guide = path.join('docs', 'guide.md');
-const documents = [
-  'README.md',
-  'README.en.md',
-  'SECURITY.md',
-  'START.md',
-  'assets/review/README.md',
-  ...globSync(['docs/*.md', 'docker/images/*.md'], { cwd: root }),
-];
-
-/** 正規表現の最初の括弧に一致した文字列を、出てくる順に返す。 */
-const capture = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map(([, value]) => value);
+const index = 'docs/README.md';
+/** 日本語と英語で同じ内容を読める資料。 */
+const users = ['docs/user/README.md', 'docs/user/README.en.md'];
+const specs = ['docs/spec/README.md', 'docs/spec/README.en.md'];
 
 /** GitHub が見出しに付ける、ページ内リンクの名前。 */
 const anchors = (name: string) =>
-  capture(read(name), /^#{1,6} (.+)$/gm).map((heading) =>
+  headingsOf(read(name)).map((heading) =>
     heading
+      .replace(/^#+ /, '')
       .toLowerCase()
       .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, '')
       .replaceAll(' ', '-'),
   );
 
+/** 資料のリンクと図版が指す、リポジトリの中の位置。ほかのサイトは含まない。 */
+const localLinks = (name: string, text = read(name)) =>
+  linksOf(text)
+    .filter((link) => !/^[a-z]+:/.test(link))
+    .map((link) => {
+      const [file, fragment = ''] = link.split('#');
+      return { link, fragment, target: file ? path.join(path.dirname(name), file) : name };
+    });
+
 test('公開する資料のリンク先に、ファイルと見出しがある', () => {
   assert.ok(documents.includes(guide));
   for (const name of documents) {
-    for (const link of capture(read(name), /\]\(([^)\s]+)\)/g)) {
-      if (/^[a-z]+:/.test(link)) continue;
-      const [file, fragment] = link.split('#');
-      const target = file ? path.join(path.dirname(name), file) : name;
+    for (const { link, fragment, target } of localLinks(name)) {
       assert.ok(existsSync(path.join(root, target)), `${name}: ${link}`);
+      // 作業用の資料は配布しないので、受け取った人には開けない。
+      assert.deepEqual(findForbidden([target]), [], `${name}: ${link}`);
       if (fragment) assert.ok(anchors(target).includes(fragment), `${name}: ${link}`);
     }
   }
 });
 
-// 操作の案内では、文ではない太字が画面の名称を指す。ほかの資料では、移動の順序を示す太字だけを調べる。
-test('資料が案内する名称が画面にある', () => {
-  const screen = globSync('apps/web/src/**/*.{ts,tsx}', { cwd: root }).map(read).join('\n');
-  let checked = 0;
+test('資料の図版には代わりに読む文があり、画像を配布物に同梱する', () => {
   for (const name of documents) {
-    for (const text of capture(read(name), /\*\*([^*\n]+)\*\*/g)) {
-      if (!text.includes(' → ') && (name !== guide || text.endsWith('。'))) continue;
-      for (const label of text.split(' → ')) assert.ok(screen.includes(label), `${name}: ${label}`);
-      checked++;
+    for (const { alt, file } of imagesOf(read(name))) {
+      assert.notEqual(alt.trim(), '', `${name}: ${file}`);
+      assert.match(file, /^[^:]+\.(?:png|jpe?g|webp|svg)$/, name);
+      assert.ok(isReadyFile(path.join(path.dirname(name), file)), `${name}: ${file}`);
+    }
+  }
+});
+
+// 片方の言語だけを直すと、読む言語によって手順や注意が変わる。
+test('日本語と英語の資料は互いに行き来でき、同じ構成と同じ数の図版を持つ', () => {
+  const level = (heading: string) => heading.indexOf(' ');
+  const translated = documents.filter((name) => languageOf(name) === 'en');
+  for (const name of ['README.en.md', users[1], specs[1]]) assert.ok(translated.includes(name), name);
+  for (const name of translated) {
+    const original = name.replace(/\.en\.md$/, '.md');
+    const [english, japanese] = [read(name), read(original)];
+    assert.ok(linksOf(japanese).includes(path.basename(name)), original);
+    assert.ok(linksOf(english).includes(path.basename(original)), name);
+    assert.equal(imagesOf(english).length, imagesOf(japanese).length, name);
+    // 英語の README は、詳しい資料が日本語だけの話題を省いている。
+    if (name === 'README.en.md') continue;
+    assert.deepEqual(headingsOf(english).map(level), headingsOf(japanese).map(level), name);
+  }
+});
+
+// 断りなく日本語だけの資料へ進むと、英語で読んでいる人は続きを読めない。
+test('英語の資料は、英語の版があればそれを案内し、日本語だけの資料にはそう書く', () => {
+  /** 1 つのファイルに両方の言語で書いた資料。 */
+  const bilingual = ['START.md', index];
+  let checked = 0;
+  for (const name of documents.filter((item) => languageOf(item) === 'en')) {
+    const original = name.replace(/\.en\.md$/, '.md');
+    for (const section of read(name).split(/^(?=#{1,6} )/m)) {
+      for (const line of section.split('\n')) {
+        for (const { link, target } of localLinks(name, line)) {
+          if (!/(?<!\.en)\.md$/.test(target) || [original, ...bilingual].includes(target)) continue;
+          assert.ok(!documents.includes(target.replace(/\.md$/, '.en.md')), `${name}: ${link}`);
+          assert.ok(/\bJapanese\b/.test(line) || /\bin Japanese\b/.test(section), `${name}: ${link}`);
+          checked++;
+        }
+      }
     }
   }
   assert.ok(checked > 0);
 });
 
+test('資料の目次から、公開するすべての資料に進める', () => {
+  const listed = localLinks(index).map(({ target }) => target);
+  const pages = documents.filter((name) => name.startsWith('docs/') && name !== index);
+  assert.deepEqual(
+    pages.filter((name) => !listed.includes(name)),
+    [],
+  );
+});
+
+// v2 は、コマンドや配布物の名前にだけ使う。
+test('入口の資料は、製品を Sacty と呼ぶ', () => {
+  for (const name of ['README.md', 'README.en.md', 'START.md', index, ...users, ...specs]) {
+    assert.doesNotMatch(read(name), /Sacty v2/, name);
+  }
+});
+
+// 操作の案内では、文ではない太字が画面の名称を指す。ほかの資料では、移動の順序を示す太字だけを調べる。
+test('資料が案内する名称が、その資料の言語の画面にある', () => {
+  for (const name of documents) {
+    const names = boldNames(read(name));
+    const manual = [guide, ...users].includes(name);
+    if (manual) assert.ok(names.length > 0, name);
+    const labels = names.filter((text) => manual || text.includes(' → ')).flatMap((text) => text.split(' → '));
+    assert.deepEqual(missing(labels, languageOf(name)), [], name);
+  }
+  // 英語で案内する操作は、日本語でも同じものを案内する。
+  const [japanese, english] = users.map(read);
+  assert.deepEqual(uncited(boldNames(english), japanese), []);
+});
+
 // 以前の名称が残ると、依頼の欄で選ぶ種類が見つからない。
-test('資料が案内する開発の種類は、画面の名称と一致する', () => {
-  const screen = globSync('apps/web/src/**/*.{ts,tsx}', { cwd: root }).map(read).join('\n');
+test('資料が案内する開発の種類は、その資料の言語の画面の名称と一致する', () => {
   let checked = 0;
   for (const name of documents) {
     const text = read(name);
     assert.doesNotMatch(text, /「開発提案」/, name);
-    for (const label of capture(text, /「(開発 · [^」\n]+)」/g)) {
-      assert.ok(screen.includes(label), `${name}: ${label}`);
-      checked++;
-    }
+    const labels = capture(text, /[「“"]((?:開発|Development) · [^」”"\n]+)[」”"]/g);
+    assert.deepEqual(missing(labels, languageOf(name)), [], name);
+    checked += labels.length;
   }
   assert.ok(checked > 0);
 });
 
 // 登録だけで、差分の承認の前に GitHub へ書き込む。書き込む先と止め方を知らずに始められる入口を残さない。
 test('PR を自動で作る先と、書き込みの止め方を、入口の資料が示す', () => {
+  const places = ['settings.md#pr-を作る先と止め方', 'settings.md#書き込みを止める'];
   for (const name of ['README.md', 'README.en.md', 'SECURITY.md', guide]) {
     const text = read(name);
-    for (const place of ['pr-を作る先と止め方', '書き込みを止める']) {
-      assert.ok(text.includes(`settings.md#${place}`), `${name}: ${place}`);
-    }
+    for (const place of places) assert.ok(text.includes(place), `${name}: ${place}`);
+  }
+  // 利用者ガイドと製品仕様は短いので、どちらかを示せばよい。
+  for (const name of [...users, ...specs]) {
+    const text = read(name);
+    assert.ok(
+      places.some((place) => text.includes(place)),
+      name,
+    );
   }
 });
 
 // PR を作って終わりだと思うと、その後の AI の費用と、同じ PR の更新に気付けない。
 test('PR を作った後も自動でレビューすることを、入口の資料が示す', () => {
   const place = 'guide.md#pr-を作った後の自動レビュー';
-  for (const name of ['README.md', 'README.en.md', 'SECURITY.md', path.join('docs', 'settings.md')]) {
+  const entries = ['README.md', 'README.en.md', ...users, ...specs];
+  for (const name of [...entries, 'SECURITY.md', path.join('docs', 'settings.md')]) {
     assert.ok(read(name).includes(place), name);
   }
-  for (const name of ['README.md', 'README.en.md', guide]) {
+  for (const name of [...entries, guide]) {
     assert.doesNotMatch(
       read(name),
       /自動では(?:確かめ|取り込[まみ])(?:ない|ません)|nothing checks it for you/,
@@ -125,9 +200,11 @@ test('自動レビューの結果の名前は、資料、画面、CLI で一致�
   const rows = reviewSection().split('\n');
   const cli = read('apps/cli/src/show/pull-review.ts');
   const labels = read('apps/web/src/features/detail/labels.ts');
-  const block = /^export const PULL_REVIEWS[^]*?^\};/m.exec(labels)?.[0] ?? '';
-  const shown = [...block.matchAll(/^ {2}([a-z]+): \{ label: '([^']+)'/gm)];
+  const block = /^export const PULL_REVIEWS[^]*?^\}\);/m.exec(labels)?.[0] ?? '';
+  // CLI とこの資料は日本語なので、対訳の日本語の側と比べる。
+  const shown = [...block.matchAll(/^ {2}([a-z]+): \{\s*label: text\(\s*'([^']+)',/gm)];
   assert.ok(shown.length > 0);
+  assert.equal(shown.length, capture(block, /^ {2}([a-z]+): /gm).length);
   for (const [, phase = '', label = ''] of shown) {
     assert.ok(cli.includes(`${phase}: ['${label}'`), label);
     assert.ok(

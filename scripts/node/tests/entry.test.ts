@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict';
-import { existsSync, globSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { parseGitUrl } from '@sacty/config/git-url';
 import { parseConfig } from '@sacty/config/load';
 import { permitTarget } from '@sacty/config/permit';
 import { root } from '../bundle.js';
+import { boldNames, capture, linksOf } from './documents.js';
+import { missing, uncited } from './screen.js';
 
 const read = (name: string) => readFileSync(path.join(root, name), 'utf8');
 const japanese = read('README.md');
 const english = read('README.en.md');
-
-/** 正規表現の最初の括弧に一致した文字列を、出てくる順に返す。 */
-const capture = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map(([, value]) => value);
 
 /** 空行と注釈を除く。言語で違ってよいのは、注釈だけ。 */
 const plain = (text: string) =>
@@ -72,13 +71,37 @@ test('記入例の作業対象は GitHub にあり、登録と使ってよい Gi
   }
 });
 
-// 英語の入口では、日本語の太字が画面の名称、日本語のコードが画面の試験でも使う入力を指す。
-test('英語の入口が引用する日本語は、画面、デモの試験、日本語の入口と同じ', () => {
-  const screen = globSync('apps/web/src/**/*.{ts,tsx}', { cwd: root }).map(read).join('\n');
+/** 画面の名称ではなく、強調のために太字にした語句。 */
+const emphasis = [
+  'Git パッチまたはドラフト PR',
+  'AI の契約に応じてかかる',
+  'Git patch or draft pull request',
+  'Depends on your AI contract',
+];
+
+/** 太字で引用した画面の名称。文、上の語句、段落や項目の書き出しの見出しは含まない。 */
+const labels = (text: string) =>
+  boldNames(text.replace(/^(?:- )?\*\*[^*\n]+\*\*[\u3000,]/gm, '')).filter((bold) => !emphasis.includes(bold));
+
+// 画面だけを直すと、入口の手順で押すものが見つからない。
+test('入口が引用する画面の名称は、その言語の画面にあり、日本語と英語で同じものを指す', () => {
+  assert.ok(labels(japanese).length > 0 && labels(english).length > 0);
+  assert.deepEqual(missing(labels(japanese), 'ja'), []);
+  assert.deepEqual(missing(labels(english), 'en'), []);
+  assert.deepEqual(uncited(labels(english), japanese), []);
+});
+
+// デモの AI は、決まった日本語だけを読み分ける。英語の入口でも、訳さずに写してもらう。
+test('英語の入口がデモで使う日本語の入力は、画面の試験、日本語の入口と同じ', () => {
   const demo = read('.tools/web/smoke/correction.mjs');
-  const labels = capture(english, /\*\*([^*\n]*\p{Script=Han}[^*\n]*)\*\*/gu);
   const inputs = capture(english, /`([^`\n]*\p{Script=Han}[^`\n]*)`/gu);
-  assert.ok(labels.length > 0 && inputs.length > 0);
-  for (const label of labels) assert.ok(screen.includes(label) && japanese.includes(label), label);
+  assert.ok(inputs.length > 0);
   for (const input of inputs) assert.ok(demo.includes(input) && japanese.includes(input), input);
+});
+
+test('入口は、同じ言語の利用者ガイドと製品仕様を案内する', () => {
+  for (const kind of ['user', 'spec']) {
+    assert.ok(linksOf(japanese).includes(`docs/${kind}/README.md`), kind);
+    assert.ok(linksOf(english).includes(`docs/${kind}/README.en.md`), kind);
+  }
 });
