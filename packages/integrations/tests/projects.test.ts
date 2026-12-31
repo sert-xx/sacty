@@ -406,6 +406,27 @@ test('the preview names the same repository on GitHub as a request, only for wha
   }
 });
 
+test('the preview and a request agree about every target with a local copy, also a read-only one', async (t) => {
+  const host = await serveHttps(t);
+  const docs = 'https://github.com/example/docs.git';
+  const rows = `${web}  docs: {repository: "${docs}", branch: main}\n`;
+  await host.create('stock-context', [definition('{format: sacty-v1}'), targets(rows), rules]);
+  const look = async (checkouts?: Record<string, string>): Promise<string[] | undefined> => {
+    const config = settings({ ...listed, checkouts });
+    const { environments, fetched, github, local } = accepted<ProjectReading>(await read(config));
+    // Even a request without a target compares all of them, because the preview has shown them.
+    const { access } = accepted<ResolvedProject>(await resolve(config, { mode: 'research' }));
+    assert.deepEqual(access, { environments, fetched, github, local });
+    assert.ok(!JSON.stringify(access).includes('synthetic'));
+    return local;
+  };
+  assert.deepEqual(await look(), []);
+  assert.deepEqual(await look({ [docs]: '/synthetic/docs' }), ['docs']);
+  assert.deepEqual(await look({ [warehouse]: '/synthetic/warehouse' }), ['web']);
+  // Nothing but the definition is read to find out.
+  assert.deepEqual(await host.connections(), [registered]);
+});
+
 test('a login only goes to what the operator permits', async (t) => {
   const host = await serveHttps(t);
   const shared = 'https://github.com/example/shared-rules.git';

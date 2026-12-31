@@ -28,16 +28,19 @@ export function judgeTargets({
   definition,
   policy,
 }: OpenedProject): Required<
-  Pick<ProjectReading, 'faults' | 'read_only' | 'environments' | 'github' | 'fetched'>
+  Pick<ProjectReading, 'faults' | 'read_only' | 'environments' | 'github' | 'fetched' | 'local'>
 > {
   const faults = { ...definition.faults };
   const read_only: Record<string, ProjectFault> = {};
   const environments: Record<string, string[]> = {};
   const github: Record<string, string> = {};
   const fetched: string[] = [];
+  const local: string[] = [];
   for (const [name, target] of Object.entries(definition.targets)) {
     const { checkout, fault } = permitTarget(target, policy);
     const matched = matchEnvironments(target, config.environments);
+    // A question reads the copy as well, so this does not depend on an environment.
+    if (checkout !== undefined) local.push(name);
     if (fault !== undefined) faults[name] = fault;
     else if (matched.fault !== undefined) read_only[name] = matched.fault;
     else {
@@ -48,7 +51,7 @@ export function judgeTargets({
       if (checkout === undefined) fetched.push(name);
     }
   }
-  return { faults, read_only, environments, github, fetched };
+  return { faults, read_only, environments, github, fetched, local };
 }
 
 /** Decides what a request works on, in the form of a project in the settings. */

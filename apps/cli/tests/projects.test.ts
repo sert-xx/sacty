@@ -375,6 +375,52 @@ test('a target tells what is fetched apart from what may be changed', async () =
   ]);
 });
 
+test('only a target that is read from a copy of the service says so', async () => {
+  const { definition } = preview();
+  const targets = {
+    web: { repository: warehouse, branch: 'main' },
+    api: { repository: warehouse, branch: 'main' },
+    docs: { repository: warehouse },
+    old: { repository: warehouse },
+  };
+  const limit = { code: 'forbidden' as const, message: '使える作業環境がありません' };
+  const fault = { code: 'forbidden' as const, message: '許可されていません' };
+  // An earlier service does not send the names.
+  const earlier = preview({
+    definition: { ...definition, targets },
+    read_only: { docs: limit },
+    faults: { old: fault },
+  });
+  const shown: ProjectPreview = { ...earlier, local: ['web', 'docs', 'old'] };
+  const place = '取得元 サービス側のローカル Git';
+  const text = await output(['projects', 'stock'], showing(shown));
+  includes(text, [
+    row('  web', warehouse, 'main', place, '環境は許可されたものから選定'),
+    row('  api', warehouse, 'main', '環境は許可されたものから選定'),
+    // A question reads the same copy.
+    row('  docs', warehouse, '既定のブランチ', place, '相談や調査だけに使えます'),
+    `${row('  old', '使えません', fault.message)}\n`,
+  ]);
+  assert.equal(text.split(place).length - 1, 2);
+
+  const json = JSON.parse(await output(['-json', 'projects', 'stock'], showing(shown))) as ProjectPreview;
+  assert.deepEqual(json.local, ['web', 'docs', 'old']);
+
+  // Without a name that fits, the same targets lose that cell and nothing else.
+  for (const local of [undefined, [], ['other']]) {
+    const silent = local === undefined ? earlier : { ...earlier, local };
+    const plain = await output(['projects', 'stock'], showing(silent));
+    assert.equal(plain, text.split(row('', place)).join(''));
+    // The guidance has a source as well, which tells nothing about a target.
+    assert.deepEqual(
+      plain.split('\n').filter((line) => line.includes('取得元')),
+      [row('禁止の設定', 'Claude Code 1 件', '内容は規約の取得元で確認')],
+    );
+  }
+  const without = JSON.parse(await output(['-json', 'projects', 'stock'], showing(earlier))) as ProjectPreview;
+  assert.ok(!('local' in without));
+});
+
 test('a long list of paths tells that it is cut and where all of it is', async () => {
   const { definition } = preview();
   const paths = Array.from({ length: 17 }, (_, i) => `packages/part-${i}/src`);

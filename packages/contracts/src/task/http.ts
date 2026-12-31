@@ -94,6 +94,12 @@ export interface DamagedTask {
 }
 
 export interface CatalogProject {
+  /**
+   * Covers where the code is read, which parts may be read and changed, and where a
+   * change goes by itself. A new request can repeat it. It never depends on a path of
+   * the host. Absent from an earlier service.
+   */
+  preview?: string;
   environments: string[];
   /** The names of the page targets, without their configuration. */
   pages: string[];
@@ -166,7 +172,10 @@ export interface ProjectStop {
 
 /** What a registered project defines now, always read for this response. */
 export interface ProjectPreview extends FixedDefinition {
-  /** Covers the definition, the guidance and the recipients. A new request can repeat it. */
+  /**
+   * Covers the definition, the guidance, the recipients and the fields `local` and
+   * `pr_first`. A new request can repeat it.
+   */
   preview: string;
   /** Like those of the catalog. Absent from an earlier service. */
   recipients?: CatalogRecipient[];
@@ -185,10 +194,15 @@ export interface ProjectPreview extends FixedDefinition {
   environments?: Record<string, string[]>;
   /**
    * The targets whose verified change becomes a draft before anybody approves it,
-   * and the repository that receives it, as owner/name. Like the environments,
-   * the operator decides it, so `preview` does not cover it. Absent without any.
+   * and the repository that receives it, as owner/name. Absent without any.
    */
   pr_first?: Record<string, string>;
+  /**
+   * The targets whose code is read from a copy that the operator has placed on the
+   * host of the service, instead of from their repository. Only their names, never
+   * the place of a copy. Absent without any.
+   */
+  local?: string[];
   /** Either the guidance that a new request would use, or why there is none. */
   context?: ContextMaterial;
   context_fault?: ProjectFault;

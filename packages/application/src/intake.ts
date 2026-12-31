@@ -14,7 +14,7 @@ import { issueRepository, openRequest, type Opened } from './intake/open.js';
 import { prepareTask, type Submission } from './intake/prepare.js';
 import { deriveLesson } from './intake/study.js';
 import type { Settings } from './ports.js';
-import { isRegistered } from './projects.js';
+import { confirmDirect, isRegistered } from './projects.js';
 import type { Dependencies, Intake } from './service.js';
 import { issueKey, manualKey, type StoredTask } from './tasks.js';
 
@@ -108,10 +108,11 @@ export function createIntake(deps: IntakeDependencies): Intake {
     signal: AbortSignal | undefined,
   ): Promise<Task> {
     const settings = await readSettings(signal);
-    const { issue, issue_url, project } = input;
+    const { issue, issue_url, preview, project } = input;
     const registered = isRegistered(settings.config, project);
     const receipts: StoredObject[] = [];
-    if (registered) {
+    // A repetition must not fail because of what has changed since it was confirmed.
+    if (registered || preview !== undefined) {
       // The same key is the same request, whatever the name and the number refer to by now.
       const hash = contentHash(input);
       const receipt = evidence(`request/${digest([request, hash])}`, hash);
@@ -126,7 +127,10 @@ export function createIntake(deps: IntakeDependencies): Intake {
       const known = currentTask((await findIssue(github, number)).last, input, settings);
       if (known !== undefined) return known;
     } else if (!registered && issue !== undefined) {
-      const repository = issueRepository(findProject(settings.config, project));
+      const direct = findProject(settings.config, project);
+      // In another repository than the one that was shown, the number means another issue.
+      confirmDirect(settings.config, input, direct);
+      const repository = issueRepository(direct);
       const known = currentTask((await findIssue(repository, issue)).last, input, settings);
       if (known !== undefined) return known;
     }

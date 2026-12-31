@@ -6,7 +6,7 @@ import { compact } from '@sacty/domain/input/fields';
 import { resolveEnvironment } from '@sacty/domain/project';
 
 import { ApplicationError, checkInput } from '../errors.js';
-import { isRegistered, openProject } from '../projects.js';
+import { confirmDirect, isRegistered, openProject } from '../projects.js';
 import type { Dependencies } from '../service.js';
 import { findProject, selectPlace, type Place } from './environments.js';
 
@@ -21,7 +21,7 @@ const messages = {
   unread:
     'この起動方法では、Git の URL で登録したプロジェクトを読めません。管理者に起動の構成を確認してください',
   selector:
-    'このプロジェクトの対象は運用設定の projects で決まります。対象と確認値は、Git の URL で登録したプロジェクトだけで指定できます',
+    'このプロジェクトの対象は運用設定の projects で決まります。対象は、Git の URL で登録したプロジェクトだけで指定できます',
   issue: 'Issue の URL が、このプロジェクトのリポジトリと一致しません。URL かプロジェクトを直してください',
 } as const;
 
@@ -38,7 +38,10 @@ export async function openRequest(
 ): Promise<Opened> {
   const { project: name } = input;
   if (!isRegistered(config, name)) {
-    const settled = settingsInput(input, findProject(config, name));
+    const direct = findProject(config, name);
+    // First, because the name can have stood for a registered project with targets before.
+    confirmDirect(config, input, direct);
+    const settled = settingsInput(input, direct);
     return { input: settled, place: selectPlace(config, settled) };
   }
 
@@ -60,14 +63,15 @@ export async function openRequest(
 
 /** A project of the settings file is one repository, so there is nothing to select in it. */
 function settingsInput(input: NewInput, project: Project): NewInput {
-  const { issue_url, preview, target } = input;
-  if (target !== undefined || preview !== undefined) throw new ApplicationError('scope', messages.selector);
-  if (issue_url === undefined) return input;
+  const { issue_url, target } = input;
+  if (target !== undefined) throw new ApplicationError('scope', messages.selector);
+  const settled = compact<NewInput>({ ...input, preview: undefined });
+  if (issue_url === undefined) return settled;
   const { github, number } = checkInput(() => parseIssueUrl(issue_url));
   if (github.toLowerCase() !== issueRepository(project).toLowerCase()) {
     throw new ApplicationError('scope', messages.issue);
   }
-  return compact<NewInput>({ ...input, issue: number, issue_url: undefined });
+  return compact<NewInput>({ ...settled, issue: number, issue_url: undefined });
 }
 
 export function issueRepository({ github }: Project): string {

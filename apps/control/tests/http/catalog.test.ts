@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { identifyDirect } from '@sacty/application/projects';
 import { standardConfig } from '@sacty/config/load';
-import type { Config } from '@sacty/contracts/config';
+import type { Config, Project } from '@sacty/contracts/config';
 
 import { createCatalog } from '../../src/http/catalog.js';
 import { localHeaders, service, start } from './support.js';
@@ -84,6 +85,7 @@ test('the catalog contains the choices, with the defaults filled in', () => {
     git_profiles: ['child', 'team'],
   });
   assert.deepEqual(projects.app, {
+    preview: identifyDirect(config, 'app', config.projects.app),
     environments: [],
     pages: ['guide'],
     source: '',
@@ -102,6 +104,7 @@ test('the catalog contains the choices, with the defaults filled in', () => {
 test('a project on GitHub offers only the backends that can fetch it', () => {
   const { remote } = createCatalog(config, true).projects;
   assert.deepEqual(remote, {
+    preview: identifyDirect(config, 'remote', config.projects.remote),
     environments: ['node'],
     pages: [],
     source: 'github',
@@ -115,6 +118,25 @@ test('a project on GitHub offers only the backends that can fetch it', () => {
     max_files: 0,
     max_lines: 0,
   });
+});
+
+test('the value to confirm a project with follows what its entry shows, and no private place', () => {
+  const look = (changes: Partial<Project> = {}): string | undefined => {
+    const app = { ...config.projects.app, ...changes };
+    return createCatalog({ ...config, projects: { ...config.projects, app } }, true).projects.app.preview;
+  };
+  const shown = look();
+  assert.match(shown ?? '', /^[0-9a-f]{64}$/);
+  const unseen: Partial<Project>[] = [{ path: '/private/other' }, { checks: [] }, { pages: undefined }];
+  for (const changes of unseen) assert.equal(look(changes), shown, JSON.stringify(changes));
+  const seen: Partial<Project>[] = [
+    { branch: 'next' },
+    { github: 'example/app' },
+    { source_paths: ['src'] },
+    { allowed_paths: ['src'] },
+    { max_lines: 90 },
+  ];
+  for (const changes of seen) assert.notEqual(look(changes), shown, JSON.stringify(changes));
 });
 
 test('a change becomes a draft by itself wherever the project names a repository on GitHub', () => {

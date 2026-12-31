@@ -285,7 +285,9 @@ test('projects of a service are shown like those of this machine', async (t) => 
   const fixed = { url, commit: 'b'.repeat(40), digest: 'a', definition };
   const preview = { ...fixed, preview: seal, recipients, context };
   const { calls, env } = await remote(t, ({ url: path = '' }) => {
-    if (path === '/api/catalog') return { body: { projects: { app: {} }, registered, recipients } };
+    if (path === '/api/catalog') {
+      return { body: { projects: { app: { preview: seal } }, registered, recipients } };
+    }
     if (path === '/api/projects/stock/preview') return { body: preview };
     if (path.startsWith('/api/contexts/')) return { body: context };
     return { status: 503, body: { error: 'Git に接続できません' } };
@@ -318,6 +320,13 @@ test('projects of a service are shown like those of this machine', async (t) => 
       'GET /api/contexts/stock?project=stock',
       'GET /api/projects/broken/preview',
     ],
+  );
+
+  // What only the screens repeat in a request does not change the rows of the list.
+  const rows = JSON.parse(await output(['-json', 'projects'], {}, { env })) as { name: string }[];
+  assert.deepEqual(
+    rows.find(({ name }) => name === 'app'),
+    { name: 'app', registered: false },
   );
 
   // An earlier service does not tell, so nothing is claimed.

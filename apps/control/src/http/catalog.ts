@@ -1,4 +1,5 @@
 import { permitsDrafts } from '@sacty/application/permission';
+import { identifyDirect } from '@sacty/application/projects';
 import { profile } from '@sacty/config/load';
 import type { Backend, Config, Project } from '@sacty/contracts/config';
 import type {
@@ -28,7 +29,7 @@ export function createCatalog(config: Config, manage: boolean, known: Known = {}
   const { backends = {}, contexts = {}, defaults, projects } = config;
   const registered = describeRegistrations(config, known);
   return {
-    projects: mapValues(projects, (project) => describeProject(project, config)),
+    projects: mapValues(projects, (project, name) => describeProject(name, project, config)),
     ...(names(registered).length > 0 && { registered }),
     backends: mapValues(backends, (backend, name) => describeBackend(name, backend, config)),
     recipients: recipientsOf(config),
@@ -57,14 +58,15 @@ function describeRegistrations(
   return { ...Object.fromEntries(usable), ...mapValues(faults, (fault) => ({ fault })) };
 }
 
-function describeProject(project: Project, config: Config): CatalogProject {
+function describeProject(name: string, project: Project, config: Config): CatalogProject {
   const { backends = {}, contexts = {} } = config;
   const { source = 'local' } = project;
   // Only a shared environment can fetch the source by itself.
-  const usable = names(backends).filter((name) => source !== 'github' || backends[name].workspace === 'task');
+  const usable = names(backends).filter((key) => source !== 'github' || backends[key].workspace === 'task');
   // The same rule as for a new request.
   const drafts = permitsDrafts({ config }, project);
   return {
+    preview: identifyDirect(config, name, project),
     environments: project.environments ?? [],
     pages: names(project.pages ?? {}),
     source: source === 'local' ? '' : source,

@@ -1,4 +1,4 @@
-import type { Config, ContextVersion } from '@sacty/contracts/config';
+import type { Config, ContextVersion, Project } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { FixedDefinition, ProjectFault } from '@sacty/contracts/project';
 import type {
@@ -17,17 +17,24 @@ import { recipientsOf } from '@sacty/domain/recipients';
 import { ApplicationError, callPort } from './errors.js';
 import { packBackends } from './pack.js';
 import { permitsDrafts } from './permission.js';
-import type { Projects, ResolvedProject } from './ports.js';
+import type { Projects, ResolvedProject, TargetAccess } from './ports.js';
 
 interface ProjectsPort {
   projects: Projects;
 }
 
+/** Where the code of each target is read, and where its changes go by themselves. */
+type Routes = Pick<ProjectPreview, 'local' | 'pr_first'>;
+
 const messages = {
   context:
     'このプロジェクトの規約は、登録した Git の sacty.project.yaml で決まります。規約の指定を外してください',
+  replaced:
+    'このプロジェクトの規約は、登録した Git の sacty.project.yaml で決まります。プロジェクトの内容を確認し直し、規約の指定を外してから依頼してください',
   changed:
-    'プロジェクトの定義か規約、または AI の送信先が、確認した後に更新されました。内容を確認し直してから依頼してください',
+    'プロジェクトの定義か規約、コードを読む場所、ドラフト PR の自動作成、または AI の送信先が、確認した後に更新されました。内容を確認し直してから依頼してください',
+  settings:
+    'プロジェクトのコードを読む場所、扱う範囲、または PR の作成先が、確認した後に更新されました。内容を確認し直してから依頼してください',
 } as const;
 
 /**
@@ -48,8 +55,30 @@ export async function previewProject(
 ): Promise<{ preview: ProjectPreview; warnings: string[] }> {
   const reading = await callPort(() => projects.read(config, name, signal), signal);
   if (reading.fault !== undefined) throw refusal(reading.fault);
-  const { definition, environments = {}, faults, github = {}, guidance, read_only = {}, warnings } = reading;
+  const { definition, environments = {}, faults, guidance, read_only = {}, warnings } = reading;
   const snapshot = guidance.fault === undefined ? guidance.snapshot : undefined;
+  const routes = routesOf(config, reading, snapshot);
+  const recipients = recipientsOf(config);
+  const preview = compact<ProjectPreview>({
+    ...definition,
+    ...routes,
+    preview: identify(definition, snapshot, recipients, routes),
+    recipients,
+    faults: Object.keys(faults).length === 0 ? undefined : faults,
+    read_only: Object.keys(read_only).length === 0 ? undefined : read_only,
+    environments: Object.keys(environments).length === 0 ? undefined : environments,
+    context: snapshot && describe(snapshot),
+    context_fault: guidance.fault,
+  });
+  return { preview, warnings: [...warnings, ...layerNotices(snapshot?.record, snapshot?.versions)] };
+}
+
+/** Follows from the settings of the operator, so a change of it leaves the definition as it was. */
+function routesOf(
+  config: Config,
+  { environments = {}, fetched = [], github = {}, local = [] }: TargetAccess,
+  snapshot: ContextSnapshot | undefined,
+): Routes {
   // The other backends refuse every request with this guidance.
   const backends = snapshot && packBackends(config, snapshot.stages);
   const drafts = Object.entries(github).filter(([target, repository]) => {
@@ -61,25 +90,16 @@ export async function previewProject(
       {
         github: repository,
         // The same as in the project that a request gets.
-        source: reading.fetched?.includes(target) ? 'github' : 'local',
+        source: fetched.includes(target) ? 'github' : 'local',
         backends,
         environments: lookup(environments, target),
       },
     );
   });
-  const recipients = recipientsOf(config);
-  const preview = compact<ProjectPreview>({
-    ...definition,
-    preview: identify(definition, snapshot, recipients),
-    recipients,
-    faults: Object.keys(faults).length === 0 ? undefined : faults,
-    read_only: Object.keys(read_only).length === 0 ? undefined : read_only,
-    environments: Object.keys(environments).length === 0 ? undefined : environments,
+  return compact<Routes>({
+    local: local.length === 0 ? undefined : local,
     pr_first: drafts.length === 0 ? undefined : Object.fromEntries(drafts),
-    context: snapshot && describe(snapshot),
-    context_fault: guidance.fault,
   });
-  return { preview, warnings: [...warnings, ...layerNotices(snapshot?.record, snapshot?.versions)] };
 }
 
 /**
@@ -107,16 +127,56 @@ export async function openProject(
 ): Promise<ResolvedProject> {
   const { context, issue, issue_url, preview, project: name, target } = input;
   // A request that follows from an earlier task repeats the name that was stored.
-  if (context !== undefined && context !== name) throw new ApplicationError('scope', messages.context);
+  if (context !== undefined && context !== name) {
+    // Whoever has confirmed something may have seen a project of the settings with this name.
+    if (preview !== undefined) throw new ApplicationError('conflict', messages.replaced);
+    throw new ApplicationError('scope', messages.context);
+  }
   const mode = chooseMode(input.mode, Boolean(config.defaults.orchestrator));
   const request = { mode, target, issue, issue_url };
   const resolved = await callPort(() => projects.resolve(config, name, request, signal), signal);
   if (resolved.fault !== undefined) throw refusal(resolved.fault);
-  const { definition, guidance } = resolved;
-  if (preview !== undefined && preview !== identify(definition, guidance.snapshot, recipientsOf(config))) {
+  if (preview === undefined) return resolved;
+  const { access = {}, definition, guidance } = resolved;
+  const { snapshot } = guidance;
+  const routes = routesOf(config, access, snapshot);
+  if (preview !== identify(definition, snapshot, recipientsOf(config), routes)) {
     throw new ApplicationError('conflict', messages.changed);
   }
   return resolved;
+}
+
+/**
+ * The digest that the catalog shows for a project of the settings. It covers where
+ * the code is read, which parts may be read and changed, and where a change goes by
+ * itself. A choice that a request states is refused on its own if it is not permitted
+ * any more. Nor does it cover the path of a local repository: a digest of so few
+ * possible texts could be used to guess it.
+ */
+export function identifyDirect(config: Config, name: string, project: Project): string {
+  const { allowed_paths, branch, github, max_files, max_lines, source = 'local', source_paths } = project;
+  const pr_first = permitsDrafts({ config }, project);
+  return digest({
+    project: name,
+    source,
+    github,
+    branch,
+    source_paths,
+    allowed_paths,
+    max_files,
+    max_lines,
+    pr_first,
+  });
+}
+
+/** Without a digest in the request, there is nothing to compare. A match permits nothing by itself. */
+export function confirmDirect(
+  config: Config,
+  { preview, project: name }: Pick<NewInput, 'preview' | 'project'>,
+  project: Project,
+): void {
+  if (preview === undefined || preview === identifyDirect(config, name, project)) return;
+  throw new ApplicationError('conflict', messages.settings);
 }
 
 /** A repository that cannot be reached now may be used again without any correction. */
@@ -126,15 +186,17 @@ export function refusal({ code, message }: ProjectFault): ApplicationError {
 
 /**
  * Changes with everything that the preview shows about the definition, the
- * guidance and who can receive the work. An unrelated commit of the same
- * repository does not change it.
+ * guidance, who can receive the work, where the code is read and where a change goes
+ * by itself. An unrelated commit of the same repository does not change it.
  */
 function identify(
   { digest: definition, url }: FixedDefinition,
   guidance: ContextSnapshot | undefined,
   recipients: readonly CatalogRecipient[],
+  { local, pr_first }: Routes,
 ): string {
-  return digest({ url, definition, context: guidance?.digest, record: guidance?.record, recipients });
+  const { digest: context, record } = guidance ?? {};
+  return digest({ url, definition, context, record, recipients, local, pr_first });
 }
 
 /** Leaves out the origins, which can name places that only the operator may see. */

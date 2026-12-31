@@ -61,13 +61,14 @@ export interface Selector {
   /** Finds the target and the number of the issue. Excludes a number. */
   issue_url?: string;
   /**
-   * Repeats the digest of the preview of a registered project. The request is
-   * refused if anything has changed since.
+   * Repeats the digest that was shown with the project: the one in the preview of a
+   * registered project, or the one in the catalog for any other. The request is
+   * refused if anything that it covers has changed since.
    */
   preview?: string;
   /**
-   * Repeats the recipients that a person was shown, for a request without a
-   * preview. It selects none of them: the request is refused if they differ now.
+   * Repeats the recipients that a person was shown, unless a preview covers them.
+   * It selects none of them: the request is refused if they differ now.
    */
   recipients?: CatalogRecipient[];
 }

@@ -26,6 +26,7 @@ import { fixedContext } from '../src/fixed-context.js';
 import { createIntake } from '../src/intake.js';
 import { addTrial, loadArtifact } from '../src/outputs.js';
 import type { ContextSelection } from '../src/ports.js';
+import { identifyDirect } from '../src/projects.js';
 import { openTasks } from '../src/tasks.js';
 import { memoryStore, newTask, pinnedSettings, requester } from './support.js';
 
@@ -119,7 +120,13 @@ function createWorld() {
 
   const deps: Dependencies = {
     tasks,
-    store: { objectOwner: async () => unused() },
+    store: {
+      async objectOwner(name) {
+        const key = [...store.contents.keys()].find((stored) => stored.endsWith(`/${name}`));
+        if (key === undefined) throw new StoreError('not_found');
+        return key.split('/', 1)[0];
+      },
+    },
     settings: async () => ({ config: structuredClone(config), revision: 5 }),
     sources: {
       async resolve() {
@@ -378,6 +385,112 @@ test('a request without a preview only accepts the recipients that were shown wi
   assert.notEqual((await intake.create(question, 'third', requester)).id, second.id);
 });
 
+/** The refusal of a request whose project is not the one that was shown with it. */
+const outdatedProject = { code: 'conflict', message: /PR の作成先が、確認した後に更新されました/ };
+
+test('a confirmed project is only accepted while it reads, limits and publishes the same', async () => {
+  const { config, intake, store } = createWorld();
+  const { stock } = config.projects;
+  const confirmed: NewInput = { ...question, preview: identifyDirect(config, 'stock', stock) };
+  const first = await intake.create(confirmed, 'key', requester);
+  assert.equal('preview' in first.input, false);
+
+  config.backends = { ...config.backends, trial: { kind: 'docker', image: 'sacty-v2-demo:1' } };
+  const changes: Partial<Project>[] = [
+    { source: 'github', path: '', backends: ['shared'] },
+    { source: 'notes', path: '', branch: '', checks: [] },
+    { branch: 'next' },
+    { github: 'example/other' },
+    { github: undefined },
+    { source_paths: ['src'] },
+    { allowed_paths: ['src'] },
+    { max_files: 3 },
+    { max_lines: 90 },
+    // Only the demo is left, so no draft would follow by itself.
+    { backends: ['trial'] },
+  ];
+  for (const changed of changes) {
+    config.projects.stock = { ...stock, ...changed };
+    const label = JSON.stringify(changed);
+    await assert.rejects(intake.create(confirmed, 'other', requester), outdatedProject, label);
+    // The answer to the first attempt may have been lost.
+    assert.deepEqual(await intake.create(confirmed, 'key', requester), first, label);
+  }
+  // A registered project with targets had this name before.
+  const targeted = { ...confirmed, target: 'web', preview: 'f'.repeat(64) };
+  await assert.rejects(intake.create(targeted, 'other', requester), outdatedProject);
+  assert.equal(store.records.size, 1);
+  // A command or an earlier console repeats nothing, so it is accepted as before.
+  config.projects.stock = { ...stock, branch: 'next' };
+  assert.notEqual((await intake.create(question, 'command', requester)).id, first.id);
+});
+
+test('neither another project nor what nobody was shown stops a confirmed request', async () => {
+  const { config, intake } = createWorld();
+  const { stock, tools } = config.projects;
+  const confirmed: NewInput = { ...question, preview: identifyDirect(config, 'stock', stock) };
+  config.projects.tools = { ...tools, branch: 'next', github: 'example/tools' };
+  config.projects.stock = { ...stock, path: '/synthetic/moved', checks: [], pages: undefined };
+  config.contexts = { ...config.contexts, added: {} };
+  config.environments = { ...config.environments, added: { image: 'added:1' } };
+  assert.equal((await intake.create(confirmed, 'key', requester)).input.project, 'stock');
+});
+
+test('a confirmed project permits nothing by itself', async () => {
+  const world = createWorld();
+  const { config, intake } = world;
+  Object.assign(config.projects.stock, { allowed_paths: ['src'], backends: ['local'], contexts: ['base'] });
+  config.projects.twin = structuredClone(config.projects.stock);
+  const confirmed: NewInput = {
+    ...question,
+    preview: identifyDirect(config, 'stock', config.projects.stock),
+  };
+  const refused: Partial<NewInput>[] = [
+    { allowed_paths: ['docs'] },
+    { backend: 'shared' },
+    { context: 'team' },
+    { environment: 'web' },
+    { target: 'web' },
+  ];
+  for (const choice of refused) {
+    await assert.rejects(intake.create({ ...confirmed, ...choice }, 'key', requester), { code: 'scope' });
+  }
+  // Nor does it stand for another project with the same settings, or for the recipients.
+  await assert.rejects(intake.create({ ...confirmed, project: 'twin' }, 'key', requester), outdatedProject);
+  await assert.rejects(intake.create({ ...confirmed, recipients: [] }, 'key', requester), {
+    code: 'conflict',
+    message: /AI の送信先/,
+  });
+  assertNothingStored(world);
+});
+
+test('the number of an issue only counts for the repository that was confirmed', async () => {
+  const { config, intake, reads, store } = createWorld();
+  const { stock } = config.projects;
+  const show = (): NewInput => ({
+    project: 'stock',
+    issue: 3,
+    preview: identifyDirect(config, 'stock', config.projects.stock),
+  });
+  const confirmed = show();
+  const first = await intake.create(confirmed, 'key', requester);
+
+  config.projects.stock = { ...stock, github: 'example/other' };
+  await assert.rejects(intake.create(confirmed, 'second', requester), outdatedProject);
+  // The same key is the same request, whatever the number means by now.
+  assert.deepEqual(await intake.create(confirmed, 'key', requester), first);
+
+  config.projects.stock = { ...stock, branch: 'next' };
+  await assert.rejects(intake.create(confirmed, 'second', requester), outdatedProject);
+  // After another look, the same issue leads to the accepted task instead of a second one.
+  assert.deepEqual(await intake.create(show(), 'second', requester), first);
+  assert.equal(store.records.size, 1);
+  assert.deepEqual(
+    reads.filter((read) => read.startsWith('issue')),
+    ['issue example/stock 3'],
+  );
+});
+
 test('the same key from another person is another request', async () => {
   const { intake } = createWorld();
   const mine = await intake.create(question, 'key', requester);
@@ -450,7 +563,6 @@ test('a project of the settings accepts the URL of its own issues, but no target
   const refused: Partial<NewInput>[] = [
     { issue_url: 'https://github.com/example/other/issues/3' },
     { issue: 3, target: 'web' },
-    { issue: 3, preview: 'f'.repeat(64) },
   ];
   for (const choice of refused) {
     await assert.rejects(intake.create({ project: 'stock', ...choice }, 'key', requester), { code: 'scope' });

@@ -28,6 +28,8 @@ interface Target {
   limit?: ProjectFault;
   /** What a request can name with -environment, preferred ones first. */
   environments?: string[];
+  /** Whether the service reads a copy on its side instead of the repository itself. */
+  local: boolean;
 }
 
 export function listLines(projects: readonly ProjectRow[]): string[] {
@@ -103,7 +105,7 @@ function describeProject({ checked, fault, github = '', pr_first, registered, ur
 }
 
 /** A target with an error counts as well, so that the one beside it is never taken for the only one. */
-function listTargets({ definition, environments, faults, read_only }: ProjectPreview): Target[] {
+function listTargets({ definition, environments, faults, local = [], read_only }: ProjectPreview): Target[] {
   const reasons = new Map(Object.entries({ ...definition.faults, ...faults }));
   const limits = new Map(Object.entries(read_only ?? {}));
   const permitted = new Map(Object.entries(environments ?? {}));
@@ -114,30 +116,38 @@ function listTargets({ definition, environments, faults, read_only }: ProjectPre
     fault: reasons.get(name),
     limit: limits.get(name),
     environments: permitted.get(name) ?? defined.get(name)?.environments,
+    local: local.includes(name),
   }));
 }
 
 function targetLines(targets: readonly Target[]): string[] {
   if (targets.length === 0) return [row('作業対象', 'なし', '相談、調査、企画を依頼できます')];
-  const lines = targets.flatMap(({ definition, environments, fault, limit, name }) => {
+  const lines = targets.flatMap(({ definition, environments, fault, limit, local, name }) => {
     if (definition === undefined || fault !== undefined) {
       return [row(`  ${name}`, '使えません', fault?.message ?? '')];
     }
-    if (limit === undefined) return [row(`  ${name}`, ...describeTarget(definition, environments))];
-    const { branch = '既定のブランチ', repository } = definition;
+    const place = placeCells(definition, local);
+    if (limit === undefined) return [row(`  ${name}`, ...place, ...describeTarget(definition, environments))];
     return [
-      row(`  ${name}`, repository, branch, '相談や調査だけに使えます', fetchedCell(definition)),
+      row(`  ${name}`, ...place, '相談や調査だけに使えます', fetchedCell(definition)),
       row('    ほかの依頼に使えない理由', limit.message),
     ];
   });
   return [row('作業対象', `${targets.length} 件`), ...lines];
 }
 
+/**
+ * The address stays the same when the service reads a copy on its side, so the copy
+ * is named beside it. Without one nothing is claimed, because an earlier service
+ * does not tell.
+ */
+function placeCells({ branch = '既定のブランチ', repository }: TargetDefinition, local: boolean): string[] {
+  return [repository, branch, ...(local ? ['取得元 サービス側のローカル Git'] : [])];
+}
+
 function describeTarget(target: TargetDefinition, environments: string[] | undefined): string[] {
-  const { allowed_paths, branch, checks = [], repository, source_paths } = target;
+  const { allowed_paths, checks = [], source_paths } = target;
   const cells = [
-    repository,
-    branch ?? '既定のブランチ',
     environments === undefined
       ? '環境は許可されたものから選定'
       : `環境 ${brief(environments.join('、'))}（先頭を優先）`,

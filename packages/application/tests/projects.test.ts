@@ -3,10 +3,10 @@ import { test } from 'node:test';
 
 import type { Backend, Config } from '@sacty/contracts/config';
 import type { FixedDefinition, ProjectFault } from '@sacty/contracts/project';
-import type { ContextSnapshot } from '@sacty/contracts/task';
+import type { ContextSnapshot, NewInput } from '@sacty/contracts/task';
 
 import { isApplicationError, type ApplicationErrorCode } from '../src/errors.js';
-import type { ProjectReading, ProjectRequest, Projects, ResolvedProject } from '../src/ports.js';
+import type { ProjectReading, ProjectRequest, Projects, ResolvedProject, TargetAccess } from '../src/ports.js';
 import { isRegistered, openProject, previewProject } from '../src/projects.js';
 import { pack, packed } from './pack-support.js';
 
@@ -254,6 +254,62 @@ test('a request only repeats a preview while the same AIs can receive it', async
   const key = { auth: { mode: 'api-key', secret: 'env:PRIVATE_KEY' } } as const;
   const billed = settings({ ...codex, providers: { codex: key } });
   await assert.rejects(openProject(projects(), billed, input), refuses('conflict'));
+});
+
+test('a preview names the targets that are read from a local copy, and nothing if there is none', async () => {
+  const look = async (local?: string[]) =>
+    (await previewProject(projects({ reading: { local } }), settings(), 'stock')).preview;
+  assert.deepEqual((await look(['web'])).local, ['web']);
+  for (const none of [undefined, []]) assert.ok(!('local' in (await look(none))));
+});
+
+test('a request only repeats a preview while its targets are read and published in the same way', async () => {
+  const config = settings({
+    providers: { codex: { auth: { mode: 'subscription' } } },
+    agents: { lead: { provider: 'codex' } },
+    backends: { local: { kind: 'docker', image: 'worker:1', workspace: 'task' } },
+    environments: { node: { image: 'node:1' }, sample: { image: 'sacty-v2-demo:1' } },
+  });
+  const access: TargetAccess = {
+    environments: { web: ['node'] },
+    github: { web: 'example/web' },
+    fetched: ['web'],
+    local: [],
+  };
+  const { preview } = await previewProject(projects({ reading: access }), config, 'stock');
+  assert.deepEqual(preview.pr_first, { web: 'example/web' });
+
+  const input = { project: 'stock', preview: preview.preview };
+  const open = (changes: TargetAccess, request: NewInput = input) =>
+    openProject(projects({ resolved: { access: { ...access, ...changes } } }), config, request);
+  await open({});
+  // Another choice of a real environment changes neither the place nor the destination.
+  await open({ environments: { web: ['node', 'sample'] } });
+
+  const changed: TargetAccess[] = [
+    { fetched: [], local: ['web'] },
+    { github: { web: 'example/other' } },
+    { github: {} },
+    // Only the demo is left, so no draft would follow by itself.
+    { environments: { web: ['sample'] } },
+  ];
+  for (const changes of changed) {
+    await assert.rejects(open(changes), refuses('conflict', '確認した後に更新されました'));
+    // A command that repeats no preview has nothing to compare.
+    await open(changes, { project: 'stock' });
+  }
+});
+
+test('what was confirmed for a project of the settings is asked again once Git defines it', async () => {
+  const ports = projects();
+  const input: NewInput = { project: 'stock', preview: 'f'.repeat(64) };
+  await assert.rejects(
+    openProject(ports, settings(), { ...input, context: 'default' }),
+    refuses('conflict', '確認し直し'),
+  );
+  // The rules that it names already tell the difference, so Git is not asked.
+  assert.deepEqual(ports.requests, []);
+  await assert.rejects(openProject(ports, settings(), input), refuses('conflict', '更新'));
 });
 
 test('the definition selects the guidance, and the settings select the default mode', async () => {

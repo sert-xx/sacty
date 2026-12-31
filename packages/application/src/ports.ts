@@ -36,6 +36,7 @@ export type {
   ProjectRequest,
   Projects,
   ResolvedProject,
+  TargetAccess,
 } from './ports/projects.js';
 export type { ReadSettings, Secrets, Settings } from './ports/settings.js';
 export {

@@ -16,20 +16,26 @@ export interface ProjectGuidance {
   fault?: never;
 }
 
+/** What the settings of the operator mean for the targets now. No repository of a target is asked for it. */
+export interface TargetAccess {
+  /** The permitted environments of every target that can be changed, preferred ones first. */
+  environments?: Record<string, string[]>;
+  /** The repository of each of these targets that is on GitHub, as owner/name. */
+  github?: Record<string, string>;
+  /** Those of them without a local copy. Their environment has to fetch the code by itself. */
+  fetched?: string[];
+  /** Every usable target with a local copy, also one that can only be read. Never the path. */
+  local?: string[];
+}
+
 /** What a registered repository defines now. The definition and the guidance belong together. */
-export interface ProjectReading {
+export interface ProjectReading extends TargetAccess {
   definition: FixedDefinition;
   warnings: string[];
   /** The targets that no request can use now, including those with an error in the definition. */
   faults: Record<string, ProjectFault>;
   /** The other targets that only a question can use, because no environment suits them. */
   read_only?: Record<string, ProjectFault>;
-  /** The permitted environments of every target that is in neither list, preferred ones first. */
-  environments?: Record<string, string[]>;
-  /** The repository of each of these targets that is on GitHub, as owner/name. */
-  github?: Record<string, string>;
-  /** Those of them without a local copy. Their environment has to fetch the code by itself. */
-  fetched?: string[];
   /** A project whose guidance has an error can still be shown. */
   guidance: ProjectGuidance | ProjectRefusal;
   fault?: never;
@@ -47,6 +53,8 @@ export interface ResolvedProject {
   guidance: ProjectGuidance;
   /** In the form of a project in the settings. Notes if the request has no target. Never return it from an API. */
   project: Project;
+  /** Of all targets, like in a reading, because a confirmed preview has shown all of them. */
+  access?: TargetAccess;
   target?: string;
   /** The number, also if the request has the URL of the issue. */
   issue?: number;
