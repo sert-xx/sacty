@@ -186,7 +186,7 @@ export function ProofRow({
   );
 }
 
-const linkStyle =
+export const linkStyle =
   'inline-flex items-center gap-1 rounded-sm text-left text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring [overflow-wrap:anywhere]';
 
 export function TextButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {

@@ -28,9 +28,22 @@ export async function resolveRef(
   throw new ContextGitError('read');
 }
 
+/** Returns nothing if the branch does not exist. A failed request never looks like that. */
+export async function findBranch(
+  api: GitHubApi,
+  repository: string,
+  branch: string,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  const path = `repos/${repository}/git/matching-refs/heads/${encodeURIComponent(branch)}`;
+  const found = items(await api(path, signal)).find(({ ref }) => ref === `refs/heads/${branch}`);
+  return found === undefined ? undefined : objectId(fields(found.object).sha);
+}
+
 export interface CommitObject {
   tree: string;
   parents: string[];
+  message: unknown;
 }
 
 export async function readCommit(
@@ -44,36 +57,50 @@ export async function readCommit(
   return {
     tree: objectId(fields(found.tree).sha),
     parents: items(found.parents).map(({ sha }) => objectId(sha)),
+    message: found.message,
   };
 }
 
+/** The entries of one tree, or with everything below them. An incomplete answer is an error. */
+export async function readTree(
+  api: GitHubApi,
+  repository: string,
+  tree: string,
+  signal?: AbortSignal,
+  { recursive = false }: { recursive?: boolean } = {},
+): Promise<TreeEntry[]> {
+  const path = `repos/${repository}/git/trees/${tree}${recursive ? '?recursive=1' : ''}`;
+  const found = fields(await api(path, signal));
+  if (found.sha !== tree || found.truncated !== false) throw new ContextGitError('read');
+  return items(found.tree).map(parseEntry);
+}
+
+export async function readBlob(
+  api: GitHubApi,
+  repository: string,
+  oid: string,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  const blob = fields(await api(`repos/${repository}/git/blobs/${oid}`, signal));
+  if (blob.sha !== oid || blob.encoding !== 'base64') throw new ContextGitError('read');
+  return Buffer.from(text(blob.content), 'base64');
+}
+
 export function githubRepository(api: GitHubApi, repository: string): ContextRepository {
-  const root = `repos/${repository}/git`;
-
-  async function readTree(tree: string, signal: AbortSignal, query = ''): Promise<Fields[]> {
-    const found = fields(await api(`${root}/trees/${tree}${query}`, signal));
-    if (found.sha !== tree || found.truncated !== false) throw new ContextGitError('read');
-    return items(found.tree);
-  }
-
   return {
     resolve: (ref, signal) => resolveRef(api, repository, ref, signal),
     async list(commit, directory, signal) {
       let { tree } = await readCommit(api, repository, commit, signal);
       // Descending first keeps the rest of the repository out of the listing.
       for (const part of directory?.split('/') ?? []) {
-        const entry = (await readTree(tree, signal)).find(({ path }) => path === part);
+        const entry = (await readTree(api, repository, tree, signal)).find(({ path }) => path === part);
         if (entry === undefined) return [];
         if (entry.type !== 'tree') throw new ContextGitError('read');
-        tree = objectId(entry.sha);
+        tree = entry.oid;
       }
-      return (await readTree(tree, signal, '?recursive=1')).map(parseEntry);
+      return readTree(api, repository, tree, signal, { recursive: true });
     },
-    async read({ oid }, signal) {
-      const blob = fields(await api(`${root}/blobs/${oid}`, signal));
-      if (blob.sha !== oid || blob.encoding !== 'base64') throw new ContextGitError('read');
-      return Buffer.from(text(blob.content), 'base64');
-    },
+    read: ({ oid }, signal) => readBlob(api, repository, oid, signal),
   };
 }
 

@@ -69,7 +69,7 @@ export async function repair(tools) {
  * The demo never produces these. The page reads a sample with the task, while
  * the server keeps its own. The real approval follows without any sample.
  */
-async function notices({ ui, steps }, id) {
+async function notices({ app, ui, steps }, id) {
   const withdrawn = {
     decision: 1,
     digest: 'abcdef0123',
@@ -165,7 +165,34 @@ async function notices({ ui, steps }, id) {
     await ui.escape();
   }
 
+  // Both ways from the approval to the evidence leave without approving. The record exists,
+  // although the sample calls it a failure.
+  const { check_notes: notes = [], verifications } = app.task(id);
+  const edit = { file: 'test/stock.test.mjs', line: 3, ref: `check-${verifications[0].revision}-1` };
+  const incomparable = '検証 1 の動作比較 比較できません';
+  await load({ comparisons: [{ check: 1 }], test_edits: [edit] });
+  await ui.see(incomparable);
+  await ui.gone('撤回しています');
+  await steps.act('差分を承認');
+  await ui.see([
+    `検証時の注意 ${notes.length + 1} 件`,
+    '検証 1 の動作は、同じ入力と環境で変更前と比較できていません。',
+    '失敗ログに出たテスト行を 1 件変更しています',
+  ]);
+  await ui.screens('approval-checks');
+  await ui.click('承認せずに検証の記録を見る');
+  await ui.closed();
+  await ui.focused('検証・判断');
+  await ui.see(incomparable);
+  await steps.act('差分を承認');
+  await ui.click(`${edit.file}:${edit.line} の元の失敗`);
+  await ui.dialog('記録の原文');
+  await ui.see(edit.ref);
+  await ui.escape();
+  await ui.focused('差分を承認');
+  assert.equal(app.task(id).state, 'ready', '記録を見ただけで差分が承認されました。');
+
   await ui.run('restore');
   await ui.click('再読み込み');
-  await ui.gone([unconfirmed, '撤回しています']);
+  await ui.gone([unconfirmed, '撤回しています', incomparable]);
 }

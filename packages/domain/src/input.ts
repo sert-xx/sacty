@@ -6,6 +6,7 @@
 export { validateAction } from './input/action.js';
 export { issueCriteria } from './input/issue.js';
 export { type IssueLocation, parseIssueUrl } from './input/issue-url.js';
+export { validateProjectEdit } from './input/project-edit.js';
 export {
   validateContextEdit,
   validateFeedback,

@@ -3,7 +3,15 @@
 // This one does, and it asks a person about the result before it passes.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 
+// The same for every attempt, and too short for the prices of long requests.
+const usage = {
+  input_tokens: 200_000,
+  cached_input_tokens: 0,
+  cache_write_input_tokens: 0,
+  output_tokens: 0,
+};
 const args = process.argv.slice(2);
 const prompt = readFileSync(0, 'utf8');
 const { properties } = JSON.parse(prompt.split('\n返答の形式\n').at(-1));
@@ -33,6 +41,8 @@ if (properties.probe_input) {
   answer = { summary: '在庫を1個だけ超える出庫の残数を比べます。', probe_input: '{"qty": 2}' };
 } else if (properties.responses) {
   answer = decide(input);
+  // Leaves the test enough time to stop the command line during the decision after the answer.
+  if (answer.verdict === 'pass') await sleep(3_000);
 }
 
 if (answer === undefined) {
@@ -43,5 +53,6 @@ if (answer === undefined) {
   process.exitCode = demo.status ?? 1;
 } else {
   writeFileSync(args[args.indexOf('--output-last-message') + 1], JSON.stringify(answer));
-  console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 0, output_tokens: 0 } }));
 }
+// The counters of Codex add up, so this report replaces that of the demo, which has used nothing.
+console.log(JSON.stringify({ type: 'turn.completed', usage }));

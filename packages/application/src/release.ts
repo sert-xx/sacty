@@ -1,6 +1,6 @@
 import { digest } from '@sacty/contracts/digest';
 import type { Pinned, Task, Version } from '@sacty/contracts/task';
-import { coversPlan, currentProject, runningSettings } from '@sacty/domain/project';
+import { coversPlan, currentProject, runningSettings, sourceWithdrawal } from '@sacty/domain/project';
 import { checked, latest, orchestrated } from '@sacty/domain/task';
 import { describesChecks } from '@sacty/domain/verification/runs';
 
@@ -8,6 +8,8 @@ import { confirmRuns } from './content.js';
 import { ApplicationError, callPort } from './errors.js';
 import { recordedChecks } from './history.js';
 import { checkSources, requireInspections } from './outputs.js';
+import { WithdrawnError } from './permission.js';
+import type { Settings } from './ports.js';
 import type { Dependencies } from './service.js';
 import { currentVersion } from './versions.js';
 
@@ -46,6 +48,24 @@ export async function confirmedVersion(
   }
   signal?.throwIfAborted();
   return version;
+}
+
+/**
+ * Call it before a change is handed over as a patch, and use the returned
+ * settings for that. It rejects with a `WithdrawnError` once the operator no
+ * longer permits what the change was read from. Nothing runs, so another
+ * environment or agent does not take back what is already verified.
+ */
+export async function confirmHandover(
+  { tasks, settings }: ReleaseDependencies,
+  task: Task,
+  signal?: AbortSignal,
+): Promise<Settings> {
+  const pinned = await tasks.pinned(task);
+  const current = await callPort(() => settings(signal), signal);
+  const reason = sourceWithdrawal(task, pinned, current);
+  if (reason !== undefined) throw new WithdrawnError(reason);
+  return current;
 }
 
 /**

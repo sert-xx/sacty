@@ -51,7 +51,7 @@ cp -n examples/sacty-v2.yaml examples/sacty-v2.local.yaml
 | `projects.app.path`、`branch` | 対象のリポジトリとブランチ。**コミット済みのファイルだけ**を読む |
 | `projects.app.checks` | テストなどの検証コマンド |
 | `projects.app.allowed_paths` | 変更を許す範囲。AI に送る範囲も絞るなら [`source_paths`](docs/configuration.md#送信と変更の範囲) を加える |
-| `providers` | 使う接続先を 1 つ残す。[認証](docs/configuration.md#認証を選ぶ)は値ではなく参照を書く。両方あれば Codex CLI を使う |
+| `providers` | コードを送ってよい AI の接続先。例は Codex CLI だけ。[認証](docs/configuration.md#認証を選ぶ)は値ではなく参照を書く。両方を書くと、[もう一方にも送ることがある](docs/configuration.md#送る相手を決める) |
 
 検証に依存パッケージが必要なら、ツールと依存を入れた[作業イメージを事前に用意](docs/environments.md#作業イメージを事前に用意する)し、`image` に指定してください。
 
@@ -68,7 +68,7 @@ bin/sacty-v2 -config examples/sacty-v2.local.yaml serve
 ### 3. 小さく頼む
 
 1. 設定の `github` はコメントのままにします。GitHub への書き込みはできず、成果はパッチで受け取ります。
-2. 種類を「調査のみ」にして依頼します。コードは変更しません。対象のソースは、選んだ AI の接続先に送られます。
+2. 種類を「調査のみ」にして依頼します。コードは変更しません。対象のソースは、`providers` に書いた AI の接続先に送られます。
 3. 次に「開発 · 提案を先に承認」で小さな変更を頼みます。提案を直して承認すると、実装、検証、レビューに進みます。
 4. 差分と検証結果を見ます。直したい点は **修正を依頼** で伝え、よければ **差分を承認** と **パッチを保存** を選びます。
 5. 対象のリポジトリで、保存したパッチを確かめてから適用します。それまで手元のファイルは変わりません。
@@ -78,7 +78,7 @@ git apply --check 保存したファイル.patch
 git apply 保存したファイル.patch
 ```
 
-新しい依頼の既定は「依頼文から自動で選ぶ」です。統括（進め方と指摘の採否を決める AI の担当）が読み取り専用で進め方を選び、開発は提案の承認後に始まります。慣れたら [GitHub Issue の取り込みとドラフト PR](docs/guide.md#github-issue-とドラフト-pr) も設定できます。止まったときは[停止したとき](docs/guide.md#停止したとき)を参照してください。
+新しい依頼の既定は「依頼文から自動で選ぶ」です。統括（進め方と指摘の採否を決める AI の担当）が読み取り専用で進め方を選び、開発は提案の承認後に始まります。ただし、Git の URL で登録したプロジェクトでは、この種類で届いた提案を承認できず、開発には[新しい依頼](docs/guide.md#提案を直して承認する)が必要です。開発すると決まっているなら、最初から「開発 · 提案を先に承認」を選んでください。慣れたら [GitHub Issue の取り込みとドラフト PR](docs/guide.md#github-issue-とドラフト-pr) も設定できます。止まったときは[停止したとき](docs/guide.md#停止したとき)を参照してください。
 
 **運用範囲**　信頼できる運用者が管理するリポジトリ向けです。AI 実行先には対象のソースと一時的な認証情報が渡ります。導入前に [信頼境界](SECURITY.md) と [入力の制約](docs/guide.md#対象リポジトリ) を確認してください。
 
@@ -86,7 +86,7 @@ git apply 保存したファイル.patch
 
 - **実装の前**　提案は目的、条件、方針、対象外、質問を合わせて 800 文字以内です。[提案を訂正](docs/guide.md#提案を直して承認する)し、独立した仕事だけを分担できます。
 - **実装の途中**　依存や競合が分かれば[統括が分担を調整](docs/guide.md#残作業の順序と分担を変える)します。条件を訂正したら、先に実装を頼むこともできます。
-- **実装の後**　受け入れ条件・委任範囲・既存動作を別々に調べます。統括が検証結果と 3 件の報告を見て、修正・見送り・人への確認を決めます。自動修正は既定で 1 回です。
+- **実装の後**　受け入れ条件・委任範囲・既存動作を別々に調べます。統括が検証結果と 3 件の報告を見て、修正・見送り・人への確認を決めます。自動修正の上限は `defaults.max_reworks` で決め、省略時は 1 回、上の手順でコピーする設定例では 3 回です。
 - **人のレビュー**　気になる動作は [修正を依頼](docs/guide.md#差分を見て直してもらう) で伝えます。直し方はお任せで構いません。指摘と返答、変更したファイル、検証の範囲を見て再承認できます。
 - **納品の前**　同じ差分への検証と総合判断を照合します。ドラフト PR の作成には人の承認と公開操作が必要です。自動マージはしません。
 - **判断を振り返るとき**　[依頼の原文を検索](docs/learning.md)し、当時の検証、指摘の採否、対応する差分まで確認できます。不採用にした試作の納品を止めたり、[参考知識](docs/learning.md#記録をもとに参考知識を提案する)や[人が決めたこと](docs/learning.md#人が決めたことを別の依頼で使う)を Git に提案したりできます。
@@ -127,9 +127,11 @@ v1.31.0 とは別のプログラムで、設定と履歴は引き継ぎません
 | 手元で使う | [Git の URL で登録して始める](docs/git-project.md) · [操作・復旧](docs/guide.md) · [認証・規約・検証の設定](docs/configuration.md) · [作業環境の準備](docs/environments.md) · [言語別の作業イメージ](docker/images/README.md) |
 | 開発以外の仕事を頼む | [調査・企画](docs/guide.md#調査から次の依頼へ) · [Confluence と Notion](docs/pages.md) · [点検と修正](docs/inspections.md) |
 | 任せる範囲を決める | [着手前の質問と回答](docs/guide.md#どこまで任せられるか) · [手本になる実装を探す](docs/configuration.md#手本になる実装を探す) |
-| 修正の往復を減らす（既定は無効） | [操作の比較](docs/comparison.md) · [修正の引き継ぎ](docs/corrections.md) · [対の操作の規約](docs/paired-operations.md) |
+| AI の送信先、費用、許可を決める | [送る相手](docs/configuration.md#送る相手を決める) · [担当とモデル](docs/configuration.md#担当とモデル) · [使えないときの動作と復旧](docs/guide.md#担当の-ai-を使えないとき) · [費用の単価](docs/pricing.md) · [許可の分け方](SECURITY.md#許可の分け方) |
+| 指摘した後に確かめる | [戻ってきた差分と再承認](docs/guide.md#戻ってきた差分を確かめる) |
+| 修正の往復を減らす | [修正の引き継ぎ](docs/corrections.md)（Git の URL で登録したプロジェクトでは既定で有効） · [操作の比較](docs/comparison.md)と[対の操作の規約](docs/paired-operations.md)（既定は無効） |
 | 作成後の PR を読み直す | [観点別レビューの試験版](docs/viewpoint-review.md) |
-| チームで使う | [信頼境界](SECURITY.md) · [OIDC でのログイン](docs/oidc.md) · [運用設定の確認と変更](docs/settings.md) · [Git のプロジェクト規約](docs/context.md) |
+| チームで使う | [信頼境界](SECURITY.md) · [OIDC でのログイン](docs/oidc.md) · [運用設定の確認と変更](docs/settings.md) · [プロジェクトの設定を変える](docs/project-edit.md) · [Git のプロジェクト規約](docs/context.md) |
 | 実行先をつなぐ | [Agent Manager v2](docs/manager.md) · [OpenAPI](api/manager-v2.yaml) · [工程別 v1](docs/runtime.md) |
 | 統括を複数台で動かす | [DB の切り替え](docs/configuration.md#履歴と成果を保存する) · [Cloud Run サービスと GKE の雛形（クラウド上では未検証）](docs/cloud.md) |
 | 仕組みを知る | [設計](docs/architecture.md) |

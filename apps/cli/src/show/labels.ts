@@ -1,5 +1,5 @@
 import type { Answer } from '@sacty/contracts/job';
-import { OutputKind, State, type Task, type TaskMode } from '@sacty/contracts/task';
+import { type HistoryEvent, OutputKind, State, type Task, type TaskMode } from '@sacty/contracts/task';
 import { orderedAnswers } from '@sacty/domain/job';
 import { latest, orchestrated } from '@sacty/domain/task';
 
@@ -27,6 +27,12 @@ export function taskStatus(task: Task): string {
 
 export function creatorName({ created_by: creator }: Pick<Task, 'created_by'>): string {
   return creator === undefined ? '記録なし' : creatorLabel(creator);
+}
+
+/** Who carried out what an event records. A hyphen stands for an event without an operation. */
+export function operatorName(by: HistoryEvent['by']): string {
+  if (by === undefined) return '-';
+  return by === null ? '操作した人の記録なし' : creatorLabel(by);
 }
 
 /** What was fixed for the task of a registered project. The other tasks have no definition. */

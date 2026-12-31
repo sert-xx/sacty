@@ -75,7 +75,8 @@ export function revise({ task, next, action }: Operation): Outcome {
   direct(next, note);
   if (orchestrated(task)) {
     clear(next, 'tried', 'observer_retries');
-    if (!repeated) rememberDirection(next, question ?? '修正指示', note);
+    // People also report what they see. The heading must not turn that into an order.
+    if (!repeated) rememberDirection(next, question ?? '修正の依頼', note);
   }
   enqueue(next, task.state === 'proposal' || task.stage === 'plan' ? 'plan' : 'implement');
   const selected = paths === undefined ? '' : `。修正先\u3000${shorten(paths.join('、'), 240)}`;

@@ -89,6 +89,33 @@ test('the application tells data that was too large to send from a refused reply
   assert.equal(exceedsTransfer(new ExecutionError('invalid')), false);
 });
 
+test('after a restart, a change of the settings still leads to the person', async (t) => {
+  const dir = await tempDir(t);
+  const start = async () => {
+    const store = await openStore({ driver: 'sqlite', directory: join(dir, 'state') });
+    const { proposalRecords } = createPorts(parseConfig(settings, dir), store);
+    assert.ok(proposalRecords);
+    return { records: proposalRecords, close: () => store.close() };
+  };
+  const record = {
+    reference: 'a'.repeat(24),
+    project: 'stock',
+    url: 'https://github.com/example/stock-context',
+    base: 'b'.repeat(64),
+    digest: 'c'.repeat(64),
+    reason: '表示名を直す',
+    by: { id: 'user-1', name: '依頼者', source: 'oidc' },
+    at: 1_700_000_000_000,
+  };
+  const before = await start();
+  await before.records.keep(record).finally(before.close);
+
+  const after = await start();
+  t.after(after.close);
+  await after.records.keep({ ...record, at: record.at + 1 });
+  assert.deepEqual(await after.records.find([record.reference]), [record]);
+});
+
 test('the ports are connected to the adapters of this host', async (t) => {
   const dir = await tempDir(t);
   const store = await openStore({ driver: 'sqlite', directory: join(dir, 'state') });
@@ -108,6 +135,9 @@ test('the ports are connected to the adapters of this host', async (t) => {
   const shared = { ...config, database, registrations: { sacty: registered } };
   const reading = await createPorts(shared, store).projects?.read(shared, 'sacty');
   assert.equal(reading?.fault?.code, 'forbidden');
+  const source = { config: shared, name: 'sacty', url: registered };
+  const texts = await createPorts(shared, store).definitions?.read(source);
+  assert.equal(texts?.fault?.code, 'forbidden');
   assert.deepEqual(ports.contexts.layers(config, 'default'), []);
   assert.deepEqual(ports.compareDecisions({}, {}, 'shop'), { added: [], changed: [], removed: [] });
   await assert.rejects(ports.secrets.resolve('not a reference'), /認証情報を取得できません/);

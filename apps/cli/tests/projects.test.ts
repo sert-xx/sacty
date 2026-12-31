@@ -87,6 +87,7 @@ test('the list names every project and the reason of each fault', async () => {
     registrations: { stock: url, closed: 'https://git.example.org/closed.git' },
     registration_faults: { broken: { code: 'invalid', message: 'URL を確認してください' } },
     providers: { codex: { auth: { mode: 'api-key', secret: 'env:PRIVATE_KEY' } } },
+    agents: { lead: { provider: 'codex' } },
   } as unknown as Config;
   const git = {
     sameRepository: () => false,
@@ -103,6 +104,7 @@ test('the list names every project and the reason of each fault', async () => {
   );
   assert.match(closed, /^closed {2}https:\/\/git\.example\.org\/closed\.git\u3000使えません\u3000.*git_access/);
   includes(text, ['使えない登録が 2 件', row('内容の確認', 'projects 名前')]);
+  assert.ok(text.endsWith(`${row('AI の送信先', 'Codex（OpenAI、API キー）')}\n`), text);
 
   const json = await output(['-json', 'projects'], methods);
   const rows = JSON.parse(json) as { name: string; registered: boolean }[];
@@ -118,12 +120,42 @@ test('the list names every project and the reason of each fault', async () => {
   for (const shown of [text, json])
     assert.ok(!shown.includes('/srv/private') && !shown.includes('PRIVATE_KEY'));
 
-  const empty = { config: { projects: {} } as unknown as Config, revision: 0 };
-  includes(await output(['projects'], { current: async () => empty }), ['config.yaml', 'Git の URL']);
+  const empty = { config: { projects: {}, agents: {}, providers: {} } as unknown as Config, revision: 0 };
+  const nothing = await output(['projects'], { current: async () => empty });
+  includes(nothing, ['config.yaml', 'Git の URL']);
+  assert.ok(!nothing.includes('AI の送信先'));
+});
+
+test('whoever can receive the code is named beside the suggested request', async () => {
+  const codex = { provider: 'codex', auth: 'subscription' } as const;
+  // Only the preview knows what its digest covers, so nothing else is asked.
+  const one = await output(['projects', 'stock'], showing(preview({ recipients: [codex] })));
+  assert.ok(one.endsWith(`\n${row('AI の送信先', 'Codex（OpenAI、定額契約）')}\n`), one);
+  assert.ok(!one.includes('引き継ぐ'));
+
+  // The operator has chosen who runs this one, so it must not read like OpenAI itself.
+  const compatible = { provider: 'codex', auth: 'openai-compatible' } as const;
+  const gateway = await output(['projects', 'stock'], showing(preview({ recipients: [compatible] })));
+  includes(gateway, [row('AI の送信先', 'Codex（運用者が指定した OpenAI 互換の接続先）')]);
+
+  const both = preview({ recipients: [codex, { provider: 'claude', auth: 'bedrock' }] });
+  const text = await output(['projects', 'stock'], showing(both));
+  const lines = [
+    row('AI の送信先', 'まず Codex（OpenAI、定額契約）'),
+    '  使えないと分かった工程は、自動で Claude Code（Amazon Bedrock）に引き継ぐことがあります。依頼やコードは両方に渡り得ます。',
+  ];
+  assert.ok(text.endsWith(`\n${lines.join('\n')}\n`), text);
+  const json = JSON.parse(await output(['-json', 'projects', 'stock'], showing(both))) as ProjectPreview;
+  assert.deepEqual(json.recipients, both.recipients);
+
+  for (const recipients of [[], undefined]) {
+    const none = await output(['projects', 'stock'], showing(preview({ recipients })));
+    assert.ok(!none.includes('AI の送信先'));
+  }
 });
 
 test('a preview explains the project and leads to a request for exactly this content', async () => {
-  const text = await output(['projects', 'stock'], showing(preview({ warnings: ['AI の接続先がありません'] })));
+  const text = await output(['projects', 'stock'], showing(preview({ warnings: ['対象は使いません'] })));
   includes(text, [
     `在庫管理（stock）\n${row('定義の Git の版', `${url}@bbbbbbbbbbbb`)}\n`,
     row('作業対象', '1 件'),
@@ -134,18 +166,42 @@ test('a preview explains the project and leads to a request for exactly this con
     row('  層 1', 'sacty-default', 'Sacty v2 に付属（eeeeeeeeeeee）'),
     row('  層 2', `${url}//guide`, 'bbbbbbbbbbbb'),
     row('採用', '規約 1 件', 'スキル 1 件（count）'),
-    row('保護', 'count'),
-    row('不採用', 'count', 'child', '前の層が名前を保護しているため不採用（base）'),
-    `${row('注意', 'file-4', '警告 4')}\n  ほか 2 件\n`,
+    // One line for each kind. The sources and reasons are in the full list.
+    `${row('保護', '1 件', 'count')}\n${row('不採用', '1 件', 'count')}\n${row('規約の注意', '7 件')}\n`,
     row('禁止の設定', 'Claude Code 1 件'),
     row('Codex では実行できません', 'rules', '再現できない禁止があります'),
-    row('使えない機能', 'MCP stock', 'mcp.yaml'),
-    row('注意', 'AI の接続先がありません'),
-    row('確認値', seal),
+    `${row('使えない機能', '1 件', 'MCP stock')}\n${row('規約の全件', 'projects stock -context')}\n`,
     // The only target needs no name.
-    row('依頼', `create -project stock -preview ${seal} -title '…'`),
+    `${row('注意', '対象は使いません')}\n${row('確認値', seal)}\n${row('依頼', `create -project stock -preview ${seal} -title '…'`)}`,
   ]);
-  assert.ok(!text.includes('private') && !text.includes('本文'));
+  assert.ok(!text.includes('private') && !text.includes('本文') && !text.includes('要対応'));
+});
+
+test('what stops a request is shown beside it, with the action before the reasons', async () => {
+  const message = '実装を始められません。規約の Git で禁止を見直してください';
+  const stops = [{ message, reasons: ['a.rules: 理由 1。', 'ほか 2 件。'] }];
+  const text = await output(['projects', 'stock'], showing(preview({ stops, warnings: ['対象は使いません'] })));
+  includes(text, [
+    [
+      row('注意', '対象は使いません'),
+      row('要対応', message),
+      row('  理由', 'a.rules: 理由 1。'),
+      row('  理由', 'ほか 2 件。'),
+      row('確認値', seal),
+    ].join('\n'),
+  ]);
+  const json = await output(['-json', 'projects', 'stock'], showing(preview({ stops })));
+  assert.deepEqual((JSON.parse(json) as ProjectPreview).stops, stops);
+});
+
+test('the request names a backend only if the skills in use need one', async () => {
+  const text = await output(['projects', 'stock'], showing(preview({ pack_backends: ['shared', 'spare'] })));
+  includes(text, [
+    row('依頼', `create -project stock -backend shared -preview ${seal} -title '…'`),
+    '補助ファイルがあるため、使える実行先は shared、spare だけです。',
+  ]);
+  const free = await output(['projects', 'stock'], showing(preview()));
+  assert.ok(!free.includes('-backend') && !free.includes('補助ファイル'));
 });
 
 test('a protection names its layer, and one without a skill is not counted as unused', async () => {
@@ -162,13 +218,17 @@ test('a protection names its layer, and one without a skill is not counted as un
       warnings: [],
     },
   };
-  const text = await output(['projects', 'stock'], showing(preview({ context })));
+  const text = await output(['projects', 'stock', '-context'], { projectContext: async () => context });
   includes(text, [
     `${row('保護', 'count', '保護した層 team')}\n`,
     row('保護した名前', 'approval', '保護した層 team', '使うスキルがなく、後の層の定義も使いません'),
     row('不採用', 'draft', 'base/draft', '後の層が除外（team）'),
   ]);
   assert.ok(!text.includes(row('不採用', 'approval')));
+  includes(await output(['projects', 'stock'], showing(preview({ context }))), [
+    row('保護した名前', '1 件', 'approval'),
+    `${row('不採用', '1 件', 'draft')}\n`,
+  ]);
 });
 
 test('scripts are counted with the limit of the prohibitions, and only if there are any', async () => {
@@ -299,7 +359,9 @@ test('the composition of the guidance has its own option', async () => {
     row('  版', 'Sacty v2 に付属（eeeeeeeeeeee）'),
     `${row(`層 ${url}//guide`, '適用先は全工程')}\n${row('  Git の版', `refs/heads/main → ${commit}`)}\n`,
     row('  サブモジュール', 'guide/skills', `https://github.com/example/skills.git@${commit}`),
-    row('注意', 'file-6', '警告 6'),
+    row('不採用', 'count', 'child', '前の層が名前を保護しているため不採用（base）'),
+    row('規約の注意', 'file-6', '警告 6'),
+    row('使えない機能', 'MCP stock', 'mcp.yaml'),
   ]);
   assert.ok(!text.includes('ほか') && !text.includes('private') && !text.includes('決定はありません'));
   const json = await output(['-json', 'projects', 'stock', '-context'], methods);

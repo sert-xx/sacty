@@ -7,29 +7,6 @@ import { type ActionDialogProps, ActionForm, sendFrom, useOpened } from './actio
 import { publishNote } from './available';
 import { ACTION_LABELS, LENSES, STAGES, short } from './labels';
 import { Facts, NOTE_LIMIT, TextField } from './parts';
-import { ReconsiderationNote, WithdrawalsNote } from './review-notes';
-
-export function AcceptDialog({ session }: ActionDialogProps) {
-  const opened = useOpened(session);
-  const { task, revised } = opened;
-  return (
-    <ActionForm
-      session={session}
-      opened={opened}
-      kind="accept"
-      title={ACTION_LABELS.accept}
-      send={() => sendFrom(session, opened, 'accept')}
-    >
-      <ReconsiderationNote detail={opened} />
-      <WithdrawalsNote detail={opened} />
-      {revised && <p>{revised.summary}</p>}
-      <p>
-        差分 <code>{short(task.candidate?.digest)}</code> を承認します。
-        {task.github ? 'ドラフト PR の作成は承認後に選べます。' : '検証済みのパッチは承認後も保存できます。'}
-      </p>
-    </ActionForm>
-  );
-}
 
 export function PublishDialog({ kind, session }: ActionDialogProps & { kind: 'publish' | 'reconcile' }) {
   const opened = useOpened(session);

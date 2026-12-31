@@ -1,0 +1,29 @@
+{
+  "sacty": "project",
+  "version": 5,
+  "project": {
+    "name": "在庫管理",
+    "targets": [
+      { "scope": "org", "target": "https://github.com/example-team" },
+      { "scope": "repo", "target": "https://github.com/example/warehouse" },
+      { "scope": "repo", "target": "https://github.com/example-labs/warehouse", "image": "java" },
+      { "scope": "repo", "target": "https://git.example.org/team/scanner" }
+    ],
+    "context": {
+      "repo": "git@github.com:example/team-context.git",
+      "ref": "main",
+      "path": "contexts/stock"
+    },
+    "tickets": [{ "platform": "synthetic-tracker", "service": "jira-cloud", "keys": ["SYNTHETIC"] }],
+    "sharedComposes": [
+      {
+        "name": "synthetic-redis",
+        "repo": "/srv/synthetic/infra",
+        "ref": "main",
+        "file": "compose/synthetic.yaml",
+        "description": "synthetic",
+        "forRepos": ["https://github.com/example/warehouse", "https://github.com/example-team"]
+      }
+    ]
+  }
+}

@@ -1,3 +1,4 @@
+import type { ProjectEdit, ProjectEditResult, ProjectSettings } from '@sacty/contracts/project-edit';
 import type {
   Action,
   Artifact,
@@ -35,6 +36,10 @@ import type { Tasks } from './tasks.js';
  *
  * A revision or a digest repeats what the person has seen. If it is no longer
  * current, the call is a conflict and changes nothing.
+ *
+ * `by` is whose operation a call is. Like the creator, it comes from the
+ * authenticated connection and never from the input. The task keeps it with the
+ * revision that the call stores. It neither permits nor refuses anything.
  */
 export interface Service {
   /**
@@ -52,7 +57,7 @@ export interface Service {
    */
   survey(project: string, signal?: AbortSignal, target?: string, backend?: string): Promise<Survey>;
 
-  act(id: string, action: Action, signal?: AbortSignal): Promise<Task>;
+  act(id: string, action: Action, by: Creator, signal?: AbortSignal): Promise<Task>;
 
   get(id: string, signal?: AbortSignal): Promise<Task>;
   /** The most recently updated tasks first. A damaged one is named, and the others stay usable. */
@@ -66,10 +71,10 @@ export interface Service {
   /** Like `patch`, but only the displayed version. */
   patchAt(id: string, deliver: boolean, digest: string, signal?: AbortSignal): Promise<string>;
   recall(id: string, lookup: Lookup, signal?: AbortSignal): Promise<Journal>;
-  annotate(id: string, feedback: Feedback, signal?: AbortSignal): Promise<Task>;
+  annotate(id: string, feedback: Feedback, by: Creator, signal?: AbortSignal): Promise<Task>;
   /** An empty project accepts the artifact of any project. */
   artifact(project: string, ref: string, signal?: AbortSignal): Promise<Artifact>;
-  sharing(ref: string, revision: number, mode: SharingMode, signal?: AbortSignal): Promise<Task>;
+  sharing(ref: string, revision: number, mode: SharingMode, by: Creator, signal?: AbortSignal): Promise<Task>;
 
   /** The settings in force. For decisions of the caller, never as a response. */
   current(signal?: AbortSignal): Promise<Settings>;
@@ -86,11 +91,32 @@ export interface Service {
   /** The guidance that was fixed for this task. */
   snapshotContext(id: string, signal?: AbortSignal): Promise<ContextMaterial>;
   decisionChanges(id: string, signal?: AbortSignal): Promise<DecisionChanges>;
-  /** Without a preview in the request, nothing is written. */
-  proposeKnowledge(id: string, request: KnowledgeRequest, signal?: AbortSignal): Promise<KnowledgePreview>;
+  /** Without a preview in the request, nothing is written. The proposal in Git never names the person. */
+  proposeKnowledge(
+    id: string,
+    request: KnowledgeRequest,
+    by: Creator,
+    signal?: AbortSignal,
+  ): Promise<KnowledgePreview>;
   /** The caller has to confirm the administrative permission first, as for `editContext`. */
   contextFiles(context: string, signal?: AbortSignal): Promise<ContextFiles>;
   editContext(edit: ContextEdit, signal?: AbortSignal): Promise<ContextChange>;
+  /**
+   * The definition of a registered project as text, with its history and the pull
+   * requests for it. It needs the administrative permission, like the one below.
+   */
+  projectSettings(project: string, signal?: AbortSignal): Promise<ProjectSettings>;
+  /**
+   * Checks a change of that definition. With the preview of the check, it becomes
+   * a draft pull request, and the same call again finds that one. No task belongs
+   * to it, so a record of its own keeps the person.
+   */
+  editProject(
+    project: string,
+    edit: ProjectEdit,
+    by: Creator,
+    signal?: AbortSignal,
+  ): Promise<ProjectEditResult>;
 
   previewPage(id: string, target: string, signal?: AbortSignal): Promise<PagePreview>;
   publishPage(
@@ -98,12 +124,13 @@ export interface Service {
     revision: number,
     target: string,
     preview: string,
+    by: Creator,
     signal?: AbortSignal,
   ): Promise<Task>;
   /** An empty page ID stands for the page known from the interrupted write. */
-  reconcilePage(id: string, revision: number, pageId: string, signal?: AbortSignal): Promise<Task>;
+  reconcilePage(id: string, revision: number, pageId: string, by: Creator, signal?: AbortSignal): Promise<Task>;
   /** Ends the hold of a write that never arrived. Another write needs a new preview. */
-  releasePage(id: string, release: PageReleaseRequest, signal?: AbortSignal): Promise<Task>;
+  releasePage(id: string, release: PageReleaseRequest, by: Creator, signal?: AbortSignal): Promise<Task>;
 
   /** Performs at most one stored transition of a task. */
   step(id: string, signal?: AbortSignal): Promise<void>;
@@ -143,6 +170,7 @@ export type Guidance = Pick<
   | 'contextFiles'
   | 'editContext'
 >;
+export type ProjectEditing = Pick<Service, 'projectSettings' | 'editProject'>;
 export type PagePublishing = Pick<Service, 'previewPage' | 'publishPage' | 'reconcilePage' | 'releasePage'>;
 export type Engine = Pick<Service, 'step' | 'work'>;
 

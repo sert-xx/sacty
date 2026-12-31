@@ -15,7 +15,9 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
+import type { Navigation } from '@/features/detail/parts';
 import type { ActionKind } from '@/lib/types';
+import { AcceptDialog } from './accept-dialog';
 import type { ActionSession } from './action-form';
 import { ApproveDialog } from './approve-dialog';
 import {
@@ -28,7 +30,7 @@ import {
   opensDialog,
 } from './available';
 import { AmendDialog, RedirectDialog } from './change-dialogs';
-import { AcceptDialog, CancelDialog, PublishDialog, RetryDialog } from './confirm-dialogs';
+import { CancelDialog, PublishDialog, RetryDialog } from './confirm-dialogs';
 import type { ActionName, Target, TaskActionsProps } from './contract';
 import { DirectionDialog } from './direction-dialog';
 import { resultMessage, short } from './labels';
@@ -54,7 +56,7 @@ const ICONS: Partial<Record<ActionName, LucideIcon>> = {
   revise: Pencil,
 };
 
-function ActionBar({ api, detail, catalog, notify, refresh, onNew }: TaskActionsProps) {
+function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }: TaskActionsProps) {
   const { task } = detail;
   const [dialog, setDialog] = useState<{ kind: ActionKind; serial: number }>();
   const [visible, setVisible] = useState(false);
@@ -62,6 +64,7 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew }: TaskActions
   const [settled, setSettled] = useState(0);
   // state の反映を待たずに二度押しを止める。
   const lock = useRef(false);
+  const leaving = useRef<(navigation: Navigation) => void>(undefined);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -138,6 +141,11 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew }: TaskActions
     close: () => {
       if (!lock.current) setVisible(false);
     },
+    leave: (visit) => {
+      if (lock.current) return;
+      leaving.current = visit;
+      setVisible(false);
+    },
   };
 
   const control = (name: ActionName, variant: 'default' | 'outline' | 'ghost') => {
@@ -191,6 +199,12 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew }: TaskActions
         onOpenChange={(open, { reason }) => {
           // 枠の外を誤って押しても、書きかけの入力を失わない。
           if (!open && reason !== 'outside-press') session.close();
+        }}
+        // 閉じるとフォーカスが元のボタンに戻るため、その後で該当箇所へ移る。
+        onOpenChangeComplete={(open) => {
+          const visit = leaving.current;
+          leaving.current = undefined;
+          if (!open && visit && navigation.current) visit(navigation.current);
         }}
       >
         <DialogContent className="sm:max-w-xl">

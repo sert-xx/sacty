@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createService } from '../src/factory.js';
 import type { Ports } from '../src/ports.js';
 import { createWorld, unused } from './engine/step-support.js';
+import { reviewer } from './support.js';
 
 function refuse(): never {
   throw new Error('この試験では使いません');
@@ -30,8 +31,9 @@ test('every part works on the same journal, and only the engine takes its lease'
   const task = await world.keep({ state: 'paused' });
 
   assert.deepEqual(await service.get(task.id), task);
-  const canceled = await service.act(task.id, { kind: 'cancel', revision: task.revision });
+  const canceled = await service.act(task.id, { kind: 'cancel', revision: task.revision }, reviewer);
   assert.equal(canceled.state, 'canceled');
+  assert.deepEqual(canceled.acts, [{ revision: 2, by: reviewer }]);
   assert.equal(world.leases(), 0);
 
   await service.step(task.id);

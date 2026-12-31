@@ -1,15 +1,15 @@
-// Runs offline with a synthetic provider. No model, GitHub or external command is used.
+// Runs offline with a synthetic provider. No model or GitHub is used, and a script stands in for Codex.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { decide } from '../../docker/review/filter.mjs';
 import { published, reviewPR } from '../../docker/review/github.mjs';
 import { defaults, review } from '../../docker/review/review.mjs';
-import { digest } from '../../docker/review/runner.mjs';
+import { codex, digest, record } from '../../docker/review/runner.mjs';
 import { bundled, lensJob, skills } from '../../docker/review/viewpoints.mjs';
 
 const range = (prefix, count) => Array.from({ length: count }, (_, i) => prefix + '-' + (i + 1));
@@ -262,6 +262,45 @@ test('PR のファイル一覧に予約名があれば、差分を読まず担�
     assert.deepEqual(await attempt(path, 'unsupported_path'), ['pr'], path);
   // A similar name is no reason to refuse, so the same PR goes on to its diff.
   assert.deepEqual(await attempt('docs/.kouba-notes/a.md', 'reached'), ['pr', 'api']);
+});
+
+test('画像生成や担当の追加などを無効にして Codex を起動し、予期しない実行があれば回答を使わない', async (t) => {
+  const bin = mkdtempSync(join(tmpdir(), 'review-test-'));
+  const { PATH } = process.env;
+  t.after(() => {
+    process.env.PATH = PATH;
+    rmSync(bin, { recursive: true, force: true });
+  });
+  process.env.PATH = bin + delimiter + PATH;
+  const script = [
+    '#!/bin/sh',
+    'cat > /dev/null',
+    `printf '%s\\n' "$@" > '${bin}/args'`,
+    "printf '{}' > answer.json",
+    `cat '${bin}/events'`,
+  ];
+  writeFileSync(join(bin, 'codex'), script.join('\n') + '\n', { mode: 0o700 });
+  const run = (type) => {
+    const events = [
+      { type: 'item.completed', item: { type } },
+      { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } },
+    ];
+    writeFileSync(join(bin, 'events'), events.map((event) => JSON.stringify(event)).join('\n'));
+    return codex({ prompt: '合成の依頼', schema: record({}), model: 'synthetic' });
+  };
+
+  assert.deepEqual((await run('agent_message')).answer, {});
+  const args = readFileSync(join(bin, 'args'), 'utf8').split('\n');
+  const off = args.filter((_, i) => args[i - 1] === '--disable');
+  const tools = ['image_generation', 'shell_tool', 'unified_exec', 'shell_snapshot'];
+  const others = ['apps', 'plugins', 'hooks', 'memories', 'multi_agent', 'goals'];
+  assert.deepEqual(off.sort(), [...tools, ...others].sort());
+  const settings = args.filter((_, i) => args[i - 1] === '-c');
+  for (const setting of ['agents.enabled=false', 'tools.experimental_request_user_input.enabled=false'])
+    assert.ok(settings.includes(setting), setting);
+
+  // The switches do not replace the check of what really ran.
+  await assert.rejects(run('command_execution'), { message: 'unexpected_execution' });
 });
 
 // A worker thread isolates argv and the exit code without starting a process.

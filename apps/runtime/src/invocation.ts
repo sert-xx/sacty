@@ -34,6 +34,8 @@ export interface Invocation {
   input: string;
   /** Where the CLI writes its answer. Empty if it prints the answer. */
   last: string;
+  /** The CLI prints its whole work, and only the end of it is needed. */
+  streamed: boolean;
 }
 
 /** What the caller has prepared beside the request, and what it does with the result. */
@@ -49,7 +51,10 @@ export interface Support {
   checksChanges?: boolean;
 }
 
-/** The limit for the output of a CLI in bytes. Codex prints every event of its turn. */
+/**
+ * The limit for the output of a CLI in bytes. Codex prints every event of its turn.
+ * If only the end of the output is needed, this is the limit for a single line.
+ */
 export const maxAgentOutput = 8 * 1024 * 1024;
 
 /** A consultation cannot read its material. The message is shown to people. */
@@ -121,7 +126,12 @@ export async function prepare(
     const { commands } = prohibitions;
     if (!access.complete && commands.length > 0) notes.push(commandHint(commands));
   }
-  const { args, env, last } = await providers[agent.provider]({
+  const {
+    args,
+    env,
+    last,
+    streamed = false,
+  } = await providers[agent.provider]({
     request,
     agent,
     credential,
@@ -138,6 +148,7 @@ export async function prepare(
     env: { ...baseEnv(home, tmp), ...env },
     input: prompt(request, shownGuide, access.inventory + notes.join('')),
     last,
+    streamed,
   };
 }
 

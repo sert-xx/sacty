@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { Config, Project } from '@sacty/contracts/config';
+import type { Auth, Config, Project } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { ContextSnapshot, Pinned, Survey } from '@sacty/contracts/task';
-import type { Requirements } from '@sacty/domain/project';
+import { chooseEnvironment, type Requirements } from '@sacty/domain/project';
 
 import { placeNeeds } from '../../src/engine/places.js';
 import { isApplicationError } from '../../src/errors.js';
@@ -141,11 +141,11 @@ function createWorld(stated: Partial<Requirements> = {}, unmet: Record<string, s
   return { deps, surveys, facts, said, described };
 }
 
-function fix(place: Place, environments: Environments, route: Route): Pinned {
+function fix(place: Place, environments: Environments, route: Route, settings = config): Pinned {
   const [{ context }] = environments.options;
   const base = { commit: environments.survey.commit, files: {}, excluded: 0 };
   const start = { base, context, rules: environments.contexts[context], environments };
-  return fixSettings(config, place, start, route, assignAgents(config, route));
+  return fixSettings(settings, place, start, route, assignAgents(settings, route));
 }
 
 test('the facts settle an environment without an agent, and it need not be the first one', async () => {
@@ -178,6 +178,33 @@ test('what the facts leave open is chosen by the small agent from fixed options'
   assert.deepEqual(pinned.selection?.choices, found.options);
   // No environment runs before it has been chosen.
   assert.equal(pinned.backend.image, 'worker:1');
+});
+
+test('the agents of both providers are fixed for the same stages, and a choice keeps them', async () => {
+  const { deps } = createWorld({ open: ['検証 1 の中で使う道具は分かりません'] });
+  const found = await findEnvironments(deps, config, local, request);
+  const route: Route = { stage: 'implement', choosing: true };
+  assert.equal('alternates' in fix(local, found, route), false);
+
+  const auth: Auth = { mode: 'api-key', secret: 'env:SYNTHETIC_KEY' };
+  const both: Config = {
+    ...config,
+    providers: { ...config.providers, claude: { auth } },
+    alternates: {
+      lead: { provider: 'claude', model: 'other-lead' },
+      author: { provider: 'claude', model: 'other-author' },
+      reviewer: { provider: 'claude', model: 'other-reviewer' },
+      gather: { provider: 'claude', model: 'other-gather' },
+    },
+  };
+  const pinned = fix(local, found, route, both);
+  assert.equal(pinned.roles.choose?.agent.model, 'gather-model');
+  assert.deepEqual(pinned.alternates?.choose, { agent: both.alternates?.gather, auth });
+  assert.deepEqual(Object.keys(pinned.alternates ?? {}), Object.keys(pinned.roles));
+
+  const chosen = chooseEnvironment(pinned, 'full');
+  assert.deepEqual(chosen?.pinned.roles, pinned.roles);
+  assert.deepEqual(chosen?.pinned.alternates, pinned.alternates);
 });
 
 test('different rules are never decided by the tools of an environment', async () => {

@@ -1,4 +1,4 @@
-import type { Agent, Backend, Comparison, Config, Environment } from '@sacty/contracts/config';
+import type { Agent, Backend, Comparison, Config, Environment, ProviderName } from '@sacty/contracts/config';
 import type { Stage } from '@sacty/contracts/policy';
 import { defaultBaseEnvironment } from '@sacty/contracts/project';
 import type { TargetDefinition } from '@sacty/contracts/project';
@@ -56,12 +56,39 @@ export function allowed(task: Task, pinned: Pinned, settings: RevisedSettings): 
   return withdrawal(task, pinned, settings) === undefined;
 }
 
-/** The reason why `allowed` refuses a task. Undefined if it does not. */
-export function withdrawal(task: Task, pinned: Pinned, settings: RevisedSettings): Withdrawal | undefined {
+/**
+ * The reason why `allowed` refuses a task. Undefined if it does not. The task
+ * relies on every provider in `used`, so none of them may be withdrawn. An empty
+ * list states that none has worked yet, and then one that is left is enough.
+ * Without any record, the task relies on the provider that it starts with.
+ */
+export function withdrawal(
+  task: Task,
+  pinned: Pinned,
+  settings: RevisedSettings,
+  used?: readonly ProviderName[],
+): Withdrawal | undefined {
+  const reason = releaseWithdrawal(task, pinned, settings);
+  if (reason !== undefined) return reason;
+  return keepsAgents(task, pinned, settings.config, used) ? undefined : refusal(pinned);
+}
+
+/**
+ * The same for a step that runs no agent, such as an approval of a verified
+ * version or its publication. Only the connections of the agents are left out.
+ */
+export function releaseWithdrawal(
+  task: Task,
+  pinned: Pinned,
+  settings: RevisedSettings,
+): Withdrawal | undefined {
   const source = sourceWithdrawal(task, pinned, settings);
   if (source !== undefined) return source;
-  if (permitsExecution(task, pinned, settings)) return undefined;
-  return pinned.definition === undefined ? 'revoked' : 'forbidden';
+  return permitsExecution(task, pinned, settings) ? undefined : refusal(pinned);
+}
+
+function refusal({ definition }: Pinned): Withdrawal {
+  return definition === undefined ? 'revoked' : 'forbidden';
 }
 
 function permitsExecution(task: Task, pinned: Pinned, settings: RevisedSettings): boolean {
@@ -71,8 +98,8 @@ function permitsExecution(task: Task, pinned: Pinned, settings: RevisedSettings)
   const grant = currentGrant(task, pinned, settings);
   if (grant === undefined) return false;
   const { backend, project } = grant;
-  const { agent_names: names, input } = task;
-  const { definition, project: before, roles } = pinned;
+  const { input } = task;
+  const { definition, project: before } = pinned;
   // The definition of a registered project selects its guidance under the name of the project.
   const guided =
     definition === undefined
@@ -86,8 +113,74 @@ function permitsExecution(task: Task, pinned: Pinned, settings: RevisedSettings)
     keepsComparison(before.comparison, project.comparison) &&
     (!before.overlap_observations || project.overlap_observations === true) &&
     (!before.collect_failures || project.collect_failures === true) &&
-    before.checks.every((command) => includes(project.checks, command)) &&
-    (Object.keys(names) as Stage[]).every((stage) => agentStands(config, names[stage], roles[stage]))
+    before.checks.every((command) => includes(project.checks, command))
+  );
+}
+
+function keepsAgents(
+  task: Task,
+  pinned: Pinned,
+  config: Config,
+  used: readonly ProviderName[] | undefined,
+): boolean {
+  if (used === undefined) return stands(task, config, (stage) => fixedAssignment(pinned, stage));
+  const permitted = permittedProviders(task, pinned, config);
+  return used.length === 0 ? permitted.length > 0 : used.every((provider) => permitted.includes(provider));
+}
+
+/**
+ * The providers whose accepted results a task relies on, and those that work on
+ * it right now. One that has only failed is not among them. Undefined if the
+ * task was accepted without these records.
+ */
+export function usedProviders({
+  attempts,
+  active,
+  peers = [],
+}: Pick<Task, 'attempts' | 'active' | 'peers'>): ProviderName[] | undefined {
+  if (attempts === undefined) return undefined;
+  const accepted = attempts.filter(({ code }) => code === undefined);
+  const providers = [...accepted, active, ...peers].flatMap((attempt) => attempt?.agent?.provider ?? []);
+  return [...new Set(providers)];
+}
+
+/**
+ * The providers that may work on a task now, in the order to try them. All of
+ * them were fixed at intake, and the settings in force still permit them for
+ * every stage. The one that has succeeded last comes first. It says nothing about
+ * prohibitions of a single CLI, which `canTakeOver` compares.
+ */
+export function permittedProviders(task: Task, pinned: Pinned, config: Config): ProviderName[] {
+  const { roles, alternates = {} } = pinned;
+  const fixed = [roles, alternates].flatMap((agents) =>
+    Object.values(agents).flatMap((assignment) => assignment?.agent.provider ?? []),
+  );
+  const recent = task.attempts?.findLast(({ code }) => code === undefined)?.agent.provider;
+  return [...new Set(fixed)]
+    .filter((provider) => stands(task, config, (stage) => fixedAssignment(pinned, stage, provider)))
+    .sort((a, b) => Number(b === recent) - Number(a === recent));
+}
+
+/** The agent that was fixed for a stage. Without a provider, it is the one that the task starts with. */
+export function fixedAssignment(
+  { roles, alternates = {} }: Pick<Pinned, 'roles' | 'alternates'>,
+  stage: Stage,
+  provider?: ProviderName,
+): Assignment | undefined {
+  // Dividing the rest of the work is up to the orchestrator as well.
+  const name = stage === 'replan' ? 'decide' : stage;
+  if (provider === undefined) return roles[name];
+  return [roles[name], alternates[name]].find((assignment) => assignment?.agent.provider === provider);
+}
+
+/** Whether the settings in force still grant the agent of every stage that the task can reach. */
+function stands(
+  { agent_names: names }: Task,
+  config: Config,
+  assignmentOf: (stage: Stage) => Assignment | undefined,
+): boolean {
+  return (Object.keys(names) as Stage[]).every((stage) =>
+    agentStands(config, names[stage], assignmentOf(stage)),
   );
 }
 
@@ -193,20 +286,22 @@ function baseImage(
 
 /**
  * Whether the grant behind a fixed agent is still in force. The provider and
- * the connection must be the same. Another model or effort is only accepted
- * between two shipped agents of the role, which is what an update changes.
+ * the connection must be the same, whichever provider new tasks start with.
+ * Another model or effort is only accepted between two shipped agents of the
+ * role, which is what an update changes.
  */
 export function agentStands(
-  { agents, providers }: Pick<Config, 'agents' | 'providers'>,
+  { agents, alternates = {}, providers }: Pick<Config, 'agents' | 'alternates' | 'providers'>,
   name: string | undefined,
   assignment: Assignment | undefined,
   shipped: ShippedAgents = shippedAgents,
 ): boolean {
-  const now = name === undefined ? undefined : lookup(agents, name);
-  if (name === undefined || now === undefined || assignment === undefined) return false;
+  if (name === undefined || assignment === undefined) return false;
   const { agent, auth } = assignment;
-  const connection = lookup(providers, now.provider);
-  if (now.provider !== agent.provider || connection === undefined || !same(connection.auth, auth)) return false;
+  const offered = [lookup(agents, name), lookup(alternates, name)];
+  const now = offered.find((item) => item?.provider === agent.provider);
+  const connection = lookup(providers, agent.provider);
+  if (now === undefined || connection === undefined || !same(connection.auth, auth)) return false;
   const known = lookup(shipped, name) ?? [];
   const listed = (wanted: Agent): boolean => known.some((item) => same(item, wanted));
   return same(now, agent) || (listed(now) && listed(agent));

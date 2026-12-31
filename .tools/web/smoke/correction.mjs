@@ -10,9 +10,10 @@ const draft = '通常の出庫も確認してください。<b>下書き</b>';
 const limit = '修正先をファイル単位で絞る';
 const file = 'src/stock.mjs';
 const unsure = '送信を確認できません。';
+const unsent = '送信を確認できなかった入力が残っています';
 
 export async function correction(tools, { other }) {
-  const { ui, steps } = tools;
+  const { app, ui, steps } = tools;
   const id = await steps.request({
     kind: 'quick',
     text: '負の在庫を修正で決める',
@@ -22,10 +23,14 @@ export async function correction(tools, { other }) {
   await loseReply(tools, id);
   await overtake(tools, id, other);
 
+  // The input that was never sent is shown before the approval, which does not send it either.
   await steps.act('差分を承認');
-  await ui.see('から変わったファイル 1 件');
+  await ui.see(['から変わったファイル 1 件', unsent, '承認しても、この入力は送られません。']);
+  await ui.literal(draft);
+  await ui.screens('approval-unsent');
   await steps.submit('差分を承認');
   await ui.status(states.approved);
+  assert.equal(await app.revisions(id), 1);
   await repeat(tools, id);
   const remaining = await steps.savePatch('patch-corrected');
   assert.deepEqual([remaining(2, 5), remaining(9, 4), remaining(-1, 0)], [0, 5, -1]);
@@ -98,6 +103,7 @@ async function overtake({ app, ui, steps }, id, other) {
   for (const choice of ['戻る', '再利用する']) {
     await steps.act('修正を依頼', '前回の入力を確認');
     await ui.see(['この画面ではまだ受領を確認できていません。', '入力時の修正先' + file]);
+    await ui.see('入力時の版r' + revision);
     await ui.literal(draft);
     await ui.click(choice);
     if (choice === '戻る') await ui.closed();
@@ -138,5 +144,12 @@ async function repeat({ app, ui, steps }, id) {
   await ui.toggle(limit);
   await ui.absent('field', file);
   await ui.escape();
-  await steps.accept();
+
+  // Why nothing changed is open to read, and the input that has arrived is no longer a concern.
+  await steps.act('差分を承認');
+  await ui.see(['最新の指摘と返答', '今回の返答差分は同じです。', '実装担当の説明「']);
+  await ui.gone(unsent);
+  await ui.screens('approval-same');
+  await steps.submit('差分を承認');
+  await ui.status(states.approved);
 }

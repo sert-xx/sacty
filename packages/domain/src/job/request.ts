@@ -183,9 +183,10 @@ function checkAudience({ stage, input }: Request): void {
   }
 }
 
-function checkVerification({ agent, credential, checks, input: { mode } }: Request): void {
+function checkVerification({ agent, credential, checks, usage_details: asking, input }: Request): void {
+  const { mode } = input;
   const known = mode === undefined || mode === 'inspect' || mode === 'measure';
-  if (credential !== undefined || agent.provider !== '' || !known) {
+  if (credential !== undefined || agent.provider !== '' || !known || asking !== undefined) {
     throw new Error('検証にはコマンドだけを指定してください');
   }
   validateChecks(checks);

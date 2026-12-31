@@ -2,13 +2,16 @@ import type { Config } from '@sacty/contracts/config';
 import type {
   ContextEdit,
   ContextMaterial,
+  Creator,
   KnowledgePR,
   KnowledgePreview,
   KnowledgeRequest,
   ProjectPreview,
+  ProjectStop,
   Task,
 } from '@sacty/contracts/task';
 import { validateContextEdit, validateKnowledgeRequest } from '@sacty/domain/input';
+import { compact } from '@sacty/domain/input/fields';
 import { lookup } from '@sacty/domain/policy/shape';
 import { resolveEnvironment } from '@sacty/domain/project';
 
@@ -17,6 +20,8 @@ import { ApplicationError, callPort, checkInput } from './errors.js';
 import { evidence } from './evidence.js';
 import { fixedContext } from './fixed-context.js';
 import { prepareDraft, type Draft } from './guidance/draft.js';
+import { packBackends } from './pack.js';
+import { identified } from './person.js';
 import type { Settings } from './ports.js';
 import { isRegistered, previewProject } from './projects.js';
 import type { Dependencies, Guidance } from './service.js';
@@ -30,6 +35,8 @@ const messages = {
   layer: 'この依頼で使用した規約から、GitHub にある層を選んでください',
   unconnected:
     'AI の接続先がないため、使えるのは確認までです。依頼するには、運用者が運用設定の providers に claude か codex の認証を指定し、再起動してください',
+  unpacked:
+    '使うスキルに補助ファイルがあり、渡せる実行先がないため、相談も含めて依頼できません。運用者が実行先に workspace: task を指定し、再起動してください',
 } as const;
 
 /**
@@ -46,8 +53,14 @@ export function createGuidance(
   async function look(config: Config, project: string, signal?: AbortSignal): Promise<ProjectPreview> {
     if (projects === undefined) throw new ApplicationError('settings');
     const { preview, warnings } = await previewProject({ projects }, config, project, signal);
-    const notes = [...warnings, ...findGaps(config, preview)];
-    return notes.length === 0 ? preview : { ...preview, warnings: notes };
+    const { pack_backends, stops = [], warnings: notes = [] } = assess(config, preview);
+    const all = [...warnings, ...notes];
+    return compact<ProjectPreview>({
+      ...preview,
+      pack_backends,
+      stops: stops.length === 0 ? undefined : stops,
+      warnings: all.length === 0 ? undefined : all,
+    });
   }
 
   const projectContext: Guidance['projectContext'] = async (project, context, signal) => {
@@ -85,13 +98,13 @@ export function createGuidance(
     }
   }
 
-  async function keepReceipt(stored: StoredTask, receipt: KnowledgePR): Promise<void> {
+  async function keepReceipt(stored: StoredTask, receipt: KnowledgePR, by: Creator): Promise<void> {
     const { url, preview = '' } = receipt;
     const next = structuredClone(stored.task);
     next.knowledge_prs = [...(next.knowledge_prs ?? []), receipt];
     const event = { kind: 'knowledge_pr', detail: `開発知識のドラフト PR を作成しました。${url}` };
     try {
-      await tasks.save(stored, next, { event, objects: [evidence(`knowledge/${preview}`, receipt)] });
+      await tasks.save(stored, next, { event, by, objects: [evidence(`knowledge/${preview}`, receipt)] });
     } catch (cause) {
       // The store can lose its reply after it has saved the receipt.
       const saved = await tasks.get(next.id).catch(() => undefined);
@@ -128,7 +141,7 @@ export function createGuidance(
      * write is unknown, the same request therefore finds it instead of
      * proposing it twice, and no intent has to be stored first.
      */
-    async proposeKnowledge(id, input, signal) {
+    async proposeKnowledge(id, input, by, signal) {
       const request = checkInput(() => validateKnowledgeRequest(input));
       const stored = await tasks.get(id);
       const { task } = stored;
@@ -148,6 +161,8 @@ export function createGuidance(
 
       const { commit: originCommit, ref: branch } = layer;
       const { preview } = request;
+      // Before the write, because a proposal in Git cannot be taken back for want of a person.
+      const person = identified(by);
       const decision = request.ref !== undefined;
       const edit: ContextEdit = {
         profile: accepted.context,
@@ -172,7 +187,7 @@ export function createGuidance(
       const { base, commit, url } = change;
       if (commit === undefined || url === undefined) throw new ApplicationError('external');
       // The proposal exists now, so its receipt is stored even if the caller has gone.
-      await keepReceipt(stored, { ...request, edition: origin.edition, base, commit, url });
+      await keepReceipt(stored, { ...request, edition: origin.edition, base, commit, url }, person);
       return result;
     },
 
@@ -194,18 +209,32 @@ function checkContext({ contexts = {} }: Settings['config'], name: string): void
   if (!Object.hasOwn(contexts, name)) throw new ApplicationError('scope', messages.context);
 }
 
-/** What the operator still has to provide for requests. Looking at the project needs none of it. */
-function findGaps(config: Config, { context, definition }: ProjectPreview): string[] {
-  const gaps: string[] = [];
-  if (Object.keys(config.providers).length === 0) gaps.push(messages.unconnected);
+/**
+ * What the settings of the operator mean for requests now. Looking at the project
+ * needs none of it, and neither the guidance nor its record depends on it.
+ */
+function assess(
+  config: Config,
+  { context, definition }: ProjectPreview,
+): Pick<ProjectPreview, 'pack_backends' | 'stops' | 'warnings'> {
+  const stops: ProjectStop[] = [];
+  if (Object.keys(config.providers).length === 0) stops.push({ message: messages.unconnected });
   const { base_environment: base } = definition;
   const { problem } = resolveEnvironment(config, base, config.defaults.backend);
   if (problem !== undefined) {
-    gaps.push(`コードを変えない依頼に使う作業環境 ${base} を、既定の実行先で使えません。${problem}`);
+    const message = `コードを変えない依頼に使う作業環境 ${base} を、既定の実行先で使えません。別の実行先を選ぶか、運用者に登録を確認してください`;
+    stops.push({ message, reasons: [problem] });
   }
-  // Not part of the record of the guidance, because it depends on the settings of the operator.
-  if (context !== undefined) gaps.push(...describeFit(config, context.stages));
-  return gaps;
+  if (context === undefined) return { stops };
+
+  const able = packBackends(config, context.stages);
+  if (able?.length === 0) stops.push({ message: messages.unpacked });
+  const fit = describeFit(config, context.stages);
+  return {
+    pack_backends: able?.length === 0 ? undefined : able,
+    stops: [...stops, ...fit.stops],
+    warnings: fit.notes,
+  };
 }
 
 /** The person asked for the guidance alone, so its fault is the answer. */

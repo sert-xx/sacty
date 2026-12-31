@@ -1,4 +1,4 @@
-import type { Backend, Project } from '../config.js';
+import type { Auth, Backend, Project, ProviderName } from '../config.js';
 import type { Stage } from '../policy.js';
 import type { FixedDefinition, ProjectFault } from '../project.js';
 import type { OutputKind } from './artifact.js';
@@ -80,6 +80,15 @@ export interface CatalogBackend {
   demo: boolean;
 }
 
+/**
+ * An AI that can receive a request and its code. It only tells the kind of the
+ * connection, never an address or a reference.
+ */
+export interface CatalogRecipient {
+  provider: ProviderName;
+  auth: Auth['mode'];
+}
+
 /** The outcome of the last look at a definition. A request never relies on it. */
 export interface ProjectCheck {
   /** In milliseconds since the Unix epoch. */
@@ -100,10 +109,20 @@ export interface RegisteredProject {
   checked?: ProjectCheck;
 }
 
+/** Why new requests would be refused now, although the project can be read. */
+export interface ProjectStop {
+  /** What is refused, and who can do what about it. Short enough to be always shown. */
+  message: string;
+  /** The causes in detail, for whoever corrects them. */
+  reasons?: string[];
+}
+
 /** What a registered project defines now, always read for this response. */
 export interface ProjectPreview extends FixedDefinition {
-  /** Covers the definition and the guidance. A new request can repeat it. */
+  /** Covers the definition, the guidance and the recipients. A new request can repeat it. */
   preview: string;
+  /** Like those of the catalog. Absent from an earlier service. */
+  recipients?: CatalogRecipient[];
   /** Targets that no request can use now, including those with an error in the definition. */
   faults?: Record<string, ProjectFault>;
   /**
@@ -120,7 +139,18 @@ export interface ProjectPreview extends FixedDefinition {
   /** Either the guidance that a new request would use, or why there is none. */
   context?: ContextMaterial;
   context_fault?: ProjectFault;
-  /** What a person should know although it does not hide the project. Written like the fault messages. */
+  /**
+   * The only backends that accept a request, the default one first, because the
+   * others cannot receive the files of the skills in use. Never empty. Absent if
+   * the backend makes no difference.
+   */
+  pack_backends?: string[];
+  /** Does not repeat the faults above. */
+  stops?: ProjectStop[];
+  /**
+   * What a person should know although it stops nothing. The first sentence of
+   * each makes sense alone, so that a client can show the rest on demand.
+   */
   warnings?: string[];
 }
 
@@ -130,6 +160,12 @@ export interface Catalog {
   /** Projects that Git defines, with none of the names above. */
   registered?: Record<string, RegisteredProject>;
   backends: Record<string, CatalogBackend>;
+  /**
+   * The first one starts every new request. Another one can take over its work.
+   * Empty if no AI is connected or every answer is simulated. Absent from an
+   * earlier service, which does not tell. It permits nothing.
+   */
+  recipients?: CatalogRecipient[];
   /** The default context and backend. */
   context: string;
   backend: string;

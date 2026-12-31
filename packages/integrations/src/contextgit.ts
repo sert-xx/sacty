@@ -16,7 +16,8 @@ export type { GitHubApi } from './contextgit/api.js';
 export { ContextGitError } from './contextgit/error.js';
 export type { ContextGitFailure } from './contextgit/error.js';
 
-const systemApi: GitHubApi = (path, signal, payload) => callApi(systemGh, path, signal, payload);
+/** Uses the login of the gh command on this host. */
+export const systemApi: GitHubApi = (path, signal, payload) => callApi(systemGh, path, signal, payload);
 
 /** Reads the rules at fixed commits, from local repositories or through GitHub. */
 export function createContexts(api: GitHubApi = systemApi): Contexts {

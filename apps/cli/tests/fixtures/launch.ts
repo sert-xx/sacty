@@ -1,4 +1,5 @@
-import { continueAs } from '../../src/launch.js';
+import { continueAs, type Sibling } from '../../src/launch.js';
 
-const [directory = ''] = process.argv.slice(2);
-await continueAs(directory, 'sacty-manager', ['-config=a b.yaml', 'manager'], new AbortController().signal);
+const [directory = '', program = 'sacty-manager'] = process.argv.slice(2);
+const { signal } = new AbortController();
+await continueAs(directory, program as Sibling, ['-config=a b.yaml', 'manager'], signal);

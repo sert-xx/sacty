@@ -46,11 +46,11 @@ function environment(): NodeJS.ProcessEnv {
 
 // The status line of an answer that was requested with its headers. GitHub has
 // not carried out such a request. A timeout (408) does not prove that.
-const refusal = /^HTTP\/[0-9.]+ 4(?!08)[0-9]{2} /;
+const refusal = /^HTTP\/[0-9.]+ (4(?!08)[0-9]{2}) /;
 
 /** Uses the login of the gh command, so the token is never read by this process. */
 export const systemGh: Gh = async (args, { input, signal } = {}) => {
-  let refused = false;
+  let refused: string | undefined;
   try {
     const { stdout, code } = await run('gh', args, {
       env: environment(),
@@ -60,11 +60,12 @@ export const systemGh: Gh = async (args, { input, signal } = {}) => {
       timeoutMs,
     });
     if (code === 0) return new TextDecoder('utf-8', { fatal: true }).decode(stdout);
-    refused = refusal.test(stdout.toString('latin1', 0, 32));
+    refused = refusal.exec(stdout.toString('latin1', 0, 32))?.[1];
   } catch {
     // Reported below, without the cause.
   }
-  throw new GitHubError(refused ? 'refused' : 'unavailable');
+  if (refused === undefined) throw new GitHubError('unavailable');
+  throw new GitHubError('refused', undefined, Number(refused));
 };
 
 /** Calls the REST API. With a payload it creates something, otherwise it reads. */

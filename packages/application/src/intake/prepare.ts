@@ -143,6 +143,8 @@ export async function prepareTask(
     retries: 0,
     runs: 0,
     usage: { input_tokens: 0, output_tokens: 0 },
+    // Only from the start, because a list that begins later would look complete.
+    attempts: [],
     traffic: { loads: 0, files: 0, source_bytes: 0, sent_bytes: 0, received_bytes: 0 },
   });
   const { task, detail, objects } =

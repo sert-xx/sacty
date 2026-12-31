@@ -28,6 +28,7 @@ import {
   rememberTarget,
   sample,
   scopeNote,
+  sendNote,
   settle,
   split,
   surveyPath,
@@ -38,8 +39,9 @@ import {
   toInput,
 } from './draft';
 import { Field, hintId, named, type Option, Section, SelectField } from './fields';
-import { ContextPreview, ProjectSurvey, RegisteredContext } from './preview';
+import { ContextPreview, ProjectSurvey } from './preview';
 import { MissingOrigin, NoProjects, ProjectBrief, ProjectUpdate } from './project-brief';
+import { takesPack, targetPlace } from './registered';
 import { SourcePicker, useSources } from './sources';
 import { replacement, useProject } from './use-project';
 
@@ -51,6 +53,8 @@ export interface NewTaskProps {
   onCreated: (id: string) => void;
   onCancel?: () => void;
   notify: (message: string) => void;
+  /** catalog を読み直す。 */
+  refresh: () => void;
 }
 
 const optionalLenses: [Lens, string][] = [
@@ -66,7 +70,7 @@ export function NewTask(props: NewTaskProps) {
   return started ? <RequestForm {...props} /> : <NoProjects onCancel={props.onCancel} />;
 }
 
-function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify }: NewTaskProps) {
+function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, refresh }: NewTaskProps) {
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
   const requestKey = useRef('');
@@ -94,6 +98,9 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify }:
   const lost = lostChoice(plan);
   const target = targetField(draft, plan);
   const surveyed = surveyTarget(plan);
+  const place = targetPlace(look.preview, plan.registered?.target ?? '');
+  const unfit = plan.registered?.unfit ?? '';
+  const recipients = sendNote(catalog, plan);
   const manual = !plan.issue && !plan.preparing;
   const demo = child ? null : sample(catalog);
   const trying = demo !== null && draft.title === demo.title;
@@ -164,7 +171,10 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify }:
       if (needsNewKey(error)) requestKey.current = '';
       setProblem({ message: messageOf(error), outdated: isOutdated(error) });
       // 見た内容と食い違った可能性がある。入力はそのままにして、今の内容だけを読み直す。
-      if (plan.registered && needsReread(error)) reread();
+      if (needsReread(error)) {
+        if (plan.registered) reread();
+        else refresh();
+      }
     } finally {
       sending.current = false;
       setBusy(false);
@@ -300,9 +310,22 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify }:
           <p id={fieldId('mode-note')} className="text-sm text-muted-foreground">
             {modeNote(plan)}
           </p>
+          {place ? (
+            <p className="text-sm wrap-anywhere text-muted-foreground">
+              作業対象 {plan.registered?.target} · {place}
+            </p>
+          ) : null}
         </div>
         {missing ? <MissingOrigin project={missing} onRelease={release} /> : null}
-        {entry ? <ProjectBrief entry={entry} look={{ ...look, reload: reread }} /> : null}
+        {entry ? (
+          <ProjectBrief
+            entry={entry}
+            look={{ ...look, reload: reread }}
+            unfit={unfit}
+            onChooseBackend={() => reveal('backend')}
+            orchestrated={orchestrated}
+          />
+        ) : null}
 
         {orchestrated && !plan.preparing ? (
           <SourcePicker
@@ -318,6 +341,11 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify }:
             デモ応答を使う実行先です。在庫表示のサンプルだけを対象にします。
           </p>
         ) : null}
+        {recipients ? (
+          <p id={fieldId('recipients')} className="text-sm wrap-anywhere">
+            {recipients}
+          </p>
+        ) : null}
       </fieldset>
 
       {problem ? (
@@ -331,7 +359,13 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify }:
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         {/* 失敗後もキーボードの位置を保つため、disabled ではなく aria-disabled にする。 */}
-        <Button type="submit" size="lg" aria-disabled={held} className={held ? 'opacity-60' : undefined}>
+        <Button
+          type="submit"
+          size="lg"
+          aria-disabled={held}
+          aria-describedby={recipients ? fieldId('recipients') : undefined}
+          className={held ? 'opacity-60' : undefined}
+        >
           {busy ? '登録しています…' : '依頼する'}
         </Button>
         {demo && trying ? (
@@ -375,7 +409,9 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify }:
           note={
             lost && lost.field !== 'target'
               ? `${lost.label}を選び直してください`
-              : pathsNote(draft, plan.notes || plan.preparing)
+              : unfit
+                ? '実行先を選び直してください'
+                : pathsNote(draft, plan.notes || plan.preparing)
           }
         >
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
@@ -398,7 +434,11 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify }:
                 value={plan.backend}
                 options={keepLost(
                   plan.backend,
-                  plan.backends.map((name) => [name, backendLabel(catalog, name)]),
+                  plan.backends.map((name): Option => {
+                    const usable = !look.preview || takesPack(look.preview, name);
+                    const label = backendLabel(catalog, name);
+                    return [name, usable ? label : `${label}（補助ファイルを渡せません）`];
+                  }),
                 )}
                 invalid={problem?.field === 'backend'}
                 describedBy={problem?.field === 'backend' ? errorId : undefined}
@@ -487,7 +527,6 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify }:
               environments={entry !== undefined || plan.environments.length > 0}
             />
           ) : null}
-          {look.preview ? <RegisteredContext preview={look.preview} orchestrated={orchestrated} /> : null}
           {plan.project && !entry ? (
             <ContextPreview
               api={api}

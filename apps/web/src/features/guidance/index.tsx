@@ -3,6 +3,9 @@ import type { ReactNode } from 'react';
 import type { ContextMaterial, ContextVersion } from '@/lib/types';
 import { describeGuidance, itemLabel, layerPlace } from './model';
 
+/** 開かなくても名前が見える、使えない連携の件数。 */
+const shownFeatures = 3;
+
 /**
  * 規約の採用結果。依頼に影響する点だけを開いて示し、根拠は読みたい人が開く。
  * 記録のない形式では何も出さず、取得元の一覧は呼ぶ側に任せる。
@@ -41,15 +44,28 @@ export function GuidanceRecord({ material }: { material: ContextMaterial }) {
           title={`使えない連携 ${unavailable.length} 件`}
           note="必要になった依頼は保留にして、人に確認します。ここでは名前だけを示し、接続の設定や秘密は引き継ぎません。"
         >
-          {unavailable.map(({ label, source }, index) => (
-            <li key={index}>
-              {label}
-              <Source>{source}</Source>
-            </li>
-          ))}
+          <li>
+            {unavailable
+              .slice(0, shownFeatures)
+              .map(({ label }) => label)
+              .join('、')}
+            {unavailable.length > shownFeatures ? ` ほか ${unavailable.length - shownFeatures} 件` : ''}
+          </li>
         </Attention>
       ) : null}
       <div className="border-b border-border">
+        {unavailable.length ? (
+          <Details summary={`使えない連携の取得元 ${unavailable.length} 件`}>
+            <List>
+              {unavailable.map(({ label, source }, index) => (
+                <li key={index}>
+                  {label}
+                  <Source>{source}</Source>
+                </li>
+              ))}
+            </List>
+          </Details>
+        ) : null}
         {warnings.length ? (
           <Details summary={`注意 ${warnings.length} 件`}>
             <List>

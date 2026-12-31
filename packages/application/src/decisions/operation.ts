@@ -32,4 +32,14 @@ export function enqueue(next: Task, stage: Stage = next.stage): void {
   next.stage = stage;
   next.retries = 0;
   clear(next, 'problem');
+  renew(next);
+}
+
+/**
+ * Lets a provider that was unavailable be tried again, because a person has seen
+ * the task since then. What the scheduler does on its own must never call this.
+ */
+export function renew(next: Task): void {
+  // Without records, the task never changes its provider.
+  if (next.attempts !== undefined) next.renewed = next.revision + 1;
 }

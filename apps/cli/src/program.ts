@@ -3,11 +3,13 @@ import { ActionKind, type Catalog, type Creator } from '@sacty/contracts/task';
 
 import { actions } from './actions.js';
 import { type Command, type CommandContext, formatJson, type OutputContext } from './command.js';
+import { convert } from './convert.js';
 import { create, prepare } from './create.js';
 import { runExtra } from './extra.js';
 import { HelpRequest, invalid } from './extra/arguments.js';
 import type { Sibling } from './launch.js';
 import { CommandOptions } from './options.js';
+import { projectEdit } from './project-edit.js';
 import { projects } from './projects.js';
 import { RemoteClient } from './remote/client.js';
 import { createRemoteService } from './remote/service.js';
@@ -22,8 +24,8 @@ export interface Host {
   signal: AbortSignal;
   /** Adds no line break. */
   write: (text: string) => void;
-  /** The whole standard input. */
-  read: () => Promise<string>;
+  /** The whole standard input, up to the usual or the given number of bytes. */
+  read: (limit?: number) => Promise<string>;
   /** Whether the output goes to a terminal. */
   interactive: boolean;
   open: (options: StartOptions, signal: AbortSignal) => Promise<OperatorService>;
@@ -52,6 +54,7 @@ const commands: ReadonlyMap<string, Command> = new Map<string, Command>([
   ['create', create],
   ['prepare', prepare],
   ['projects', projects],
+  ['project-edit', projectEdit],
   ['list', list],
   ['show', show],
   ['history', history],
@@ -82,6 +85,7 @@ const extraCommands: ReadonlySet<string> = new Set([
 const remoteCommands: ReadonlySet<string> = new Set([
   'catalog',
   'projects',
+  'project-edit',
   'context',
   'survey',
   'prepare',
@@ -111,10 +115,15 @@ export async function runProgram(args: readonly string[], host: Host): Promise<v
     if (globals.managed || host.env.SACTY_V2_SETTINGS === 'database' || name === 'settings') {
       throw retiredSettings();
     }
-    const command = commands.get(name);
+    const command = name === 'convert-v1' ? convert : commands.get(name);
     if (command !== undefined) usageText = `${command.usage}\n`;
     // Before anything is opened, because a person may still have to set it up.
     if (/^--?(?:h|help)$/.test(rest[0] ?? '') && !continuesElsewhere(name)) throw new HelpRequest();
+    // Before the server is considered, because the input must never leave this process.
+    if (command === convert) {
+      await convert.run(rest, { json: globals.json, read: host.read, write: host.write });
+      return;
+    }
     const server = globals.server || host.env.SACTY_V2_SERVER || '';
     if (server === '') await runLocal(name, rest, globals, host);
     else await runRemote(name, rest, server, globals, host);

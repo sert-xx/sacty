@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { lookup } from '@/lib/lookup';
 import type { Detail } from '@/lib/types';
-import { type ActionDialogProps, ActionForm, useOpened } from './action-form';
+import { type ActionDialogProps, ActionForm, dialogFrame, useOpened } from './action-form';
 import { actionLabel, awaitsUnmet, isManaged, openQuestion, questionFor } from './available';
 import type { DirectionKind } from './contract';
 import { LENSES, short } from './labels';
@@ -41,6 +41,7 @@ export function DirectionDialog({ kind, session }: DirectionDialogProps) {
 function UnsentContext({ kept }: { kept: UnsentInput }) {
   return (
     <>
+      <Quote label="入力時の版">r{kept.revision}</Quote>
       {kept.question && <Quote label="入力時の質問">{kept.question}</Quote>}
       {kept.paths && <Quote label="入力時の修正先">{kept.paths.join('、')}</Quote>}
     </>
@@ -61,7 +62,7 @@ function UnsentChoice({
   const { detail } = session;
   const next = recordAfter(detail.history, kind, kept);
   return (
-    <div className="flex max-h-[calc(100dvh-4rem)] min-h-0 min-w-0 flex-col gap-4">
+    <div className={dialogFrame}>
       <DialogHeader className="pr-8">
         <DialogTitle>前回の入力を確認</DialogTitle>
         <DialogDescription className="wrap-anywhere">{detail.task.input.title}</DialogDescription>

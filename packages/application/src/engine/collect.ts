@@ -1,13 +1,16 @@
-import type { Result } from '@sacty/contracts/job';
+import { Outage, type Result } from '@sacty/contracts/job';
 import type { Stage } from '@sacty/contracts/policy';
+import type { UsageRecord } from '@sacty/contracts/task';
 import { addUsage, validateResult } from '@sacty/domain/job';
 import { earlyObserver } from '@sacty/domain/task';
 
 import { checkInput } from '../errors.js';
 import { postpone, problem, settle, type Transition } from '../transitions.js';
 import { acceptChoice } from './choice.js';
+import { handOver } from './handover.js';
 import { acceptImplementation } from './implementation.js';
 import { acceptJudgment } from './judgment.js';
+import { record, usageOf } from './ledger.js';
 import { acceptObservation } from './observation.js';
 import { acceptPlan, acceptSchedule } from './plan.js';
 import { acceptResponse } from './response.js';
@@ -36,6 +39,9 @@ const accept: Readonly<Record<Stage, Accept>> = {
   decide: acceptJudgment,
 };
 
+/** The worker could not use its provider at all, so another one may do the same work. */
+const outages: ReadonlySet<string> = new Set(Object.values(Outage));
+
 /** What a worker reports about its own tools. It has ended, so the verification beside it can go on. */
 const toolFailures: ReadonlySet<string> = new Set([
   'cli',
@@ -44,6 +50,7 @@ const toolFailures: ReadonlySet<string> = new Set([
   'turn_limit',
   'output_limit',
   'process',
+  'unexpected_model',
 ]);
 
 /**
@@ -60,10 +67,23 @@ export async function collect(
   result: Result,
   signal?: AbortSignal,
 ): Promise<Transition> {
-  const { stage } = activeAttempt(turn.task).spec;
+  const attempt = activeAttempt(turn.task);
   // A report of unmet work stops the task below, so it can be received here.
-  checkInput(() => validateResult(result, stage, { holdsUnmet: true }));
+  checkInput(() => validateResult(result, attempt.spec.stage, { holdsUnmet: true }));
+  const used = await usageOf(deps.tasks, turn.task, attempt, result.usage);
+  const transition = await receive(deps, turn, result, used, signal);
+  return { ...transition, next: record(transition.next, attempt, used, transition.rejected) };
+}
 
+/** What the result leads to. A handover already needs the record, and nothing adds it twice. */
+async function receive(
+  deps: EngineDependencies,
+  turn: Turn,
+  result: Result,
+  used: UsageRecord | undefined,
+  signal: AbortSignal | undefined,
+): Promise<Transition> {
+  const { stage } = activeAttempt(turn.task).spec;
   const task = structuredClone(turn.task);
   delete task.problem;
   task.traffic.received_bytes += payloadSize(result);
@@ -78,6 +98,9 @@ export async function collect(
 
   // A verification can fail because of its image or of an inspection. Only its own stage knows.
   if (result.problem !== undefined && stage !== 'verify') {
+    if (outages.has(result.problem.code)) {
+      return handOver(task, result.problem, used, turn, turn.task.problem);
+    }
     const early = earlyObserver(task) && toolFailures.has(result.problem.code);
     return early ? postpone(task, result.problem) : problem(task, result.problem);
   }

@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import type { Publisher } from '@sacty/contracts/backend';
 
+import { requester, reviewer } from '../support.js';
 import { attempt, createWorld, draftUrl, stock, version } from './support.js';
 
 /** What the adapter reports. Only some of the codes rule out that a draft exists. */
@@ -33,6 +34,33 @@ test('the approved version is published as it is, after the intention is stored'
   assert.equal(release.publisher, undefined);
   await assert.rejects(world.act(task, { kind: 'publish' }), { code: 'conflict' });
   assert.equal(world.releases.length, 1);
+});
+
+test('a publication and its outcome belong to whoever asked for them, not to the one who approved', async () => {
+  const world = createWorld();
+  const approved = await world.act(await world.judged(), { kind: 'accept' });
+  world.outside.publish = async () => {
+    throw new Error('synthetic');
+  };
+  const lost = world.act(approved, { kind: 'publish' }, undefined, reviewer);
+  await assert.rejects(lost, { code: 'external' });
+  const { task: open } = await world.tasks.get(approved.id);
+  world.outside.publish = async () => draftUrl;
+  const published = await world.act(open, { kind: 'reconcile' });
+  assert.deepEqual(
+    published.acts?.map(({ revision, by }) => [revision, by.id]),
+    [
+      [2, requester.id],
+      [3, reviewer.id],
+      [4, reviewer.id],
+      [5, requester.id],
+      [6, requester.id],
+    ],
+  );
+  assert.deepEqual(
+    world.memory.events.slice(1).map(({ kind }) => kind),
+    ['accept', 'publishing', 'publish_unconfirmed', 'publishing', 'published'],
+  );
 });
 
 test('nothing is published without the original evidence or a current permission', async () => {

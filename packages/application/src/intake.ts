@@ -5,6 +5,7 @@ import type { Creator, NewInput, Task } from '@sacty/contracts/task';
 import { parseIssueUrl, validateLearnRequest, validateNewInput } from '@sacty/domain/input';
 import { short } from '@sacty/domain/policy';
 import { registeredUrl } from '@sacty/domain/project';
+import { recipientsOf } from '@sacty/domain/recipients';
 
 import { ApplicationError, callPort, checkInput } from './errors.js';
 import { evidence } from './evidence.js';
@@ -55,8 +56,13 @@ export function createIntake(deps: IntakeDependencies): Intake {
   }
 
   /** Reads the project from Git if a URL registers it, so look for a repeated request before. */
-  function open({ config }: Settings, input: NewInput, signal: AbortSignal | undefined): Promise<Opened> {
+  function open(
+    { config }: Settings,
+    { recipients, ...input }: NewInput,
+    signal: AbortSignal | undefined,
+  ): Promise<Opened> {
     confirmAgents(config);
+    confirmRecipients(config, recipients);
     return openRequest(deps, config, input, signal);
   }
 
@@ -107,7 +113,7 @@ export function createIntake(deps: IntakeDependencies): Intake {
     const receipts: StoredObject[] = [];
     if (registered) {
       // The same key is the same request, whatever the name and the number refer to by now.
-      const hash = digest(input);
+      const hash = contentHash(input);
       const receipt = evidence(`request/${digest([request, hash])}`, hash);
       const known = await findReceipt(receipt);
       if (known !== undefined) return sameIssue(known, input);
@@ -142,7 +148,7 @@ export function createIntake(deps: IntakeDependencies): Intake {
       if (input.issue !== undefined || input.issue_url !== undefined) {
         return createFromIssue(input, request, creator, signal);
       }
-      const identity = { key: request, input_hash: digest(input) };
+      const identity = { key: request, input_hash: contentHash(input) };
       const known = await findRepeated(identity);
       if (known !== undefined) return known;
 
@@ -154,7 +160,7 @@ export function createIntake(deps: IntakeDependencies): Intake {
     async learn(id, value, key, creator, signal) {
       const request = checkInput(() => validateLearnRequest(value));
       checkKey(key);
-      const identity = { key: manualKey(creator, key), input_hash: digest({ learn: id, ...request }) };
+      const identity = { key: manualKey(creator, key), input_hash: contentHash({ learn: id, ...request }) };
       const known = await findRepeated(identity);
       if (known !== undefined) return known;
 
@@ -182,6 +188,23 @@ function checkKey(key: string): void {
   if (key.trim() !== key || !short(key, 160)) {
     throw new ApplicationError('invalid', '依頼キーは、前後に空白のない160文字以内の1行にしてください');
   }
+}
+
+/**
+ * Who could receive the work is no part of the request. An accepted task keeps
+ * the connections of its intake, so a repetition may find it after they changed.
+ */
+function contentHash(request: object): string {
+  return digest({ ...request, recipients: undefined });
+}
+
+/** Whoever was shown the recipients has agreed to these only, and in this order. */
+function confirmRecipients(config: Config, shown: NewInput['recipients']): void {
+  if (shown === undefined || digest(shown) === digest(recipientsOf(config))) return;
+  throw new ApplicationError(
+    'conflict',
+    'AI の送信先が、確認した後に更新されました。内容を確認し直してから依頼してください',
+  );
 }
 
 /** The agents of a task are fixed with it, so without any login there is nothing to accept. */

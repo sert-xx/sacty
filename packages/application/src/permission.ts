@@ -1,6 +1,7 @@
 import type { Problem } from '@sacty/contracts/job';
 import type { Pinned, Task } from '@sacty/contracts/task';
-import { withdrawal, type Withdrawal } from '@sacty/domain/project';
+import { releaseWithdrawal, withdrawal, type Withdrawal } from '@sacty/domain/project';
+import { reliedProviders } from '@sacty/domain/switching';
 
 import { ApplicationError, callPort } from './errors.js';
 import type { Settings } from './ports.js';
@@ -53,23 +54,47 @@ export class WithdrawnError extends ApplicationError {
 }
 
 /**
- * Call it right before a step that relies on the settings fixed at intake: an
- * execution, an approval, a share or a publication. It reads the settings in
- * force and returns them only if they still permit all of the fixed ones. Use
- * the returned settings for that step, never those of an earlier call.
+ * Call it right before a step that relies on the settings fixed at intake and
+ * that runs an agent or leads to one. It reads the settings in force and returns
+ * them only if they still permit all of the fixed ones. Use the returned
+ * settings for that step, never those of an earlier call.
  *
  * It rejects with a `WithdrawnError`, whose code is `scope`, if a permission was
  * withdrawn. Any other failure only means that the settings could not be read,
  * so it must not revoke the task.
  */
-export async function confirmPermission(
-  { settings }: Pick<Dependencies, 'settings'>,
+export function confirmPermission(
+  deps: Pick<Dependencies, 'settings'>,
   task: Task,
   pinned: Pinned,
   signal?: AbortSignal,
 ): Promise<Settings> {
+  // A provider that has worked must still be permitted. One that has not is only left out.
+  const relied = reliedProviders(task, pinned);
+  return confirm(deps, (current) => withdrawal(task, pinned, current, relied), signal);
+}
+
+/**
+ * The same for a step that never leads to an agent: the approval of a verified
+ * version, a share or a publication. Such a step does not need the connection of
+ * an agent. Every other permission has to stand as before.
+ */
+export function confirmWithoutAgents(
+  deps: Pick<Dependencies, 'settings'>,
+  task: Task,
+  pinned: Pinned,
+  signal?: AbortSignal,
+): Promise<Settings> {
+  return confirm(deps, (current) => releaseWithdrawal(task, pinned, current), signal);
+}
+
+async function confirm(
+  { settings }: Pick<Dependencies, 'settings'>,
+  judge: (current: Settings) => Withdrawal | undefined,
+  signal: AbortSignal | undefined,
+): Promise<Settings> {
   const current = await callPort(() => settings(signal), signal);
-  const reason = withdrawal(task, pinned, current);
+  const reason = judge(current);
   if (reason !== undefined) throw new WithdrawnError(reason);
   return current;
 }

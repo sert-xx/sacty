@@ -34,12 +34,20 @@ export function builtinAgent(provider: string, role: string): Agent {
   return { ...builtin[provider][role] };
 }
 
-/** Every role for the connected provider. Codex is preferred over Claude Code. */
+/** Every role for the provider that a new task starts with. Codex is preferred over Claude Code. */
 export function builtinAgents(providers: Readonly<Config['providers']>): Record<AgentRole, Agent> {
   const names = Object.keys(providers);
   if (names.length === 0) throw new Error('providers に claude または codex の接続が必要です');
   if (!names.every(isProvider)) throw new Error(unknownProvider);
   return structuredClone(builtin[names.includes('codex') ? 'codex' : 'claude']);
+}
+
+/** The same roles for the other provider. Undefined unless the operator has connected both. */
+export function builtinAlternates(
+  providers: Readonly<Config['providers']>,
+): Record<AgentRole, Agent> | undefined {
+  const both = Object.hasOwn(providers, 'codex') && Object.hasOwn(providers, 'claude');
+  return both ? structuredClone(builtin.claude) : undefined;
 }
 
 /**

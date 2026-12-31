@@ -15,6 +15,10 @@ const messages = {
     'この依頼の専用ブランチには PR がありますが、承認した差分のドラフトのままではありません。マージ、クローズ、下書きの解除、内容の変更を確かめ、この PR の扱いを決めるまで新しい依頼で作り直さないでください',
   base_moved:
     '基準ブランチが更新されています。この依頼の PR は見つかりませんでした。専用ブランチが残っていれば確認し、最新のコミットで新しい依頼を作成してください',
+  settings:
+    '公開先は、GitHub での今の名前で確かめると、登録したプロジェクトの Git です。差分に sacty.project.yaml か repositories.yaml の変更があるため、PR を作成しませんでした。この依頼の PR も見つかりませんでした。このファイルを元の内容に戻す修正を依頼し、設定の変更は別に提案してください',
+  renamed:
+    '公開先のリポジトリは、GitHub で改名または移管されています。この依頼の PR は見つからず、今回も作成していません。運用設定とプロジェクトの定義の URL を今の名前に直し、新しい依頼を作成してください',
 } as const;
 
 export type GitHubFailure = keyof typeof messages;
@@ -22,11 +26,14 @@ export type GitHubFailure = keyof typeof messages;
 /** Never carries a cause, which could quote a header or the output of a command. */
 export class GitHubError extends Error {
   readonly code: GitHubFailure;
+  /** The HTTP status with which GitHub refused a request, if its headers were requested. */
+  readonly status: number | undefined;
 
   /** Only pass an address that has been compared with the expected repository. */
-  constructor(code: GitHubFailure, url?: string) {
+  constructor(code: GitHubFailure, url?: string, status?: number) {
     super(url === undefined ? messages[code] : `${messages[code]}。対象は ${url}`);
     this.name = 'GitHubError';
     this.code = code;
+    this.status = status;
   }
 }

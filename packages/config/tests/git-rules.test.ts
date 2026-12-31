@@ -79,6 +79,20 @@ test('two spellings are one repository, but an unusable text never is', () => {
   assert.equal(sameRepository('/srv/app', '/srv/app'), false);
 });
 
+test('knowing that two hosts lead to one repository on GitHub permits nothing', () => {
+  const second = 'ssh://git@ssh.github.com:443/example/project-context.git';
+  const listed = createGitRules({ repositories: ['https://github.com/example/'] }, true);
+  assert.equal(listed.onGitHub?.(second), listed.onGitHub?.(registered));
+  assert.equal(listed.onGitHub?.(second), 'example/project-context');
+  assert.equal(listed.permission(second, registered), 'denied');
+  assert.equal(listed.sameRepository(second, registered), false);
+  // Nor does an entry for the second host open the first one.
+  const other = createGitRules({ repositories: ['ssh://git@ssh.github.com:443/example/'] }, true);
+  assert.equal(other.permission(second), 'granted');
+  assert.equal(other.permission(registered), 'denied');
+  for (const text of [hosted, '', '/srv/app']) assert.equal(listed.onGitHub?.(text), undefined, text);
+});
+
 test('a later confirmation gives the answer of the connection', () => {
   const alone = createGitRules(undefined, false);
   assert.equal(alone.permission(registered, registered), 'granted');

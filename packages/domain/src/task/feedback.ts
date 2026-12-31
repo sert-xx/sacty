@@ -20,6 +20,20 @@ export function withdrawn(task: Task, ref: string): boolean {
   return mode === 'withdraw' || mode === 'reject';
 }
 
+/**
+ * Whether a person has rejected a decision, or another pass of the same content
+ * under the same criteria. A reply without an edit leads to several passes of
+ * one change, and it makes no difference which of them the person has opened.
+ */
+export function overruled(task: Task, record: DecisionRecord): boolean {
+  const { digest, conditions_revision: conditions, id, judgment } = record;
+  return (task.decisions ?? []).some((other, i) => {
+    const same = other.digest === digest && other.conditions_revision === conditions;
+    const concerned = other.id === id || (judgment.verdict === 'pass' && same);
+    return concerned && withdrawn(task, decisionRef(i + 1));
+  });
+}
+
 /** The assessments that a person can add to a record now. */
 export function feedbackActions(
   task: Task,

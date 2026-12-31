@@ -148,7 +148,19 @@ test('a selected check has to be registered with exactly these arguments', () =>
   });
   const { fault } = matchEnvironments({ ...target, checks: [[...unit, '--watch']] }, environments);
   assert.equal(fault?.code, 'forbidden');
-  assert.match(fault.message, /nodejs は選んだ検証が未登録、browser は選んだ検証が未登録/);
+  assert.match(fault.message, /（nodejs、browser は選んだ検証が未登録）。運用者が/);
+});
+
+test('a target without a check is told how to select one, unless one always runs', () => {
+  const { nodejs, ...others } = environments;
+  const target = { repository: warehouse };
+  const { fault } = matchEnvironments(target, others);
+  assert.match(fault?.message ?? '', /（plain、browser は実行する検証がない）。プロジェクトの編集者が/);
+  // The person who asks may not see the commands in the settings of the operator.
+  assert.doesNotMatch(fault?.message ?? '', /--test|playwright/);
+  assert.deepEqual(matchEnvironments(target, { ...others, nodejs }).environments, ['nodejs']);
+  // Without anything to select, it takes the operator.
+  assert.match(matchEnvironments(target, { plain: others.plain }).fault?.message ?? '', /。運用者が/);
 });
 
 test('without a usable environment, the target is refused with the reasons', () => {

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import type { ProjectDefinition } from '@sacty/contracts/project';
 
-import { readDefinition } from '../src/definition.js';
+import { definitionDigest, definitionFileError, readDefinition } from '../src/definition.js';
 import type { DefinitionReading, UsableDefinition } from '../src/definition.js';
 
 const project = 'version: 1\nname: 在庫管理\ncontext: {format: sacty-v1, path: .}\n';
@@ -182,6 +182,19 @@ test('files must be small and UTF-8', () => {
     const { fault } = readDefinition('sacty', { project: data, repositories: undefined });
     assert.match(fault?.message ?? '', expected);
   }
+});
+
+test('a version is identified and each file is judged even if the definition cannot be used', () => {
+  const files = { project: Buffer.from('version: 2\n'), repositories: Buffer.from('repositories: {}\n') };
+  const { digest } = usable(project, 'repositories: {}\n');
+  assert.equal(definitionDigest({ ...files, project: Buffer.from(project) }), digest);
+  const versions = [files, { ...files, repositories: undefined }, { ...files, repositories: Buffer.alloc(0) }];
+  assert.equal(new Set(versions.map(definitionDigest)).size, versions.length);
+
+  assert.match(definitionFileError('project', files.project) ?? '', /^version には 1 を指定してください$/);
+  assert.equal(definitionFileError('repositories', files.repositories), undefined);
+  // An error in one target only stops that target, so the file itself can be read.
+  assert.equal(definitionFileError('repositories', Buffer.from('repositories: {web: {}}\n')), undefined);
 });
 
 test('an error in one target leaves the other ones usable', () => {

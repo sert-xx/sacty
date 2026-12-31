@@ -8,6 +8,7 @@ import type {
   RegisteredProject,
 } from '@sacty/contracts/task';
 import type { GitRules } from '@sacty/domain/project';
+import { recipientsOf } from '@sacty/domain/recipients';
 
 /** What is known about registered projects besides their URL. */
 export interface Known {
@@ -29,6 +30,7 @@ export function createCatalog(config: Config, manage: boolean, known: Known = {}
     projects: mapValues(projects, (project) => describeProject(project, config)),
     ...(names(registered).length > 0 && { registered }),
     backends: mapValues(backends, describeBackend),
+    recipients: recipientsOf(config),
     context: defaults.context,
     backend: defaults.backend,
     concurrency: defaults.concurrency,

@@ -1,6 +1,7 @@
 import { promisify } from 'node:util';
 import { constants, gunzip, gzip } from 'node:zlib';
 
+import { digest } from '@sacty/contracts/digest';
 import {
   DamagedTaskError,
   isStoreError,
@@ -8,9 +9,11 @@ import {
   type Event,
   type EventDraft,
   type Object as StoredObject,
+  type OpenedStore,
   type PageSlot,
+  type ProposalRecord,
+  type ProposalRecords,
   type Revision,
-  type Store,
   type TaskDraft,
   type TaskRecord,
   type Workset,
@@ -20,6 +23,8 @@ import type { DamagedTask, PageLedger, Task } from '@sacty/contracts/task';
 import { bytes, DuplicateError, integer, run, text, type Database, type Row, type Script } from './sql.js';
 
 const maxObjectBytes = 96 * 1024 * 1024;
+/** Each repetition means that somebody else has just confirmed the same change. */
+const maxProposalAttempts = 10;
 
 const compress = promisify(gzip);
 const expand = promisify(gunzip);
@@ -36,13 +41,30 @@ interface Change {
   readonly now: number;
 }
 
-export class SqlStore implements Store {
+/** A row that writers replace only if nobody else has done so since they read it. */
+interface Slot<T> {
+  readonly key: string;
+  readonly revision: number;
+  readonly body: T;
+}
+
+/** The people behind one change of a project definition. */
+interface ProposalLedger {
+  readonly proposal_records: ProposalRecord[];
+}
+
+export class SqlStore implements OpenedStore {
   readonly shared: boolean;
+  readonly proposalRecords: ProposalRecords;
   readonly #db: Database;
 
   constructor(db: Database) {
     this.shared = db.shared;
     this.#db = db;
+    this.proposalRecords = {
+      keep: (record) => this.#keepProposal(record),
+      find: (references) => db.read(listProposals(references)),
+    };
   }
 
   async get(id: string): Promise<TaskRecord> {
@@ -110,7 +132,7 @@ export class SqlStore implements Store {
   }
 
   page(key: string): Promise<PageSlot | undefined> {
-    return this.#db.read(findPage(key));
+    return this.#db.read(findSlot<PageLedger>(key));
   }
 
   withLease<T>(signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -119,6 +141,20 @@ export class SqlStore implements Store {
 
   close(): Promise<void> {
     return this.#db.close();
+  }
+
+  async #keepProposal(record: ProposalRecord): Promise<void> {
+    const { at, by, reference } = record;
+    if (!reference || !by.id || !by.source || !isCount(at)) {
+      throw new TypeError('設定変更の記録の識別子、操作した人、時刻のいずれかが不正です');
+    }
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.#db.transaction(addProposal(record));
+      } catch (error) {
+        if (!isStoreError(error, 'conflict') || attempt === maxProposalAttempts) throw error;
+      }
+    }
   }
 }
 
@@ -152,8 +188,8 @@ async function pack(data: Uint8Array): Promise<Uint8Array> {
   return compress(data, { level: constants.Z_BEST_SPEED });
 }
 
-/** Only `save` writes these columns, and the types of its arguments determine their contents. */
-function parse<T extends Task | PageLedger>(json: string): T {
+/** Only this module writes these columns, and the types of its arguments determine their contents. */
+function parse<T extends Task | PageLedger | ProposalLedger>(json: string): T {
   let value: unknown;
   try {
     value = JSON.parse(json);
@@ -246,10 +282,44 @@ function* listOwners(name: string, limit?: number): Script<string[]> {
   return rows.map((row) => text(row, 'task'));
 }
 
-function* findPage(key: string): Script<PageSlot | undefined> {
+function* findSlot<T extends PageLedger | ProposalLedger>(key: string): Script<Slot<T> | undefined> {
   const { rows } = yield* run('SELECT rev,body FROM page_slots WHERE slot_key=?', key);
   if (rows.length === 0) return undefined;
-  return { key, revision: integer(rows[0], 'rev'), body: parse<PageLedger>(text(rows[0], 'body')) };
+  return { key, revision: integer(rows[0], 'rev'), body: parse<T>(text(rows[0], 'body')) };
+}
+
+/**
+ * The people of a change belong to no task, like the state of a page, and need the
+ * same protection from concurrent writers. So they share its table. The kind keeps
+ * the keys apart, and a version that does not know these rows never reads them.
+ */
+function proposalKey(reference: string): string {
+  return digest({ kind: 'project-proposal', reference });
+}
+
+function recordsOf({ proposal_records: records }: ProposalLedger): ProposalRecord[] {
+  if (!Array.isArray(records)) throw new StoreError('damaged');
+  return records;
+}
+
+function* listProposals(references: readonly string[]): Script<ProposalRecord[]> {
+  const keys = [...new Set(references)].map(proposalKey);
+  if (keys.length === 0) return [];
+  const { rows } = yield* run(
+    `SELECT body FROM page_slots WHERE slot_key IN (${keys.map(() => '?').join(',')})`,
+    ...keys,
+  );
+  const records = rows.flatMap((row) => recordsOf(parse<ProposalLedger>(text(row, 'body'))));
+  return records.sort((a, b) => a.at - b.at);
+}
+
+function* addProposal(record: ProposalRecord): Script<void> {
+  const key = proposalKey(record.reference);
+  const slot = yield* findSlot<ProposalLedger>(key);
+  const kept = slot === undefined ? [] : recordsOf(slot.body);
+  const { id, source } = record.by;
+  if (kept.some(({ by }) => by.id === id && by.source === source)) return;
+  yield* writeSlot({ key, revision: slot?.revision ?? 0, body: { proposal_records: [...kept, record] } });
 }
 
 /** A repeated request gets the task that it has already created, in its current state. */
@@ -281,7 +351,7 @@ function* write({ draft, body, event, objects, page, now }: Change): Script<Task
     const { rows } = yield* run('SELECT created FROM tasks WHERE id=?', id);
     created = integer(rows[0], 'created');
   }
-  if (page !== undefined) yield* writePage(page);
+  if (page !== undefined) yield* writeSlot(page);
   // PostgreSQL cannot store NUL in text. The detail is for people, unlike the JSON, which escapes it.
   const detail = event.detail.replaceAll('\0', '\uFFFD');
   yield* run(
@@ -294,7 +364,7 @@ function* write({ draft, body, event, objects, page, now }: Change): Script<Task
   return { id, key, input_hash, state, revision, body: parse<Task>(body), created, updated: now };
 }
 
-function* writePage({ key, revision, body }: PageSlot): Script<void> {
+function* writeSlot({ key, revision, body }: Slot<PageLedger | ProposalLedger>): Script<void> {
   const json = JSON.stringify(body);
   if (revision === 0) {
     yield* orReject('conflict', run('INSERT INTO page_slots(slot_key,rev,body) VALUES(?,1,?)', key, json));

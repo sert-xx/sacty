@@ -14,7 +14,7 @@ import { type Progress, step } from '../../src/engine/step.js';
 import type { EngineDependencies } from '../../src/engine/turn.js';
 import { evidence } from '../../src/evidence.js';
 import type { Change, Tasks } from '../../src/tasks.js';
-import { newTask } from '../support.js';
+import { newTask, requester } from '../support.js';
 import { candidate, createExecution, pinned as sharing, shared, space } from './execution-support.js';
 import { attempt, configured, createWorld, image, pinned, unused } from './step-support.js';
 
@@ -148,7 +148,7 @@ test('a refused start is cleaned up, and a person can try it again once it is pe
   const decisions = createDecisions({ ...deps, github: { issue: unused, publish: unused } });
   const retry = async (): Promise<void> => {
     const { revision } = (await deps.tasks.get('task')).task;
-    await decisions.act('task', { kind: 'retry', revision });
+    await decisions.act('task', { kind: 'retry', revision }, requester);
   };
 
   await world.keep({ state: 'queued', base_image: image });
@@ -329,7 +329,7 @@ test('a result that is too large is not adopted, and a person can repeat its sta
 
   // The operator has raised the limit.
   const decisions = createDecisions({ ...deps, github: { issue: unused, publish: unused } });
-  await decisions.act('task', { kind: 'retry', revision: stopped.revision });
+  await decisions.act('task', { kind: 'retry', revision: stopped.revision }, requester);
   let { task } = await deps.tasks.get('task');
   for (let i = 0; i < 10 && task.checked === undefined; i++) {
     await step(deps, 'task', 1);

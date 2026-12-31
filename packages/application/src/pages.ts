@@ -1,14 +1,22 @@
 import type { PageTarget } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { PageSlot, Store } from '@sacty/contracts/store';
-import type { Output, PageLedger, PagePreview, PageReceipt, PendingPage, Task } from '@sacty/contracts/task';
+import type {
+  Creator,
+  Output,
+  PageLedger,
+  PagePreview,
+  PageReceipt,
+  PendingPage,
+  Task,
+} from '@sacty/contracts/task';
 import { lookup } from '@sacty/domain/policy/shape';
 import { settingsProject } from '@sacty/domain/project';
 import { latest } from '@sacty/domain/task';
 
 import { ApplicationError, callPort } from './errors.js';
 import { checkSources, readArtifact } from './outputs.js';
-import { confirmPermission } from './permission.js';
+import { confirmWithoutAgents } from './permission.js';
 import { unconfirmedWrite, type Settings } from './ports.js';
 import type { Dependencies, PagePublishing } from './service.js';
 import type { StoredTask } from './tasks.js';
@@ -60,7 +68,7 @@ export function createPagePublishing(
    */
   async function permit(task: Task, output: Output, signal: AbortSignal | undefined): Promise<Settings> {
     if (output.withdrawn === true) throw new ApplicationError('sharing');
-    const current = await confirmPermission(deps, task, await tasks.pinned(task), signal);
+    const current = await confirmWithoutAgents(deps, task, await tasks.pinned(task), signal);
     await checkSources({ tasks, settings: async () => current }, task, signal);
     return current;
   }
@@ -130,7 +138,12 @@ export function createPagePublishing(
   }
 
   /** Stores a confirmed result and releases the destination. */
-  async function complete(stored: StoredTask, { slot, preview }: Plan, receipt: PageReceipt): Promise<Task> {
+  async function complete(
+    stored: StoredTask,
+    { slot, preview }: Plan,
+    receipt: PageReceipt,
+    by: Creator,
+  ): Promise<Task> {
     const { target, ref } = preview;
     const next = structuredClone(stored.task);
     delete next.page_pending;
@@ -140,12 +153,17 @@ export function createPagePublishing(
       kind: 'page_verified',
       detail: `${target} の資料版 ${receipt.edition} を照合しました`,
     };
-    const saved = await tasks.save(stored, next, { event, page: { ...slot, body } });
+    const saved = await tasks.save(stored, next, { event, by, page: { ...slot, body } });
     return saved.task;
   }
 
   /** Stores what is known after a failed write. Returns the failure to report. */
-  async function settle(stored: StoredTask, { slot }: Plan, error: unknown): Promise<ApplicationError> {
+  async function settle(
+    stored: StoredTask,
+    { slot }: Plan,
+    error: unknown,
+    by: Creator,
+  ): Promise<ApplicationError> {
     const next = structuredClone(stored.task);
     const unconfirmed = unconfirmedWrite(error);
     if (unconfirmed === undefined) {
@@ -154,19 +172,25 @@ export function createPagePublishing(
       const failure = new ApplicationError('external', reason, { cause: error });
       delete next.page_pending;
       const event = { kind: 'page_not_applied', detail: failure.message };
-      await tasks.save(stored, next, { event, page: slot });
+      await tasks.save(stored, next, { event, by, page: slot });
       return failure;
     }
     const { page_pending: pending } = next;
     if (pending !== undefined && pending.id === undefined && unconfirmed.id !== undefined) {
       pending.id = unconfirmed.id;
-      await tasks.save(stored, next, { event: { kind: 'page_unconfirmed', detail: messages.unconfirmed } });
+      const event = { kind: 'page_unconfirmed', detail: messages.unconfirmed };
+      await tasks.save(stored, next, { event, by });
     }
     return new ApplicationError('external', messages.unconfirmed, { cause: error });
   }
 
   /** Claims the destination, writes at most once and stores the result. */
-  async function write(stored: StoredTask, planned: Plan, signal: AbortSignal | undefined): Promise<Task> {
+  async function write(
+    stored: StoredTask,
+    planned: Plan,
+    by: Creator,
+    signal: AbortSignal | undefined,
+  ): Promise<Task> {
     const { target, slot, preview } = planned;
     const { target: name, ref, revision, edition, previous, preview: token } = preview;
     const next = structuredClone(stored.task);
@@ -176,6 +200,7 @@ export function createPagePublishing(
     signal?.throwIfAborted();
     const claimed = await tasks.save(stored, next, {
       event: { kind: 'page_pending', detail: `${name} に資料版 ${edition} の反映を開始しました` },
+      by,
       page: { ...slot, body: { ...slot.body, pending: token } },
     });
     // The slot as it was before the claim, with the revision that can replace the claim.
@@ -186,9 +211,9 @@ export function createPagePublishing(
     try {
       receipt = await pages.apply(target, preview, signal);
     } catch (error) {
-      throw await settle(claimed, release, error);
+      throw await settle(claimed, release, error, by);
     }
-    return complete(claimed, release, receipt);
+    return complete(claimed, release, receipt, by);
   }
 
   return {
@@ -198,17 +223,17 @@ export function createPagePublishing(
       return preview;
     },
 
-    async publishPage(id, revision, name, token, signal) {
+    async publishPage(id, revision, name, token, by, signal) {
       const stored = await displayed(id, revision);
       const planned = await plan(stored.task, name, undefined, signal);
       const { target, preview } = planned;
       if (token !== preview.preview) throw new ApplicationError('conflict');
-      if (preview.action !== 'verify') return write(stored, planned, signal);
+      if (preview.action !== 'verify') return write(stored, planned, by, signal);
       const receipt = await callPort(() => pages.apply(target, preview, signal), signal);
-      return complete(stored, planned, receipt);
+      return complete(stored, planned, receipt, by);
     },
 
-    async reconcilePage(id, revision, pageId, signal) {
+    async reconcilePage(id, revision, pageId, by, signal) {
       const stored = await displayed(id, revision);
       const { page_pending: pending } = stored.task;
       if (pending === undefined) throw new ApplicationError('action');
@@ -226,10 +251,10 @@ export function createPagePublishing(
         // Whatever the reason, the earlier write stays unconfirmed.
         throw new ApplicationError('external', messages.unconfirmed, { cause: error });
       }
-      return complete(stored, planned, receipt);
+      return complete(stored, planned, receipt, by);
     },
 
-    async releasePage(id, { revision, edition, stopped, absent }, signal) {
+    async releasePage(id, { revision, edition, stopped, absent }, by, signal) {
       const stored = await displayed(id, revision);
       const { page_pending: pending, updated } = stored.task;
       if (pending === undefined) throw new ApplicationError('action');
@@ -257,7 +282,7 @@ export function createPagePublishing(
         ...(changed ? ['公開先のページは前回の照合後に変更されています。このページは上書きしません'] : []),
       ].join('。');
       const event = { kind: 'page_released', detail };
-      return (await tasks.save(stored, next, { event, page: { ...slot, body } })).task;
+      return (await tasks.save(stored, next, { event, by, page: { ...slot, body } })).task;
     },
   };
 }

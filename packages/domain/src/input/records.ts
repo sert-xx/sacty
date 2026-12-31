@@ -7,11 +7,23 @@ import { safePath } from '../job/paths.js';
 import { oneOf } from '../job/shape.js';
 import { flag, integer, shape, text } from '../policy/shape.js';
 import { short } from '../policy/text.js';
-import { checkIssue, checkRecord, checkRevision, compact, confirmed, plain } from './fields.js';
+import {
+  checkIssue,
+  checkRecord,
+  checkRevision,
+  compact,
+  confirmed,
+  plain,
+  recipientTexts,
+  shown,
+} from './fields.js';
 
 const isLookup = shape<Lookup>({}, { ref: text, query: text, offset: integer, diff: flag });
 const isFeedback = shape<Feedback>({ revision: integer, ref: text, mode: text, reason: text }, {});
-const isLearnRequest = shape<LearnRequest>({ revision: integer, ref: text }, { note: text });
+const isLearnRequest = shape<LearnRequest>(
+  { revision: integer, ref: text },
+  { note: text, recipients: recipientTexts },
+);
 const isKnowledgeRequest = shape<KnowledgeRequest>(
   { revision: integer, layer: text, name: text },
   { ref: text, when: text, rule: text, preview: text },
@@ -65,7 +77,12 @@ export function validateLearnRequest(value: unknown): LearnRequest {
   checkRecord(ref);
   const note = (value.note ?? '').trim();
   if (note !== '' && !short(note, 480)) throw new Error('補足は480文字以内の1行にしてください');
-  return compact<LearnRequest>({ revision, ref, note: note || undefined });
+  return compact<LearnRequest>({
+    revision,
+    ref,
+    note: note || undefined,
+    recipients: shown(value.recipients),
+  });
 }
 
 export function validateKnowledgeRequest(value: unknown): KnowledgeRequest {

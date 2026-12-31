@@ -21,7 +21,7 @@ try {
     write: (text) => {
       process.stdout.write(text);
     },
-    read: () => readText(process.stdin, stop.signal),
+    read: (limit) => readText(process.stdin, stop.signal, limit),
     interactive: isatty(1),
     open: openService,
     // The build puts all programs into one directory.

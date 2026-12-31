@@ -39,6 +39,11 @@ function baseEnvironment(name: string, { image }: Backend): Environment | undefi
   return name === defaultBaseEnvironment ? { image } : undefined;
 }
 
+/** Only an environment that lasts for the whole task can keep the files of packed skills. */
+export function holdsPack({ workspace }: Pick<Backend, 'workspace'>): boolean {
+  return workspace === 'task';
+}
+
 /**
  * Whether the settings in force still register what a task has fixed. Both have
  * to be resolved for the backend of the task. A description, a statement about

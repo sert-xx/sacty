@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { digest } from '@sacty/contracts/digest';
-import type { Pinned } from '@sacty/contracts/task';
+import { digest, sha256 } from '@sacty/contracts/digest';
+import type { Pricing } from '@sacty/contracts/pricing';
+import type { Assignment, Pinned } from '@sacty/contracts/task';
 import { earlyObserver } from '@sacty/domain/task';
 
 import { canOverlap, demand, reserve, reserveObservers } from '../../src/engine/reserve.js';
@@ -88,6 +89,34 @@ test('open assignments and missing observers use as many slots as they get', asy
   const { next } = transitionOf(reserve(other.deps, other.turn(observed, 2)));
   assert.deepEqual([next.active?.lens, next.peers?.map(({ lens }) => lens)], ['acceptance', ['scope']]);
   assert.equal(reserve(other.deps, other.turn(observed, 0)), 'waiting');
+});
+
+test('every agent is fixed with its prices, also for a choice, and a verification has neither', async () => {
+  const role: Assignment = { agent: { provider: 'codex' }, auth: { mode: 'subscription' } };
+  const roles = { choose: role, respond: role, observe: role, decide: role };
+  const pricing: Pricing = { edition: 'e1', sources: {}, common: { codex: {}, claude: {} } };
+  const cases: [Partial<NewTask>, number][] = [
+    [{ stage: 'choose', candidate: undefined }, 1],
+    [{ stage: 'respond', candidate: undefined }, 1],
+    [{ stage: 'observe', ...verified }, 3],
+    [{}, 0],
+  ];
+  for (const [changes, count] of cases) {
+    const world = createExecution({ ...pinned, roles });
+    const { task } = await world.keep({ state: 'queued', attempts: [], ...changes });
+    const turn = world.turn(task, 3);
+    turn.settings.config.pricing = pricing;
+    const { next, change } = transitionOf(reserve(world.deps, turn));
+    const attempts = [next.active, ...(next.peers ?? [])];
+    const fixed = attempts.flatMap((attempt) => (attempt?.agent === undefined ? [] : [attempt]));
+    assert.equal(fixed.length, count, task.stage);
+    const { objects = [] } = change;
+    assert.deepEqual(
+      objects.map(({ name, data }) => [name, sha256(data)]),
+      fixed.map(({ price_digest, spec }) => [`price/${spec.id}`, price_digest]),
+    );
+    for (const { agent } of fixed) assert.deepEqual(agent, { provider: 'codex', auth: 'subscription' });
+  }
 });
 
 test('a state that does not permit the stage starts nothing', async () => {

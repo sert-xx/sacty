@@ -362,6 +362,94 @@ test('an early observer without a credential only spares the verification if not
   }
 });
 
+/** An author whose request waits to be sent, with the records of a new task. */
+async function authoring(changes: Partial<Attempt> = {}) {
+  const role: Assignment = { agent: { provider: 'codex' }, auth: { mode: 'subscription' } };
+  const world = createExecution({ ...pinned, roles: { implement: role, decide: role } });
+  world.outside.inspect = report('ready');
+  const own: Partial<Attempt> = { confirmed: false, agent: { provider: 'codex', auth: 'subscription' } };
+  const active = shared('a', { ...own, ...changes }, { stage: 'implement' });
+  const task: Partial<NewTask> = {
+    stage: 'implement',
+    candidate: undefined,
+    agent_names: { implement: 'lead', decide: 'lead' },
+    attempts: [],
+  };
+  const login = async (): Promise<string> => JSON.stringify({ tokens: { access_token: 'synthetic' } });
+  const deps: EngineDependencies = {
+    ...world.deps,
+    secrets: { ...world.deps.secrets, subscription: login },
+  };
+  return { world, deps, stored: await world.keep(loaded(active, task)) };
+}
+
+test('an older side that refuses the details of the usage gets the same attempt without them', async () => {
+  // A shared environment refuses them at once. A separate one only reports that nothing has started.
+  const cases: [string, [string, true | undefined][]][] = [
+    ['invalid', [['usage_totals', true]]],
+    [
+      'unavailable',
+      [
+        ['reconnecting', undefined],
+        ['reconnecting', true],
+      ],
+    ],
+  ];
+  for (const [code, expected] of cases) {
+    const setup = await authoring();
+    const { world, deps } = setup;
+    let { stored } = setup;
+    world.outside.answer = async () => {
+      if (world.requests.at(-1)?.usage_details !== true) return;
+      throw Object.assign(new Error('実行先の応答が契約に一致しません'), { code });
+    };
+    for (const [kind, totals] of expected) {
+      const refused = transitionOf(await advance(deps, world.turn(stored.task)));
+      assert.deepEqual([refused.change.event.kind, refused.next.active?.totals_only], [kind, totals], code);
+      stored = await world.save(stored, refused);
+    }
+    const { next, change } = transitionOf(await advance(deps, world.turn(stored.task)));
+    assert.equal(change.event.kind, 'started', code);
+    assert.deepEqual([next.active?.confirmed, next.active?.totals_only, next.attempts], [true, true, []]);
+    // Nothing else of the request has changed, so it is still the same attempt.
+    const { usage_details: asked, ...rest } = world.requests[0];
+    assert.equal(asked, true);
+    assert.deepEqual(world.requests.at(-1), rest);
+    assert.deepEqual(world.calls, ['start'], code);
+  }
+});
+
+test('a refusal without the details is an ordinary failure, and an oversized request costs nothing', async () => {
+  const refusal = { code: 'invalid' };
+  const cases: [Partial<Attempt>, object, unknown][] = [
+    [{ totals_only: true }, refusal, []],
+    [{}, { ...refusal, oversized: true }, [['backend', { status: 'unstarted', usd: 0 }]]],
+  ];
+  for (const [changes, fields, rows] of cases) {
+    const { world, deps, stored } = await authoring(changes);
+    world.outside.answer = async () => {
+      throw Object.assign(new Error('依頼を受け付けられません'), fields);
+    };
+    const { next } = transitionOf(await advance(deps, world.turn(stored.task)));
+    assert.deepEqual([next.state, next.after, next.problem?.code], ['cleaning', 'blocked', 'backend']);
+    assert.deepEqual(
+      next.attempts?.map(({ code, usage }) => [code, usage]),
+      rows,
+    );
+  }
+});
+
+test('a login that is lost after a request was sent proves nothing about the provider', async () => {
+  for (const dispatched of [false, true]) {
+    const { world, stored } = await authoring({ dispatched });
+    // Reading a secret always fails with these dependencies.
+    const { next } = transitionOf(await advance(world.deps, world.turn(stored.task)));
+    assert.equal(next.problem?.code, dispatched ? 'auth' : 'providers_unavailable');
+    const codes = next.attempts?.map(({ code }) => code);
+    assert.deepEqual(codes, dispatched ? [] : ['provider_auth']);
+  }
+});
+
 test('the last running check lets observers start in free slots', async () => {
   const world = createExecution();
   const { task } = await world.keep(loaded(shared('a')));

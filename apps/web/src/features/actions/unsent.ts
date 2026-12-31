@@ -1,5 +1,5 @@
 import type { Api } from '@/lib/api';
-import type { HistoryEvent } from '@/lib/types';
+import type { Detail, HistoryEvent } from '@/lib/types';
 import type { DirectionKind } from './contract';
 
 export interface DirectionInput {
@@ -62,4 +62,23 @@ export function recordAfter(
   kept: UnsentInput,
 ): HistoryEvent | undefined {
   return history.find((event) => event.kind === kind && event.revision === kept.revision + 1);
+}
+
+export interface UnsentEntry {
+  kind: DirectionKind;
+  input: UnsentInput;
+}
+
+const KINDS: readonly DirectionKind[] = ['revise', 'answer', 'replan'];
+
+// 承認の前に示す、届いていない入力。直後の記録が同じ文で終わるものは受領済みなので除く。
+export function unsentInputs(
+  store: UnsentStore,
+  { task, history }: Pick<Detail, 'task' | 'history'>,
+): UnsentEntry[] {
+  return KINDS.flatMap((kind) => {
+    const input = store.get(task.id, kind);
+    if (!input || recordAfter(history, kind, input)?.detail.endsWith(input.note)) return [];
+    return [{ kind, input }];
+  });
 }

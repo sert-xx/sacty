@@ -6,6 +6,7 @@ import { TaskActions } from '@/features/actions';
 import { ProjectContexts } from '@/features/contexts';
 import { NewTask } from '@/features/create';
 import { TaskDetail } from '@/features/detail';
+import type { Navigation } from '@/features/detail/parts';
 import { createApi, createLoginApi } from '@/lib/api';
 import { AccountDialog, HelpDialog } from './dialogs';
 import { classes, initialQuery, stamp } from './model';
@@ -53,6 +54,8 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
   const searchRef = useRef<HTMLInputElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
   const moveFocus = useRef(false);
+  // 本文の外にある承認の画面から、本文のタブと記録を開く。
+  const navigation = useRef<Navigation>(null);
   const now = useClock();
   usePolling(store);
 
@@ -193,7 +196,8 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
           id="main"
           className={classes('min-h-0 min-w-0 flex-1 flex-col md:flex', showPane ? 'flex' : 'hidden')}
         >
-          <div ref={paneRef} id="pane" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto">
+          {/* relative は、本文の sr-only（absolute）をこの中に収める。外すと、ページ全体が延びてスクロールする。 */}
+          <div ref={paneRef} id="pane" tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 lg:px-8">
               {rows.length > 0 && (
                 <Button
@@ -214,6 +218,7 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
               {detail && catalog ? (
                 <TaskDetail
                   key={detail.task.id}
+                  handle={navigation}
                   api={api}
                   detail={detail}
                   catalog={catalog}
@@ -235,6 +240,7 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
                     onCreated={created}
                     onCancel={rows.length ? backToList : undefined}
                     notify={notify}
+                    refresh={refresh}
                   />
                 </section>
               ) : (
@@ -251,6 +257,7 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
             <div id="footer" className="max-h-[45dvh] shrink-0 overflow-y-auto">
               <TaskActions
                 key={detail.task.id}
+                navigation={navigation}
                 api={api}
                 detail={detail}
                 catalog={catalog}
@@ -284,6 +291,7 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
                 onCreated={created}
                 onCancel={closePanel}
                 notify={notify}
+                refresh={refresh}
               />
             </>
           )}

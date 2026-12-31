@@ -6,8 +6,8 @@ import { amendmentRevision, repairText, validateJudgment } from '@sacty/domain/p
 import {
   checked,
   currentBehavior,
+  decisionNotes,
   judgmentBasis,
-  notesWithUnasked,
   readyToJudge,
   target,
 } from '@sacty/domain/task';
@@ -72,7 +72,7 @@ export async function acceptJudgment(
   const next = structuredClone(task);
   // Both notes compare this decision with the earlier ones only.
   const recurrence = repeatedFix(task, entry);
-  next.check_notes = notesWithUnasked(task);
+  next.check_notes = decisionNotes(task, recurrence);
   next.decisions = [...(task.decisions ?? []), entry];
   next.retries = 0;
 
@@ -94,10 +94,7 @@ export async function acceptJudgment(
     default: {
       // The author only receives what was adopted, never a dismissed proposal.
       const instructions = [repairText(entry)];
-      if (recurrence !== undefined) {
-        instructions.unshift(recurrence);
-        next.check_notes.push(recurrence);
-      }
+      if (recurrence !== undefined) instructions.unshift(recurrence);
       return repair(deps, next, pinned, instructions.join('\n'), record, signal);
     }
   }

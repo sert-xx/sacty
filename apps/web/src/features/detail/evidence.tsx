@@ -2,6 +2,7 @@
 
 import { lookup } from '@/lib/lookup';
 import { TestEdits } from './cautions';
+import { usageFacts } from './cost';
 import { JudgmentPanel, JudgmentSummary, PastDecisions } from './decision';
 import { LENSES, nameOf, VERDICT_TONES, VERDICTS } from './labels';
 import { checkStatus, type Fact, list, managed, short, testFiles } from './model';
@@ -176,7 +177,8 @@ export function EvidenceSummary({ view }: { view: DetailView }) {
   );
 }
 
-function runFacts(t: TaskView): Fact[] {
+function runFacts(view: DetailView): Fact[] {
+  const { task: t } = view;
   const rows: Fact[] = [
     ['基準コミット', short(t.base)],
     ['差分の版', short(t.candidate?.digest) || '未作成'],
@@ -204,13 +206,7 @@ function runFacts(t: TaskView): Fact[] {
     ['除外ファイル', `${t.excluded} 件`],
     ['規約の版', short(t.context_digest)],
   );
-  const usage = t.usage;
-  if (usage?.input_tokens || usage?.output_tokens)
-    rows.push([
-      '入出力トークン',
-      `${usage.input_tokens.toLocaleString()} / ${usage.output_tokens.toLocaleString()}`,
-    ]);
-  if (usage?.reported_usd) rows.push(['CLI 報告額', `$${usage.reported_usd.toFixed(4)}`]);
+  rows.push(...usageFacts(view));
   return rows.filter(([, value]) => value !== '');
 }
 
@@ -243,7 +239,7 @@ export function EvidencePanel({ view }: { view: DetailView }) {
         </Section>
       )}
       <Section title="実行情報">
-        <Facts rows={runFacts(t)} />
+        <Facts rows={runFacts(view)} />
       </Section>
     </>
   );

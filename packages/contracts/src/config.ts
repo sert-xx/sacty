@@ -1,4 +1,5 @@
 import type { Stage } from './policy.js';
+import type { Pricing } from './pricing.js';
 import type { ProjectFault } from './project.js';
 
 /** The format of every name that settings can register. */
@@ -34,7 +35,14 @@ export interface Config {
   providers: Record<string, Provider>;
   /** Follows from the providers. The settings cannot define an agent. */
   agents: Record<string, Agent>;
+  /** The same roles for the other provider. Only if the operator has connected both. */
+  alternates?: Record<string, Agent>;
   backends?: Record<string, Backend>;
+  /**
+   * Only for the control process, and not from the settings file. Never return it
+   * from an API or send it to a backend. It neither selects nor permits anything.
+   */
+  pricing?: Pricing;
 }
 
 export interface Database {
@@ -57,6 +65,13 @@ export interface GitAccess {
    * share has to state the list.
    */
   repositories?: string[];
+  /**
+   * URLs of registered repositories whose definition may be changed by a pull
+   * request. None if omitted. Each entry is one repository, never everything below
+   * an address, and it permits neither to read it nor any other change. A name that
+   * is registered with another URL later does not take the permission along.
+   */
+  proposals?: string[];
   /** Directories on this host whose current content may serve as guidance. None if omitted. */
   directories?: string[];
   /** References to secrets by host, never the values. Each one is only sent to its own host. */

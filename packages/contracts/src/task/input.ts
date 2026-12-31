@@ -1,4 +1,5 @@
 import type { Brief, Lens } from '../policy.js';
+import type { CatalogRecipient } from './http.js';
 
 /** How a request proceeds. Only plan, quick and auto can lead to a change. */
 export const TaskMode = {
@@ -55,12 +56,20 @@ export interface Input {
   allowed_paths?: string[];
 }
 
-/** What only helps to accept a registered project. The accepted input does not keep it. */
+/** What only helps to accept a request. The accepted input does not keep it. */
 export interface Selector {
   /** Finds the target and the number of the issue. Excludes a number. */
   issue_url?: string;
-  /** Repeats the digest of a project preview. The request is refused if anything has changed since. */
+  /**
+   * Repeats the digest of the preview of a registered project. The request is
+   * refused if anything has changed since.
+   */
   preview?: string;
+  /**
+   * Repeats the recipients that a person was shown, for a request without a
+   * preview. It selects none of them: the request is refused if they differ now.
+   */
+  recipients?: CatalogRecipient[];
 }
 
 /** The body of a new request. An issue excludes a title and a request text. */

@@ -33,6 +33,10 @@ const settled = ({ state }: Task): boolean => !moving.has(state);
 const measuringCandidate = ({ active, measuring, state }: Task): boolean =>
   state === 'running' && measuring?.before !== undefined && active?.dispatched === true;
 
+/** The agent of a decision is under way. */
+const deciding = ({ active, stage, state }: Task): boolean =>
+  state === 'running' && stage === 'decide' && active?.dispatched === true;
+
 interface Program {
   child: ChildProcessByStdio<null, Readable, Readable>;
   ended: Promise<unknown>;
@@ -41,7 +45,7 @@ interface Program {
 for (const [driver, dsn] of servers) {
   const variable = `SACTY_TEST_${driver.toUpperCase()}_URL`;
   const skip = dsn ? false : `${variable} is not set`;
-  test(`${driver}: an interrupted measurement continues`, { skip, timeout: 300_000 }, async (t) => {
+  test(`${driver}: interrupted work keeps its attempts and prices`, { skip, timeout: 300_000 }, async (t) => {
     // A failure must not show the address, because it contains the password.
     const password = disposable.exec(dsn ?? '')?.groups?.password;
     assert.ok(password, 'only a database of scripts/test-storage.sh is allowed');
@@ -51,33 +55,49 @@ for (const [driver, dsn] of servers) {
 
     const first = await site.create('出庫後の残数');
     const second = await site.create('返品後の残数');
-    const writer = site.work();
+    const writer = site.work(1);
     await site.until(writer, first.id, measuringCandidate);
     writer.child.kill('SIGKILL');
     await writer.ended;
     const { task: cut } = await site.show(first.id);
     assert.ok(measuringCandidate(cut), `not interrupted during the measurement: ${summary(cut)}`);
+    const early = new Set([cut, (await site.show(second.id)).task].flatMap(attemptIds));
 
     // It knows the tasks only from the database, and has to wait for the lease of the killed one.
-    const standby = site.work();
+    const standby = site.work(2);
     const asked = await site.until(standby, first.id, settled);
     const other = await site.until(standby, second.id, settled);
-    for (const detail of [asked, other]) checkQuestion(detail);
+    for (const detail of [asked, other]) {
+      checkQuestion(detail);
+      checkAmounts(detail, early);
+    }
     const [measured] = asked.task.behavior ?? [];
     assert.equal(measured?.id, cut.active?.spec.id, 'the interrupted attempt was replaced');
     assert.deepEqual(measured?.before, cut.measuring?.before);
     assert.notEqual(measured?.probe_id, other.task.behavior?.[0]?.probe_id);
 
     await site.read<Task>('answer', first.id, ...revisionOf(asked.task), '-note', '含めません');
+    await site.until(standby, first.id, deciding);
+    standby.child.kill('SIGKILL');
+    await standby.ended;
+    const { task: judged } = await site.show(first.id);
+    assert.ok(deciding(judged), `not interrupted during the decision: ${summary(judged)}`);
     await site.refuse('answer', asked.task, '-note', '含めます');
-    const ready = await site.until(standby, first.id, settled);
+
+    // It receives the decision, but its prices only apply to what it reserves itself.
+    const last = site.work(1);
+    const ready = await site.until(last, first.id, settled);
     checkAnswer(ready, asked);
+    checkAmounts(ready, early);
+    const records = ready.task.attempts ?? [];
+    assert.equal(records.at(-1)?.id, judged.active?.spec.id, 'the interrupted decision was replaced');
+    assert.deepEqual(records.slice(0, -1), asked.task.attempts, 'an earlier record has changed');
     assert.deepEqual((await site.show(second.id)).task, other.task, 'the answer reached another task');
     const patch = await site.print('patch', first.id);
     assert.ok(patch.includes('+  return Math.max(0, current - count);'), 'the patch lacks the change');
     await tool('git', ['-C', site.repository, 'apply', '--check', '-'], patch);
-    standby.child.kill('SIGTERM');
-    await standby.ended;
+    last.child.kill('SIGTERM');
+    await last.ended;
 
     // The settings no longer permit the measurement that all of these tasks were accepted with.
     const waiting = await site.create('取り消し前の依頼');
@@ -130,6 +150,38 @@ function checkAnswer({ current_behavior_id: current, judgment, task }: Detail, a
   );
   const response = judgment?.responses.find(({ ref }) => ref === 'comparison-1');
   assert.equal(response?.use, 'dismiss', 'the decision does not answer the measurement');
+}
+
+/** Every attempt so far, whether or not it has ended. */
+function attemptIds({ active, attempts = [], peers = [] }: Task): string[] {
+  const open = [active, ...peers].flatMap((attempt) => attempt?.spec.id ?? []);
+  return [...attempts.map(({ id }) => id), ...open];
+}
+
+/**
+ * Every attempt of an agent has one record, with the price of the controller that
+ * has reserved it: 1 for the `early` ones and 2 for all others.
+ */
+function checkAmounts({ cost, task }: Detail, early: ReadonlySet<string>): void {
+  const { attempts = [], runs } = task;
+  const ids = attempts.map(({ id }) => id);
+  // The verification and both readings have no agent.
+  assert.equal(ids.length, runs - 3, 'an attempt has no record of its own');
+  assert.equal(new Set(ids).size, ids.length, 'an attempt has two records');
+  const expected = ids.map((id) => (early.has(id) ? 1 : 2));
+  assert.deepEqual(
+    attempts.map(({ usage }) => usage.usd),
+    expected,
+  );
+  const usd = expected.reduce((sum: number, amount) => sum + amount, 0);
+  assert.deepEqual([cost?.attempts, cost?.usd, cost?.unknown, cost?.partial], [ids.length, usd, 0, 0]);
+}
+
+/** Lets each attempt of fixtures/comparison/agent.mjs cost this amount in US dollars. */
+function pricing(usd: number): NodeJS.ProcessEnv {
+  const rates = { input: usd * 5 };
+  const codex = { 'gpt-6.1-sol': rates, 'gpt-6.1-terra': rates, 'gpt-6-luna': rates };
+  return { SACTY_PRICING_JSON: JSON.stringify({ version: 1, prices: { codex } }) };
 }
 
 function summary({ problem, stage, state }: Task): string {
@@ -251,7 +303,8 @@ async function install(t: TestContext, secrets: NodeJS.ProcessEnv, password: str
       const request = ['-project', 'stock', '-mode', 'quick', '-title', title, '-criterion', '在庫不足は 0'];
       return read<Task>('create', ...request);
     },
-    work: () => start('sacty-v2', [...state, 'work'], env),
+    /** Every controller has prices of its own, as after a change by the operator. */
+    work: (usd: number) => start('sacty-v2', [...state, 'work'], { ...env, ...pricing(usd) }),
     /** Also returns if the task waits for a person, so that a failure is reported at once. */
     until: async (controller: Program, id: string, reached: (task: Task) => boolean): Promise<Detail> => {
       for (;;) {

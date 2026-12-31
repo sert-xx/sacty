@@ -27,13 +27,18 @@ export async function continueAs(
     throw invalid(`この環境では ${program} を続けて起動できません。${program} を直接起動してください`);
   }
   signal.throwIfAborted();
-  return process.execve(process.execPath, [process.execPath, file, ...args], definedVariables());
+  return process.execve(process.execPath, [process.execPath, file, ...args], variablesFor(program));
 }
 
-function definedVariables(): Record<string, string> {
+/** Only the control process calculates amounts, and the prices of a contract can be confidential. */
+const controlOnly: readonly string[] = ['SACTY_PRICING_FILE', 'SACTY_PRICING_JSON'];
+
+/** The manager keeps all others, because its settings can refer to a variable of any name. */
+function variablesFor(program: Sibling): Record<string, string> {
   const variables: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env)) {
-    if (value !== undefined) variables[name] = value;
+    if (value === undefined || (program === 'sacty-manager' && controlOnly.includes(name))) continue;
+    variables[name] = value;
   }
   return variables;
 }

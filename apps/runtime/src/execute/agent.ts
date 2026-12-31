@@ -1,18 +1,22 @@
+import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import type { Request, Result } from '@sacty/contracts/job';
-import { maxResponse } from '@sacty/contracts/job';
+import type { Request, Result, Usage } from '@sacty/contracts/job';
+import { maxResponse, Outage } from '@sacty/contracts/job';
 import type { Delta, Files } from '@sacty/contracts/worktree';
 import { fail, validateResult } from '@sacty/domain/job';
 import { forbidsChange } from '@sacty/domain/job/prohibitions';
 import { type OutputName, ProcessError, run, type RunResult } from '@sacty/system/process';
+import { Capture } from '@sacty/system/process/capture';
 import { collect, limitMessage, materialize, unchanged } from '@sacty/system/worktree';
 
 import { checkFormatter, formatChanges } from '../checks.js';
 import { decodeAgent } from '../decode.js';
+import { RunReader } from '../decode/stream.js';
 import { helperIndex } from '../helpers.js';
 import { type Invocation, maxAgentOutput, prepare, ProhibitionError, SourceIndexError } from '../invocation.js';
 import { guideFiles } from '../prompt.js';
+import { withoutModels } from '../usage.js';
 import { type Area, remove } from './area.js';
 import { containsCredential } from './credential.js';
 
@@ -24,6 +28,9 @@ const maxResult = maxResponse - 2048;
  * already been compared with the request. Each attempt gets its own copy of it,
  * because the workers of one environment could change a shared one. `formatter`
  * replaces the one of the image.
+ *
+ * Once the CLI runs, the usage has the details that the request asks for. So a
+ * result without them tells that it was never started.
  */
 export async function runAgent(
   request: Request,
@@ -54,38 +61,60 @@ export async function runAgent(
     // The credential has already been checked, so this is about the environment.
     return fail('workspace', '担当の実行を準備できません。空き容量と実行環境を確認してください。');
   }
-  const { out, problem } = await launch(invocation, area.source, signal);
-  const answer = await decodeAgent(request, out, invocation.last, pack);
-  const result = problem ?? (await accept(request, answer, area, signal, formatter));
+  const outcome = await launch(invocation, area.source, signal);
+  if (outcome.out === undefined) return outcome.problem;
+  const decoded = await decodeAgent(request, outcome.out, invocation.last, pack);
+  // Comes first, because a defect of the usage must not cost the work.
+  const answer = { ...decoded, usage: disclosed(decoded.usage, request) };
+  const result = outcome.problem ?? (await accept(request, answer, area, signal, formatter));
   // A turn is paid for even if its answer is rejected.
   return { ...result, usage: answer.usage };
 }
 
-interface Outcome {
-  out: RunResult;
-  /** Set if the output does not belong to a completed run. */
-  problem?: Result;
+/** The details hold names that the CLI wrote, and nobody knows what is in them. */
+function disclosed(usage: Usage, { credential }: Request): Usage {
+  const { details } = usage;
+  if (details === undefined || !containsCredential({ usage }, credential)) return usage;
+  return { ...usage, details: withoutModels(details) };
 }
+
+type Outcome =
+  /** The CLI never ran. */
+  | { out?: undefined; problem: Result }
+  /** The problem is set if the output does not belong to a completed run. */
+  | { out: RunResult; problem?: Result };
 
 /** Keeps the output of an interrupted run, because it can already hold the usage. */
 async function launch(invocation: Invocation, cwd: string, signal: AbortSignal): Promise<Outcome> {
-  const { command, args, env, input } = invocation;
-  const chunks: Buffer[] = [];
-  let size = 0;
+  const { command, args, env, input, streamed } = invocation;
+  const kept = streamed ? new RunReader(maxAgentOutput) : new Capture(maxAgentOutput);
   const onOutput = (chunk: Buffer, name: OutputName): void => {
-    if (name !== 'stdout' || size >= maxAgentOutput) return;
-    size += chunk.length;
-    chunks.push(chunk);
+    if (name === 'stdout') kept.add(chunk);
   };
+  const options = { cwd, env, input, signal, onOutput, maxBytes: maxAgentOutput, discard: streamed };
+  // Then the interruption below comes from the time before the start.
+  const late = signal.aborted;
   try {
-    return { out: await run(command, args, { cwd, env, input, signal, maxBytes: maxAgentOutput, onOutput }) };
+    const out = await run(command, args, options);
+    if (!streamed) return { out };
+    return { out: { ...out, stdout: kept.bytes(), truncated: out.truncated === true || kept.truncated } };
   } catch (error) {
-    const out = { stdout: Buffer.concat(chunks), stderr: Buffer.alloc(0), code: 1 };
-    return { out, problem: interruption(error) };
+    if (late || (error instanceof ProcessError && error.reason === 'start')) {
+      return { problem: interruption(error, cwd) };
+    }
+    const out = { stdout: kept.bytes(), stderr: Buffer.alloc(0), code: 1 };
+    return { out, problem: interruption(error, cwd) };
   }
 }
 
-function interruption(error: unknown): Result {
+function interruption(error: unknown, cwd: string): Result {
+  // A workspace that is gone has the same code, but says nothing about the CLI.
+  if (error instanceof ProcessError && error.code === 'ENOENT' && existsSync(cwd)) {
+    return fail(
+      Outage.missing,
+      '実行イメージに担当の CLI がないため、AI を起動していません。イメージを確認してください。',
+    );
+  }
   switch (error instanceof ProcessError ? error.reason : undefined) {
     case 'timeout':
       return fail('timeout', 'AI の実行が制限時間を超えました。');

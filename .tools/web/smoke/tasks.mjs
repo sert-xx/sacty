@@ -10,6 +10,12 @@ export const states = {
   stopped: '納品停止中です。引き継ぎの設定を確認してください',
 };
 
+/** Opens what a project uses, without a request. Its rules in force come first. */
+export async function openProjects(ui) {
+  await ui.click('プロジェクト');
+  await ui.dialog('プロジェクトの規約と設定');
+}
+
 export function taskSteps({ app, ui }) {
   const steps = {
     /** Fills in the form that is open. What is left out keeps the default of the page. */

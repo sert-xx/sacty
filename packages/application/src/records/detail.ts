@@ -1,17 +1,21 @@
-import type { Artifact, Detail, Task } from '@sacty/contracts/task';
+import type { Artifact, CostSummary, Detail, Task } from '@sacty/contracts/task';
 import { differences, reconsideration, watchedValues } from '@sacty/domain/behavior';
 import { compact } from '@sacty/domain/input/fields';
+import { costSummary } from '@sacty/domain/pricing';
 import {
   actions,
+  attribute,
   criteria,
   currentHistory,
   currentJudgment,
   decision,
+  lastExchange,
   latest,
   withdrawals,
 } from '@sacty/domain/task';
 
 import { decisionNotice } from '../decision-source.js';
+import { callPort, isApplicationError } from '../errors.js';
 import { loadArtifact } from '../outputs.js';
 import type { Dependencies } from '../service.js';
 import { compareExamples } from './examples.js';
@@ -28,10 +32,14 @@ export async function readDetail(
   const { task } = await deps.tasks.get(id);
   const events = await deps.store.events(id);
   const artifact = await deliveredArtifact(deps, task, signal);
+  // A later event belongs to a state that this answer does not show.
+  const history = attribute(
+    events.filter(({ revision }) => revision <= task.revision),
+    task,
+  );
   const detail = compact<Detail>({
     task,
-    // A later event belongs to a state that this answer does not show.
-    history: events.filter(({ revision }) => revision <= task.revision),
+    history,
     actions: actions(task),
     decision: decision(task),
     judgment: currentJudgment(task),
@@ -40,8 +48,10 @@ export async function readDetail(
     withdrawn: some(withdrawals(task)),
     comparisons: some(await compareExamples(deps, task)),
     test_edits: some(await findTestEdits(deps, task)),
+    exchange: lastExchange(history, task),
     revised: await describeRevision(deps, task),
     decision_notice: decisionNotice(task),
+    cost: await costOf(deps, task, signal),
     ...measurements(task),
     ...(await compareSources(deps, task, artifact, signal)),
   });
@@ -58,6 +68,24 @@ async function deliveredArtifact(
   const output = latest(task);
   if (output === undefined || task.state !== 'delivered') return undefined;
   return loadArtifact(deps, task.input.project, output.ref, signal);
+}
+
+/** Adds up the stored amounts. Of the settings, it only shows where the built-in prices come from. */
+async function costOf(
+  { settings }: Pick<Dependencies, 'settings'>,
+  { attempts }: Task,
+  signal: AbortSignal | undefined,
+): Promise<CostSummary | undefined> {
+  if (attempts === undefined) return undefined;
+  if (attempts.every(({ usage }) => usage.edition === undefined)) return costSummary(attempts);
+  try {
+    const { config } = await callPort(() => settings(signal), signal);
+    return costSummary(attempts, config.pricing?.sources);
+  } catch (error) {
+    // The amounts do not depend on the settings in force.
+    if (isApplicationError(error)) return costSummary(attempts);
+    throw error;
+  }
 }
 
 type Measurements = Pick<

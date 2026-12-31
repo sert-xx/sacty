@@ -11,7 +11,7 @@ import { redirect } from './decisions/redirect.js';
 import { replan } from './decisions/replan.js';
 import { answer, revise } from './decisions/revision.js';
 import { ApplicationError, checkInput } from './errors.js';
-import { confirmPermission } from './permission.js';
+import { confirmPermission, confirmWithoutAgents } from './permission.js';
 import type { Decisions, Dependencies } from './service.js';
 
 type DecisionDependencies = Pick<Dependencies, 'tasks' | 'settings' | 'execution' | 'github' | 'now'>;
@@ -23,20 +23,20 @@ type DecisionDependencies = Pick<Dependencies, 'tasks' | 'settings' | 'execution
  */
 export function createDecisions(deps: DecisionDependencies): Decisions {
   return {
-    async act(id, input, signal) {
+    async act(id, input, by, signal) {
       const action = checkInput(() => validateAction(input));
       const stored = await deps.tasks.get(id);
       const { task } = stored;
       if (action.revision !== task.revision) throw new ApplicationError('conflict');
       if (!actions(task).includes(action.kind)) throw new ApplicationError('action');
-      if (action.kind === 'publish' || action.kind === 'reconcile') return publish(deps, stored, signal);
+      if (action.kind === 'publish' || action.kind === 'reconcile') return publish(deps, stored, by, signal);
 
       const next = structuredClone(task);
       const { kind = action.kind, detail, objects } = await perform(deps, { task, next, action }, signal);
       signal?.throwIfAborted();
       const { note } = action;
       const event = { kind, detail: note === undefined ? detail : `${detail.replace(/。$/, '')}。${note}` };
-      return (await deps.tasks.save(stored, next, { event, objects })).task;
+      return (await deps.tasks.save(stored, next, { event, by, objects })).task;
     },
   };
 }
@@ -67,7 +67,9 @@ async function proceed(
 ): Promise<Outcome> {
   const { task, action } = operation;
   const pinned = await tasks.pinned(task);
-  const settings = await confirmPermission({ settings: read }, task, pinned, signal);
+  // Only the approval of a verified version does not lead to an agent.
+  const confirm = action.kind === 'accept' ? confirmWithoutAgents : confirmPermission;
+  const settings = await confirm({ settings: read }, task, pinned, signal);
   // The whole action uses the settings that were confirmed here.
   const deps = { tasks, settings: async () => settings };
   switch (action.kind) {
@@ -83,7 +85,7 @@ async function proceed(
     case 'approve':
       return approve(deps, operation, pinned, signal);
     case 'accept':
-      return accept(deps, operation, signal);
+      return accept(deps, operation, pinned, settings, signal);
     case 'replan':
       return replan(deps, operation);
     case 'recheck':

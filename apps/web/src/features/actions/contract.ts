@@ -1,3 +1,5 @@
+import type { RefObject } from 'react';
+import type { Navigation } from '@/features/detail/parts';
 import type { Api } from '@/lib/api';
 import type { ActionKind, Catalog, Detail } from '@/lib/types';
 
@@ -9,6 +11,8 @@ export interface TaskActionsProps {
   refresh: () => void;
   select: (id: string) => void;
   onNew: (refs?: string[]) => void;
+  // 本文側のタブと記録を開く入口。本文が表示されるまでは null。
+  navigation: RefObject<Navigation | null>;
 }
 
 // follow と download はタスクの状態を変えないため、サーバーの actions には含まれない。

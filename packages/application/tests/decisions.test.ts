@@ -11,7 +11,7 @@ import { actions, currentJudgment, unmetQuestion } from '@sacty/domain/task';
 
 import { describeFailure } from '../src/errors.js';
 import { attempt, createWorld, stock, version } from './decisions/support.js';
-import { newTask } from './support.js';
+import { newTask, requester, reviewer } from './support.js';
 
 const brief: Brief = {
   goal: '在庫がない商品も表示する',
@@ -107,7 +107,8 @@ test('only one of two decisions about the same display counts', async () => {
 test('an input that names a person or a command is refused', async () => {
   const world = createWorld();
   const task = await world.keep({ state: 'queued' });
-  for (const extra of [{ created_by: { id: 'x', name: 'x', source: 'x' } }, { checks: [['sh']] }]) {
+  const person = { id: 'x', name: 'x', source: 'x' };
+  for (const extra of [{ created_by: person }, { by: person }, { acts: [] }, { checks: [['sh']] }]) {
     await assert.rejects(world.act(task, { kind: 'cancel', ...extra }), { code: 'invalid' });
   }
   await assert.rejects(world.act(task, { kind: 'revise' }), { code: 'invalid' });
@@ -233,8 +234,28 @@ test('an approval fixes the edited proposal and keeps the question', async () =>
   assert.deepEqual(next.answers?.plan, { question, answer: 'はい', revision: 2 });
 });
 
-// Anyone with access can act, and nothing records who did. The creator must not get the credit.
-test('a record of an action names no person', async () => {
+test('an action is recorded for the person behind it, whoever made the request', async () => {
+  const world = createWorld();
+  const judged = await world.judged({ issue_author: { id: '7', name: 'issue-author', source: 'github' } });
+  assert.equal(judged.acts, undefined);
+  // Whatever else is known about the person stays out of the record.
+  const known = { ...reviewer, email: 'reviewer@example.org', token: 'synthetic-token' };
+  const revised = await world.act(judged, { kind: 'revise', note: '単位も表示する' }, undefined, known);
+  const paused = await world.act(revised, { kind: 'pause' });
+  assert.deepEqual(paused.acts, [
+    { revision: 2, by: reviewer },
+    { revision: 3, by: requester },
+  ]);
+  assert.deepEqual([paused.created_by, paused.issue_author], [requester, judged.issue_author]);
+
+  // A refused action is nobody's.
+  await assert.rejects(world.act(judged, { kind: 'accept' }, undefined, reviewer), { code: 'conflict' });
+  await assert.rejects(world.act(paused, { kind: 'accept' }, undefined, reviewer), { code: 'action' });
+  assert.deepEqual((await world.tasks.get(judged.id)).task, paused);
+});
+
+// Agents read these texts, and a pull request can quote them. The name is only kept beside them.
+test('the text of an action names no person', async () => {
   const approvals: [Omit<Action, 'revision'>, string][] = [
     [{ kind: 'approve' }, '提案を承認しました'],
     [{ kind: 'approve', brief: { ...brief, excludes: ['在庫の更新'] } }, '提案を編集して承認しました'],
@@ -250,7 +271,7 @@ test('a record of an action names no person', async () => {
   const world = createWorld();
   const revised = await world.act(await world.judged(), { kind: 'revise', note: '単位も表示する' });
   assert.deepEqual(Object.values(revised.answers ?? {}), [
-    { question: '修正指示', answer: '単位も表示する', revision: 2 },
+    { question: '修正の依頼', answer: '単位も表示する', revision: 2 },
   ]);
 });
 

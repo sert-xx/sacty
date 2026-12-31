@@ -1,4 +1,4 @@
-import type { DamagedTask, PageLedger, Task } from './task.js';
+import type { Creator, DamagedTask, PageLedger, Task } from './task.js';
 
 /**
  * A task as the journal keeps it. The fields outside the body are authoritative:
@@ -161,6 +161,39 @@ export interface Store {
   withLease<T>(signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T>;
 
   close(): Promise<void>;
+}
+
+/** Who has confirmed which change. It names the definitions by their digest and holds no text of them. */
+export interface ProposalRecord {
+  /** As in the name of the branch. */
+  reference: string;
+  /** The registered name at that time, and its URL. */
+  project: string;
+  url: string;
+  base: string;
+  digest: string;
+  reason: string;
+  /** As the control process has established it. */
+  by: Creator;
+  /** In milliseconds since the Unix epoch. */
+  at: number;
+}
+
+/** The link from a pull request to the people, which only Sacty has. */
+export interface ProposalRecords {
+  /**
+   * Called before the first write to Git, so a record alone does not prove that
+   * there is a pull request. For one reference and one person, identified by the
+   * source and the id, the earliest record stays and later ones are ignored.
+   */
+  keep(record: ProposalRecord): Promise<void>;
+  /** The earliest ones first. An unknown reference is left out. */
+  find(references: readonly string[]): Promise<ProposalRecord[]>;
+}
+
+/** Also keeps what belongs to no task. */
+export interface OpenedStore extends Store {
+  readonly proposalRecords: ProposalRecords;
 }
 
 export type StoreOptions =

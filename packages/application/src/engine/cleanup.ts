@@ -7,6 +7,7 @@ import { unmetProblem } from '@sacty/domain/task';
 import type { Dependencies } from '../service.js';
 import { hold, type Transition } from '../transitions.js';
 import { callBackend, confirmStatus, ExecutionFailure, faulted } from './connection.js';
+import { closeAttempts } from './ledger.js';
 import { activeAttempt } from './turn.js';
 
 type CleanupDependencies = Pick<Dependencies, 'execution' | 'now'>;
@@ -67,7 +68,7 @@ async function remove(
 }
 
 function keep(task: Task): Transition {
-  const next = structuredClone(task);
+  const next = structuredClone(closeAttempts(task, [activeAttempt(task)]));
   const { peers = [] } = next;
   activate(next, peers);
   next.state = peers.length > 0 ? 'running' : 'queued';
@@ -78,7 +79,12 @@ function keep(task: Task): Transition {
 
 /** The task without the removed environment. All attempts in a shared one have ended with it. */
 function release(task: Task, after: State): Task {
-  const next = structuredClone(task);
+  const { active, peers = [], workspace: shared } = task;
+  // Without a shared environment, the others only go on if the task does. If not,
+  // the problem of the first one must not be taken for theirs when they are removed.
+  const goingOn = shared === undefined && after === 'queued';
+  const ended = active === undefined ? [] : [active, ...(goingOn ? [] : peers)];
+  const next = structuredClone(closeAttempts(task, ended));
   const { deferred_problem: deferred, unmet, workspace } = next;
   const rest = workspace === undefined ? (next.peers ?? []) : [];
   delete next.workspace;

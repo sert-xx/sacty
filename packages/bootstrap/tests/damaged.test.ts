@@ -189,7 +189,7 @@ test('a damaged task stops alone, stays as it is and continues once it is restor
   }
   const refused = { code: 'damaged', message: diagnosis };
   await assert.rejects(service.detail(id), refused);
-  await assert.rejects(service.act(id, { kind: 'cancel', revision }), refused);
+  await assert.rejects(service.act(id, { kind: 'cancel', revision }, person), refused);
   await assert.rejects(service.create(input, 'broken', person), refused);
 
   stop.abort();

@@ -4,6 +4,7 @@ export type {
   Catalog,
   CatalogBackend,
   CatalogProject,
+  CatalogRecipient,
   Creator,
   DamagedTask,
   OutputKind,

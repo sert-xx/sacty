@@ -29,19 +29,46 @@ function deliveredAt({ ref }: Output): number {
   return Number(ref.slice(ref.lastIndexOf('@') + 1));
 }
 
+/** The content of a trial. Every trial follows a verification of its version. */
+function contentOf({ verifications = [] }: Task, trial: Output): string | undefined {
+  const delivered = deliveredAt(trial);
+  return verifications.findLast(({ revision }) => revision <= delivered)?.digest;
+}
+
+/** The revision of the criteria that a trial was judged under. */
+function conditionsOf({ amendments = [] }: Task, trial: Output): number {
+  const delivered = deliveredAt(trial);
+  return amendmentRevision(amendments.filter(({ revision }) => revision < delivered));
+}
+
+/**
+ * A trial together with every other one of the same content under the same
+ * criteria. A reply without an edit leads to another trial of the same change,
+ * so what a person says about the change has to reach all of them. Any other
+ * result stands alone, and so does a trial of unknown content.
+ */
+export function sameTrials(task: Task, trial: Output): Output[] {
+  const content = trial.kind === 'trial' ? contentOf(task, trial) : undefined;
+  const conditions = conditionsOf(task, trial);
+  const same = (other: Output): boolean =>
+    content !== undefined &&
+    other.kind === 'trial' &&
+    contentOf(task, other) === content &&
+    conditionsOf(task, other) === conditions;
+  return (task.outputs ?? []).filter((other) => other.ref === trial.ref || same(other));
+}
+
 /**
  * The last trial of this content under the current criteria, if a person has
  * stopped or rejected it. A new candidate, another version in between or a new
  * judgment does not lift that. A stopped trial of unknown content stays stopped.
  */
 export function halted(task: Task, digest: string): Output | undefined {
-  const { outputs = [], verifications = [], amendments } = task;
-  const amended = amendmentRevision(amendments);
+  const { outputs = [], amendments } = task;
+  const current = amendmentRevision(amendments);
   for (const output of outputs.toReversed()) {
-    const delivered = deliveredAt(output);
-    if (output.kind !== 'trial' || delivered <= amended) continue;
-    // Every trial follows a verification of its version.
-    const content = verifications.findLast(({ revision }) => revision <= delivered)?.digest;
+    if (output.kind !== 'trial' || conditionsOf(task, output) !== current) continue;
+    const content = contentOf(task, output);
     if (output.withdrawn === true && (content === undefined || content === digest)) return output;
     if (content === digest) return undefined;
   }

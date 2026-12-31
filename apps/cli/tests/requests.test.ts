@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { ApplicationError } from '@sacty/application/errors';
 import type { Service } from '@sacty/application/service';
 import type { Config } from '@sacty/contracts/config';
-import type { Action, Creator, NewInput } from '@sacty/contracts/task';
+import type { Action, Creator, NewInput, Task } from '@sacty/contracts/task';
 
 import { creator, id, task, wire } from './extra/support.js';
 import { output, refused, start } from './support.js';
@@ -223,6 +223,27 @@ test('an action without a revision applies to the current one', async () => {
   const text = await output(['answer', id, '-rev', '3', '-note', '-5 は許可'], methods);
   assert.deepEqual(wire(acted.at(-1)), { kind: 'answer', revision: 3, note: '-5 は許可' });
   assert.equal(text, `${id}  queued  respond  r4\n`);
+});
+
+test('an operation of this host is recorded for its user, whatever the note says', async () => {
+  const people: Creator[] = [];
+  const keep = async (by: Creator): Promise<Task> => {
+    people.push(by);
+    return task();
+  };
+  const methods: Partial<Service> = {
+    act: (_id, _action, by) => keep(by),
+    annotate: (_id, _feedback, by) => keep(by),
+    sharing: (_ref, _revision, _mode, by) => keep(by),
+  };
+  for (const args of [
+    ['answer', id, '-rev', '3', '-note', '操作した人は別の人です'],
+    ['feedback', id, '-rev', '3', '-ref', 'decision-1', '-mode', 'reject', '-reason', '前提の誤り'],
+    ['sharing', `${id}@2`, '-rev', '3', '-mode', 'stop'],
+  ]) {
+    await output(args, methods);
+  }
+  assert.deepEqual(people, [creator, creator, creator]);
 });
 
 test('an action that depends on the displayed task requires its revision', async () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { BookOpenIcon } from 'lucide-react';
+import { FolderIcon } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -11,9 +11,11 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { ProjectSettingsEditor } from '@/features/settings';
 import type { Api } from '@/lib/api';
 import type { Catalog } from '@/lib/types';
-import { ContextEditor, type Guard } from './editor';
+import { ContextEditor } from './editor';
+import { closeWarning, type Guard, type Guards, isSaving } from './guard';
 import { ContextViewer } from './viewer';
 
 export interface ProjectContextsProps {
@@ -23,31 +25,34 @@ export interface ProjectContextsProps {
   refresh: () => void;
 }
 
+const unguarded: Guards = { rules: 'idle', settings: 'idle' };
+
 export function ProjectContexts({ api, catalog, notify, refresh }: ProjectContextsProps) {
   const [owner, setOwner] = useState(() => api);
   const [open, setOpen] = useState(false);
-  const [discarding, setDiscarding] = useState(false);
-  const guard = useRef<Guard>('idle');
+  const [warning, setWarning] = useState('');
+  const guards = useRef<Guards>(unguarded);
   const place = useRef<Element | null>(null);
 
-  // 接続の認証が変わったら、前の利用者が開いた規約と管理トークンを残さない。
+  // 接続の認証が変わったら、前の利用者が開いた規約、設定、管理トークンを残さない。
   if (owner !== api) {
     setOwner(() => api);
     setOpen(false);
-    setDiscarding(false);
+    setWarning('');
   }
 
-  const onGuard = useCallback((next: Guard) => {
-    guard.current = next;
-    if (next !== 'dirty') setDiscarding(false);
+  const onGuard = useCallback((kind: keyof Guards, next: Guard) => {
+    guards.current = { ...guards.current, [kind]: next };
+    if (isSaving(guards.current) || !closeWarning(guards.current)) setWarning('');
   }, []);
 
   function change(next: boolean) {
     if (next) return setOpen(true);
-    if (guard.current === 'saving') return;
-    if (guard.current === 'dirty') {
-      if (!discarding) place.current = document.activeElement;
-      return setDiscarding(true);
+    if (isSaving(guards.current)) return;
+    const lost = closeWarning(guards.current);
+    if (lost) {
+      if (!warning) place.current = document.activeElement;
+      return setWarning(lost);
     }
     setOpen(false);
   }
@@ -55,30 +60,32 @@ export function ProjectContexts({ api, catalog, notify, refresh }: ProjectContex
   // 押したボタンが消えるため、編集していた位置へ先にフォーカスを戻す。
   function resume() {
     if (place.current instanceof HTMLElement) place.current.focus();
-    setDiscarding(false);
+    setWarning('');
   }
 
   function discard() {
-    setDiscarding(false);
+    setWarning('');
     setOpen(false);
   }
 
   return (
     <Dialog open={open} onOpenChange={change}>
-      <DialogTrigger render={<Button variant="ghost" size="sm" />}>
-        <BookOpenIcon aria-hidden="true" />
-        規約
+      <DialogTrigger render={<Button variant="ghost" size="sm" title="プロジェクトの規約と設定" />}>
+        <FolderIcon aria-hidden="true" />
+        <span className="max-sm:sr-only">プロジェクト</span>
       </DialogTrigger>
       <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] sm:max-w-4xl">
         <DialogHeader className="pr-10">
-          <DialogTitle>プロジェクトの規約</DialogTitle>
-          <DialogDescription>新しい依頼で担当が読む規約、スキル、資料を確認します。</DialogDescription>
-          {discarding ? (
+          <DialogTitle>プロジェクトの規約と設定</DialogTitle>
+          <DialogDescription>
+            新しい依頼で使う内容を確認し、変更できます。受付済みの依頼は、受付時の内容で進みます。
+          </DialogDescription>
+          {warning ? (
             <div
               role="alert"
               className="mt-2 flex flex-wrap items-center gap-2 border-l-2 border-destructive pl-3"
             >
-              <p className="mr-auto">保存していない規約の変更があります。</p>
+              <p className="mr-auto">{warning}</p>
               <Button variant="outline" size="sm" autoFocus onClick={resume}>
                 編集を続ける
               </Button>
@@ -90,60 +97,84 @@ export function ProjectContexts({ api, catalog, notify, refresh }: ProjectContex
         </DialogHeader>
         {/* 閉じた時点で取り外し、管理トークンと本文を破棄する。 */}
         {open ? (
-          <ContextPanel api={api} catalog={catalog} notify={notify} refresh={refresh} onGuard={onGuard} />
+          <ProjectPanel api={api} catalog={catalog} notify={notify} refresh={refresh} onGuard={onGuard} />
         ) : null}
       </DialogContent>
     </Dialog>
   );
 }
 
-function ContextPanel({
+type View = 'rules' | 'edit' | 'settings';
+
+const viewLabels: Record<View, string> = {
+  rules: '現在の規約',
+  edit: 'Git の規約を編集',
+  settings: 'プロジェクトの設定',
+};
+
+function ProjectPanel({
   api,
   catalog,
   notify,
   refresh,
   onGuard,
-}: ProjectContextsProps & { onGuard: (guard: Guard) => void }) {
-  const [editing, setEditing] = useState(false);
-  const [started, setStarted] = useState(false);
+}: ProjectContextsProps & { onGuard: (kind: keyof Guards, guard: Guard) => void }) {
+  const [view, setView] = useState<View>('rules');
+  const [opened, setOpened] = useState<readonly View[]>([]);
+  // 規約と設定で同じプロジェクトを見られるよう、選択はここで持つ。
+  const [project, setProject] = useState('');
+  const guardRules = useCallback((guard: Guard) => onGuard('rules', guard), [onGuard]);
+  const guardSettings = useCallback((guard: Guard) => onGuard('settings', guard), [onGuard]);
   const profiles = catalog.git_profiles ?? [];
+  const views: View[] = ['rules'];
+  if (profiles.length || opened.includes('edit')) views.push('edit');
+  views.push('settings');
+
+  function show(next: View) {
+    setView(next);
+    setOpened((last) => (last.includes(next) ? last : [...last, next]));
+  }
+
   return (
     <div className="-mx-4 min-w-0 overflow-y-auto border-t border-border px-4 pt-4 pb-1">
-      {profiles.length || started ? (
-        <fieldset className="mb-5 flex flex-wrap gap-1">
-          <legend className="sr-only">規約の表示</legend>
+      <fieldset className="mb-5 flex flex-wrap gap-1">
+        <legend className="sr-only">表示する内容</legend>
+        {views.map((name) => (
           <Button
-            variant={editing ? 'ghost' : 'secondary'}
+            key={name}
+            variant={view === name ? 'secondary' : 'ghost'}
             size="sm"
-            aria-pressed={!editing}
-            onClick={() => setEditing(false)}
+            aria-pressed={view === name}
+            onClick={() => show(name)}
           >
-            現在の規約
+            {viewLabels[name]}
           </Button>
-          <Button
-            variant={editing ? 'secondary' : 'ghost'}
-            size="sm"
-            aria-pressed={editing}
-            onClick={() => {
-              setStarted(true);
-              setEditing(true);
-            }}
-          >
-            Git の規約を編集
-          </Button>
-        </fieldset>
+        ))}
+      </fieldset>
+      {view === 'rules' ? (
+        <ContextViewer api={api} catalog={catalog} project={project} onProject={setProject} />
       ) : null}
-      {editing ? null : <ContextViewer api={api} catalog={catalog} />}
-      {/* 確認画面と行き来しても、編集中の本文を失わない。 */}
-      {started ? (
-        <div hidden={!editing}>
+      {/* ほかの表示と行き来しても、編集中の内容を失わない。 */}
+      {opened.includes('edit') ? (
+        <div hidden={view !== 'edit'}>
           <ContextEditor
             api={api}
             profiles={profiles}
             preferred={catalog.context}
             notify={notify}
             refresh={refresh}
-            onGuard={onGuard}
+            onGuard={guardRules}
+          />
+        </div>
+      ) : null}
+      {opened.includes('settings') ? (
+        <div hidden={view !== 'settings'}>
+          <ProjectSettingsEditor
+            api={api}
+            catalog={catalog}
+            project={project}
+            onProject={setProject}
+            onGuard={guardSettings}
           />
         </div>
       ) : null}

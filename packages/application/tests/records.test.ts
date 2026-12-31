@@ -5,8 +5,18 @@ import type { Config, ContextVersion, GitLayer, Project } from '@sacty/contracts
 import { digest } from '@sacty/contracts/digest';
 import type { Check } from '@sacty/contracts/job';
 import type { DecisionRecord, Deliverable } from '@sacty/contracts/policy';
+import type { PriceList, PriceSource } from '@sacty/contracts/pricing';
 import { StoreError, type Event, type Object as StoredObject, type Store } from '@sacty/contracts/store';
-import type { Feedback, FeedbackMode, Input, Pinned, Task, Version } from '@sacty/contracts/task';
+import type {
+  AttemptRecord,
+  Feedback,
+  FeedbackMode,
+  Input,
+  Pinned,
+  SharingMode,
+  Task,
+  Version,
+} from '@sacty/contracts/task';
 import { bindObservation, observerLenses } from '@sacty/domain/policy';
 import { judgmentBasis, target } from '@sacty/domain/task';
 import { recordVerification } from '@sacty/domain/verification';
@@ -17,7 +27,7 @@ import type { Contexts } from '../src/ports.js';
 import { createRecords } from '../src/records.js';
 import { openTasks } from '../src/tasks.js';
 import { watchedFailure } from '../src/watches.js';
-import { memoryStore, newTask, pinnedSettings, requester } from './support.js';
+import { memoryStore, newTask, pinnedSettings, requester, reviewer } from './support.js';
 
 const command = ['npm', 'test'];
 const stock: Project = { path: '/synthetic', branch: 'main', checks: [command], max_files: 0, max_lines: 0 };
@@ -53,6 +63,18 @@ const event = { kind: 'changed', detail: '' };
 const unused = async (): Promise<never> => {
   throw new Error('この試験では使いません');
 };
+
+/** Every operation of these tests comes from the same person, who has not made the request. */
+function recordsFor(deps: Parameters<typeof createRecords>[0]) {
+  const records = createRecords(deps);
+  return {
+    ...records,
+    annotate: (id: string, feedback: Feedback, signal?: AbortSignal) =>
+      records.annotate(id, feedback, reviewer, signal),
+    sharing: (ref: string, revision: number, mode: SharingMode, signal?: AbortSignal) =>
+      records.sharing(ref, revision, mode, reviewer, signal),
+  };
+}
 
 function createWorld() {
   const memory = memoryStore();
@@ -195,7 +217,7 @@ function createWorld() {
     config,
     layers,
     deps,
-    records: createRecords(deps),
+    records: recordsFor(deps),
     change,
     ready: (id: string, input: Partial<Input> = {}) =>
       finish(id, { command, exit: 0, output: '1 件成功', truncated: false, duration_ms: 1 }, input),
@@ -206,13 +228,14 @@ function createWorld() {
       const references = from?.map((ref) => ({ ref, text: '' }));
       return keep(next, [addResponse(next, content, { references }, false)]);
     },
+    recorded: (id: string, attempts: AttemptRecord[]) => keep(draft(id, {}, { attempts }), []),
     /** A later edition by the same task. */
     revise: (id: string, content: Deliverable) => change(id, (next) => [addResponse(next, content, {}, false)]),
     withoutSettings: () =>
-      createRecords({ ...deps, settings: async () => Promise.reject(new Error('接続できません')) }),
+      recordsFor({ ...deps, settings: async () => Promise.reject(new Error('接続できません')) }),
     async stop(ref: string): Promise<Task> {
       const { revision } = (await tasks.get(ref.split('@')[0])).task;
-      return createRecords(deps).sharing(ref, revision, 'stop');
+      return recordsFor(deps).sharing(ref, revision, 'stop');
     },
   };
 }
@@ -274,6 +297,31 @@ test('a stopped source blocks the delivery, but not the view of the change', asy
   assert.equal(await world.records.patch('a', false), '+0\n');
 });
 
+test('a withdrawn permission blocks the delivery until it is restored, but not the view', async () => {
+  const world = createWorld();
+  const { config, records } = world;
+  await world.ready('a');
+  await world.change('a', (next) => void (next.state = 'approved'));
+  const { stock: permitted, ...others } = config.projects;
+  const withdrawn = [
+    others,
+    { ...others, stock: { ...permitted, path: '/another' } },
+    { ...others, stock: { ...permitted, source_paths: ['docs'] } },
+  ];
+  for (const projects of withdrawn) {
+    config.projects = projects;
+    const refused = { code: 'scope', message: /許可されていません.*元の内容に戻し/ };
+    await assert.rejects(records.patch('a', true), refused);
+    assert.equal(await records.patch('a', false), '+0\n');
+  }
+  await assert.rejects(world.withoutSettings().patch('a', true), { code: 'external' });
+
+  // Nothing runs for a patch, so it needs neither an agent nor a place to run.
+  Object.assign(config, { projects: { ...others, stock: permitted }, agents: {}, providers: {}, backends: {} });
+  assert.equal(await records.patch('a', true), '+0\n');
+  assert.equal((await records.get('a')).state, 'approved');
+});
+
 test('a rejection stops one version and keeps its original record', async () => {
   const world = createWorld();
   const { records } = world;
@@ -302,11 +350,31 @@ test('a rejection stops one version and keeps its original record', async () => 
   assert.equal(cleared.outputs?.[0].holds, undefined);
   await records.sharing('a@1', cleared.revision, 'resume');
   assert.equal(await records.patch('a', true), '+0\n');
+  assert.deepEqual(
+    (await records.detail('a')).history.map(({ kind, by }) => [kind, by]),
+    [
+      ['changed', undefined],
+      ['feedback', reviewer],
+      ['feedback', reviewer],
+      ['sharing', reviewer],
+    ],
+  );
   const [entry] = (await records.recall('a', { ref: 'decision-1' })).entries;
   assert.deepEqual(
     entry.notes?.map(({ mode }) => mode),
     ['reject', 'clear'],
   );
+});
+
+test('the history tells that a rejection has ended the approval', async () => {
+  const world = createWorld();
+  await world.ready('a');
+  const problem = { code: 'publish', message: '公開できませんでした' };
+  const approved = await world.change('a', (next) => void Object.assign(next, { state: 'approved', problem }));
+  const rejected = await assess(world, approved, 'decision-1', 'reject');
+  assert.deepEqual([rejected.state, rejected.problem], ['ready', undefined]);
+  const recorded = (await world.deps.store.events('a')).at(-1);
+  assert.match(recorded?.detail ?? '', /^decision-1.*この版の承認を取り消しました$/);
 });
 
 test('an assessment that does not fit the record changes nothing', async () => {
@@ -367,12 +435,41 @@ test('sharing changes only the displayed state of a known result', async () => {
   assert.equal((await records.get('a')).revision, publishing.revision);
 });
 
-test('a withdrawn check also stops the trial that failed on it', async () => {
+test('a withdrawn check stops the trial that failed on it, not a later one of the change', async () => {
   const world = createWorld();
-  const task = await world.blocked('a');
+  const [failed] = (await world.blocked('a')).outputs ?? [];
+  const task = await world.change('a', (next) => void (next.outputs = [failed, { ...failed, ref: 'a@2' }]));
   const stopped = await assess(world, task, 'check-1-1', 'withdraw');
-  assert.deepEqual(stopped.outputs?.[0].holds, ['check-1-1']);
+  assert.deepEqual(
+    stopped.outputs?.map(({ withdrawn, holds }) => [withdrawn, holds]),
+    [
+      [true, ['check-1-1']],
+      [undefined, undefined],
+    ],
+  );
   assert.deepEqual(stopped.verifications, task.verifications);
+
+  // To resume the change does not lift the objection to that run.
+  const paused = await world.stop('a@2');
+  const resumed = await world.records.sharing('a@2', paused.revision, 'resume');
+  assert.deepEqual(
+    resumed.outputs?.map(({ withdrawn }) => withdrawn),
+    [true, undefined],
+  );
+});
+
+test('to clear a log never lifts the stop that a person made before it', async () => {
+  const world = createWorld();
+  await world.blocked('a');
+  const stopped = await assess(world, await world.stop('a@1'), 'check-1-1', 'withdraw');
+  assert.deepEqual(stopped.outputs?.[0].holds, ['check-1-1']);
+  const refused = { code: 'action', message: /解除/ };
+  await assert.rejects(world.records.sharing('a@1', stopped.revision, 'resume'), refused);
+
+  const cleared = await assess(world, stopped, 'check-1-1', 'clear');
+  assert.deepEqual([cleared.outputs?.[0].withdrawn, cleared.outputs?.[0].holds], [true, undefined]);
+  const resumed = await world.records.sharing('a@1', cleared.revision, 'resume');
+  assert.equal(resumed.outputs?.[0].withdrawn, undefined);
 });
 
 test('a watched failure is found by another task until a person stops it', async () => {
@@ -427,6 +524,7 @@ test('the detail shows one state of the task with its creator and evidence', asy
     'artifact',
     'source_changes',
     'source_warning',
+    'exchange',
     'revised',
     'withdrawn',
     'comparisons',
@@ -434,11 +532,57 @@ test('the detail shows one state of the task with its creator and evidence', asy
     assert.ok(!Object.hasOwn(detail, absent), absent);
   }
 
+  // The clients show this selection, so it names the operators as the history does.
+  const kinds = ['candidate', 'revise', 'rework_limit', 'revise'];
+  const asked = kinds.map((kind) => ({ revision: task.revision, at: 1, kind, detail: '' }));
+  const revising = { ...store, events: async () => [...asked, later] };
+  const { exchange, history } = await createRecords({ ...world.deps, store: revising }).detail('a');
+  assert.deepEqual(exchange, { origin: history[1], asked: history[3] });
+  assert.equal(exchange?.origin?.by, null);
+
   await world.deliver('b', { ...nothing, answer: quote });
   assert.equal((await world.records.detail('b')).artifact?.content.answer, quote);
   world.memory.contents.delete('b/artifact/b@1');
   await assert.rejects(world.records.detail('b'), { code: 'snapshot' });
   await assert.rejects(world.records.detail('missing'), { code: 'not_found' });
+});
+
+test('the detail adds up the stored amounts without a price of the operator', async () => {
+  const world = createWorld();
+  const { records } = world;
+  const sources: PriceSource[] = [
+    { provider: 'codex', url: 'https://example.com/prices', confirmed: '2026-01-01', terms: '標準料金' },
+  ];
+  const common: PriceList = {
+    codex: { special: { rates: { input: 0.8125 }, overridden: true } },
+    claude: {},
+  };
+  world.config.pricing = { edition: 'e1', sources: { e1: sources }, common };
+  const first: AttemptRecord = {
+    id: 'first',
+    revision: 1,
+    stage: 'respond',
+    digest: 'd1',
+    agent: { provider: 'codex', auth: 'api-key' },
+    started: 1,
+    usage: { status: 'reported', usd: 0.5, edition: 'e1' },
+  };
+  const lost: AttemptRecord = { ...first, id: 'lost', code: 'lost', usage: { status: 'unobserved' } };
+  await world.recorded('a', [first, lost]);
+  const detail = await records.detail('a');
+  const known = { attempts: 2, usd: 0.5, unknown: 1, partial: 0, subscription: 0, reported: 0 };
+  assert.deepEqual(detail.cost, { ...known, editions: [{ name: 'e1', sources }] });
+  assert.doesNotMatch(JSON.stringify(detail), /0\.8125/);
+  // The amounts do not depend on the settings in force.
+  const offline = await world.withoutSettings().detail('a');
+  assert.deepEqual(offline.cost, { ...known, editions: [{ name: 'e1' }] });
+
+  await world.recorded('b', []);
+  const { cost } = await records.detail('b');
+  assert.deepEqual([cost?.attempts, cost?.usd], [0, undefined]);
+  // Nothing is known about a task from before these records.
+  await world.ready('c');
+  assert.equal(Object.hasOwn(await records.detail('c'), 'cost'), false);
 });
 
 test('a later edition of a source is shown without changing the reader', async () => {

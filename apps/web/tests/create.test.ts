@@ -15,12 +15,14 @@ import {
   keepLost,
   type LostChoice,
   lostChoice,
+  modeNote,
   needsNewKey,
   needsReread,
   rememberTarget,
   sample,
   scopeNote,
   selectable,
+  sendNote,
   settle,
   surveyPath,
   surveyTarget,
@@ -30,7 +32,7 @@ import {
 } from '@/features/create/draft';
 import { ProjectSurvey, SurveyResult } from '@/features/create/preview';
 import { MissingOrigin, ProjectBrief, ProjectUpdate } from '@/features/create/project-brief';
-import { githubName, readIssueUrl } from '@/features/create/registered';
+import { githubName, readIssueUrl, targetPlace } from '@/features/create/registered';
 import { checkNote, follow, type ProjectLook, replacement } from '@/features/create/use-project';
 import { type Api, ApiError } from '@/lib/api';
 import { projectLabel, projectNames } from '@/lib/projects';
@@ -236,6 +238,52 @@ test('デモは、開発を依頼できるデモ用の実行先があるとき�
   assert.equal(sample({ ...catalog, backends: { docker: { kind: 'docker', demo: false } } }), null);
 });
 
+const codex = { provider: 'codex', auth: 'subscription' } as const;
+const claude = { provider: 'claude', auth: 'api-key' } as const;
+const sending = (recipients: Catalog['recipients'], change: Partial<Draft> = {}, fixed?: string) => {
+  const settings = { ...catalog, recipients };
+  return sendNote(settings, settle(settings, draft(change), fixed));
+};
+
+test('依頼を受け取る AI を送る前に示し、両方の登録があれば引き継ぎ先も示す', () => {
+  assert.equal(sending([codex]), 'AI の送信先は Codex（OpenAI、定額契約）です。');
+  assert.equal(sending([claude]), 'AI の送信先は Claude Code（Anthropic、API キー）です。');
+  const other = { provider: 'codex', auth: 'openai-compatible' } as const;
+  // OpenAI への直接の送信と取り違えないように、相手を決めた人を添える。
+  assert.equal(sending([other]), 'AI の送信先は Codex（運用者が指定した OpenAI 互換の接続先）です。');
+  const both = sending([codex, claude]);
+  assert.match(
+    both,
+    /まず Codex（OpenAI、定額契約）です。.*自動で Claude Code（Anthropic、API キー）に引き継ぐ/,
+  );
+  assert.match(both, /依頼やコードは両方に渡り得ます。$/);
+  // 成果から続ける依頼も、元の依頼の担当ではなく、今の登録に従う。
+  assert.equal(sending([codex, claude], {}, 'stock'), both);
+  // 接続先の登録がない設定と、送信先を返さない前の版のサーバー。
+  assert.deepEqual([sending([]), sending(undefined)], ['', '']);
+});
+
+test('AI を呼び出さない種類とデモ応答では、実際の AI に送るように見せない', () => {
+  assert.equal(sending([codex], { mode: 'inspect' }), '');
+  assert.equal(sending([codex], { project: 'warehouse', mode: 'prepare' }), '');
+  assert.equal(sending([codex], { backend: 'trial' }), '');
+  // 作業環境のイメージに代わると、デモ用の実行先でも実際の AI に送り得る。
+  const replaced = sending([codex], { project: 'warehouse', backend: 'trial' });
+  assert.match(replaced, /^デモ用でない作業環境では、AI の送信先は Codex/);
+});
+
+test('運用設定のプロジェクトへは、見せた送信先を添え、AI を呼び出さない依頼には付けない', () => {
+  const send = (recipients: Catalog['recipients'], change: Partial<Draft> = {}) =>
+    input({ request: '調べて', ...change }, { ...catalog, recipients });
+  assert.deepEqual(send([codex, claude]).recipients, [codex, claude]);
+  assert.deepEqual(send([codex], { source: 'issue', issue: '7' }).recipients, [codex]);
+  // 送信先がないと見せた後に接続されても、気付かないまま送らない。
+  assert.deepEqual(send([]).recipients, []);
+  assert.ok(!('recipients' in send(undefined)));
+  assert.ok(!('recipients' in send([codex], { mode: 'inspect' })));
+  assert.ok(!('recipients' in send([codex], { project: 'warehouse', mode: 'prepare' })));
+});
+
 test('応答が不明なら同じ依頼として送り直し、409 の後は新しい依頼にする', () => {
   assert.equal(needsNewKey(new ApiError(0, '不明')), false);
   assert.equal(needsNewKey(new ApiError(504, '期限')), false);
@@ -311,6 +359,44 @@ test('コードを読まない依頼では対象が 1 つでも選ばず、開�
   const several = settleShop({ request: '直す', mode: 'plan' }, shop(['api', 'web']));
   assert.deepEqual([several.plan.registered?.target, several.problem?.field], ['', 'target']);
   assert.deepEqual(several.field?.options[0], ['', '選んでください']);
+});
+
+test('登録したプロジェクトの自動選択では、開発と決めている人が選ぶ種類を、送る前に示す', () => {
+  const guidance = /「開発 · 提案を先に承認」を選んでください。.*開発には新しい依頼が必要です。$/;
+  const ready = shop(['api', 'web']);
+  // 対象の有無、Issue、内容の確認中を問わず、承認できない提案を承認後に始まるとは言わない。
+  const asks = [
+    settleShop({ request: '直す', target: 'api' }, ready),
+    settleShop({ request: '直す' }, ready),
+    settleShop({ source: 'issue', issue: issueUrl }, ready),
+    settleShop({ request: '直す' }),
+  ];
+  for (const { plan } of asks) {
+    assert.equal(plan.mode, 'ask');
+    assert.match(modeNote(plan), guidance);
+    assert.doesNotMatch(modeNote(plan), /承認後/);
+  }
+  assert.doesNotMatch(modeNote(asks[0].plan), /コードは取得しません/);
+  assert.match(modeNote(asks[1].plan), /^依頼文・規約・資料だけを使い、コードは取得しません。/);
+
+  // 案内した種類は候補にあり、対象が 1 つなら、選び直すだけでそのまま送れる。
+  assert.ok(asks[0].plan.modes.includes('plan'));
+  const chosen = settleShop({ request: '直す', mode: 'plan' }, shop(['api']));
+  assert.deepEqual([chosen.plan.registered?.target, chosen.problem], ['api', null]);
+  assert.equal(modeNote(chosen.plan), '要件と設計を確認してから実装を始めます。');
+
+  // 開発を選べない間は、候補にない種類を選ばせない。
+  const reading = shop(['api'], { read_only: { api: fault } });
+  for (const preview of [shop([]), reading]) {
+    const note = modeNote(settleShop({ request: '直す' }, preview).plan);
+    assert.match(note, /今は開発に使える作業対象がありません。$/);
+    assert.doesNotMatch(note, /提案を先に承認/);
+  }
+  // ほかの種類と従来のプロジェクトの案内は変えない。
+  assert.match(modeNote(settleShop({ mode: 'research' }, ready).plan), /できた成果から作業対象を選んで/);
+  assert.match(modeNote(settleShop({ mode: 'research', target: 'api' }, ready).plan), /^根拠と未確認事項/);
+  assert.match(modeNote(settle(catalog, draft())), /開発は提案への承認後に始まります。$/);
+  assert.match(modeNote(settle(catalog, draft({ project: 'memo' }))), /コードは変更できません。$/);
 });
 
 test('不備のある対象も候補に数え、残った 1 つを黙って選ばない', () => {
@@ -499,6 +585,19 @@ test('登録したプロジェクトへは確認した内容の識別値を添�
   });
 });
 
+test('登録したプロジェクトの送信先は、識別値と同じ時に読んだものを見せ、二重に送らない', () => {
+  // 一覧を読んだ後に接続先が増えた。識別値は、後から読んだ内容を指す。
+  const settings: Catalog = { ...registered, recipients: [codex] };
+  const value = draft({ project: 'shop', request: '調べて' });
+  const plan = settle(settings, value, undefined, shop(['api'], { recipients: [codex, claude] }));
+  assert.match(sendNote(settings, plan), /まず Codex.*Claude Code（Anthropic、API キー）に引き継ぐ/);
+  const sent = toInput(settings, value, plan);
+  assert.equal(sent.preview, 'p1');
+  assert.ok(!('recipients' in sent));
+  // 確認が済むまでは、一覧の送信先をこのプロジェクトのものとして見せない。
+  assert.equal(sendNote(settings, settle(settings, value)), '');
+});
+
 test('読み直した内容の変更点だけを示し、別のプロジェクトとは比べない', () => {
   const first = follow(null, { key: 'shop#0', project: 'shop', preview: shop(['api']) });
   assert.deepEqual(first.changes, []);
@@ -681,6 +780,16 @@ test('変更点に、許可の変更と、同じ名前のまま替わった場�
   assert.deepEqual(between(shop(['api']), elsewhere), [
     '登録した Git の場所が https://git.example.com/shop/new.git に変わりました',
   ]);
+
+  // 件数が多いと後ろは畳まれるので、送信先の変更は先頭に出す。
+  const alone = shop(['api'], { recipients: [codex] });
+  const joined = shop(['api', 'web'], { preview: 'p2', recipients: [codex, claude] });
+  assert.deepEqual(between(alone, joined), [
+    'AI の送信先が Codex（OpenAI、定額契約）、Claude Code（Anthropic、API キー）に変わりました',
+    '作業対象 web が加わりました',
+  ]);
+  const closed = shop(['api'], { preview: 'p2', recipients: [] });
+  assert.deepEqual(between(alone, closed), ['AI の送信先がなくなりました']);
 });
 
 test('更新で断られた理由は、変更点の案内が出たら重ねず、ほかのエラーと入力欄のエラーは隠さない', () => {
@@ -698,7 +807,7 @@ test('更新で断られた理由は、変更点の案内が出たら重ねず�
   for (const problem of [
     refused(
       409,
-      'プロジェクトの定義か規約が、確認した後に更新されました。内容を確認し直してから依頼してください',
+      'プロジェクトの定義か規約、または AI の送信先が、確認した後に更新されました。内容を確認し直してから依頼してください',
     ),
     refused(400, '指定した対象は repositories.yaml にありません。選べる対象: shop'),
   ]) {
@@ -823,6 +932,11 @@ test('成果の元のプロジェクトが設定から消えたら、理由を�
   assert.equal(settle(registered, changeProject(released, 'stock')).project, 'stock');
 });
 
+const briefOf = (look: ProjectLook, entry: RegisteredProject = {}, unfit = ''): string =>
+  renderToStaticMarkup(
+    createElement(ProjectBrief, { entry, look, unfit, onChooseBackend: () => {}, orchestrated: true }),
+  );
+
 test('プロジェクトの状態は、止める理由と次の操作を示し、使えない対象の詳細は畳む', () => {
   const lookAt = (change: Partial<ProjectLook>): ProjectLook => ({
     loading: false,
@@ -830,8 +944,7 @@ test('プロジェクトの状態は、止める理由と次の操作を示し�
     reload: () => {},
     ...change,
   });
-  const brief = (change: Partial<ProjectLook>, entry: RegisteredProject = {}) =>
-    renderToStaticMarkup(createElement(ProjectBrief, { entry, look: lookAt(change) }));
+  const brief = (change: Partial<ProjectLook>, entry: RegisteredProject = {}) => briefOf(lookAt(change), entry);
   const update = (change: Partial<ProjectLook>, lost: LostChoice | null = null) =>
     renderToStaticMarkup(createElement(ProjectUpdate, { look: lookAt(change), lost }));
   assert.match(brief({}, { fault }), /role="alert".*repositories\.yaml.*ほかのプロジェクト/);
@@ -866,7 +979,79 @@ test('プロジェクトの状態は、止める理由と次の操作を示し�
   );
   assert.match(refitted, /作業環境 node の代わり.*「実行の設定・変更範囲」の「作業環境」で選び直して/);
   assert.equal(update({ preview: shop(['api']) }), '');
-  assert.equal(brief({ preview: shop(['api']) }).replace(/<[^>]*>/g, ''), '');
+  // 問題がなければ、閉じた 1 行だけを出す。読みたい人は、どの Git から読んだかも確かめられる。
+  const calm = brief({ preview: shop(['api']) });
+  assert.doesNotMatch(calm, /role=|<details[^>]* open=""/);
+  assert.match(calm, /<details.*使う規約を確認.*https:\/\/github\.com\/example\/shop.*sacty-base/);
+});
+
+/** 畳んだ部分を開かなくても見える文字。 */
+const visible = (html: string): string =>
+  html.replace(/<\/summary>.*?<\/details>/g, '').replace(/<[^>]*>/g, ' ');
+
+test('長い注意と変更点は要点だけを見せ、全文は閉じた欄で読めるようにする', () => {
+  const warnings = [1, 2, 3, 4, 5].map((n) => `要点 ${n} です。${'詳しい説明'.repeat(30)}${n}`);
+  const look: ProjectLook = {
+    loading: false,
+    changes: ['甲', '乙', '丙', '丁', '戊'].map((name) => `作業対象 ${name} が加わりました`),
+    reload: () => {},
+    preview: shop(['api'], { warnings }),
+  };
+  const brief = briefOf(look);
+  const shown = visible(brief);
+  assert.match(shown, /知っておくこと 5 件.*要点 1 です.*要点 2 です.*全文を読む（5 件）/);
+  assert.doesNotMatch(shown, /要点 3|詳しい説明/);
+  for (const warning of warnings) assert.ok(brief.includes(warning));
+
+  const update = renderToStaticMarkup(createElement(ProjectUpdate, { look, lost: null }));
+  assert.match(visible(update), /甲.*乙.*丙.*ほかの変更点 2 件.*入力は残しています/);
+  assert.doesNotMatch(visible(update), /丁|戊/);
+  assert.match(update, /丁.*戊/);
+  assert.doesNotMatch(brief + update, /<details[^>]* open=""/);
+});
+
+test('依頼を止める内容は、誰が何を直すかを注意より先に見せ、理由は畳む', () => {
+  const message = '実装を始められません。規約の Git で禁止を見直してください';
+  const stops = [{ message, reasons: ['team/a.rules: 使えない書き方です。'] }];
+  const look = { loading: false, changes: [], reload: () => {} };
+  const html = briefOf({ ...look, preview: shop(['api'], { stops, warnings: ['対象は使いません'] }) });
+  const shown = visible(html);
+  assert.match(shown, /受け付けない依頼.*実装を始められません。規約の Git.*もう一度確認する.*対象は使いません/);
+  assert.doesNotMatch(shown, /a\.rules/);
+  assert.match(html, /team\/a\.rules: 使えない書き方/);
+});
+
+test('補助ファイルを渡せない実行先では送る前に止め、本人が選び直すまで別の実行先に替えない', () => {
+  const writing = { request: '調べて', criteria: '条件' };
+  const packed = shop(['api'], { pack_backends: ['trial'] });
+  const stopped = reread(writing, shop(['api']), packed);
+  assert.deepEqual([stopped.problem?.field, stopped.plan.backend], ['backend', 'docker']);
+  assert.match(stopped.problem?.message ?? '', /docker .*補助ファイル.*選んでください/);
+  assert.deepEqual([stopped.value.request, stopped.value.criteria], ['調べて', '条件']);
+
+  const { plan, problem, value } = settleShop({ ...stopped.value, backend: 'trial' }, packed);
+  assert.equal(problem, null);
+  const sent = toInput(registered, value, plan);
+  assert.deepEqual([sent.backend, sent.preview, sent.request], ['trial', 'p1', '調べて']);
+  // 実行先で変わらなければ、何も言わない。確認が済むまでは、使えないとも決めない。
+  assert.equal(settleShop(writing, shop(['api'])).problem, null);
+  assert.equal(settleShop(writing).plan.registered?.unfit, '');
+
+  const look = { loading: false, changes: [], reload: () => {}, preview: packed };
+  assert.match(
+    visible(briefOf(look, {}, 'docker')),
+    /実行先 docker では、相談も.*trial です.*実行先を選び直す/,
+  );
+  assert.doesNotMatch(briefOf(look), /補助ファイル/);
+});
+
+test('選んだ対象の Git とブランチを示し、決まらない間は何も示さない', () => {
+  const preview = shop(['api', 'docs']);
+  assert.equal(targetPlace(preview, 'api'), 'https://github.com/example/shop-api · 既定のブランチ');
+  preview.definition.targets.docs = { ...targets.docs, branch: 'next' };
+  assert.match(targetPlace(preview, 'docs'), / · next$/);
+  for (const name of ['', 'constructor']) assert.equal(targetPlace(preview, name), '');
+  assert.equal(targetPlace(undefined, 'api'), '');
 });
 
 test('最初の画面に入力欄・送信・デモを出し、インラインのスタイルを使わない', () => {
@@ -880,6 +1065,7 @@ test('最初の画面に入力欄・送信・デモを出し、インライン�
         initialRefs,
         onCreated: () => {},
         notify: () => {},
+        refresh: () => {},
       }),
     );
   const only = render([], { ...registered, projects: {} });
@@ -894,6 +1080,10 @@ test('最初の画面に入力欄・送信・デモを出し、インライン�
   assert.match(first, /type="submit"/);
   assert.match(first, /在庫表示のデモを試す/);
   assert.doesNotMatch(first, /<details[^>]* open=""|style=/);
+  assert.doesNotMatch(first, /AI の送信先/);
+  const told = render([], { ...catalog, projects: { stock: project() }, recipients: [codex, claude] });
+  const [, note = ''] = /<p id="([^"]+)"[^>]*>AI の送信先は、まず Codex/.exec(told) ?? [];
+  assert.ok(note && told.includes(`aria-describedby="${note}"`), told);
   const child = render(['a@1']);
   assert.match(child, /この成果から依頼/);
   assert.match(child, /<select[^>]*name="project"[^>]* disabled=""/);

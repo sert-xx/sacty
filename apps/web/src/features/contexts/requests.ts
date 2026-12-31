@@ -85,11 +85,11 @@ export function describeFailure(error: unknown, phase: 'read' | 'check' | 'save'
   };
 }
 
-function statusOf(error: unknown): number {
+export function statusOf(error: unknown): number {
   if (typeof error !== 'object' || error === null || !('status' in error)) return 0;
   return typeof error.status === 'number' ? error.status : 0;
 }
 
-function sentence(message: string): string {
+export function sentence(message: string): string {
   return !message || /[。！？]$/.test(message) ? message : `${message}。`;
 }

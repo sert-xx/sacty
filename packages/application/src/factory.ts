@@ -4,6 +4,7 @@ import { createGuidance } from './guidance.js';
 import { createIntake } from './intake.js';
 import { createPagePublishing } from './pages.js';
 import type { Ports } from './ports.js';
+import { createProjectEditing } from './project-editing.js';
 import { createRecords } from './records.js';
 import type { Dependencies, Service } from './service.js';
 import { openTasks } from './tasks.js';
@@ -16,6 +17,7 @@ export function createService(ports: Ports): Service {
     ...createDecisions(deps),
     ...createRecords(deps),
     ...createGuidance(deps),
+    ...createProjectEditing(deps),
     ...createPagePublishing(deps),
     ...createEngine(deps),
   };

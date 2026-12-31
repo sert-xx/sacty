@@ -41,6 +41,55 @@ export function reliesOnRefusal(worker: Worker): boolean {
   return hasShell(worker) && readProhibitions(worker).commands.length > 0;
 }
 
+/**
+ * Whether the other CLI can take over a stage and still keep everything that the
+ * project forbids to the first one. Each CLI only applies its own rules, so a
+ * rule that has no counterpart would be lost without notice. Anything that
+ * cannot be compared counts as lost. That includes every rule about a file,
+ * because a shell can reach it.
+ */
+export function canTakeOver(
+  worker: Worker & { context: Pick<Material, 'pack'> },
+  next: Worker['agent'],
+): boolean {
+  const { agent, context, stage } = worker;
+  if (startProblems({ ...worker, agent: next }).length > 0) return false;
+  // The choice of an environment gets no tool that could be forbidden.
+  if (stage === 'choose') return true;
+
+  const { denials = [], pack } = context;
+  const commandsFor = (provider: Worker['agent']['provider']): (Command | undefined)[] =>
+    denials.filter((denial) => denial.provider === provider).map(commandOf);
+  // Only the helpers of packed skills start a program for a worker without a shell.
+  const commandless = pack === undefined && (next.provider === 'claude' || stage === 'respond');
+  const kept = commandsFor(next.provider);
+  return commandsFor(agent.provider).every(
+    (command) => command !== undefined && (commandless || kept.some((other) => covers(other, command))),
+  );
+}
+
+/** The first words of a forbidden command. None of them stand for every command. */
+interface Command {
+  words: readonly string[];
+  /** Whether more words may follow. */
+  open: boolean;
+}
+
+/** Undefined if the rule is about something else or cannot be compared. */
+function commandOf(denial: Denial): Command | undefined {
+  if ('unenforceable' in denial) return undefined;
+  if ('command' in denial) return { words: denial.command, open: true };
+  const match = /^Bash(?:\(([\w@%+=:,./ -]+?)(:\*| \*)?\))?$/.exec(denial.rule.trim());
+  if (match === null) return undefined;
+  const [, written = '', rest = ''] = match;
+  const words = written.split(' ').filter((word) => word !== '');
+  return { words, open: words.length === 0 || rest !== '' };
+}
+
+function covers(rule: Command | undefined, { words }: Command): boolean {
+  return rule?.open === true && rule.words.every((word, i) => word === words[i]);
+}
+
 function problemOf(denial: Denial, worker: Worker): string | undefined {
   const { refusal, tools } = readProhibitions({ agent: worker.agent, context: { denials: [denial] } });
   if (refusal !== undefined) return refusal;

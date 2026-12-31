@@ -22,6 +22,7 @@ import { missingCheck } from '../added-checks.js';
 import { type Originals, startingPoint, workingFiles } from '../content.js';
 import { ApplicationError, callPort, isApplicationError } from '../errors.js';
 import { evidence } from '../evidence.js';
+import { mixedSettings } from '../separation.js';
 import type { Dependencies } from '../service.js';
 import {
   checkpoint,
@@ -159,7 +160,7 @@ export async function adopt(
   proposal: Proposal,
   signal?: AbortSignal,
 ): Promise<Transition> {
-  const { task, pinned } = work.turn;
+  const { task, pinned, settings } = work.turn;
   const { delta, summary, origin } = proposal;
   const stop = (reason: string): Transition => problem(task, withoutEffect(reason, summary));
   const exceed = (message: string): Transition =>
@@ -168,6 +169,9 @@ export async function adopt(
   // Nothing outside the scope is kept, not even as a draft.
   const outside = scopeProblem(work, delta, []);
   if (outside !== undefined) return problem(task, outside);
+  // Only the whole change counts, so that an edit can also take back an earlier one.
+  const mixed = mixedSettings(proposal, task, pinned, settings);
+  if (mixed !== undefined) return problem(task, outOfScope(mixed));
   const paths = deltaPaths(delta);
   if (paths.length === 0) return stop('基準コミットと同じ内容です。変更は採用していません。');
   const { max_files: maxFiles, max_lines: maxLines } = pinned.project;
@@ -234,7 +238,7 @@ async function createDiff(
 function returnProblem(task: Task, content: string): string | undefined {
   // Not even a direct request lifts a stop.
   if (halted(task, content) !== undefined) {
-    return '引き継ぎの停止中か不採用の内容に戻る修正を停止しました。直近の候補を保持しています。その内容でよければ、停止や不採用を解除してから、戻すように修正を依頼してください。';
+    return '引き継ぎの停止中か不採用の内容に戻る修正を停止しました。直近の候補を保持しています。その内容でよければ、不採用や参考利用の停止があれば解除し、成果の引き継ぎを再開してから、戻すように修正を依頼してください。';
   }
   // The version last sent back may return for new checks and a new decision. An
   // older one would undo an earlier answer, so only a reply to a person may do that.
@@ -276,12 +280,13 @@ async function unchanged(
   const lacking = amended ? undefined : await lackingCheck(store, task);
   if (!amended && lacking === undefined && halted(task, currentDigest(task)) !== undefined) {
     const stopped =
-      '変更がありません。この版は引き継ぎの停止中か不採用のため、確認をやり直しません。この版でよければ、停止や不採用を解除してから修正を依頼し直してください。';
+      '変更がありません。この版は引き継ぎの停止中か不採用のため、確認をやり直しません。この版でよければ、不採用や参考利用の停止があれば解除し、成果の引き継ぎを再開してから、修正を依頼し直してください。';
     return problem(task, withoutEffect(stopped, summary));
   }
 
   const next = structuredClone(task);
-  next.candidate = { ...candidate, kept: task.revision + 1 };
+  // The next decision has to weigh the reason, and not only find the same change again.
+  next.candidate = { ...candidate, kept: task.revision + 1, reply: summary };
   if (orchestrated(task)) {
     delete next.guidance;
     // A longer list would bar a return that a person asks for.

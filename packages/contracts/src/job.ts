@@ -12,6 +12,7 @@ import type {
   Schedule,
   Stage,
 } from './policy.js';
+import type { UsageDetails } from './usage.js';
 import type { Delta, Files } from './worktree.js';
 
 /** The version of the contract between the controller and one execution. */
@@ -258,6 +259,11 @@ export interface Request {
   checks?: string[][];
   /** Set from the first implementation if later decisions receive earlier problems. */
   carry_corrections?: boolean;
+  /**
+   * Asks for the details of the usage. Only for a stage with an agent. The same
+   * attempt can be sent again without it, so it never makes a request another one.
+   */
+  usage_details?: true;
 }
 
 /**
@@ -280,10 +286,13 @@ export interface Check {
   duration_ms: number;
 }
 
+/** The totals as the CLI counts them, so the input of two providers does not mean the same. */
 export interface Usage {
   input_tokens: number;
   output_tokens: number;
   reported_usd?: number;
+  /** Only if the request that started the attempt has asked for them. Never part of a sum. */
+  details?: UsageDetails;
 }
 
 export interface Problem {
@@ -291,6 +300,24 @@ export interface Problem {
   /** Shown to people. Contains neither secrets nor raw process output. */
   message: string;
 }
+
+/**
+ * The only codes of a problem after which another provider may do the same work.
+ * Each of them is certain: this provider cannot be used at all, and the attempt
+ * has had no effect outside of it. Everything else needs another code, such as a
+ * short rate limit, a refusal, words in an output, or a helper that may have run.
+ */
+export const Outage = {
+  /** The CLI is not installed. */
+  missing: 'provider_missing',
+  /** The login or the key is missing, expired or not accepted. */
+  auth: 'provider_auth',
+  /** The configured model cannot be used with this login. */
+  model: 'provider_model',
+  /** The limit of the contract or the balance is used up. */
+  quota: 'provider_quota',
+} as const;
+export type Outage = (typeof Outage)[keyof typeof Outage];
 
 /** Digests of the changes before and after the formatter. */
 export interface Formatting {

@@ -3,6 +3,8 @@ import { digest } from '@sacty/contracts/digest';
 import type { Choice, Result, Unmet, Usage } from '@sacty/contracts/job';
 import { maxPlaces } from '@sacty/contracts/job';
 import { Stage } from '@sacty/contracts/policy';
+import type { ModelUsage, UsageDetails } from '@sacty/contracts/usage';
+import { maxReportedModels, reportedModel } from '@sacty/contracts/usage';
 import type { Delta } from '@sacty/contracts/worktree';
 
 import { short, validateSchedule } from '../policy.js';
@@ -29,14 +31,36 @@ export function fail(code: string, message: string): Result {
 }
 
 /** Larger numbers could not be stored exactly. */
+function validCount(count: number): boolean {
+  return Number.isSafeInteger(count) && count >= 0;
+}
+
+function validCost(cost: number): boolean {
+  return cost >= 0 && cost <= Number.MAX_SAFE_INTEGER;
+}
+
+/** Only covers the totals. */
 export function validUsage(usage: Usage): boolean {
   const tokens = [usage.input_tokens, usage.output_tokens];
-  const cost = usage.reported_usd ?? 0;
-  return (
-    tokens.every((count) => Number.isSafeInteger(count) && count >= 0) &&
-    cost >= 0 &&
-    cost <= Number.MAX_SAFE_INTEGER
-  );
+  return tokens.every(validCount) && validCost(usage.reported_usd ?? 0);
+}
+
+/**
+ * A runtime also uses it before it answers, because a defect of the usage must
+ * not cost the work. Two entries for one model could be counted twice.
+ */
+export function validDetails({ models, reported_usd: cost, status }: UsageDetails): boolean {
+  if (cost !== undefined && (status === 'unstarted' || !validCost(cost))) return false;
+  if (status !== 'reported') return models === undefined;
+  if (models === undefined) return false;
+  const names = new Set(models.map(({ model }) => model));
+  const listed = models.length > 0 && models.length <= maxReportedModels && names.size === models.length;
+  return listed && models.every(validModel);
+}
+
+function validModel({ cache_write: written = 0, model, reasoning = 0, tokens }: ModelUsage): boolean {
+  const counts = [...Object.values(tokens), written, reasoning].filter((count) => count !== undefined);
+  return (model === undefined || reportedModel.test(model)) && counts.every(validCount);
 }
 
 /** Returns undefined if an input or the total is invalid. The recorded total then has to stay. */
@@ -99,11 +123,24 @@ export function validateResult(
   ) {
     throw new Error('整形記録が差分と一致しません');
   }
-  const { usage } = value;
-  const used = usage.input_tokens !== 0 || usage.output_tokens !== 0 || (usage.reported_usd ?? 0) !== 0;
-  if (!validUsage(usage) || (stage === 'verify' && used)) throw new Error('使用量が不正です');
+  checkUsage(value, stage);
   if (problem !== undefined) checkProblem(value);
   else checkOutcome(value, stage);
+}
+
+/**
+ * A verification never starts a CLI. A worker whose CLI was not started has used
+ * nothing, but it has no outcome either. Otherwise paid work would look free.
+ */
+function checkUsage({ problem, usage }: Result, stage: Stage): void {
+  const { details } = usage;
+  const used = usage.input_tokens !== 0 || usage.output_tokens !== 0 || (usage.reported_usd ?? 0) !== 0;
+  const verifying = stage === 'verify';
+  const unstarted = details?.status === 'unstarted';
+  const valid = validUsage(usage) && (details === undefined || (!verifying && validDetails(details)));
+  if (!valid || (used && (verifying || unstarted)) || (unstarted && problem === undefined)) {
+    throw new Error('使用量が不正です');
+  }
 }
 
 /** A task stops for one reason at a time, so that a person never misses the other one. */

@@ -15,7 +15,7 @@ import { DirectorySource, localPath, permittedDirectory } from './directory.js';
 import { GitSourceError } from './error.js';
 import { LocalRepository, RemoteRepository } from './repository.js';
 import { Budget, once } from './source.js';
-import type { GitLocation, GitOrigin, GitSource } from './source.js';
+import type { GitChange, GitLocation, GitOrigin, GitSource } from './source.js';
 import { isRelativeUrl, resolveUrl } from './url.js';
 
 export interface GitSourceOptions {
@@ -45,9 +45,22 @@ export interface GitSources {
    * current content of this host may refer to another place on this host.
    */
   open(location: GitLocation, from?: GitSource): Promise<GitSource>;
+  /**
+   * The latest commits up to a remote version that changed one of the paths, the
+   * latest first. It follows the branch and not what was merged into it. Older
+   * changes than those in the given number of commits are not found.
+   */
+  history(source: GitSource, paths: readonly string[], depth?: number): Promise<GitChange[]>;
+  /**
+   * Every commit of the branch itself up to a remote version, the latest first. It
+   * never connects, so it only has those that an earlier call of `history` has fetched.
+   */
+  line(source: GitSource): Promise<string[]>;
 }
 
 const defaultMaxBytes = 64 * 1024 * 1024;
+/** Bounds the transfer for a repository that also has much code. */
+const defaultDepth = 1000;
 const loginPattern = /^[!-~]+$/;
 
 /**
@@ -115,11 +128,29 @@ class Session implements GitSources {
     return this.#source({ kind: 'repository', path: directory, ...version }, local);
   }
 
-  async #openRemote(url: GitUrl, ref: string | undefined, commit: string | undefined): Promise<GitSource> {
+  async history(
+    { origin }: GitSource,
+    paths: readonly string[],
+    depth: number = defaultDepth,
+  ): Promise<GitChange[]> {
+    if (origin.kind !== 'remote') throw new GitSourceError('local');
+    return (await this.#remote(origin.url)).history(origin.commit, paths, depth);
+  }
+
+  async line({ origin }: GitSource): Promise<string[]> {
+    if (origin.kind !== 'remote') throw new GitSourceError('local');
+    return (await this.#remote(origin.url)).line(origin.commit);
+  }
+
+  async #remote(url: GitUrl): Promise<RemoteRepository> {
     const anonymous = this.#isAnonymous(url);
     // What was fetched with a login is never reused without one.
     const key = `${anonymous ? 'anonymous' : 'granted'} ${url.url}`;
-    const remote = await once(this.#remotes, key, () => this.#connect(url, anonymous));
+    return once(this.#remotes, key, () => this.#connect(url, anonymous));
+  }
+
+  async #openRemote(url: GitUrl, ref: string | undefined, commit: string | undefined): Promise<GitSource> {
+    const remote = await this.#remote(url);
     const version = commit === undefined ? await remote.resolve(ref) : { commit };
     await remote.prepare(version.commit);
     return this.#source({ kind: 'remote', url, ...version }, remote);

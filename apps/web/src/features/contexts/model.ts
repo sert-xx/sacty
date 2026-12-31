@@ -140,6 +140,16 @@ export function savedUrl(url = ''): string {
   return target.test(url) ? url : '';
 }
 
+/** 同じ確認を再送すると、前に作った PR が返る。今作ったものと区別する。空文字列なら、今の保存の結果。 */
+export function earlierPull({ policy, pull }: Pick<ContextChange, 'policy' | 'pull'>): string {
+  if (policy !== 'pull_request') return '';
+  if (pull === 'merged')
+    return 'この変更の PR は、すでにマージされています。マージ後の新しい依頼から反映されます。';
+  if (pull === 'closed')
+    return 'この変更の PR は、マージされずに閉じられています。規約は変わっていません。再開するには、GitHub で PR を開き直してください。';
+  return '';
+}
+
 export interface DiffLine {
   kind: 'add' | 'remove' | 'hunk' | 'plain';
   text: string;

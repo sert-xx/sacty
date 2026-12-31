@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { digest, sha256 } from '@sacty/contracts/digest';
 import { StoreError, type TaskRecord } from '@sacty/contracts/store';
-import type { Creator, Task } from '@sacty/contracts/task';
+import type { AttemptRecord, Creator, Task } from '@sacty/contracts/task';
 
 import { evidence, pinName, replacePin } from '../src/evidence.js';
 import { issueKey, manualKey, openTasks } from '../src/tasks.js';
@@ -72,6 +72,30 @@ test('a stored task changes only through a saved copy', async () => {
   await assert.rejects(tasks.save(stored, next, { event }), { code: 'conflict' });
 });
 
+test('an operation is stored with the revision that it leads to', async () => {
+  const store = memoryStore();
+  const tasks = openTasks(store);
+  const created = await tasks.create(request, newTask(), { event });
+  assert.equal(created.task.acts, undefined);
+  const first = await tasks.save(created, structuredClone(created.task), { event, by: colleague });
+  // The scheduler adds nobody, and it keeps the others.
+  const second = await tasks.save(first, structuredClone(first.task), { event });
+  assert.deepEqual(second.task.acts, [{ revision: 2, by: colleague }]);
+
+  for (const by of [
+    { ...colleague, id: '' },
+    { ...colleague, source: '' },
+  ]) {
+    await assert.rejects(tasks.save(second, structuredClone(second.task), { event, by }), {
+      code: 'invalid',
+      message: /操作した人/,
+    });
+  }
+  const conflicting = tasks.save(first, structuredClone(first.task), { event, by: requester });
+  await assert.rejects(conflicting, { code: 'conflict' });
+  assert.deepEqual((await tasks.get('task')).task, second.task);
+});
+
 test('no change replaces the origin of a task', async () => {
   const store = memoryStore();
   const tasks = openTasks(store);
@@ -82,6 +106,7 @@ test('no change replaces the origin of a task', async () => {
     (task) => (task.created_by = colleague),
     (task) => delete task.created_by,
     (task) => (task.issue_author = requester),
+    (task) => (task.acts = [{ revision: 1, by: colleague }]),
     (task) => (task.input.project = 'another'),
     (task) => (task.input.issue = 1),
     (task) => (task.input.target = 'web'),
@@ -93,6 +118,32 @@ test('no change replaces the origin of a task', async () => {
     await assert.rejects(tasks.save(stored, next, { event }), TypeError);
   }
   assert.equal(store.records.get('task')?.revision, 1);
+});
+
+test('stored records of attempts never change, and an earlier task never gets any', async () => {
+  const tasks = openTasks(memoryStore());
+  const record: AttemptRecord = {
+    id: 'a',
+    revision: 1,
+    stage: 'respond',
+    digest: 'd1',
+    agent: { provider: 'codex', auth: 'subscription' },
+    started: 1,
+    usage: { status: 'reported', usd: 0.5 },
+  };
+  const other = { ...record, id: 'b' };
+  const stored = await tasks.create(request, newTask({ attempts: [record] }), { event });
+  const cheaper: AttemptRecord = { ...record, usage: { status: 'reported', usd: 0.25 } };
+  for (const attempts of [undefined, [], [cheaper], [other, record]]) {
+    const next = { ...structuredClone(stored.task), attempts };
+    await assert.rejects(tasks.save(stored, next, { event }), TypeError);
+  }
+  const longer = { ...structuredClone(stored.task), attempts: [record, other] };
+  assert.deepEqual((await tasks.save(stored, longer, { event })).task.attempts, [record, other]);
+
+  const earlier = await tasks.create({ ...request, key: 'earlier' }, newTask({ id: 'earlier' }), { event });
+  const added = { ...structuredClone(earlier.task), attempts: [] };
+  await assert.rejects(tasks.save(earlier, added, { event }), TypeError);
 });
 
 test('evidence is read only if it matches the digest in the task', async () => {

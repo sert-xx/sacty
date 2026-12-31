@@ -76,6 +76,8 @@ import {
   Stage,
   Verdict,
 } from '@sacty/contracts/policy';
+import type { ModelUsage, TokenCounts, UsageDetails } from '@sacty/contracts/usage';
+import { UsageStatus } from '@sacty/contracts/usage';
 import type { File } from '@sacty/contracts/worktree';
 
 import { dictionary, flag, integer, list } from '../policy/shape.js';
@@ -298,10 +300,32 @@ export const isRequest = exact<Request>(
     credential: isCredential,
     checks: list(texts),
     carry_corrections: flag,
+    usage_details: oneOf(true),
   },
 );
 
-const usage = exact<Usage>({ input_tokens: integer, output_tokens: integer }, { reported_usd: amount });
+const tokenCounts = exact<TokenCounts>(
+  {},
+  {
+    input: integer,
+    cache_read: integer,
+    cache_write_short: integer,
+    cache_write_long: integer,
+    output: integer,
+  },
+);
+const modelUsage = exact<ModelUsage>(
+  { tokens: tokenCounts },
+  { model: text, cache_write: integer, reasoning: integer, single_request: oneOf(true) },
+);
+const usageDetails = exact<UsageDetails>(
+  { status: oneOf(...Object.values(UsageStatus)) },
+  { models: list(modelUsage), reported_usd: amount },
+);
+const usage = exact<Usage>(
+  { input_tokens: integer, output_tokens: integer },
+  { reported_usd: amount, details: usageDetails },
+);
 const sample = exact<Sample>({ key: text, status: oneOf(...Object.values(SampleStatus)) }, { value: text });
 const formatting = exact<Formatting>({ before: text, after: text, count: integer }, {});
 const choice = exact<Choice>({ name: text, reason: text }, { missing: texts, places: texts });

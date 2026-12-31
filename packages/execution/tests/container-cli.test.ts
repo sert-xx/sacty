@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 
 import type { Backend as BackendConfig, Denial, ProviderName } from '@sacty/contracts/config';
-import { version } from '@sacty/contracts/job';
-import type { Credential, Request, Spec } from '@sacty/contracts/job';
+import { Outage, version } from '@sacty/contracts/job';
+import type { Credential, Request, Result, Spec } from '@sacty/contracts/job';
 import { describeFiles, packDigest } from '@sacty/domain/job';
 
 import { systemRunner } from '../src/cli.js';
@@ -133,6 +133,75 @@ for (const provider of ['claude', 'codex'] as const) {
   });
 }
 
+/**
+ * The control has lost the settings that keep tools out, so its names prove that
+ * the check finds them. Compares both at once, so that a control without these
+ * names does not hide what the product offers.
+ */
+function assertTools([product, control = '']: string[], names: string[]): void {
+  const unnoticed = names.filter((name) => !control.includes(name));
+  const expected = { product: confirmed, unnoticed: [] };
+  assert.deepEqual({ product, unnoticed }, expected, `Without the settings: ${control}`);
+}
+
+// The tools depend on the model and on the CLI, so another version of it needs
+// these tests. A second server stands for an app. With an API key the CLI offers
+// no image tool, even without the setting against it. So nothing here proves that
+// setting, and only the tests of the arguments cover it.
+for (const model of ['gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-luna']) {
+  test(`Codex offers the lookup, but no other worker, goal or server: ${model}`, cli, async (t) => {
+    const ask = async (loose: boolean): Promise<string> => {
+      const { backend, spec, until, finished } = lab(t, single, { stage: 'implement' });
+      await backend.ensure(spec);
+      await until(spec, 'ready');
+      const request = implementation(spec, { provider: 'codex', credential: { mode: 'api-key' }, model });
+      request.files['offered-tools.txt'] = text('fixture');
+      if (loose) request.files['loose-settings.txt'] = text('fixture');
+      await backend.submit(spec, request);
+      const { problem, summary = '' } = await finished(spec);
+      assert.equal(problem, undefined);
+      return summary;
+    };
+    assertTools([await ask(false), await ask(true)], ['spawn_agent', 'create_goal', 'mcp__other__lookup']);
+  });
+}
+
+/**
+ * Runs the viewpoint review of the image once, from a copy. A loose one lacks the
+ * settings against workers and goals. Both accept a notice of the CLI, which has
+ * no data about some models without a network. The real review refuses a notice.
+ */
+const inspectReview = (model: string, loose: boolean): string => `
+const fs = require('node:fs');
+const copy = process.env.HOME + '/runner.mjs';
+let source = fs.readFileSync('/usr/local/lib/sacty/review/runner.mjs', 'utf8');
+source = source.replace("'agent_message',", "'agent_message', 'error',");
+if (${loose}) source = source.replace(/'-c',\\s+'agents.enabled=false',|'multi_agent',|'goals',/g, '');
+fs.writeFileSync(copy, source);
+process.env.CODEX_API_KEY = '${key}';
+import(copy).then(async ({ codex, record, string }) => {
+  const schema = record({ summary: string, dependency: string, question: string });
+  const { answer } = await codex({ prompt: '${markers.rule}', schema, model: '${model}' });
+  console.log(answer.summary);
+});`;
+
+// Sol may name the goals only in a list for programs, and a review runs none. The
+// arguments are the same for both models, so Terra covers that setting.
+for (const [model, names] of Object.entries({
+  'gpt-6.1-terra': ['spawn_agent', 'create_goal'],
+  'gpt-6.1-sol': ['spawn_agent'],
+})) {
+  test(`the viewpoint review offers Codex no other worker or goal: ${model}`, cli, async (t) => {
+    const { backend, spec, until, finished } = lab(t, single);
+    await backend.ensure(spec);
+    await until(spec, 'ready');
+    const programs = [inspectReview(model, false), inspectReview(model, true)];
+    await backend.submit(spec, verification(spec, programs, { timeout_seconds: 60 }));
+    const answers = outcomes(await finished(spec)).map(([, output]) => output);
+    assertTools(answers, names);
+  });
+}
+
 // Whether a rule holds is up to the CLI, so another version of it needs this
 // test. The first run shows that the forbidden call would work without the rule.
 test('Codex refuses the direct call of a forbidden command and goes on', cli, async (t) => {
@@ -228,6 +297,125 @@ for (const provider of ['claude', 'codex'] as const) {
     assert.ok(!stdout.includes(key));
   });
 }
+
+const keeping = repaired.replace('return Math', 'return current < 0 ? current - count : Math');
+
+/** What the CLIs do with a failure that comes after an edit, and with the usage of docker/test-provider.mjs. */
+const boundaries = {
+  claude: {
+    other: 'codex',
+    model: 'claude-sonnet-5-6',
+    spent: Outage.quota,
+    // It has no shell, so nothing has left the workspace.
+    midway: Outage.quota,
+    // Only its last request has a usage.
+    working: 'ok',
+    used: {
+      model: 'claude-sonnet-5-6',
+      tokens: { input: 6000, cache_read: 3000, output: 1000, cache_write_short: 1000, cache_write_long: 0 },
+      cache_write: undefined,
+    },
+  },
+  codex: {
+    other: 'claude',
+    model: 'gpt-6.1-terra',
+    // An organization can have set the limit of a key, so the work stays.
+    spent: 'limit',
+    // It has made the edit with a command, and nobody knows what else that has done.
+    midway: 'limit',
+    // Both of its requests have a usage. The turn reports the sum, and only once.
+    working: 'each',
+    used: {
+      model: undefined,
+      tokens: { input: 14_000, cache_read: 6000, output: 2000 },
+      cache_write: 0,
+    },
+  },
+} as const;
+
+/** Whether the failure warns that a command or a tool may have had an effect outside. */
+function warns({ problem }: Result): boolean {
+  return problem?.message.includes('外部に影響した可能性') === true;
+}
+
+/** The counts that have a price. How much of the output was reasoning is only for display. */
+function priced({ usage }: Result): object[] | undefined {
+  return usage.details?.models?.map(({ model, tokens, cache_write }) => ({ model, tokens, cache_write }));
+}
+
+// Only the synthetic key makes the provider fail, see docker/test-outage.mjs. How
+// a failure reads is up to the CLI, so another version of it needs this test.
+for (const provider of ['claude', 'codex'] as const) {
+  test(`only a proven outage has a code that hands the work over: ${provider}`, cli, async (t) => {
+    const { midway, model, other, spent: code, used, working } = boundaries[provider];
+    const setting = lab(t, shared);
+    const { observed, base } = await open(setting, { 'src/stock.mjs': text(repaired) });
+    const run = async (state: string, owner: ProviderName = provider): Promise<Result> => {
+      const worker = another(observed, 'implement');
+      await setting.backend.submit(worker, {
+        ...verification(worker, []),
+        stage: 'implement',
+        timeout_seconds: 60,
+        workspace: { digest: base },
+        agent: { provider, model },
+        credential: { mode: 'api-key', value: `synthetic-${owner}-${state}` },
+        usage_details: true,
+        input: {
+          title: '在庫の表示',
+          request: '',
+          criteria: ['在庫不足のとき0を返す'],
+          human_direction: '負の在庫は元の計算を残してください。',
+        },
+      });
+      const result = await setting.finished(worker);
+      const { problem, usage } = result;
+      const seen = {
+        provider,
+        state: owner === provider ? state : 'foreign',
+        problem: problem?.code ?? null,
+        details: usage.details,
+      };
+      t.diagnostic(`cli-boundary ${JSON.stringify(seen)}`);
+      return result;
+    };
+
+    // As many at once as the observers of a change, each with a provider of its own.
+    const [spent, interrupted, foreign] = await Promise.all([run('spent'), run('midway'), run('ok', other)]);
+    assert.equal(spent.problem?.code, code);
+    assert.equal(spent.usage.details?.status, 'unreported');
+    assert.equal(interrupted.problem?.code, midway);
+    assert.deepEqual([spent, interrupted].map(warns), [false, provider === 'codex']);
+    if (provider === 'claude') assert.deepEqual(priced(interrupted), [used]);
+    const refusal = foreign.problem?.code ?? '';
+    assert.notEqual(refusal, '');
+    assert.ok(!Object.values<string>(Outage).includes(refusal), refusal);
+
+    // The edit needs both the words of the person and the version that they are about.
+    const done = await run(working);
+    assert.equal(done.problem, undefined);
+    assert.deepEqual(done.changes, { 'src/stock.mjs': text(keeping) });
+    assert.deepEqual(priced(done), [used]);
+  });
+}
+
+// Only the real CLI shows whether its events name the lookup in the way that the
+// runtime reads. With other names, the failure would warn about an effect outside.
+test('a consultation of Codex that has only used the lookup has had no effect outside', cli, async (t) => {
+  const { backend, spec, until, finished } = lab(t, single, { stage: 'respond' });
+  await backend.ensure(spec);
+  await until(spec, 'ready');
+  await backend.submit(spec, {
+    ...verification(spec, []),
+    stage: 'respond',
+    timeout_seconds: 60,
+    files: { 'src/stock.mjs': text(source) },
+    agent: { provider: 'codex', model: models('codex') },
+    credential: { mode: 'api-key', value: 'synthetic-codex-searched' },
+    input: { title: '在庫の計算', request: '', criteria: [], mode: 'research' },
+  });
+  const result = await finished(spec);
+  assert.deepEqual([result.problem?.code, warns(result)], ['limit', false]);
+});
 
 const manual = `---
 name: stock-audit

@@ -171,6 +171,33 @@ test('a request only repeats a preview while the definition and the guidance are
   }
 });
 
+test('a request only repeats a preview while the same AIs can receive it', async () => {
+  const codex = settings({
+    providers: { codex: { auth: { mode: 'subscription' } } },
+    agents: { lead: { provider: 'codex' } },
+  });
+  const both = settings({
+    ...codex,
+    providers: { ...codex.providers, claude: { auth: { mode: 'api-key', secret: 'env:PRIVATE_KEY' } } },
+    alternates: { lead: { provider: 'claude' } },
+  });
+  const { preview } = await previewProject(projects(), codex, 'stock');
+  assert.deepEqual(preview.recipients, [{ provider: 'codex', auth: 'subscription' }]);
+  const input = { project: 'stock', preview: preview.preview };
+  await openProject(projects(), codex, input);
+  await assert.rejects(openProject(projects(), both, input), refuses('conflict', 'AI の送信先'));
+
+  const { preview: joined } = await previewProject(projects(), both, 'stock');
+  assert.ok(!JSON.stringify(joined).includes('PRIVATE_KEY'));
+  const repeated = { ...input, preview: joined.preview };
+  await openProject(projects(), both, repeated);
+  // One of them was disconnected, or its login is of another kind now.
+  await assert.rejects(openProject(projects(), codex, repeated), refuses('conflict'));
+  const key = { auth: { mode: 'api-key', secret: 'env:PRIVATE_KEY' } } as const;
+  const billed = settings({ ...codex, providers: { codex: key } });
+  await assert.rejects(openProject(projects(), billed, input), refuses('conflict'));
+});
+
 test('the definition selects the guidance, and the settings select the default mode', async () => {
   const ports = projects();
   const input = { project: 'stock', target: 'web', issue: 3 };

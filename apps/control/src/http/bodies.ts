@@ -1,5 +1,6 @@
 import { Lens } from '@sacty/contracts/policy';
 import type { Brief } from '@sacty/contracts/policy';
+import type { DefinitionTexts, ProjectEdit } from '@sacty/contracts/project-edit';
 import { ActionKind, FeedbackMode, TaskMode } from '@sacty/contracts/task';
 import type {
   Action,
@@ -15,6 +16,7 @@ import type {
   PageReleaseRequest,
   SharingRequest,
 } from '@sacty/contracts/task';
+import { isRecipients } from '@sacty/domain/input/fields';
 import { exact, oneOf, text } from '@sacty/domain/job/shape';
 import { flag, integer, list } from '@sacty/domain/policy/shape';
 
@@ -41,6 +43,7 @@ export const isNewInput = exact<NewInput>(
     target: text,
     issue_url: text,
     preview: text,
+    recipients: isRecipients,
   },
 );
 
@@ -70,7 +73,10 @@ export const isFeedback = exact<Feedback>(
   {},
 );
 
-export const isLearnRequest = exact<LearnRequest>({ revision: integer, ref: text }, { note: text });
+export const isLearnRequest = exact<LearnRequest>(
+  { revision: integer, ref: text },
+  { note: text, recipients: isRecipients },
+);
 
 export const isSharingRequest = exact<SharingRequest>({ revision: integer, mode: oneOf('stop', 'resume') }, {});
 
@@ -96,4 +102,14 @@ export const isKnowledgeRequest = exact<KnowledgeRequest>(
 export const isContextEdit = exact<ContextEdit>(
   { profile: text, layer: text, commit: text, file: text, text },
   { issue: integer, preview: text },
+);
+
+/** Neither the destination nor the person is a field, because a client decides about neither. */
+export const isProjectEdit = exact<ProjectEdit>(
+  { base: text, reason: text },
+  {
+    files: exact<DefinitionTexts>({}, { project: text, repositories: text }),
+    restore: text,
+    preview: text,
+  },
 );

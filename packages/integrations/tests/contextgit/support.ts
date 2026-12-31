@@ -88,9 +88,23 @@ function id(text: string): string {
 
 type Write = 'trees' | 'commits' | 'refs' | 'pulls' | 'graphql';
 
-/** Only the calls that the context needs, on one repository with one commit. */
+interface Pull {
+  number: number;
+  state: string;
+  merged_at: string | null;
+  draft: unknown;
+  html_url: string;
+  base: { ref: string; repo: { full_name: string } };
+  head: { ref: string; sha: string; repo: { full_name: string } | null };
+}
+
+/** Only the calls that the context needs, on one repository with the same files in every version. */
 export class FakeGitHub {
   head = id('base');
+  defaultBranch = 'main';
+  /** The newest is the first. Like the branches, a test can change them as people do. */
+  readonly pulls: Pull[] = [];
+  readonly refs = new Map<string, string>();
   /** The reply to these writes gets lost after they took effect. */
   readonly lost = new Set<Write>();
   /** Reading the content of these files fails. */
@@ -98,9 +112,7 @@ export class FakeGitHub {
   readonly reads: string[] = [];
   readonly writes: { kind: Write; payload: Fields }[] = [];
   readonly #files: Texts;
-  readonly #refs = new Map<string, string>();
   readonly #commits = new Map<string, Fields>();
-  readonly #pulls: Fields[] = [];
 
   constructor(files: Texts) {
     this.#files = files;
@@ -116,6 +128,15 @@ export class FakeGitHub {
     return this.writes.filter((write) => write.kind === kind).map(({ payload }) => payload);
   }
 
+  /** A person merges or closes the latest pull request and deletes its branch. */
+  finish(merged: boolean): void {
+    const [pull] = this.pulls;
+    pull.state = 'closed';
+    pull.merged_at = merged ? '2026-01-01T00:00:00Z' : null;
+    this.refs.delete(`refs/heads/${pull.head.ref}`);
+    if (merged) this.head = id('merged');
+  }
+
   #read(name: string): unknown {
     this.reads.push(name);
     const [kind = '', ...rest] = name.split('/');
@@ -123,10 +144,18 @@ export class FakeGitHub {
     switch (kind) {
       case 'ref': {
         if (key === 'tags/v1') return { ref: 'refs/tags/v1', object: { type: 'tag', sha: id('tag') } };
-        const sha = key === 'heads/main' ? this.head : this.#refs.get(`refs/${key}`);
+        const sha = key === 'heads/main' ? this.head : this.refs.get(`refs/${key}`);
         if (sha === undefined) throw new Error('404');
         return { ref: `refs/${key}`, object: { type: 'commit', sha } };
       }
+      case 'matching-refs': {
+        const prefix = `refs/${decodeURIComponent(key)}`;
+        const branches = [['refs/heads/main', this.head], ...this.refs];
+        const found = branches.filter(([ref]) => ref.startsWith(prefix));
+        return found.map(([ref, sha]) => ({ ref, object: { type: 'commit', sha } }));
+      }
+      case 'repos':
+        return { full_name: remote, default_branch: this.defaultBranch };
       case 'tags':
         return { object: { type: 'commit', sha: this.head } };
       case 'commits':
@@ -136,9 +165,17 @@ export class FakeGitHub {
       case 'blobs':
         return this.#blob(key);
       default:
-        if (!name.startsWith('pulls?state=open&')) throw new Error(`unexpected ${name}`);
-        return this.#pulls;
+        if (!name.startsWith('pulls?state=all&')) throw new Error(`unexpected ${name}`);
+        return this.#list(new URLSearchParams(name.slice('pulls?'.length)));
     }
+  }
+
+  #list(query: URLSearchParams): Pull[] {
+    const owner = remote.split('/')[0];
+    const wanted = (name: string, value: string): boolean => [null, value].includes(query.get(name));
+    return this.pulls.filter(
+      ({ head, base }) => wanted('head', `${owner}:${head.ref}`) && wanted('base', base.ref),
+    );
   }
 
   #tree(key: string): unknown {
@@ -196,28 +233,30 @@ export class FakeGitHub {
         // Like the date of a real commit, the count makes every attempt different.
         const sha = id(`commit:${this.writes.length}`);
         const parents = (payload.parents as string[]).map((parent) => ({ sha: parent }));
-        this.#commits.set(sha, { sha, tree: { sha: payload.tree }, parents });
+        this.#commits.set(sha, { sha, tree: { sha: payload.tree }, parents, message: payload.message });
         return { sha };
       }
       case 'refs': {
         const ref = String(payload.ref);
-        if (this.#refs.has(ref)) throw new Error('422');
-        this.#refs.set(ref, String(payload.sha));
+        if (this.refs.has(ref)) throw new Error('422');
+        this.refs.set(ref, String(payload.sha));
         return {};
       }
       case 'pulls': {
-        if (this.#pulls.length > 0) throw new Error('422');
-        this.#pulls.push({
-          number: 7,
+        const { head, base, draft } = payload;
+        const sha = this.refs.get(`refs/heads/${String(head)}`);
+        const open = this.pulls.some((pull) => pull.state === 'open' && pull.head.ref === head);
+        if (sha === undefined || open) throw new Error('422');
+        const number = 7 + this.pulls.length;
+        const repo = { full_name: remote };
+        this.pulls.unshift({
+          number,
           state: 'open',
-          draft: payload.draft,
-          html_url: `https://github.com/${remote}/pull/7`,
-          base: { ref: payload.base },
-          head: {
-            ref: payload.head,
-            sha: this.#refs.get(`refs/heads/${String(payload.head)}`),
-            repo: { full_name: remote },
-          },
+          merged_at: null,
+          draft,
+          html_url: `https://github.com/${remote}/pull/${number}`,
+          base: { ref: String(base), repo },
+          head: { ref: String(head), sha, repo },
         });
         return {};
       }

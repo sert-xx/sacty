@@ -353,6 +353,38 @@ test('a confirmed preview only accepts what it has shown', async () => {
   assert.equal(store.records.size, 1);
 });
 
+test('a confirmed preview does not cover an AI that was connected later', async () => {
+  const { config, intake, projects, store, tasks } = createWorld();
+  const look = async () => (await previewProject({ projects }, config, 'sacty')).preview;
+  const shown = await look();
+  assert.deepEqual(shown.recipients, [{ provider: 'claude', auth: 'api-key' }]);
+  const confirmed = { ...question, preview: shown.preview };
+  const task = await intake.create(confirmed, 'key', requester);
+
+  // The operator connects the other one and starts the service again.
+  const codex = { provider: 'codex' } as const;
+  config.providers.codex = { auth: { mode: 'subscription' } };
+  config.alternates = { lead: codex, author: codex, reviewer: codex, gather: codex };
+  await assert.rejects(intake.create(confirmed, 'other', requester), {
+    code: 'conflict',
+    message: /AI の送信先が、確認した後に更新されました/,
+  });
+  assert.equal(store.records.size, 1);
+
+  // What was accepted before is still the same request, and stays with the first one.
+  assert.deepEqual(await intake.create(confirmed, 'key', requester), task);
+  assert.equal((await tasks.pinned(task)).alternates, undefined);
+
+  const again = await look();
+  assert.deepEqual(
+    again.recipients?.map(({ provider }) => provider),
+    ['claude', 'codex'],
+  );
+  const accepted = await intake.create({ ...question, preview: again.preview }, 'other', requester);
+  assert.equal((await tasks.pinned(accepted)).alternates?.respond?.agent.provider, 'codex');
+  assert.equal(store.records.size, 2);
+});
+
 test('one issue is one request, by number or by URL and without Git', async () => {
   const { git, intake, reads, store } = createWorld();
   const numbered: NewInput = { project: 'sacty', issue: 3 };

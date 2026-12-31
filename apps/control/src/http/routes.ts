@@ -12,6 +12,7 @@ import {
   isPagePublishRequest,
   isPageReconcileRequest,
   isPageReleaseRequest,
+  isProjectEdit,
   isSharingRequest,
 } from './bodies.js';
 import { createCatalog } from './catalog.js';
@@ -24,6 +25,8 @@ import type { Call, Routes } from './router.js';
 const maxRows = 500;
 /** The text of a whole document, which JSON can make longer. */
 const maxDocument = 320 * 1024;
+/** Both files of a definition, each of which can be as long as a document. */
+const maxDefinition = 2 * maxDocument;
 
 /**
  * Every operation of the console. The caller has already been authenticated,
@@ -55,9 +58,9 @@ export function createRoutes(service: Service, manage: boolean): Routes {
       return json(201, await service.create(input, key, creator, within(signal, 120_000)));
     },
     'GET /api/tasks/{}': async ({ name, signal }) => json(200, await service.detail(name, signal)),
-    'POST /api/tasks/{}/actions': async ({ name, request, signal }) => {
+    'POST /api/tasks/{}/actions': async ({ name, request, creator, signal }) => {
       const action = await readJson(request, isAction);
-      return json(200, await service.act(name, action, signal));
+      return json(200, await service.act(name, action, creator, signal));
     },
     'GET /api/tasks/{}/diff': async (call) => plain(await readPatch(service, call, false)),
     'GET /api/tasks/{}/patch': async (call) => {
@@ -74,9 +77,9 @@ export function createRoutes(service: Service, manage: boolean): Routes {
       const lookup = await readJson(request, isLookup);
       return json(200, await service.recall(name, lookup, signal));
     },
-    'POST /api/tasks/{}/feedback': async ({ name, request, signal }) => {
+    'POST /api/tasks/{}/feedback': async ({ name, request, creator, signal }) => {
       const feedback = await readJson(request, isFeedback);
-      return json(200, await service.annotate(name, feedback, signal));
+      return json(200, await service.annotate(name, feedback, creator, signal));
     },
     'POST /api/tasks/{}/learn': async ({ name, request, creator, signal }) => {
       const key = requestKey(request);
@@ -88,23 +91,23 @@ export function createRoutes(service: Service, manage: boolean): Routes {
       const { target } = await readJson(request, isPagePreviewRequest);
       return json(200, await service.previewPage(name, target, signal));
     },
-    'POST /api/tasks/{}/pages/publish': async ({ name, request, signal }) => {
+    'POST /api/tasks/{}/pages/publish': async ({ name, request, creator, signal }) => {
       const { revision, target, preview } = await readJson(request, isPagePublishRequest);
-      return json(200, await service.publishPage(name, revision, target, preview, signal));
+      return json(200, await service.publishPage(name, revision, target, preview, creator, signal));
     },
-    'POST /api/tasks/{}/pages/reconcile': async ({ name, request, signal }) => {
+    'POST /api/tasks/{}/pages/reconcile': async ({ name, request, creator, signal }) => {
       const { revision, page_id } = await readJson(request, isPageReconcileRequest);
-      return json(200, await service.reconcilePage(name, revision, page_id, signal));
+      return json(200, await service.reconcilePage(name, revision, page_id, creator, signal));
     },
-    'POST /api/tasks/{}/pages/release': async ({ name, request, signal }) => {
+    'POST /api/tasks/{}/pages/release': async ({ name, request, creator, signal }) => {
       const release = await readJson(request, isPageReleaseRequest);
-      return json(200, await service.releasePage(name, release, signal));
+      return json(200, await service.releasePage(name, release, creator, signal));
     },
 
     'GET /api/artifacts/{}': async ({ name, signal }) => json(200, await service.artifact('', name, signal)),
-    'POST /api/artifacts/{}/sharing': async ({ name, request, signal }) => {
+    'POST /api/artifacts/{}/sharing': async ({ name, request, creator, signal }) => {
       const { revision, mode } = await readJson(request, isSharingRequest);
-      return json(200, await service.sharing(name, revision, mode, signal));
+      return json(200, await service.sharing(name, revision, mode, creator, signal));
     },
 
     'GET /api/admin/contexts/{}': async ({ name, signal }) =>
@@ -113,9 +116,16 @@ export function createRoutes(service: Service, manage: boolean): Routes {
       const edit = await readJson(request, isContextEdit, maxDocument);
       return json(200, await service.editContext(edit, signal));
     },
-    'POST /api/admin/tasks/{}/knowledge': async ({ name, request, signal }) => {
+    'GET /api/admin/projects/{}/settings': async ({ name, signal }) =>
+      json(200, await service.projectSettings(name, within(signal, 90_000))),
+    // Needs no key. A confirmed change that is sent again finds its pull request by the preview.
+    'POST /api/admin/projects/{}/settings': async ({ name, request, creator, signal }) => {
+      const edit = await readJson(request, isProjectEdit, maxDefinition);
+      return json(200, await service.editProject(name, edit, creator, within(signal, 120_000)));
+    },
+    'POST /api/admin/tasks/{}/knowledge': async ({ name, request, creator, signal }) => {
       const knowledge = await readJson(request, isKnowledgeRequest);
-      return json(200, await service.proposeKnowledge(name, knowledge, signal));
+      return json(200, await service.proposeKnowledge(name, knowledge, creator, signal));
     },
   };
 }

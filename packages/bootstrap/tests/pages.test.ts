@@ -192,7 +192,7 @@ async function deliver(service: Service, title: string): Promise<string> {
 
 async function publish(service: Service, id: string): Promise<Task> {
   const { revision, preview } = await service.previewPage(id, 'guide');
-  return service.publishPage(id, revision, 'guide', preview);
+  return service.publishPage(id, revision, 'guide', preview, person);
 }
 
 function releaseOf({ revision, page_pending: pending }: Task): PageReleaseRequest {
@@ -216,12 +216,12 @@ test('a lost write stays on hold without access, and only a new confirmation wri
   const release = releaseOf(held);
   // Without access, the listing is just as empty as it is without the page.
   site.access = 'none';
-  await assert.rejects(second.releasePage(id, release), { code: 'external', message: /閲覧権限/ });
+  await assert.rejects(second.releasePage(id, release, person), { code: 'external', message: /閲覧権限/ });
   assert.deepEqual(await second.get(id), held);
   await assert.rejects(second.previewPage(other, 'guide'), { code: 'conflict', message: /未確認の反映/ });
 
   site.access = 'all';
-  await second.releasePage(id, release);
+  await second.releasePage(id, release, person);
   assert.equal(site.writes, 1);
 
   const third = await restart();
@@ -256,7 +256,7 @@ test('a created page that was renamed stays on hold until a person has found it'
   assert.equal(held.page_pending?.id, undefined);
   const release = releaseOf(held);
   // The title leads nowhere now. Only the missing confirmation prevents a second page.
-  await assert.rejects(second.releasePage(id, { ...release, absent: false }), {
+  await assert.rejects(second.releasePage(id, { ...release, absent: false }, person), {
     code: 'invalid',
     message: /改名・移動先.*分からなければ解除せず/,
   });
@@ -265,8 +265,11 @@ test('a created page that was renamed stays on hold until a person has found it'
 
   // The person has found the edition, and the page has its title again.
   site.page = page;
-  await assert.rejects(second.releasePage(id, release), { code: 'external', message: /保留を続けます/ });
-  const done = await second.reconcilePage(id, held.revision, place.created);
+  await assert.rejects(second.releasePage(id, release, person), {
+    code: 'external',
+    message: /保留を続けます/,
+  });
+  const done = await second.reconcilePage(id, held.revision, place.created, person);
   assert.equal(done.page_pending, undefined);
   assert.equal(done.page_results?.[0]?.edition, release.edition);
   assert.equal(site.writes, 1);
@@ -288,11 +291,14 @@ test('a created page that is hidden from the account is never taken for a lost w
   // With the parent alone, the page is not found and the listing is empty.
   for (const access of ['parent', 'none', 'all'] as const) {
     site.access = access;
-    await assert.rejects(second.releasePage(id, release), { code: 'external', message: /保留を続けます/ });
+    await assert.rejects(second.releasePage(id, release, person), {
+      code: 'external',
+      message: /保留を続けます/,
+    });
   }
   assert.deepEqual(await second.get(id), held);
 
-  const done = await second.reconcilePage(id, held.revision, '');
+  const done = await second.reconcilePage(id, held.revision, '', person);
   assert.equal(done.page_pending, undefined);
   assert.equal(done.page_results?.[0]?.edition, release.edition);
   assert.equal((await (await restart()).previewPage(id, 'guide')).action, 'verify');

@@ -21,10 +21,13 @@ const usageLimit = [
   'rate limit',
   'too many requests',
   'usage limit',
+  'spend cap',
   'quota exceeded',
   'credit balance',
   '429 too',
 ];
+/** A kind that Claude Code reports, and a sentence of Codex. */
+const congestion = ['overloaded_error', 'model is at capacity'];
 
 /**
  * Explains why a CLI failed. Never returns any of its text, which can contain
@@ -43,15 +46,21 @@ export function classify(out: RunResult): Result {
     );
   }
   if (has(usageLimit)) {
-    return fail('limit', '利用上限またはレート制限に達しました。時間を置いて再開してください。');
+    return fail(
+      'limit',
+      '利用上限またはレート制限に達しました。時間を置いて再開し、続く場合は契約か組織の上限を確認してください。',
+    );
   }
   if (out.truncated === true) return fail('output_limit', 'CLI の出力が上限を超えました。');
   if (endedBySignal(out.code)) {
     return fail('process', 'CLI の起動または実行に失敗しました。イメージ内の CLI を確認してください。');
   }
+  if (has(congestion)) {
+    return fail('cli', 'AI の提供元が混雑しています。時間を置いて再開してください。');
+  }
   return fail(
     'cli',
-    `CLI が正常に終了しませんでした（終了コード ${out.code}）。モデルと接続先を確認してください。`,
+    `CLI が正常に終了しませんでした（終了コード ${out.code}）。指定のモデルを今の契約で使えるかと、接続先を確認してください。`,
   );
 }
 
@@ -76,12 +85,13 @@ function diagnostics({ stderr, stdout }: RunResult): string {
 }
 
 function eventMessages(event: Record<string, unknown>): unknown[] {
-  const { error, errors, result, subtype } = event;
+  const { api_error_type: kind, error, errors, result, subtype } = event;
   switch (event.type) {
     case 'result': {
       // The text of a successful turn is the answer of the model.
       const failed = event.is_error === true || subtype !== 'success';
-      return [subtype, ...(Array.isArray(errors) ? errors : []), ...(failed ? [result] : [])];
+      // The text does not always name the kind, such as "You've hit your weekly limit".
+      return [subtype, ...(Array.isArray(errors) ? errors : []), ...(failed ? [kind, result] : [])];
     }
     case 'error':
       return [event.message];

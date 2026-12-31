@@ -16,7 +16,9 @@ import {
   halted,
   lacksCheck,
   latest,
+  overruled,
   pendingParts,
+  sameTrials,
   sentBack,
   shorten,
   target,
@@ -106,13 +108,15 @@ test('a request to revise is open until the author replies to that version', () 
   assert.equal(sentBack({ ...kept, amendments }, 'd1'), false);
 });
 
+function run(revision: number, digest: string): Verification {
+  return { id: `v${revision}`, revision, candidate_id: `id-${digest}`, digest, count: 1 };
+}
+
+function trial(revision: number, stopped = false): Output {
+  return { ref: `task@${revision}`, kind: 'trial', digest: 'a', title: '試作', withdrawn: stopped };
+}
+
 test('a stopped trial holds back its content, not other versions', () => {
-  const run = (revision: number, digest: string): Verification => {
-    return { id: `v${revision}`, revision, candidate_id: `id-${digest}`, digest, count: 1 };
-  };
-  const trial = (revision: number, stopped = false): Output => {
-    return { ref: `task@${revision}`, kind: 'trial', digest: 'a', title: '試作', withdrawn: stopped };
-  };
   const verifications = [run(3, 'd1'), run(6, 'd2'), run(9, 'd1')];
   const task = newTask({ verifications, outputs: [trial(4, true), trial(7)] });
   assert.equal(halted(task, 'd1')?.ref, 'task@4');
@@ -127,6 +131,51 @@ test('a stopped trial holds back its content, not other versions', () => {
   assert.equal(halted(amended, 'd1'), undefined, 'stopped under other criteria');
   assert.equal(halted({ ...task, verifications: [] }, 'd3')?.ref, 'task@4', 'unknown content');
   assert.equal(halted({ ...task, outputs: [{ ...trial(4, true), kind: 'page' }] }, 'd1'), undefined);
+});
+
+test('the trials of one change belong together only under the same criteria', () => {
+  const verifications = [run(3, 'd1'), run(9, 'd2'), run(12, 'd1')];
+  const page: Output = { ...trial(14), kind: 'page' };
+  const task = newTask({ verifications, outputs: [trial(4), trial(6), trial(10), trial(13), page] });
+  const together = (changes: Partial<Task>, output: Output): string[] =>
+    sameTrials({ ...task, ...changes }, output).map(({ ref }) => ref);
+
+  for (const revision of [4, 6, 13]) {
+    assert.deepEqual(together({}, trial(revision)), ['task@4', 'task@6', 'task@13']);
+  }
+  assert.deepEqual(together({}, trial(10)), ['task@10'], 'another version');
+  assert.deepEqual(together({}, page), ['task@14'], 'another kind of result');
+  const amended = { amendments: [{ revision: 5, number: 2, after: '注文を残す' }] };
+  assert.deepEqual(together(amended, trial(4)), ['task@4'], 'the earlier criteria');
+  assert.deepEqual(together(amended, trial(13)), ['task@6', 'task@13'], 'the current criteria');
+  assert.deepEqual(together({ verifications: [] }, trial(4)), ['task@4'], 'unknown content');
+});
+
+test('a rejection overrules every pass of the same change, but no other decision', () => {
+  const record = (id: string, digest: string, changes: Partial<DecisionRecord> = {}): DecisionRecord => ({
+    id,
+    candidate_id: `id-${digest}`,
+    digest,
+    inputs: '',
+    reports: {},
+    judgment: { verdict: 'pass', action: '条件を満たします', responses: [] },
+    ...changes,
+  });
+  const decisions = [
+    record('first', 'd1'),
+    record('again', 'd1'),
+    record('repair', 'd1', { judgment: { verdict: 'change', action: '直します', responses: [] } }),
+    record('amended', 'd1', { conditions_revision: 12 }),
+    record('other', 'd2'),
+  ];
+  const overruledBy = (ref: string, mode: Feedback['mode']): string[] => {
+    const task = newTask({ decisions, feedback: [{ revision: 20, ref, mode, reason: '' }] });
+    return decisions.filter((entry) => overruled(task, entry)).map(({ id }) => id);
+  };
+  assert.deepEqual(overruledBy('decision-1', 'reject'), ['first', 'again']);
+  assert.deepEqual(overruledBy('decision-2', 'reject'), ['first', 'again']);
+  assert.deepEqual(overruledBy('decision-4', 'reject'), ['amended']);
+  assert.deepEqual(overruledBy('decision-1', 'clear'), []);
 });
 
 test('a missing check stays missing for the same version and criteria', () => {

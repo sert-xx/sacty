@@ -9,9 +9,9 @@ import { correctionText, repairText } from '../../src/policy.js';
 import {
   checked,
   currentJudgment,
+  decisionNotes,
   decisionReports,
   earlierPosition,
-  notesWithUnasked,
   openProblems,
   retracted,
   standingRepair,
@@ -72,7 +72,7 @@ test('without the setting, earlier problems are neither asked about nor handed o
   assert.deepEqual(asked(task), []);
   assert.equal(standingRepair(task, ''), '');
   assert.equal(retracted(task, 'd1'), false);
-  assert.deepEqual(notesWithUnasked({ ...task, check_notes: ['記録'] }), ['記録']);
+  assert.deepEqual(decisionNotes({ ...task, check_notes: ['記録'] }), ['記録']);
 });
 
 test('a problem explains where it came from', () => {
@@ -99,10 +99,16 @@ test('problems over the limit are reported and asked about later', () => {
   const task = repaired(...many);
   assert.equal(asked(task).length, maxEarlier);
   assert.match(decisionReports(task).earlier.summary, /8 件です。.*残りの 2 件/);
-  const notes = notesWithUnasked({ ...task, check_notes: ['記録'] });
+  const notes = decisionNotes({ ...task, check_notes: ['記録'] });
   assert.equal(notes.length, 2);
   assert.match(notes[1], /2 件/);
-  assert.deepEqual(notesWithUnasked({ ...task, check_notes: notes }), notes);
+  assert.deepEqual(decisionNotes({ ...task, check_notes: notes }), notes);
+
+  // What one decision repeats is no longer true of the next one.
+  const repeated = decisionNotes({ ...task, check_notes: notes }, '総合判断 1 と同じです。');
+  assert.equal(repeated.length, 3);
+  assert.match(repeated[2], /総合判断 1 と同じです。$/);
+  assert.deepEqual(decisionNotes({ ...task, check_notes: repeated }), notes);
 
   const answered = decide(task, { responses: replies(...Array<'keep'>(maxEarlier).fill('keep')) });
   assert.deepEqual(positions(withVersion(answered, 'd3')).slice(0, 2), ['decision-1:7', 'decision-1:8']);

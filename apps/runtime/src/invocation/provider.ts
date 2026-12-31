@@ -65,6 +65,17 @@ export interface Launch {
   env: Record<string, string>;
   /** Where the CLI writes its answer. Empty if it prints the answer. */
   last: string;
+  /** The CLI prints its whole work, and only the end of it is needed. See `RunReader`. */
+  streamed?: boolean;
+}
+
+/**
+ * Whether Claude Code prints its whole work, and not only the report about it.
+ * Only that format tells a used up plan from a short rate limit, and only a login
+ * has a plan.
+ */
+export function printsWork(mode: Credential['mode'] | undefined): boolean {
+  return mode === 'subscription';
 }
 
 /** Prepares one CLI. A provider only differs in this function and in how its output is read. */

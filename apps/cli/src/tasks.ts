@@ -1,7 +1,7 @@
 import { describeFailure } from '@sacty/application/errors';
 import { namePattern } from '@sacty/contracts/config';
 import type { Check } from '@sacty/contracts/job';
-import type { Task } from '@sacty/contracts/task';
+import type { HistoryEvent, Task } from '@sacty/contracts/task';
 import { completeSelection, knownSelection } from '@sacty/domain/job';
 
 import type { Command } from './command.js';
@@ -9,7 +9,7 @@ import { invalid, splitTask } from './extra/arguments.js';
 import { printJson, printLines, row, terminalText } from './extra/output.js';
 import { CommandOptions, stated } from './options.js';
 import { comparisonLines } from './show/comparison.js';
-import { baselineRecord, creatorName, localTime, taskStatus } from './show/labels.js';
+import { baselineRecord, creatorName, localTime, operatorName, taskStatus } from './show/labels.js';
 import { table } from './table.js';
 
 const maxTasks = 200;
@@ -47,11 +47,7 @@ export const history: Command = {
       printJson(context, events);
       return;
     }
-    const lines = events.map(
-      ({ revision, at, kind, detail }) =>
-        `r${String(revision).padEnd(4)} ${localTime(at)}  ${kind.padEnd(14)}  ${detail}`,
-    );
-    printLines(context, lines);
+    printLines(context, events.map(eventLine));
   },
 };
 
@@ -128,6 +124,15 @@ function patchCommand(name: string, deliver: boolean): Command {
       context.write(context.interactive ? terminalText(text) : text);
     },
   };
+}
+
+/**
+ * The operator always has a cell of its own before the detail, and later lines
+ * are indented. A note or a reply of an agent can therefore name nobody as one.
+ */
+function eventLine({ revision, at, kind, detail, by }: HistoryEvent): string {
+  const text = row(operatorName(by), detail.replace(/\n/g, '\n      '));
+  return `r${String(revision).padEnd(4)} ${localTime(at)}  ${kind.padEnd(14)}  ${text}`;
 }
 
 /** The checks on the base are no evidence for a change, so they are only pointed to. */

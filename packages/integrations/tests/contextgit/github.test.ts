@@ -93,7 +93,9 @@ test('a lesson becomes one draft even if every reply is lost', async () => {
   const confirmed = { ...edit, preview: preview.preview };
   const saved = await contexts.propose(current, confirmed, proposal);
   assert.equal(saved.url, `https://github.com/${remote}/pull/7`);
+  assert.equal(saved.pull, 'open');
   assert.deepEqual(await contexts.propose(current, confirmed, proposal), saved);
+  assert.equal(github.written('commits').length, 1);
 
   const branch = `sacty-v2/context-${preview.preview.slice(0, 24)}`;
   assert.deepEqual(github.written('refs'), [{ ref: `refs/heads/${branch}`, sha: saved.commit }]);
@@ -103,6 +105,33 @@ test('a lesson becomes one draft even if every reply is lost', async () => {
   assert.equal(pull.head, branch);
   assert.equal(pull.base, 'main');
   assert.doesNotMatch(JSON.stringify(github.writes), /study/);
+});
+
+test('a repeated confirmation finds its pull request whatever happened to it', async () => {
+  const events: [string, (github: FakeGitHub) => void][] = [
+    ['open', (github) => (github.head = 'e'.repeat(40))],
+    ['closed', (github) => github.finish(false)],
+    ['merged', (github) => github.finish(true)],
+  ];
+  for (const [state, happen] of events) {
+    const fixture = prepare();
+    const { github, contexts, current } = fixture;
+    const { edit, proposal } = await lesson(fixture);
+    const { preview } = await contexts.propose(current, edit, proposal);
+    const confirmed = { ...edit, preview };
+    const saved = await contexts.propose(current, confirmed, proposal);
+    happen(github);
+    assert.deepEqual(await contexts.propose(current, confirmed, proposal), { ...saved, pull: state }, state);
+
+    // The same branch does not make another confirmation valid.
+    const changed = { ...proposal, evidence: 'other' };
+    await assert.rejects(contexts.propose(current, confirmed, changed), failsWith('conflict'), state);
+    const withdrawn = { ...proposal, permit: () => Promise.reject(new Error('共有を停止しました')) };
+    await assert.rejects(contexts.propose(current, confirmed, withdrawn), /共有を停止しました/, state);
+    for (const kind of ['commits', 'refs', 'pulls'] as const) {
+      assert.equal(github.written(kind).length, 1, `${state} ${kind}`);
+    }
+  }
 });
 
 test('a proposal is bound to its evidence, its versions and its permission', async () => {
@@ -181,6 +210,12 @@ test('a decision can follow its branch but a lesson cannot', async () => {
   const saved = await contexts.propose(current, { ...rule, preview: second.preview }, decision);
   assert.match(String(github.written('pulls')[0].body), /プロジェクト `sample` の判断/);
   assert.ok(saved.url);
+
+  // The confirmed version is neither the one of the task nor the latest one.
+  github.finish(true);
+  const repeated = await contexts.propose(current, { ...rule, preview: second.preview }, decision);
+  assert.deepEqual(repeated, { ...saved, pull: 'merged' });
+  assert.equal(github.written('pulls').length, 1);
 });
 
 test('a name used by an unread project is refused without naming the project', async () => {
@@ -221,6 +256,10 @@ test('a change by a person can refer to an issue', async () => {
   assert.equal(pull.head, `feat/issue-12-context-${preview.slice(0, 12)}`);
   assert.match(String(pull.body), /Closes #12$/);
   await assert.rejects(contexts.edit(current, { ...change, issue: 13, preview }), failsWith('conflict'));
+
+  github.finish(false);
+  assert.equal((await contexts.edit(current, { ...change, preview })).pull, 'closed');
+  assert.equal(github.written('pulls').length, 1);
 });
 
 test('a direct change needs the displayed commit on GitHub too', async () => {

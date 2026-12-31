@@ -1,11 +1,12 @@
-import type { Auth, Material } from '@sacty/contracts/config';
+import type { Auth } from '@sacty/contracts/config';
 import { version as contract } from '@sacty/contracts/job';
 import type { Credential, Instructions, Problem, Request } from '@sacty/contracts/job';
 import type { Stage } from '@sacty/contracts/policy';
 import type { Task, Version } from '@sacty/contracts/task';
 import { nextStep } from '@sacty/domain/behavior';
 import { supportsDiscovery, validateCredential, validateRequest } from '@sacty/domain/job';
-import { changeChecks, formatter, preflight } from '@sacty/domain/project';
+import { changeChecks, fixedAssignment, formatter, preflight } from '@sacty/domain/project';
+import { guidanceOf, noGuidance } from '@sacty/domain/switching';
 import { orchestrated } from '@sacty/domain/task';
 
 import { confirmDecisions, confirmRuns, readBase, workingDelta, workingFiles } from '../content.js';
@@ -50,10 +51,6 @@ const rejections: Partial<Record<ApplicationErrorCode, string>> = {
   scope: 'inspection_basis',
   invalid: 'request',
 };
-
-const noGuidance: Material = { rules: [], skills: {} };
-/** The stages that follow the rules of another one. */
-const guides: Partial<Record<Stage, Stage>> = { observe: 'review', replan: 'plan' };
 
 /**
  * Builds the request of the active attempt from the stored state and from what
@@ -140,15 +137,15 @@ async function agentWork(
   signal: AbortSignal | undefined,
 ): Promise<Work> {
   const { task, pinned } = turn;
+  const { agent: reserved, totals_only: totals } = activeAttempt(task);
   const { material } = await fixedContext(deps.tasks, task);
-  // Dividing the rest of the work is up to the orchestrator as well.
-  const role = pinned.roles[stage === 'replan' ? 'decide' : stage];
+  // The reservation has decided the provider. Without a record, it is the one that the stage starts with.
+  const role = fixedAssignment(pinned, stage, reserved?.provider);
   const carried = pinned.project.carry_corrections === true && orchestrated(task);
   if (role === undefined || carried !== (task.carry_corrections === true)) {
     throw new ApplicationError('snapshot');
   }
-  // The choice of an environment has no rules.
-  const context = material.stages[guides[stage] ?? stage] ?? noGuidance;
+  const context = guidanceOf(material.stages, stage);
   // Only a shared environment holds the files that these skills consist of.
   if (context.pack !== undefined && task.workspace === undefined) {
     throw new ApplicationError('invalid', packUnsupported);
@@ -165,6 +162,8 @@ async function agentWork(
     discovery: discovery && task.notes_only !== true && supportsDiscovery(stage),
     format: implementing && task.environment ? formatter(pinned, version?.delta ?? {}) : undefined,
     carry_corrections: carried && (implementing || stage === 'decide'),
+    // Only a record has a place for them, and the other side may have refused them.
+    ...(reserved !== undefined && totals !== true && { usage_details: true }),
   };
 }
 

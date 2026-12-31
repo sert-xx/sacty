@@ -1,8 +1,8 @@
 import type { Backend, WorkspaceBackend } from '@sacty/contracts/backend';
 import { defaultMemoryMiB } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
-import { maxRequest } from '@sacty/contracts/job';
-import type { Manifest, Problem, Result, Source, Spec, Status } from '@sacty/contracts/job';
+import { maxRequest, Outage } from '@sacty/contracts/job';
+import type { Manifest, Problem, Request, Result, Source, Spec, Status } from '@sacty/contracts/job';
 import type { Attempt, Pinned, Task } from '@sacty/contracts/task';
 import { validateManifest } from '@sacty/domain/job';
 import { earlyObserver } from '@sacty/domain/task';
@@ -22,6 +22,8 @@ import {
   foreignEnvironment,
   unusableReply,
 } from './connection.js';
+import { handOver } from './handover.js';
+import { record, unstarted } from './ledger.js';
 import { buildRequest } from './request.js';
 import { reserveObservers } from './reserve.js';
 import { countLoad, countRequest } from './traffic.js';
@@ -34,6 +36,9 @@ const overdue: Readonly<Problem> = {
   code: 'deadline',
   message: '制限時間を超えたため、結果を採用せずに実行環境を回収します。完了済みの成果は残ります。',
 };
+
+const withoutDetails =
+  '実行先が使用量の内訳に対応していない可能性があるため、内訳を求めずに同じ試行を照合します';
 
 /** Base64 leaves three quarters of a transfer to the files. Their paths take a little more. */
 const loadMiB = Math.floor((maxRequest * 3) / 4 / 1024 ** 2);
@@ -165,9 +170,9 @@ async function submit(
   const { dispatched, spec } = activeAttempt(task);
   const built = await buildRequest(deps, turn, signal);
   if ('problem' in built) {
-    // Without a credential, this observer has never started, so the verification beside it can go on.
-    const spared = !dispatched && built.problem.code === 'auth' && earlyObserver(task);
-    return spared ? postpone(task, built.problem) : problem(task, built.problem);
+    // Without a credential, this attempt has never started. After a request, nobody can tell.
+    const unusable = !dispatched && built.problem.code === 'auth';
+    return unusable ? withoutLogin(turn, built.problem) : problem(task, built.problem);
   }
   const { request } = built;
   if (!dispatched) {
@@ -175,10 +180,58 @@ async function submit(
     countRequest(next.traffic, request);
     return proceed(next, 'dispatch', '試行IDと入力の版を記録しました');
   }
-  const reply = await callBackend((limit) => backend.submit(spec, request, limit), signal);
+  let reply: Status;
+  try {
+    reply = await callBackend((limit) => backend.submit(spec, request, limit), signal);
+  } catch (error) {
+    if (error instanceof ExecutionFailure) return undelivered(deps, task, request, error);
+    throw error;
+  }
   const { phase } = confirmStatus(reply, spec);
   if (phase !== 'running' && phase !== 'finished') throw unusableReply();
   return proceed(contacted(task, { confirmed: true }), 'started', 'ワーカーが入力を受け付けました');
+}
+
+/**
+ * The credential of the reserved provider cannot be used, so the other one may
+ * take over. A task without records keeps the code and the outcome it always had.
+ */
+function withoutLogin(turn: Turn, failure: Problem): Transition {
+  const { task } = turn;
+  if (activeAttempt(task).agent === undefined) {
+    // The verification beside an early observer can go on.
+    return earlyObserver(task) ? postpone(task, failure) : problem(task, failure);
+  }
+  return handOver(task, { ...failure, code: Outage.auth }, unstarted, turn, task.problem);
+}
+
+/**
+ * Plans what follows a request that got no answer. An older manager or runtime
+ * refuses the wish for details of the usage before any work starts, so the same
+ * attempt asks without it. The next step still looks at the environment first,
+ * and the attempt can only start once.
+ */
+function undelivered(
+  deps: Pick<Dependencies, 'now'>,
+  task: Task,
+  { usage_details: asked }: Request,
+  failure: ExecutionFailure,
+): Transition {
+  const attempt = activeAttempt(task);
+  const failed = faulted(deps, task, failure);
+  // It was too large to leave this side, so no version of the other side is the cause.
+  if (exceedsTransfer(failure.cause)) {
+    return { ...failed, next: record(failed.next, attempt, unstarted, failed.rejected) };
+  }
+  if (asked === true && failure.code === 'invalid') {
+    const next = structuredClone(task);
+    activeAttempt(next).totals_only = true;
+    return proceed(next, 'usage_totals', withoutDetails);
+  }
+  // Some runtimes only report that they have not started. The first time, that can be anything.
+  const repeated = failure.code === 'unavailable' && attempt.faults !== undefined;
+  if (asked === true && repeated) activeAttempt(failed.next).totals_only = true;
+  return failed;
 }
 
 /** What the environment has to contain. Only the settings fixed at intake select it. */

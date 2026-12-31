@@ -17,7 +17,14 @@ export type RepositoryPermission = 'granted' | 'anonymous' | 'denied';
  * reads a URL, so that a connection and every later confirmation use one rule.
  */
 export interface GitRules {
+  /** Whether two URLs count as one for a permission. Different ones can still lead to one repository. */
   sameRepository(a: string, b: string): boolean;
+  /**
+   * The repository on GitHub that a URL leads to, as owner/name, also through
+   * another host of GitHub. Only use it to refuse something. If the rules leave
+   * it out, `sameRepository` alone decides.
+   */
+  onGitHub?(repository: string): string | undefined;
   /** Without the URL of a registration, only an explicit list can permit a repository. */
   permission(repository: string, registered?: string): RepositoryPermission;
   /** Expects the real path, as it was recorded when the directory was read. */

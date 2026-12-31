@@ -25,6 +25,8 @@
 //   GET  /api/admin/contexts/{name}            ContextFiles（admin が必要）
 //   POST /api/admin/context-edit               ContextEditInput → ContextChange（admin が必要）
 //   POST /api/admin/tasks/{id}/knowledge       KnowledgeInput → KnowledgePreview（admin が必要）
+//   GET  /api/admin/projects/{name}/settings   ProjectSettings（admin が必要。呼ぶたびに Git を読む）
+//   POST /api/admin/projects/{name}/settings   ProjectEdit → ProjectEditResult（admin が必要）
 //
 // key で重複を防げるのは新規依頼と知識案の依頼だけ。同じ内容の再送には同じ key を使う。
 // 同じ key で内容を変えると 409 になる。Issue からの依頼は key によらず Issue ごとに 1 件。
@@ -38,4 +40,5 @@ export type * from './types/artifact';
 export type * from './types/catalog';
 export type * from './types/context';
 export type * from './types/record';
+export type * from './types/settings';
 export type * from './types/task';

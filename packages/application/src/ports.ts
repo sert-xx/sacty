@@ -1,6 +1,7 @@
 import type { Store } from '@sacty/contracts/store';
 
 import type { CompareDecisions, Contexts } from './ports/contexts.js';
+import type { Definitions, ProposalRecords } from './ports/definitions.js';
 import type { Execution, Images } from './ports/execution.js';
 import type { GitHub } from './ports/github.js';
 import type { Pages } from './ports/pages.js';
@@ -9,6 +10,16 @@ import type { ReadSettings, Secrets } from './ports/settings.js';
 import type { CreateDiff, Sources, StatedVersions } from './ports/sources.js';
 
 export type { CompareDecisions, Contexts, ContextSelection, KnowledgeProposal } from './ports/contexts.js';
+export type {
+  DefinitionReading,
+  Definitions,
+  EarlierProposal,
+  FoundProposal,
+  PreparedChange,
+  ProposalRecord,
+  ProposalRecords,
+  RegisteredSource,
+} from './ports/definitions.js';
 export { exceedsTransfer, executionCode, type Execution, type Images } from './ports/execution.js';
 export {
   publicationFailure,
@@ -51,6 +62,10 @@ export interface Ports {
   contexts: Contexts;
   /** Without it, no request for a project that a URL registers can be accepted. */
   projects?: Projects;
+  /** Without it, the definition of a registered project can neither be shown as text nor changed. */
+  definitions?: Definitions;
+  /** Without it, a change of a definition can be checked but not sent, because nobody could be named for it. */
+  proposalRecords?: ProposalRecords;
   compareDecisions: CompareDecisions;
   images: Images;
   execution: Execution;

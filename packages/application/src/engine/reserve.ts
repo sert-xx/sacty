@@ -1,10 +1,12 @@
+import type { ProviderName } from '@sacty/contracts/config';
 import { newId } from '@sacty/contracts/digest';
-import type { Spec } from '@sacty/contracts/job';
+import type { Problem, Spec } from '@sacty/contracts/job';
 import type { Stage } from '@sacty/contracts/policy';
 import type { Attempt, Pinned, Space, Task } from '@sacty/contracts/task';
 import { lifetime } from '@sacty/domain/job';
 import { missingReports } from '@sacty/domain/policy';
-import { changeChecks, preflight } from '@sacty/domain/project';
+import { changeChecks, fixedAssignment, preflight } from '@sacty/domain/project';
+import { assignTogether, needsFreshSpace } from '@sacty/domain/switching';
 import {
   decision,
   orchestrated,
@@ -17,13 +19,24 @@ import {
 
 import { ApplicationError } from '../errors.js';
 import type { Dependencies } from '../service.js';
-import { retainOwner, type Transition } from '../transitions.js';
+import { retainOwner, revoke, type Transition } from '../transitions.js';
+import { fixAgent } from './ledger.js';
 import { activeAttempt, type Outcome, type Turn } from './turn.js';
 
 type ReserveDependencies = Pick<Dependencies, 'now'>;
 
 /** What distinguishes the attempts that are reserved together. */
 type Role = Pick<Attempt, 'lens' | 'part'>;
+
+/** The roles that start together. Without a provider, no agent is recorded for them. */
+interface Team {
+  provider?: ProviderName;
+  roles: readonly Role[];
+}
+
+const shortLived = '次の試行の実行時間を確保するため、確定済みの版から環境を作り直します';
+const otherProvider =
+  '担当の AI を替えるため、前の担当の途中の作業と認証を残さず、確定済みの版から環境を作り直します';
 
 // Added to the time limit of a worker, in seconds. The worker reports its own
 // timeout before the deadline, and its environment outlives both.
@@ -41,30 +54,38 @@ export function demand(task: Task): number {
 
 /**
  * Records the next attempts before anything starts, so that a restart finds
- * every environment that may exist. Rejects with `snapshot` if the state of the
- * task does not permit its stage.
+ * every environment that may exist. The agent and the prices of each attempt are
+ * decided here as well. Rejects with `snapshot` if the state of the task does not
+ * permit its stage.
  */
-export function reserve({ now }: ReserveDependencies, { task, pinned, slots }: Turn): Outcome {
+export function reserve({ now }: ReserveDependencies, turn: Turn): Outcome {
+  const { task, pinned, slots } = turn;
   const planned = plannedRoles(task, pinned).slice(0, Math.max(0, slots));
   if (planned.length === 0) return 'waiting';
+  const team = chooseTeam(turn, task.stage, planned);
+  if ('problem' in team) return revoke(task, team.problem);
+  const { provider, roles } = team;
   const at = now();
-  if (task.workspace !== undefined && endsEarly(task.workspace, pinned, at)) return rotate(task);
+  if (task.workspace !== undefined && endsEarly(task.workspace, pinned, at)) return rotate(task, shortLived);
+  if (provider !== undefined && needsFreshSpace(task, provider)) return rotate(task, otherProvider);
 
   const next = structuredClone(task);
   if (pinned.backend.workspace === 'task') next.workspace ??= newSpace(task, pinned, at);
   const { workspace, stage } = next;
-  const [active, ...peers] = planned.map((role) => {
+  const reserved = roles.map((role) => {
     const own = { id: newId(), stage, ttl_seconds: pinned.timeout + lifetimeMargin };
     // Within a shared environment, only the identity of the attempt is new.
     const spec: Spec = { image: pinned.backend.image, ...workspace?.spec, ...own };
-    return newAttempt(task, pinned, at, { ...role, spec });
+    return newAttempt(turn, at, provider, { ...role, spec });
   });
+  const [active, ...peers] = reserved.map(({ attempt }) => attempt);
   next.active = active;
   if (peers.length > 0) next.peers = peers;
   next.state = 'running';
-  next.runs += planned.length;
-  const detail = `${describe(stage, planned)} の実行を予約しました`;
-  return { next, change: { event: { kind: 'reserved', detail } } };
+  next.runs += reserved.length;
+  const detail = `${describe(stage, roles)} の実行を予約しました`;
+  const objects = reserved.flatMap((fixed) => fixed.objects);
+  return { next, change: { event: { kind: 'reserved', detail }, objects } };
 }
 
 /** Whether observers may read the version while its verification is still running. */
@@ -104,19 +125,43 @@ export function reserveObservers({ now }: ReserveDependencies, turn: Turn, passe
   const free = Math.min(slots, settings.config.defaults.concurrency - 1 - peers.length);
   if (free < 1) return 'spare';
 
-  const reserved = lenses.slice(0, free);
-  const observers = reserved.map((lens) =>
-    newAttempt(task, pinned, at, {
+  const planned = lenses.slice(0, free).map((lens) => ({ lens }));
+  const team = chooseTeam(turn, 'observe', planned);
+  // Neither a stop nor another environment may end the verification, so both wait until it is over.
+  if ('problem' in team) return 'waiting';
+  const { provider, roles } = team;
+  if (provider !== undefined && needsFreshSpace(task, provider)) return 'waiting';
+
+  const reserved = roles.map((role) =>
+    newAttempt(turn, at, provider, {
+      ...role,
       spec: { ...spec, id: newId(), stage: 'observe' },
-      lens,
       verify_id: spec.id,
     }),
   );
   const next = structuredClone(task);
-  next.peers = [...(next.peers ?? []), ...observers];
-  next.runs += observers.length;
-  const detail = `最後の検証と並行してコードを確認します。${reserved.join('、')}`;
-  return { next, change: { event: { kind: 'overlap', detail } } };
+  next.peers = [...(next.peers ?? []), ...reserved.map(({ attempt }) => attempt)];
+  next.runs += reserved.length;
+  const names = roles.flatMap(({ lens }) => lens ?? []).join('、');
+  const detail = `最後の検証と並行してコードを確認します。${names}`;
+  const objects = reserved.flatMap((fixed) => fixed.objects);
+  return { next, change: { event: { kind: 'overlap', detail }, objects } };
+}
+
+/**
+ * Selects one provider for attempts that would run together, or tells why nobody
+ * can do them. A verification has no agent. A task without records keeps working
+ * with the agents that its stages start with, as it was accepted.
+ */
+function chooseTeam(
+  { task, pinned, settings }: Turn,
+  stage: Stage,
+  roles: readonly Role[],
+): Team | { problem: Problem } {
+  if (stage === 'verify' || task.attempts === undefined) return { roles };
+  const works = roles.map((role) => ({ ...role, role, stage, digest: target(task) }));
+  const team = assignTogether(task, works, pinned, settings.config);
+  return 'problem' in team ? team : { provider: team.provider, roles: team.works.map(({ role }) => role) };
 }
 
 /** The attempts that the stage needs, in the order in which they get the free slots. */
@@ -145,21 +190,24 @@ function plannedRoles(task: Task, pinned: Pinned): Role[] {
   return missing.slice(0, demand(task)).map((lens) => ({ lens }));
 }
 
+/** An attempt with its agent, and the prices that have to be saved together with it. */
 function newAttempt(
-  task: Task,
-  { timeout }: Pinned,
+  { task, pinned, settings }: Turn,
   at: number,
-  attempt: Role & Pick<Attempt, 'spec' | 'verify_id'>,
-): Attempt {
-  return {
-    ...attempt,
+  provider: ProviderName | undefined,
+  own: Role & Pick<Attempt, 'spec' | 'verify_id'>,
+): ReturnType<typeof fixAgent> {
+  const attempt: Attempt = {
+    ...own,
     digest: target(task),
     started: at,
-    deadline: at + (timeout + deadlineMargin) * 1000,
+    deadline: at + (pinned.timeout + deadlineMargin) * 1000,
     created: false,
     confirmed: false,
     dispatched: false,
   };
+  const assignment = provider && fixedAssignment(pinned, own.spec.stage, provider);
+  return fixAgent(task, attempt, assignment, settings.config.pricing);
 }
 
 function newSpace({ remote_source: remote, stage }: Task, { backend, timeout }: Pinned, at: number): Space {
@@ -180,13 +228,12 @@ function endsEarly({ expires }: Space, { timeout }: Pinned, at: number): boolean
   return expires <= at + (timeout + lifetimeMargin) * 1000;
 }
 
-function rotate(task: Task): Transition {
+function rotate(task: Task, detail: string): Transition {
   const next = structuredClone(task);
   retainOwner(next);
   if (next.workspace !== undefined) next.workspace.retire = true;
   next.state = 'cleaning';
   next.after = 'queued';
-  const detail = '次の試行の実行時間を確保するため、確定済みの版から環境を作り直します';
   return { next, change: { event: { kind: 'rotate', detail } } };
 }
 

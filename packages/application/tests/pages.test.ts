@@ -7,6 +7,7 @@ import type { DecisionRecord, Deliverable } from '@sacty/contracts/policy';
 import { StoreError, type Object as StoredObject, type PageSlot, type Store } from '@sacty/contracts/store';
 import type {
   Artifact,
+  Creator,
   Feedback,
   Output,
   PagePreview,
@@ -25,7 +26,7 @@ import { artifactKind, createStudy } from '../src/outputs.js';
 import { createPagePublishing } from '../src/pages.js';
 import type { Pages, Settings } from '../src/ports.js';
 import { openTasks, type NewTask } from '../src/tasks.js';
-import { memoryStore, newTask, pinnedSettings, type MemoryStore } from './support.js';
+import { memoryStore, newTask, pinnedSettings, requester, reviewer, type MemoryStore } from './support.js';
 
 const auth: Auth = { mode: 'api-key', secret: 'synthetic-ref' };
 const lead: Agent = { provider: 'claude', model: 'synthetic-model' };
@@ -115,6 +116,20 @@ function receiptOf(page: PreparedPage): PageReceipt {
     edition: page.edition,
     text_hash: digest(page.document),
     body_hash: 'body',
+  };
+}
+
+/** Every operation of a test belongs to the same person, unless it names another. */
+function pagesFor(deps: Parameters<typeof createPagePublishing>[0], by: Creator = requester) {
+  const service = createPagePublishing(deps);
+  return {
+    ...service,
+    publishPage: (id: string, revision: number, name: string, preview: string, signal?: AbortSignal) =>
+      service.publishPage(id, revision, name, preview, by, signal),
+    reconcilePage: (id: string, revision: number, pageId: string, signal?: AbortSignal) =>
+      service.reconcilePage(id, revision, pageId, by, signal),
+    releasePage: (id: string, release: PageReleaseRequest, signal?: AbortSignal) =>
+      service.releasePage(id, release, by, signal),
   };
 }
 
@@ -208,7 +223,7 @@ function createWorld() {
     clock,
     config,
     deps,
-    service: createPagePublishing(deps),
+    service: pagesFor(deps),
     deliver,
     change,
     get,
@@ -289,10 +304,21 @@ test('a publication writes the confirmed preview once', async () => {
     world.store.events.map(({ kind }) => kind),
     ['delivered', 'page_pending', 'page_verified'],
   );
+  assert.deepEqual(
+    done.acts,
+    [2, 3].map((revision) => ({ revision, by: requester })),
+  );
 
   await assert.rejects(world.service.publishPage('a', 1, 'guide', preview), { code: 'conflict' });
   await assert.rejects(world.service.publishPage('a', done.revision, 'guide', preview), { code: 'conflict' });
   assert.equal(world.writes.length, 1);
+});
+
+test('a delivered text is published without the connection of an AI', async () => {
+  const world = createWorld();
+  await world.deliver('a', guide('概要'));
+  Object.assign(world.config, { providers: {}, agents: {} });
+  assert.equal((await publish(world, 'a')).page_results?.length, 1);
 });
 
 test('a confirmation is void once anything behind it has changed', async () => {
@@ -386,8 +412,8 @@ test('an unknown result blocks every writer until the page has been read back', 
   assert.equal(pending.page_pending.id, undefined);
   assert.equal(pending.page_results, undefined);
 
-  // Nothing besides the store survives a restart.
-  const service = createPagePublishing(world.deps);
+  // Nothing besides the store survives a restart. Another person takes over.
+  const service = pagesFor(world.deps, reviewer);
   const { revision, page_pending } = pending;
   await assert.rejects(service.previewPage('b', 'guide'), { code: 'conflict', message: /未確認の反映/ });
   await assert.rejects(service.previewPage('a', 'guide'), { code: 'action' });
@@ -406,6 +432,10 @@ test('an unknown result blocks every writer until the page has been read back', 
 
   world.pages.reconcile = reconcile;
   const done = await service.reconcilePage('a', revision, '81');
+  assert.deepEqual(done.acts, [
+    { revision: 2, by: requester },
+    { revision: 3, by: reviewer },
+  ]);
   assert.equal(done.page_pending, undefined);
   assert.equal(done.page_results?.[0]?.edition, page_pending.edition);
   assert.equal(world.writes.length, 1);
@@ -619,7 +649,7 @@ test('a text that is replaced during its publication is not written', async () =
     await world.revise('a', guide('訂正後の概要'));
     return world.deps.settings();
   };
-  const service = createPagePublishing({ ...world.deps, settings });
+  const service = pagesFor({ ...world.deps, settings });
   await assert.rejects(service.publishPage('a', 1, 'guide', preview), { code: 'conflict' });
 
   // The confirmation of the earlier text does not extend to the new one.
@@ -776,8 +806,7 @@ test('missing or replaced evidence and a failed store never lead to a write', as
   await world.deliver('origin', finding);
   await world.deliver('a', guide('概要'), { from: ['origin@1'] });
   const { preview } = await world.service.previewPage('a', 'guide');
-  const attempt = (deps = world.deps): Promise<Task> =>
-    createPagePublishing(deps).publishPage('a', 1, 'guide', preview);
+  const attempt = (deps = world.deps): Promise<Task> => pagesFor(deps).publishPage('a', 1, 'guide', preview);
 
   for (const name of ['a/artifact/a@1', 'a/pin', 'origin/artifact/origin@1', 'origin/pin']) {
     const original = world.store.contents.get(name);

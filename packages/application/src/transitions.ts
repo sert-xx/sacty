@@ -23,6 +23,11 @@ import type { Change } from './tasks.js';
 export interface Transition {
   next: Task;
   change: Change;
+  /**
+   * The code of the failure of the active attempt. Absent if its result was
+   * adopted, even if the task then waits for a person. Only for its record.
+   */
+  rejected?: string;
 }
 
 /**
@@ -58,7 +63,11 @@ export function finish(
  * used is requested once more. If it fails again, parallel attempts may still
  * finish before the task stops, because their results do not depend on it.
  */
-export function problem(task: Task, { code, message }: Problem): Transition {
+export function problem(task: Task, failure: Problem): Transition {
+  return { ...afterFailure(task, failure), rejected: failure.code };
+}
+
+function afterFailure(task: Task, { code, message }: Problem): Transition {
   const next = structuredClone(task);
   const { lens = '', part = 0 } = next.active ?? {};
   const failure = { code, message };
@@ -151,10 +160,11 @@ export function revoke(task: Task, reason: Readonly<Problem> = revoked): Transit
 export function postpone(task: Task, { code, message }: Problem): Transition {
   const next = structuredClone(task);
   const detail = `${next.active?.lens ?? ''} · ${message} 実行中の検証結果を保存してから再開を待ちます。`;
-  return defer(next, { code, message }, { kind: 'observation_unavailable', detail });
+  return { ...defer(next, { code, message }, { kind: 'observation_unavailable', detail }), rejected: code };
 }
 
-function defer(next: Task, failure: Problem, event: EventDraft): Transition {
+/** Reports the failure of the active attempt only after the attempts beside it have finished. */
+export function defer(next: Task, failure: Problem, event: EventDraft): Transition {
   next.deferred_problem ??= failure;
   return finish(next, 'queued', event);
 }

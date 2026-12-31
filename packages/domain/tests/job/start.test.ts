@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { Denial, Material, ProviderName } from '@sacty/contracts/config';
 import type { Stage } from '@sacty/contracts/policy';
 
-import { needsFiles, reliesOnRefusal, startProblems, type Worker } from '../../src/job/start.js';
+import { canTakeOver, needsFiles, reliesOnRefusal, startProblems, type Worker } from '../../src/job/start.js';
 
 const source = 'team/agents/settings';
 const skills: Material['skills'] = { writing: { source: 'team/skills/writing', text: '手順', locked: false } };
@@ -60,6 +60,68 @@ test('what depends on the files is left to the runtime', () => {
   assert.deepEqual(stopped('claude', rule('Glob'), {}), ['implement']);
   assert.equal(needsFiles(worker('claude', 'review', [], {})), false);
   assert.equal(needsFiles(worker('claude', 'review', [])), true);
+});
+
+/** The stages that the other CLI can take over from this one. */
+function continued(from: ProviderName, denials: Denial[], pack?: string): Stage[] {
+  const provider = from === 'claude' ? 'codex' : 'claude';
+  return stages.filter((stage) => {
+    const failed = worker(from, stage, denials);
+    return canTakeOver({ ...failed, context: { ...failed.context, pack } }, { provider });
+  });
+}
+
+test('without a prohibition, either CLI can take over every stage', () => {
+  for (const provider of ['claude', 'codex'] as const) {
+    assert.deepEqual(continued(provider, []), stages);
+    assert.deepEqual(continued(provider, [], 'pack'), stages);
+  }
+});
+
+test('Claude Code keeps every prohibition of a command, unless a helper could run it', () => {
+  const push = command('git', 'push');
+  assert.deepEqual(continued('codex', [push, command('rm')]), stages);
+  assert.deepEqual(continued('codex', [push], 'pack'), ['choose']);
+  // With a rule of its own, the helpers are judged by that one.
+  assert.deepEqual(continued('codex', [push, rule('Bash(git push:*)')], 'pack'), stages);
+  assert.deepEqual(continued('codex', [push, rule('Bash(git push)')], 'pack'), ['choose']);
+});
+
+test('Codex only takes over what its own rules forbid as well', () => {
+  const push = rule('Bash(git push:*)');
+  assert.deepEqual(continued('claude', [push]), ['choose', 'respond']);
+  assert.deepEqual(continued('claude', [push], 'pack'), ['choose']);
+  for (const own of [command('git', 'push'), command('git')]) {
+    assert.deepEqual(continued('claude', [push, own]), stages);
+    assert.deepEqual(continued('claude', [push, own], 'pack'), stages);
+  }
+  for (const other of [command('git', 'pull'), command('rm')]) {
+    assert.deepEqual(continued('claude', [push, other]), ['choose', 'respond']);
+  }
+  // One counterpart does not make up for another rule.
+  assert.deepEqual(continued('claude', [push, rule('Bash(rm *)'), command('git', 'push')]), [
+    'choose',
+    'respond',
+  ]);
+  assert.deepEqual(continued('claude', [rule('Bash'), command('git')]), ['choose', 'respond']);
+});
+
+test('a prohibition that cannot be compared is never given up', () => {
+  const files = ['Read(./private/**)', 'Edit(./dist/**)'];
+  // Nothing proves that the other CLI has no such tool, for example from its login.
+  const tools = ['WebFetch', 'mcp__stock__delete', 'mcp__*'];
+  for (const text of [...files, ...tools, 'Bash(git*)', 'Bash(a && b)']) {
+    assert.deepEqual(continued('claude', [rule(text), command('git')]), ['choose'], text);
+  }
+});
+
+test('a CLI that cannot start a stage does not take it over either', () => {
+  assert.deepEqual(continued('codex', [broken('claude')]), []);
+  assert.deepEqual(
+    continued('codex', [rule('Edit(**)')]),
+    stages.filter((stage) => stage !== 'implement'),
+  );
+  assert.deepEqual(continued('claude', [command('bash')]), ['choose', 'respond']);
 });
 
 test('each reason is there once, names its file and does not quote the rule', () => {

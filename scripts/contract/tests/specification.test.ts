@@ -10,6 +10,8 @@ import { maxChecks } from '@sacty/contracts/config';
 import { maxPlaces, ObservedReason, Phase, RepairBase, SampleStatus, version } from '@sacty/contracts/job';
 import type { Spec } from '@sacty/contracts/job';
 import { Stage } from '@sacty/contracts/policy';
+import { maxReportedModels, reportedModel, TokenKind, UsageStatus } from '@sacty/contracts/usage';
+import type { ModelUsage, UsageDetails } from '@sacty/contracts/usage';
 import { validateResult, validateSource, validateSpec } from '@sacty/domain/job';
 import { errorStatus, protocolHeader, protocolVersion, rejectionStatus } from '@sacty/execution/http/messages';
 
@@ -167,6 +169,41 @@ test('未実施の報告と、選べない時の回答の上限は、公開仕�
   assert.doesNotThrow(() => choose(entries));
   assert.throws(() => choose([...entries, entry]));
   assert.throws(() => choose([`${entry}あ`]));
+});
+
+test('使用量の内訳の項目と上限は、公開仕様と実装で一致する', () => {
+  const names = (node: Node): string[] => {
+    assert.ok(node.kind === 'map');
+    return [...node.fields.keys()].sort();
+  };
+  assert.equal(scalar(request('usage_details', 'const')), true);
+  const model = schema('ModelUsage', 'properties');
+  assert.deepEqual(names(at(model, 'tokens', 'properties')), Object.values(TokenKind).sort());
+  assert.equal(scalar(at(model, 'model', 'pattern')), reportedModel.source);
+  const details = schema('UsageDetails', 'properties');
+  assert.deepEqual(sortedItems(at(details, 'status', 'enum')), Object.values(UsageStatus).sort());
+  assert.equal(scalar(at(details, 'models', 'maxItems')), maxReportedModels);
+
+  // 公開仕様にある項目をすべて使った結果を、実装が受け付ける。
+  const used: Required<ModelUsage> = {
+    model: 'model-1',
+    tokens: { input: 1, cache_read: 1, cache_write_short: 1, cache_write_long: 1, output: 1 },
+    cache_write: 1,
+    reasoning: 1,
+    single_request: true,
+  };
+  const complete: Required<UsageDetails> = { status: 'reported', models: [used], reported_usd: 1 };
+  const usage = { input_tokens: 1, output_tokens: 1, reported_usd: 1, details: complete };
+  assert.deepEqual(names(model), Object.keys(used).sort());
+  assert.deepEqual(names(details), Object.keys(complete).sort());
+  assert.deepEqual(names(observed('result', 'properties', 'usage', 'properties')), Object.keys(usage).sort());
+  const problem = { code: 'cli', message: '異常終了' };
+  assert.doesNotThrow(() => validateResult({ problem, usage }, 'plan'));
+
+  const guide = read('docs/manager.md');
+  for (const name of ['request.usage_details', 'result.usage.details']) {
+    assert.ok(guide.includes(`| \`${name}\` |`), name);
+  }
 });
 
 for (const name of ['docs/manager.md', 'docs/runtime.md']) {

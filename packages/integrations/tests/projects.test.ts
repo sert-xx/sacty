@@ -280,12 +280,31 @@ test('a granted target becomes a project at its default branch', async (t) => {
     environments: ['nodejs'],
     max_files: 0,
     max_lines: 0,
+    carry_corrections: true,
   });
 
   // An answer runs nothing, so it gets neither checks nor an environment.
   const asked = accepted<ResolvedProject>(await resolve(settings(listed), { mode: 'ask', target: 'web' }));
   assert.deepEqual([asked.project.branch, asked.project.checks], ['trunk', []]);
   assert.equal(asked.project.environments, undefined);
+});
+
+test('only a change that an orchestrator decides on carries its corrections', async (t) => {
+  const host = await serveHttps(t);
+  await host.create('stock-context', [definition('{format: sacty-v1}'), targets(web), rules]);
+  await host.create('warehouse', [['100644', 'src/a.js', '1']]);
+  const config = settings(listed);
+  const carries = async (used: Config, mode: ProjectRequest['mode']): Promise<boolean | undefined> => {
+    const { project } = accepted<ResolvedProject>(await resolve(used, { mode, target: 'web' }));
+    return project.carry_corrections;
+  };
+  for (const mode of ['plan', 'quick', 'auto'] as const) assert.equal(await carries(config, mode), true, mode);
+  for (const mode of ['ask', 'research', 'inspect'] as const) {
+    assert.equal(await carries(config, mode), undefined, mode);
+  }
+  // Reviewers record no correction that a later decision could answer.
+  const reviewed = settings(listed, { defaults: { ...config.defaults, orchestrator: undefined } });
+  assert.equal(await carries(reviewed, 'plan'), undefined);
 });
 
 test('a target without a check is refused for a change but not for a question, as the preview says', async (t) => {

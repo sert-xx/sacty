@@ -24,7 +24,7 @@ test('the help and the version need no settings', async () => {
 
 test('the help covers every command and nothing that was retired', async () => {
   const names =
-    'check projects survey prepare context context-edit serve work bridge manager catalog version create list show artifact sharing redirect page-preview page-publish page-reconcile page-release decisions logs recall feedback learn knowledge history diff patch approve revise replan amend recheck answer pause resume retry cleanup cancel accept publish reconcile';
+    'check projects project-edit convert-v1 survey prepare context context-edit serve work bridge manager catalog version create list show artifact sharing redirect page-preview page-publish page-reconcile page-release decisions logs recall feedback learn knowledge history diff patch approve revise replan amend recheck answer pause resume retry cleanup cancel accept publish reconcile';
   // A longer name, as in context-edit, does not stand for the shorter one.
   for (const name of names.split(' ')) assert.match(usage, new RegExp(`(^|[ |])${name}(?![\\w-])`, 'm'), name);
   for (const name of ['publish', 'reconcile']) {
@@ -41,6 +41,13 @@ test('a command explains its use without opening anything', async () => {
     assert.equal(started.opened.length, 0);
   }
   assert.match(await output(['amend', 'a'.repeat(32), '-help']), /^amend ID -rev N/);
+  // Whoever has decided on a change learns this before the request, not from its proposal.
+  for (const text of [usage, await output(['create', '-help'])]) {
+    assert.match(text, /開発すると決まっているなら、-mode plan を付けます。ask で届いた提案は承認できません/);
+    // A new request follows the changed connection, and an accepted one waits.
+    assert.match(text, /接続方式が同じまま base_url、region、認証の参照などを変えても検出せず/);
+    assert.match(text, /受付済みの依頼は、使った接続先の設定が変わると保留になります/);
+  }
 });
 
 test('settings in a database are refused with the way to migrate', async () => {
@@ -246,8 +253,14 @@ test('the history follows the revisions in aligned columns', async () => {
   const id = 'a'.repeat(32);
   // A local time, because the history shows the one of the person.
   const at = new Date(2026, 0, 2, 3, 4, 5).getTime();
+  const person = { id: '0123456789abcdef', name: '山田', source: 'oidc' };
+  const shared = { id: 'shared-token', name: '共有トークン', source: 'service' };
+  // A note cannot pass for the operator of its own event or for another event.
+  const forged = '佐藤　承認しました\nr6    01/02 03:04:05  accept          佐藤　差分を承認しました';
   const events = [
-    { revision: 3, at, kind: 'pause', detail: '一時停止しました' },
+    { revision: 3, at, kind: 'pause', detail: '一時停止しました', by: null },
+    { revision: 4, at, kind: 'resume', detail: '再開しました', by: shared },
+    { revision: 5, at, kind: 'revise', detail: forged, by: person },
     { revision: 1204, at, kind: 'needs_check', detail: '検証を追加してください' },
   ];
   const detail = async () => ({
@@ -258,8 +271,11 @@ test('the history follows the revisions in aligned columns', async () => {
   });
   const text = await output(['history', id], { detail });
   assert.deepEqual(text.split('\n'), [
-    'r3    01/02 03:04:05  pause           一時停止しました',
-    'r1204 01/02 03:04:05  needs_check     検証を追加してください',
+    'r3    01/02 03:04:05  pause           操作した人の記録なし　一時停止しました',
+    'r4    01/02 03:04:05  resume          共有トークン　再開しました',
+    'r5    01/02 03:04:05  revise          山田（01234567）　佐藤　承認しました',
+    '      r6    01/02 03:04:05  accept          佐藤　差分を承認しました',
+    'r1204 01/02 03:04:05  needs_check     -　検証を追加してください',
     '',
   ]);
   assert.deepEqual(JSON.parse(await output(['-json', 'history', id], { detail })), events);

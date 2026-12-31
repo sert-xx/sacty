@@ -1,10 +1,17 @@
 import type { Sample, Spec, Unmet } from '../job.js';
 import type { ObserverName, Schedule, Stage } from '../policy.js';
 import type { Delta } from '../worktree.js';
+import type { UsedAgent } from './attempts.js';
 
 /** One execution, recorded before it starts so that a restart can find it again. */
 export interface Attempt {
   spec: Spec;
+  /** Decided with the reservation. Absent for a verification and in earlier records. */
+  agent?: UsedAgent;
+  /** The digest of the prices that were fixed with the reservation. The task never holds a rate. */
+  price_digest?: string;
+  /** The other side has refused to return the details of the usage, so do not ask again. */
+  totals_only?: true;
   lens?: ObserverName;
   /** The verification that runs at the same time as this observation. */
   verify_id?: string;
@@ -67,6 +74,11 @@ export interface Candidate {
   size_notice?: string;
   /** The task revision of the last accepted reply without an edit. */
   kept?: number;
+  /**
+   * Why that reply left the version as it is, in the words of the author. It is
+   * no evidence. Absent in earlier records, and gone with the version.
+   */
+  reply?: string;
 }
 
 /** The content behind a candidate. Its digest identifies the candidate. */

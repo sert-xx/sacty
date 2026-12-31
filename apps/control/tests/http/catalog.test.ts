@@ -73,6 +73,7 @@ test('the catalog contains the choices, with the defaults filled in', () => {
   const { projects, ...common } = createCatalog(config, true);
   assert.deepEqual(common, {
     backends: { local: { kind: 'docker', demo: true }, shared: { kind: 'manager', demo: false } },
+    recipients: [{ provider: 'codex', auth: 'api-key' }],
     context: 'plain',
     backend: 'local',
     concurrency: 2,
@@ -116,6 +117,30 @@ test('a project on GitHub offers only the backends that can fetch it', () => {
 
 test('nothing private is part of the catalog', () => {
   assert.doesNotMatch(JSON.stringify(createCatalog(config, true)), /private/i);
+});
+
+test('both AI connections are listed in the order to try them, with nothing but their kind', () => {
+  const claude = { auth: { mode: 'bedrock', secret: 'env:PRIVATE_AWS', region: 'private-region' } } as const;
+  const both: Config = {
+    ...config,
+    providers: { claude, ...config.providers },
+    alternates: { 'private-author': { provider: 'claude', model: 'private-model' } },
+  };
+  const catalog = createCatalog(both, true);
+  assert.deepEqual(catalog.recipients, [
+    { provider: 'codex', auth: 'api-key' },
+    { provider: 'claude', auth: 'bedrock' },
+  ]);
+  assert.doesNotMatch(JSON.stringify(catalog), /private/i);
+  // Settings without an AI differ from an earlier service, which has no such field.
+  assert.deepEqual(createCatalog(standardConfig(), true).recipients, []);
+});
+
+test('the prices of the control process are not part of the catalog', () => {
+  const rates = { input: 0.8125 };
+  const common = { codex: { 'private-model': { rates, overridden: true as const } }, claude: {} };
+  const pricing = { edition: 'private-edition', sources: {}, common, backends: { local: common } };
+  assert.deepEqual(createCatalog({ ...config, pricing }, true), createCatalog(config, true));
 });
 
 test('without administration, no editable context is listed', () => {

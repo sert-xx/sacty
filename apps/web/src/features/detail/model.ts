@@ -4,6 +4,7 @@ import { lookup } from '@/lib/lookup';
 import { publishUnconfirmed } from '@/lib/publication';
 import type { Report } from '@/lib/types';
 import {
+  AGENT_STOPS,
   BEHAVIOR_STATES,
   EARLIER_USES,
   LENSES,
@@ -29,6 +30,7 @@ import type {
   DecisionRecordView,
   DetailView,
   EventView,
+  ExchangeView,
   JudgmentView,
   List,
   OutputView,
@@ -75,11 +77,39 @@ export function githubLink(url: string | undefined): string | null {
 }
 
 // 表示名は重なることがあるので、ログインした本人にだけ、変わらない識別子の先頭を添える。
-export const creatorLabel = (creator: CreatorView | undefined): string => {
-  const name = creator?.name || creator?.id;
-  if (!name) return '作成者の記録なし';
-  return creator?.source === 'oidc' ? `作成者 ${name}（${short(creator.id)}）` : `作成者 ${name}`;
+export const personName = ({ id, name, source }: CreatorView): string =>
+  source === 'oidc' ? `${name || id}（${short(id)}）` : name || id;
+
+export const creatorLabel = (creator: CreatorView | undefined): string =>
+  creator?.name || creator?.id ? `作成者 ${personName(creator)}` : '作成者の記録なし';
+
+/** 履歴の出来事を操作した人。操作ではない出来事には付けず、記録がない操作を作成者で補わない。 */
+export function operatorLabel({ by }: Pick<EventView, 'by'>): string | null {
+  if (by === undefined) return null;
+  return by === null ? '操作した人の記録なし' : `操作した人 ${personName(by)}`;
+}
+
+export interface EventText {
+  text: string;
+  /** 実装担当の AI が書いた説明。システムの記録と分けて示す。 */
+  report?: string;
+}
+
+// 差分を変えない返答の記録には、保存した時点の予定も入っている。
+// 確認が済んだ後に読むと、これから判断をやり直すように見えるため、画面では予定を除く。
+const UNCHANGED: Readonly<Record<string, RegExp>> = {
+  revise_unchanged:
+    /^(差分は同じです。)記録済みの検証結果を使い、AI の判断をやり直します。実装担当の説明「([\s\S]*)」$/,
+  amend_unchanged: /^(差分は同じです。)訂正後の条件で確認します。([\s\S]*)$/,
 };
+
+/** 出来事を後から読むための文。保存した記録は変えない。決まった形でない文は、そのまま返す。 */
+export function eventText({ detail, kind }: Pick<EventView, 'detail' | 'kind'>): EventText {
+  const unchanged = lookup(UNCHANGED, kind)?.exec(detail);
+  if (unchanged) return { text: unchanged[1], report: unchanged[2] };
+  const names = ['review', 'unsure'].includes(kind) ? LENSES : OBSERVERS;
+  return { text: detail.replace(/^[a-z]+(?= · )/, (lens) => nameOf(names, lens, lens)) };
+}
 
 // 名前が同じでも同じ人とは限らないので、作成者と同じかどうかは識別子だけで決める。
 export function issueAuthorLabel({
@@ -228,6 +258,15 @@ export function attention(view: DetailView): Notice | null {
           : '',
       ].join(''),
     };
+  const stopped = lookup(AGENT_STOPS, code);
+  if (stopped)
+    return {
+      title: stopped,
+      body: [
+        `${message.replace(/。$/, '')}。`,
+        view.actions.includes('retry') ? `再開するには「${ACTION_LABELS.retry}」を選びます。` : '',
+      ].join(''),
+    };
   if (code === 'environment')
     return {
       title: t.stage === 'choose' ? '作業環境を決められません' : '作業環境の確認が必要です',
@@ -264,43 +303,68 @@ export function attention(view: DetailView): Notice | null {
   return { title: '次の操作を確認してください', body: message };
 }
 
-export interface FollowUp {
-  asked?: EventView;
-  reply?: EventView;
+/** 指摘した人。記録がなければ、作成者で補わない。 */
+const askerName = ({ by }: EventView): string => (by ? personName(by) : by === null ? '記録なし' : '');
+
+/** 起点があるときは指摘が 2 件並ぶので、それぞれの文に、指摘した人を添える。 */
+function requestText(request: EventView): string {
+  const asker = askerName(request);
+  return `r${request.revision}${asker && `　指摘した人 ${asker}`}　${request.detail}`;
 }
 
-// 版ができた後の直近の修正依頼と、それに対する実装担当の返答。
-export function latestRequest(view: DetailView): FollowUp {
-  const events = list(view.history);
-  const kept = view.task.candidate?.kept;
-  const first = events.find((e) => e.kind === 'candidate')?.revision;
-  if (first === undefined) return {};
-  const asked = events.findLast((e) => e.kind === 'revise' && e.revision > first);
-  if (!asked) return {};
-  const reply = events.findLast(
-    (e) =>
-      e.revision > asked.revision &&
-      (e.kind === 'needs_check' ? e.revision === kept : ['candidate', 'revise_unchanged'].includes(e.kind)),
-  );
-  return { asked, reply };
+/** 指摘と返答。どの記録を示すかはサーバーが CLI と共通の規則で選ぶので、画面では選び直さない。 */
+export function exchangeFacts(exchange: ExchangeView, unanswered: string): Fact[] {
+  const { asked, between, first, latest, origin } = exchange;
+  const { text, report }: EventText = latest ? eventText(latest) : { text: unanswered };
+  const rows: Fact[] = origin
+    ? [
+        ['起点の指摘', requestText(origin)],
+        ['間の指摘', between ? `${between} 件。履歴で読めます。` : ''],
+        ['最新の指摘', requestText(asked)],
+      ]
+    : [
+        ['指摘した人', askerName(asked)],
+        ['最新の指摘', `r${asked.revision}　${asked.detail}`],
+      ];
+  if (first && latest) {
+    const early = eventText(first);
+    const explained = early.report ? `「${early.report}」` : '';
+    rows.push(
+      ['最初の返答', `r${first.revision}（途中版での返答）　${early.text}${explained}`],
+      ['最新の報告', `r${latest.revision}　${text}`],
+    );
+  } else rows.push(['今回の返答', text]);
+  return written([...rows, ['実装担当の説明', report ? `「${report}」` : '']]);
 }
 
-export function followUpFacts(view: DetailView, { asked, reply }: FollowUp): Fact[] {
-  if (!asked) return [];
-  const { task: t, revised } = view;
-  const question = managed(t)
-    ? Object.values(t.answers ?? {}).find((a) => a.revision === asked.revision && a.question !== '修正指示')
-        ?.question
-    : undefined;
+/** 発言の記録を、確定した条件や採否と取り違えないための説明。 */
+export function exchangeNote({ first, origin }: ExchangeView): string {
+  return [
+    '指摘と返答は、その時の発言です。採否や確定した条件を示すものではありません。',
+    origin
+      ? '起点の指摘の修正が止まり、最新の指摘で続けました。変わったファイルは最新の指摘の後の分だけなので、起点の指摘は差分全体で確かめてください。'
+      : '',
+    first ? '最初の返答の後にも報告があります。今の版でも同じかは、差分で確かめてください。' : '',
+  ].join('');
+}
+
+// 質問がないときに付く見出し。「修正指示」は以前の記録に残っている。
+const HEADINGS = ['修正の依頼', '修正指示'];
+
+export function followUpFacts(view: DetailView): Fact[] {
+  const { exchange, task: t, revised } = view;
+  if (!exchange) return [];
+  const { asked, latest } = exchange;
+  const answers = managed(t) ? Object.values(t.answers ?? {}) : [];
+  const given = answers.find((a) => a.revision === asked.revision && !HEADINGS.includes(a.question));
   const rows: Fact[] = [
-    ['指摘時の質問', question ?? ''],
-    ['最新の指摘', `r${asked.revision}　${asked.detail}`],
-    ['今回の返答', reply?.detail || '採用した返答はまだありません。下の報告と検証は依頼時の版のものです。'],
+    ['指摘時の質問', given?.question ?? ''],
+    ...exchangeFacts(exchange, '採用した返答はまだありません。下の報告と検証は依頼時の版のものです。'),
     ['確認範囲', revised?.summary ?? ''],
     ['変わったファイル', list(revised?.changed).join('、')],
     ['外れたファイル', list(revised?.dropped).join('、')],
     // 返答がない間、残っている判定は依頼前の版のもの。
-    ['AI の判断', nameOf(VERDICTS, reply ? view.decision?.verdict : 'pending', '未判定')],
+    ['AI の判断', nameOf(VERDICTS, latest ? view.decision?.verdict : 'pending', '未判定')],
   ];
   return rows.filter(([, value]) => value !== '');
 }

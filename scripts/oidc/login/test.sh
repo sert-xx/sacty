@@ -5,8 +5,9 @@
 # run and removed with it.
 #
 #   sh scripts/oidc/login/test.sh           only the gate of Sacty, needs npm ci
-#   sh scripts/oidc/login/test.sh control   the control process, which registers
-#                                           tasks and is replaced, needs make build
+#   sh scripts/oidc/login/test.sh control   the control process, where both people
+#                                           register tasks and act on them before and
+#                                           after it is replaced, needs make build
 set -eu
 umask 077
 cd "$(dirname "$0")/../../.."
@@ -148,8 +149,9 @@ else
   # The same layout as in the repository, so that the program finds the console.
   cp bin/sacty-control "$lab/app/bin/"
   cp -R apps/web/out "$lab/app/apps/web/"
-  # Requests are accepted without a repository. There is no manager at the
-  # address, so none is carried out, and the key is never read.
+  # Requests are accepted without a repository. The container has no Docker to find
+  # the image with, so each one stops before any work and waits for a person. The
+  # key is never read.
   cat > "$lab/app/sacty-v2.yaml" <<'EOF'
 version: 1
 database: { driver: postgres, dsn: 'env:SACTY_TEST_DSN' }
@@ -159,7 +161,7 @@ projects:
 providers:
   codex: { auth: { mode: api-key, secret: 'env:SACTY_TEST_KEY' } }
 backends:
-  absent: { kind: manager, workspace: task, image: 'sacty.invalid/worker', base_url: 'http://127.0.0.1:4782' }
+  absent: { kind: docker, image: 'sacty.invalid/worker' }
 EOF
   set -- /app/bin/sacty-control -config /app/sacty-v2.yaml serve
 

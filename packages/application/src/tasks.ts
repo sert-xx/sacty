@@ -14,6 +14,7 @@ import { amendmentRevision, applyAmendments } from '@sacty/domain/policy';
 
 import { ApplicationError } from './errors.js';
 import { pinName, type Evidence, type EvidenceName } from './evidence.js';
+import { identified } from './person.js';
 
 /**
  * A task as it was read. The task is frozen. Change a `structuredClone` of it
@@ -26,11 +27,18 @@ export interface StoredTask {
 }
 
 /** A task before its first save. The store determines the revision and the times. */
-export type NewTask = Omit<Task, 'revision' | 'created' | 'updated' | 'created_by'> & { created_by: Creator };
+export type NewTask = Omit<Task, 'revision' | 'created' | 'updated' | 'created_by' | 'acts'> & {
+  created_by: Creator;
+};
 
 /** Everything that becomes visible together with the new state of a task. */
 export interface Change {
   event: EventDraft;
+  /**
+   * Whose operation this is, from the authenticated connection. Absent for what
+   * the scheduler does on its own. The creator of a new task is in the task.
+   */
+  by?: Creator;
   objects?: readonly StoredObject[];
   page?: PageSlot;
 }
@@ -142,12 +150,17 @@ export function openTasks(store: TaskStore): Tasks {
       return restore(await store.save({ id, key, input_hash, state, revision: 0, body }, event, objects, page));
     },
 
-    async save({ task, key, input_hash }, next, { event, objects, page }) {
+    async save({ task, key, input_hash }, next, { event, by, objects, page }) {
       if (identity(next) !== identity(task)) {
-        throw new TypeError('保存済みのタスクの識別子、版、依頼者、対象は変更できません');
+        throw new TypeError('保存済みのタスクの識別子、版、依頼者、操作した人、対象は変更できません');
+      }
+      if (!keepsRecords(task, next)) {
+        throw new TypeError('保存済みの試行の記録の変更と、記録のないタスクへの後付けはできません');
       }
       const { id, state, revision } = next;
-      const draft = { id, key, input_hash, state, revision, body: next };
+      const body: Task = { ...next };
+      if (by !== undefined) body.acts = [...(task.acts ?? []), { revision: revision + 1, by: identified(by) }];
+      const draft = { id, key, input_hash, state, revision, body };
       return restore(await store.save(draft, event, objects, page));
     },
 
@@ -161,10 +174,19 @@ export function openTasks(store: TaskStore): Tasks {
   };
 }
 
-/** What a later change can never alter, whoever makes it. */
-function identity({ id, revision, created_by, issue_author, definition, input }: Task): string {
+/** What a later change can never alter, whoever makes it. Only `save` adds an operation to the others. */
+function identity({ id, revision, created_by, issue_author, acts, definition, input }: Task): string {
   const { issue, project, target } = input;
-  return canonicalJson({ id, revision, created_by, issue_author, definition, project, target, issue });
+  return canonicalJson({ id, revision, created_by, issue_author, acts, definition, project, target, issue });
+}
+
+/**
+ * A stored amount is final. A task that was accepted without records stays
+ * without them, because a list that begins later would look complete.
+ */
+function keepsRecords({ attempts: before }: Task, { attempts: after }: Task): boolean {
+  if (before === undefined || after === undefined) return before === after;
+  return canonicalJson(after.slice(0, before.length)) === canonicalJson(before);
 }
 
 function restore(record: TaskRecord): StoredTask {

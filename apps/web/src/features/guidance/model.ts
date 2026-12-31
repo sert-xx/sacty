@@ -1,11 +1,13 @@
 // 規約の採用結果の表示で使う、画面に依存しない処理。依頼前の確認と、受付時に固定した内容の両方で使う。
 import { lookup } from '@/lib/lookup';
+import { providerName } from '@/lib/recipients';
 import type {
   ContextItem,
   ContextMaterial,
   ContextRecord,
   ContextVersion,
   ItemUse,
+  Stage,
   StageMaterial,
   UnavailableFeature,
 } from '@/lib/types';
@@ -25,8 +27,6 @@ const features: Record<UnavailableFeature['kind'], string> = {
   platform: '外部環境の接続',
   image: 'イメージの定義',
 };
-
-const providers: Record<Denial['provider'], string> = { claude: 'Claude Code', codex: 'Codex' };
 
 export interface Guidance {
   rules: number;
@@ -71,7 +71,7 @@ export function describeGuidance({ record, stages }: ContextMaterial): Guidance 
     ),
     blocked: denials.flatMap((denial) =>
       'unenforceable' in denial
-        ? [{ provider: providerName(denial), reason: denial.unenforceable, source: denial.source }]
+        ? [{ provider: providerName(denial.provider), reason: denial.unenforceable, source: denial.source }]
         : [],
     ),
     denials: countDenials(denials.filter((denial) => !('unenforceable' in denial))),
@@ -80,15 +80,13 @@ export function describeGuidance({ record, stages }: ContextMaterial): Guidance 
   };
 }
 
-const providerName = ({ provider }: Denial): string => lookup(providers, provider) ?? provider;
-
 function countDenials(denials: Denial[]): Guidance['denials'] {
   const counts = new Map<string, Guidance['denials'][number]>();
   for (const denial of denials) {
     const key = JSON.stringify([denial.provider, denial.source]);
     const known = counts.get(key);
     if (known) known.count += 1;
-    else counts.set(key, { provider: providerName(denial), source: denial.source, count: 1 });
+    else counts.set(key, { provider: providerName(denial.provider), source: denial.source, count: 1 });
   }
   return [...counts.values()];
 }
@@ -96,6 +94,27 @@ function countDenials(denials: Denial[]): Guidance['denials'] {
 /** どの工程にも同じ内容が入るので、重なりを除いて 1 回だけ示す。 */
 function distinct<T>(values: T[]): T[] {
   return [...new Map(values.map((value) => [JSON.stringify(value), value])).values()];
+}
+
+export interface StageGroup {
+  /** 工程の名前。渡した順に並ぶ。 */
+  labels: string[];
+  content: StageMaterial;
+}
+
+/** 本文が同じ工程をまとめ、同じ規約を工程の数だけ読ませない。 */
+export function groupStages({ stages }: ContextMaterial, names: [Stage, string][]): StageGroup[] {
+  const groups = new Map<string, StageGroup>();
+  for (const [stage, label] of names) {
+    const content = stages?.[stage];
+    if (!content) continue;
+    const { knowledge, references, rules, skills } = content;
+    const key = JSON.stringify([rules, skills, knowledge, references]);
+    const known = groups.get(key);
+    if (known) known.labels.push(label);
+    else groups.set(key, { labels: [label], content });
+  }
+  return [...groups.values()];
 }
 
 export function itemLabel({ kind, name, source }: LayerItem): string {

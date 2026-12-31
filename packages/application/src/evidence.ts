@@ -2,6 +2,7 @@ import type { Manifest, Result } from '@sacty/contracts/job';
 import { digest } from '@sacty/contracts/digest';
 import { canonicalJson } from '@sacty/contracts/json';
 import type { Amendment, Assessment, Brief, DecisionRecord, Report } from '@sacty/contracts/policy';
+import type { PriceBasis } from '@sacty/contracts/pricing';
 import type { Object as StoredObject } from '@sacty/contracts/store';
 import type {
   Artifact,
@@ -47,6 +48,8 @@ export interface Evidence {
   [schedule: `schedule/${string}`]: ScheduleRecord;
   /** What came with a report of unmet work. Nobody has verified any of it. */
   [unmet: `unmet/${string}`]: Omit<Result, 'changes' | 'originals'>;
+  /** The prices for that attempt, stored with its reservation. Never part of a response. */
+  [price: `price/${string}`]: PriceBasis;
 
   // By the task revision that stored them.
   [amendment: `amendment/${number}`]: Amendment;

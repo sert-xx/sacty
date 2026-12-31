@@ -1,9 +1,15 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { GuidanceRecord } from '@/features/guidance';
-import { guidanceOrigin, layerPlace, skillText } from '@/features/guidance/model';
+import {
+  describeGuidance,
+  groupStages,
+  guidanceOrigin,
+  layerPlace,
+  skillText,
+} from '@/features/guidance/model';
 import type { Api } from '@/lib/api';
 import type {
   ContextItem,
@@ -85,10 +91,16 @@ export function RegisteredContext({
   orchestrated: boolean;
 }) {
   const { commit, context, definition, url } = preview;
+  const guidance = context && describeGuidance(context);
+  // 閉じたままでも、規約が効くかどうかの見当が付くようにする。
+  const counts = guidance ? `規約 ${guidance.rules} 件 · スキル ${guidance.skills} 件` : definition.name;
   return (
-    <Section title="使う規約を確認" note={definition.name}>
+    <Section title="使う規約を確認" note={context ? counts : '今は読めません'}>
       <p className="text-xs wrap-anywhere text-muted-foreground">
         {guidanceOrigin(context)} · {url} · <code className="font-mono">{commit.slice(0, 12)}</code>
+      </p>
+      <p className="text-xs wrap-anywhere text-muted-foreground">
+        コードを変えない依頼の作業環境 · {definition.base_environment}
       </p>
       {context ? (
         <Material material={context} orchestrated={orchestrated} />
@@ -109,6 +121,8 @@ function stagesFor(orchestrated: boolean): [Stage, string][] {
 }
 
 function Material({ material, orchestrated }: { material: ContextMaterial; orchestrated: boolean }) {
+  // 本文どうしを比べるので、入力のたびには計算し直さない。
+  const groups = useMemo(() => groupStages(material, stagesFor(orchestrated)), [material, orchestrated]);
   return (
     <div className="min-w-0 space-y-3 text-sm">
       <p className="text-muted-foreground">
@@ -125,15 +139,14 @@ function Material({ material, orchestrated }: { material: ContextMaterial; orche
           </p>
         ))
       )}
-      {stagesFor(orchestrated).map(([stage, label]) => {
-        const content = material.stages?.[stage];
-        return content ? <StageContent key={stage} label={label} content={content} /> : null;
-      })}
+      {groups.map(({ content, labels }) => (
+        <StageContent key={labels[0]} labels={labels} content={content} />
+      ))}
     </div>
   );
 }
 
-function StageContent({ label, content }: { label: string; content: StageMaterial }) {
+function StageContent({ labels, content }: { labels: string[]; content: StageMaterial }) {
   const rules = content.rules ?? [];
   const skills = Object.entries(content.skills ?? {});
   const knowledge = Object.entries(content.knowledge ?? {});
@@ -141,8 +154,10 @@ function StageContent({ label, content }: { label: string; content: StageMateria
   const references = [...mcp, ...services, ...environments];
   const counts = [`規約 ${rules.length}`, `スキル ${skills.length}`];
   if (knowledge.length) counts.push(`資料 ${knowledge.length}`);
+  const shared = labels.length > 1;
   return (
-    <Section title={label} note={counts.join(' · ')}>
+    <Section title={shared ? `${labels.length} 工程に共通の本文` : labels[0]} note={counts.join(' · ')}>
+      {shared ? <p className="text-xs text-muted-foreground">使う工程 · {labels.join('、')}</p> : null}
       {rules.map((rule, index) => (
         <div key={`${rule.source}-${index}`} className="min-w-0 space-y-1">
           <h3 className="text-sm wrap-anywhere">{rule.source}</h3>

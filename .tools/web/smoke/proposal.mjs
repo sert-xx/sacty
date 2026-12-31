@@ -9,7 +9,7 @@ const delivery = ['差分を承認', 'パッチを保存'];
 const parallel = '独立した方針ごとに分担する';
 
 export async function proposal(tools) {
-  const { ui, steps } = tools;
+  const { app, ui, steps } = tools;
   const id = await steps.request({
     kind: 'plan',
     title: '在庫不足のときの表示を決める',
@@ -33,8 +33,12 @@ export async function proposal(tools) {
   await ui.literal(reply);
   await ui.tab('履歴');
   await ui.see(['主な出来事', '提案を編集して承認しました']);
-  // The history does not record who acted, so it must not name the creator.
+  // Whoever acted has a line of their own. The text must not credit the creator.
+  await ui.see('操作した人 ' + app.creator.name);
   await ui.gone('依頼者が');
+  // The demo asks no provider, so an amount would be made up.
+  await ui.see(['担当と費用', 'デモのため、費用の計算は対象外です。']);
+  await ui.gone(['標準 API 相当額', 'CLI 報告額']);
   await ui.screens('history');
   await records(tools, id);
 

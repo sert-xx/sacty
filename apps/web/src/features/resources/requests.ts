@@ -1,6 +1,7 @@
 import type { Api } from '@/lib/api';
 import type {
   Artifact,
+  Catalog,
   ContextFiles,
   ContextLayer,
   FeedbackInput,
@@ -51,15 +52,20 @@ export async function sendFeedback(
   return api.post<Task>(`${taskPath(journal.id)}/feedback`, input);
 }
 
-/** 応答を失って押し直しても依頼が増えないよう、同じ記録には同じ key を渡す。 */
+/**
+ * 応答を失って押し直しても依頼が増えないよう、同じ記録には同じ key を渡す。
+ * 見せた AI の送信先が今と違えば、サーバーが受け付けずに知らせる。
+ */
 export function requestStudy(
   api: Api,
   journal: Journal,
   ref: string,
   note: string,
   key: string,
+  recipients?: Catalog['recipients'],
 ): Promise<Task> {
   const input: LearnInput = { revision: journal.revision, ref, note: note.trim() };
+  if (recipients) input.recipients = recipients;
   return api.post<Task>(`${taskPath(journal.id)}/learn`, input, { key });
 }
 

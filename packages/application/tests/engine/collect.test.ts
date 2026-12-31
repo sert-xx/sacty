@@ -96,13 +96,16 @@ test('a rejected answer is requested once more, and its usage counts', async () 
 });
 
 test('an early observer without working tools leaves the verification alone', async () => {
-  const problem: Problem = { code: 'cli', message: '担当の処理が終了しました。' };
-  const { next } = await collected(overlapping(), { problem, usage });
-  assert.deepEqual([next.state, next.after], ['cleaning', 'queued']);
-  assert.deepEqual(next.deferred_problem, problem);
-  assert.equal(next.problem, undefined);
-  assert.equal(next.workspace?.retire, undefined);
-  assert.equal(next.peers?.length, 1);
+  // An answer of another model than the requested one is not adopted either.
+  for (const code of ['cli', 'unexpected_model']) {
+    const problem: Problem = { code, message: '担当の処理が終了しました。' };
+    const { next } = await collected(overlapping(), { problem, usage });
+    assert.deepEqual([next.state, next.after], ['cleaning', 'queued'], code);
+    assert.deepEqual(next.deferred_problem, problem);
+    assert.equal(next.problem, undefined);
+    assert.equal(next.workspace?.retire, undefined);
+    assert.equal(next.peers?.length, 1);
+  }
 });
 
 test('an early observer that ran out of time is repeated after the verification', async () => {

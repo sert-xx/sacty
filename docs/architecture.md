@@ -48,10 +48,10 @@
 
 | ポート | 実装 |
 |---|---|
-| `store` | `storage`。SQLite、PostgreSQL、MySQL |
+| `store`、`proposalRecords` | `storage`。SQLite、PostgreSQL、MySQL |
 | `execution` | `execution`。Docker、Kubernetes、Manager、[工程別の HTTP API](runtime.md) |
 | `sources`、`diff` | 手元の Git は `system`、GitHub は `integrations` |
-| `images`、`contexts`、`github`、`pages` | `integrations` |
+| `images`、`contexts`、`projects`、`definitions`、`github`、`pages` | `integrations` |
 | `settings`、`secrets`、`compareDecisions` | `config`。設定は起動時に一度だけ読む |
 
 ポートの実装は、秘密や外部コマンドの生の出力を含まない、人が読める文でエラーを返します。
@@ -112,7 +112,7 @@ queued ──試行を予約──▶ running ──結果を採用──▶ cle
 | `tasks` | 現在の状態と更新番号。同じ依頼キーは 1 件だけ |
 | `events` | 更新ごとの出来事 |
 | `objects` | 差分、検証、報告、判断などの原本。同じ名前では上書きできない |
-| `page_slots` | ページの公開先ごとの状態。全タスクで共有する |
+| `page_slots` | ページの公開先ごとの状態。全タスクで共有する。プロジェクト設定の変更を依頼した人も、タスクとは別に、変更ごとに 1 行で残す |
 
 競合は 2 つの仕組みで防ぎます。
 

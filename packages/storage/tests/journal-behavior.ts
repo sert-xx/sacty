@@ -2,19 +2,20 @@ import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 
-import type { PageSlot, Store, TaskRecord } from '@sacty/contracts/store';
+import type { OpenedStore, PageSlot, ProposalRecord, Store, TaskRecord } from '@sacty/contracts/store';
 
-import { sampleAttempt, sampleDraft, sampleTask } from './support.js';
+import { sampleAttempt, sampleDraft, sampleProposal, sampleTask } from './support.js';
 
 const created = { kind: 'created', detail: '品名🌱' };
 
 /** What every database has to do. Needs an empty journal and leaves its tasks behind. */
-export async function checkJournal(t: TestContext, open: () => Promise<Store>): Promise<void> {
+export async function checkJournal(t: TestContext, open: () => Promise<OpenedStore>): Promise<void> {
   const a = await open();
   const b = await open();
   const stores = [a, b];
   const source = { name: 'source', data: Buffer.from('注文記録🌸'.repeat(30_000)) };
   let first: TaskRecord;
+  let people: ProposalRecord[] = [];
 
   try {
     await t.test('one request creates one task, whoever sends it', async () => {
@@ -113,6 +114,10 @@ export async function checkJournal(t: TestContext, open: () => Promise<Store>): 
     });
 
     await t.test('a page slot changes only together with its task', () => checkPages(a, b));
+
+    await t.test('everybody who confirms a change is recorded once', async () => {
+      people = await checkProposals(a, b);
+    });
   } finally {
     await Promise.all(stores.map((store) => store.close()));
   }
@@ -123,10 +128,52 @@ export async function checkJournal(t: TestContext, open: () => Promise<Store>): 
       assert.deepEqual(await again.get(first.id), first);
       assert.deepEqual(Buffer.from(await again.object(first.id, 'source')), source.data);
       assert.equal((await again.save({ ...first, state: 'approved' }, created)).revision, 3);
+
+      const [{ reference }] = people;
+      await again.proposalRecords.keep({ ...people[0], at: 9_000 });
+      assert.deepEqual(await again.proposalRecords.find([reference]), people);
     } finally {
       await again.close();
     }
   });
+}
+
+/** Returns what is kept of one change, for a comparison after a restart. */
+async function checkProposals(a: OpenedStore, b: OpenedStore): Promise<ProposalRecord[]> {
+  const tasks = await a.revisions(99);
+  const reference = 'a'.repeat(24);
+  const { proposalRecords: records } = b;
+  assert.deepEqual(await records.find([]), []);
+  assert.deepEqual(await records.find([reference]), []);
+
+  // Two hosts, three people, and each of them repeats the request.
+  const sent = Array.from({ length: 12 }, (_, i) => sampleProposal(reference, `user-${i % 3}`, 100 + i));
+  await Promise.all(sent.map((record, i) => [a, b][i % 2].proposalRecords.keep(record)));
+  const kept = await records.find([reference]);
+  assert.deepEqual(kept.map(({ by }) => by.id).sort(), ['user-0', 'user-1', 'user-2']);
+  for (const record of kept) {
+    assert.deepEqual(
+      record,
+      sent.find(({ at }) => at === record.at),
+    );
+  }
+
+  // The first record of a person stays, also if a host whose clock is behind sends another one.
+  for (const at of [1, 9_000]) await a.proposalRecords.keep({ ...kept[0], reason: '別の理由', at });
+  assert.deepEqual(await records.find([reference]), kept);
+
+  // The same id from another source is another person, and the earliest one comes first.
+  const { by } = kept[0];
+  const local = { ...kept[0], by: { ...by, source: 'local' }, at: 50 };
+  await a.proposalRecords.keep(local);
+  assert.deepEqual(await records.find([reference, reference, 'missing']), [local, ...kept]);
+
+  const other = sampleProposal('b'.repeat(24), 'user-0', 60);
+  await b.proposalRecords.keep(other);
+  assert.deepEqual(await a.proposalRecords.find([other.reference]), [other]);
+  assert.deepEqual(await a.proposalRecords.find([reference, other.reference]), [local, other, ...kept]);
+  assert.deepEqual(await a.revisions(99), tasks);
+  return [local, ...kept];
 }
 
 async function checkPages(a: Store, b: Store): Promise<void> {

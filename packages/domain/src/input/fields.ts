@@ -1,8 +1,23 @@
-import type { Guard } from '../policy/shape.js';
+import type { CatalogRecipient } from '@sacty/contracts/task';
+
+import { exact, oneOf } from '../job/shape.js';
+import { list, shape, text, type Guard } from '../policy/shape.js';
 import { codePoints, short } from '../policy/text.js';
 
 const maxIssue = 0x7fff_ffff;
 const previewPattern = /^[0-9a-f]{64}$/;
+
+/** Like the other fields of a form, this leaves wrong choices to `shown`. */
+export const recipientTexts = list(shape<CatalogRecipient>({ provider: text, auth: text }, {}));
+export const isRecipients = list(
+  exact<CatalogRecipient>(
+    {
+      provider: oneOf('claude', 'codex'),
+      auth: oneOf('subscription', 'api-key', 'bedrock', 'openai-compatible'),
+    },
+    {},
+  ),
+);
 
 /** Text that can have several lines, unlike `short`. */
 export function plain(text: string, limit: number): boolean {
@@ -46,6 +61,12 @@ export function confirmed(preview: string | undefined): string | undefined {
   if (preview === undefined || preview === '') return undefined;
   if (!previewPattern.test(preview)) throw new Error('確認値は、表示された値をそのまま指定してください');
   return preview;
+}
+
+/** Unlike an empty preview, an empty list is kept: it states that no AI was shown. */
+export function shown(recipients: unknown): CatalogRecipient[] | undefined {
+  if (recipients === undefined || isRecipients(recipients)) return recipients;
+  throw new Error('AI の送信先は、表示された内容をそのまま指定してください');
 }
 
 /** The number of a record, as assigned by the controller. */

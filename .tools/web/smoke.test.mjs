@@ -1,7 +1,9 @@
 // Which scenarios the smoke test runs. It starts no browser and no container.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { scenarios, select } from './smoke/scenarios.mjs';
+import { openProjects } from './smoke/tasks.mjs';
 
 const names = (...args) => select(args).map(({ run }) => run.name);
 const all = [
@@ -52,6 +54,19 @@ test('a scenario only uses the results of earlier ones that it needs', () => {
     );
     input?.(results);
   }
+});
+
+// Several scripts share this entry. A new name in the page would otherwise only show in a browser.
+test('the entry to the rules of a project has the names that the page gives it', async () => {
+  const source = new URL('../../apps/web/src/features/contexts/index.tsx', import.meta.url);
+  const page = readFileSync(source, 'utf8');
+  const wanted = [];
+  const note = async (name) => {
+    wanted.push(name);
+  };
+  await openProjects({ click: note, dialog: note });
+  assert.equal(wanted.length, 2);
+  for (const name of wanted) assert(page.includes(`>${name}<`), `画面に「${name}」がありません。`);
 });
 
 test('a mistake in the arguments never selects another part', () => {

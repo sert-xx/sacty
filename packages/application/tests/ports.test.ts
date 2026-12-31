@@ -25,6 +25,8 @@ test('a draft may exist unless the adapter rules it out', () => {
   assert.equal(publicationFailure(failure({ code: 'changed' })), 'blocked');
   assert.equal(publicationFailure(failure({ code: 'refused' })), 'refused');
   assert.equal(publicationFailure(failure({ code: 'base_moved' })), 'refused');
+  assert.equal(publicationFailure(failure({ code: 'settings' })), 'refused');
+  assert.equal(publicationFailure(failure({ code: 'renamed' })), 'refused');
   assert.equal(publicationFailure(failure({ code: 'unwritten' })), 'unwritten');
   for (const error of [
     failure({ code: 'unavailable' }),

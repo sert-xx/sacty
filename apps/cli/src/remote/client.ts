@@ -54,6 +54,7 @@ export class RemoteClient {
     const headers = await this.#headers(path, payload);
     const limit = AbortSignal.timeout(timeoutMs);
     let status: number;
+    let marked: boolean;
     let text: string;
     try {
       const response = await fetch(`${this.#base}/api/${path}`, {
@@ -65,6 +66,7 @@ export class RemoteClient {
         signal: signal === undefined ? limit : AbortSignal.any([signal, limit]),
       });
       status = response.status;
+      marked = response.headers.get('x-sacty-error') === '1';
       text = await readBody(response);
     } catch (error) {
       signal?.throwIfAborted();
@@ -75,7 +77,9 @@ export class RemoteClient {
         '遠隔サービスから応答を受け取れません。接続先と操作の履歴を確認してください',
       );
     }
-    if (status < 200 || status >= 300) throw new ApplicationError('external', explain(status, text));
+    if (status < 200 || status >= 300) {
+      throw new ApplicationError(marked ? codeOf(status) : 'external', explain(status, text));
+    }
     return decode(text) as T;
   }
 
@@ -91,7 +95,9 @@ export class RemoteClient {
     }
     if (path.startsWith('admin/')) {
       if (adminRef === '') {
-        throw invalid('Git への提案には -admin-ref で管理用トークンの参照を指定してください');
+        throw invalid(
+          'Git への提案とプロジェクトの設定の表示には、-admin-ref で管理用トークンの参照を指定してください',
+        );
       }
       values['X-Kouba-Admin'] = await this.#resolve(adminRef);
     }
@@ -133,6 +139,15 @@ function decode(text: string): unknown {
   } catch {
     throw new ApplicationError('external', '遠隔サービスの応答を確認できません。接続先と版を確認してください');
   }
+}
+
+/**
+ * Only for an answer with the mark of the service. If it refuses a request, the
+ * request has had no effect. After any other failure, that stays unknown.
+ */
+function codeOf(status: number): 'invalid' | 'conflict' | 'external' {
+  if (status < 400 || status >= 500) return 'external';
+  return status === 409 ? 'conflict' : 'invalid';
 }
 
 /** The service explains a failure to people. Anything in front of it does not. */

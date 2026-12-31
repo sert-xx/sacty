@@ -1,8 +1,7 @@
 import type { Instructions } from '@sacty/contracts/job';
-import type { Task } from '@sacty/contracts/task';
+import type { Candidate, Task } from '@sacty/contracts/task';
 import { comparisonText, repairBases, unresolvedOperation } from '@sacty/domain/behavior';
-import { decisionRef } from '@sacty/domain/policy';
-import { currentHistory, judgmentBasis, withdrawn } from '@sacty/domain/task';
+import { currentHistory, judgmentBasis, overruled } from '@sacty/domain/task';
 
 import { ApplicationError } from '../errors.js';
 import { agreement } from './input.js';
@@ -19,11 +18,10 @@ export function decisionInput(task: Task): Instructions {
     ...agreement(task),
     candidate_digest: candidate.digest,
     size_notice: candidate.size_notice,
-    // After a reply without an edit, the summary no longer answers the last request.
-    author_note: candidate.kept === undefined ? candidate.summary : undefined,
+    author_note: authorNote(candidate),
     // The same reports become part of the record of the decision.
     reports: judgmentBasis(task).reports,
-    prior_decisions: decisions.filter((_, i) => !withdrawn(task, decisionRef(i + 1))),
+    prior_decisions: decisions.filter((record) => !overruled(task, record)),
   };
   const history = currentHistory(task);
   if (history === undefined) return input;
@@ -33,4 +31,10 @@ export function decisionInput(task: Task): Instructions {
     repair_bases: repairBases(task, history),
     repeated_sample: unresolvedOperation(history) !== undefined,
   };
+}
+
+/** After a reply without an edit, only its reason answers the last request, not the summary. */
+function authorNote({ kept, reply = '', summary }: Candidate): string | undefined {
+  if (kept === undefined) return summary;
+  return reply === '' ? undefined : `差分を変更しなかった理由「${reply}」`;
 }

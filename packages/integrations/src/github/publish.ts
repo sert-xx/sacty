@@ -9,7 +9,7 @@ import { deltaPaths, fileData, inScope } from '@sacty/system/worktree';
 import { GitHubError } from './error.js';
 import { callApi, createVisible, decode, fields, items } from './gh.js';
 import type { Gh } from './gh.js';
-import { findBranch, readCommit, readSha, sameUrl, validRepo, validSha } from './repository.js';
+import { findBranch, presentName, readCommit, readSha, sameUrl, validRepo, validSha } from './repository.js';
 import type { Commit } from './repository.js';
 import { orchestrated, plain, pullRequestBody } from './text.js';
 import type { Ruling } from './text.js';
@@ -27,6 +27,8 @@ export interface Release {
   author?: ProviderName;
   /** Required if the runtime fetched the source. If given, only it writes to Git. */
   publisher?: Publisher;
+  /** Repositories as owner/name that must not receive a new draft, also not under another name. */
+  reserved?: readonly string[];
 }
 
 /** The branch of a task. Every publisher has to use exactly this name. */
@@ -44,9 +46,9 @@ interface Trace {
  * failure: existing objects are compared, never replaced, merged or edited.
  *
  * Only the code `unavailable` leaves open whether a draft exists or can still
- * appear. `unwritten`, `refused` and `base_moved` rule it out for this call, but
- * not for an earlier one that may still be running. `changed` is the opposite:
- * there is a pull request, but no longer the approved draft.
+ * appear. `unwritten`, `refused`, `base_moved`, `settings` and `renamed` rule it
+ * out for this call, but not for an earlier one that may still be running.
+ * `changed` is the opposite: there is a pull request, but no longer the approved draft.
  */
 export async function publishDraft(gh: Gh, release: Release, signal?: AbortSignal): Promise<string> {
   const publication = createPublication(release);
@@ -58,7 +60,10 @@ export async function publishDraft(gh: Gh, release: Release, signal?: AbortSigna
   const trace: Trace = { visible: false };
   try {
     const earlier = await findEarlier(gh, publication, signal);
+    // A draft that exists is only confirmed, whatever has been registered or renamed since.
+    if (earlier === undefined) await requireUnreserved(gh, publication, release.reserved, signal);
     if (publisher !== undefined) return await publishThrough(publisher, gh, publication, trace, signal);
+    if (earlier === undefined) await requirePresentName(gh, publication, signal);
     const tree = await createTree(gh, publication, version.delta, signal);
     if (earlier === undefined) return await publishHere(gh, publication, tree, trace, signal);
     if (await isApproved(gh, publication, tree, earlier.head, signal)) return earlier.url;
@@ -79,6 +84,34 @@ async function findEarlier(gh: Gh, publication: Publication, signal?: AbortSigna
   const draft = await findDraft(gh, publication, signal);
   if (draft === undefined) await requireBase(gh, publication, signal);
   return draft;
+}
+
+/**
+ * Rejects if the destination is one of the reserved repositories. A name that this
+ * login does not find cannot be the destination, which it has just read. Without
+ * an answer, nothing is known, so nothing is created.
+ */
+async function requireUnreserved(
+  gh: Gh,
+  { github }: Publication,
+  reserved: readonly string[] = [],
+  signal?: AbortSignal,
+): Promise<void> {
+  const isDestination = (name: string | undefined): boolean => name?.toLowerCase() === github.toLowerCase();
+  if (reserved.some(isDestination)) throw new GitHubError('settings');
+  for (const name of reserved) {
+    if (isDestination(await presentName(gh, name, signal))) throw new GitHubError('settings');
+  }
+}
+
+/**
+ * The permission names one repository. Without this, a write could follow a former
+ * name to another owner. A publisher elsewhere confirms the name itself.
+ */
+async function requirePresentName(gh: Gh, { github }: Publication, signal?: AbortSignal): Promise<void> {
+  const name = await presentName(gh, github, signal);
+  if (name === undefined) throw new GitHubError('unavailable');
+  if (name.toLowerCase() !== github.toLowerCase()) throw new GitHubError('renamed');
 }
 
 async function publishHere(

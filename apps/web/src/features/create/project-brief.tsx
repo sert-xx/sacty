@@ -4,12 +4,21 @@ import { Button } from '@/components/ui/button';
 import type { ProjectPreview, RegisteredProject } from '@/lib/types';
 import type { LostChoice } from './draft';
 import { Section } from './fields';
-import { type Targets, targetsOf } from './registered';
+import { RegisteredContext } from './preview';
+import { headline, type Targets, targetsOf } from './registered';
 import type { ProjectLook } from './use-project';
+
+/** 畳まずに見せる変更点と注意の件数。残りは開くと読める。 */
+const shownChanges = 3;
+const shownWarnings = 2;
 
 interface ProjectBriefProps {
   entry: RegisteredProject;
   look: ProjectLook;
+  /** 使うスキルの補助ファイルを渡せない、今の実行先。空なら、そのまま使える。 */
+  unfit: string;
+  onChooseBackend: () => void;
+  orchestrated: boolean;
 }
 
 interface ProjectUpdateProps {
@@ -28,11 +37,12 @@ export function ProjectUpdate({ look: { changes, preview }, lost }: ProjectUpdat
   const { commit, context } = preview;
   // 作業対象のほかは、閉じた欄の中にある。
   const place = lost?.field === 'target' ? '' : '「実行の設定・変更範囲」の';
+  const rest = changes.slice(shownChanges);
   return (
     <div ref={bringIntoView} className="min-w-0 scroll-my-4">
       <Notice
         urgent
-        title="確認した後に、プロジェクトの内容が更新されました"
+        title="確認した後に、プロジェクトの内容か AI の送信先が更新されました"
         after={
           <p className="text-muted-foreground">
             今の版は、定義 <code className="font-mono">{commit.slice(0, 8)}</code>
@@ -41,11 +51,16 @@ export function ProjectUpdate({ look: { changes, preview }, lost }: ProjectUpdat
                 、規約 <code className="font-mono">{context.digest.slice(0, 8)}</code>
               </>
             ) : null}{' '}
-            です。更新後の規約は、「実行の設定・変更範囲」の「使う規約を確認」で読めます。
+            です。更新後の規約は、下の「使う規約を確認」で読めます。
           </p>
         }
       >
-        <Lines values={changes} />
+        <Lines values={changes.slice(0, shownChanges)} />
+        {rest.length ? (
+          <Fold summary={`ほかの変更点 ${rest.length} 件`}>
+            <Lines values={rest} />
+          </Fold>
+        ) : null}
         <p>
           {lost
             ? `入力は残しています。${lost.label} ${lost.name} の代わりに使うものを${place}「${lost.label}」で選び直してから、もう一度「依頼する」を押してください。`
@@ -57,7 +72,7 @@ export function ProjectUpdate({ look: { changes, preview }, lost }: ProjectUpdat
 }
 
 /** Git で登録したプロジェクトの今の状態。依頼に影響することと、次にすることだけを示す。 */
-export function ProjectBrief({ entry, look }: ProjectBriefProps) {
+export function ProjectBrief({ entry, look, ...rest }: ProjectBriefProps) {
   if (entry.fault)
     return (
       <Notice alert title="このプロジェクトは今は使えません">
@@ -80,12 +95,17 @@ export function ProjectBrief({ entry, look }: ProjectBriefProps) {
         <p className="text-muted-foreground">書いた内容は残っています。確認できると依頼できます。</p>
       </Notice>
     );
-  return <Checked look={look} preview={look.preview} />;
+  return <Checked look={look} preview={look.preview} {...rest} />;
 }
 
-function Checked({ look, preview }: { look: ProjectLook; preview: ProjectPreview }) {
+interface CheckedProps extends Omit<ProjectBriefProps, 'entry'> {
+  preview: ProjectPreview;
+}
+
+/** 依頼を止めること、知っておくこと、読みたい人が開く内容の順に並べる。 */
+function Checked({ look, preview, unfit, onChooseBackend, orchestrated }: CheckedProps) {
   const { broken, readable, usable } = targetsOf(preview, true);
-  const { warnings = [] } = preview;
+  const { pack_backends: able = [], stops = [], warnings = [] } = preview;
   return (
     <div className="min-w-0 space-y-3">
       {preview.context_fault ? (
@@ -93,25 +113,83 @@ function Checked({ look, preview }: { look: ProjectLook; preview: ProjectPreview
           <p>{preview.context_fault.message}</p>
         </Notice>
       ) : null}
-      {warnings.length ? (
-        <Notice title="依頼の前に知っておくこと">
-          <Lines values={warnings} />
+      {unfit ? (
+        <Notice
+          alert
+          title={`実行先 ${unfit} では、相談も含めて依頼できません`}
+          after={
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" onClick={onChooseBackend}>
+                実行先を選び直す
+              </Button>
+              <Again look={look} />
+            </div>
+          }
+        >
+          <p>使うスキルに補助ファイルがあるためです。渡せる実行先は {able.join('、')} です。</p>
         </Notice>
       ) : null}
+      {stops.length ? <Stops look={look} stops={stops} /> : null}
+      {warnings.length ? <Cautions warnings={warnings} /> : null}
       {usable.length || readable.length || broken.length ? null : (
         <p className="text-sm text-muted-foreground">
           このプロジェクトには作業対象の定義がないため、調査・企画・下書きを依頼できます。コードの変更には、プロジェクトの編集者による対象の定義が必要です。
         </p>
       )}
-      {readable.length ? (
-        <TargetReasons title="相談や調査だけに使える作業対象" targets={readable}>
-          <p className="text-sm">
-            作業対象に選ぶと、コードを読んで答えます。コードを変える依頼や点検には、次の対応が必要です。
-          </p>
-        </TargetReasons>
-      ) : null}
-      {broken.length ? <TargetReasons title="使えない作業対象" targets={broken} /> : null}
+      <div className="border-b border-border">
+        {readable.length ? (
+          <TargetReasons title="相談や調査だけに使える作業対象" targets={readable}>
+            <p className="text-sm">
+              作業対象に選ぶと、コードを読んで答えます。コードを変える依頼や点検には、次の対応が必要です。
+            </p>
+          </TargetReasons>
+        ) : null}
+        {broken.length ? <TargetReasons title="使えない作業対象" targets={broken} /> : null}
+        <RegisteredContext preview={preview} orchestrated={orchestrated} />
+      </div>
     </div>
+  );
+}
+
+/** 受け付けない依頼と、誰が何を直すか。直す人だけが要る理由は畳む。 */
+function Stops({ look, stops }: { look: ProjectLook; stops: NonNullable<ProjectPreview['stops']> }) {
+  const reasons = [...new Set(stops.flatMap((stop) => stop.reasons ?? []))];
+  return (
+    <Notice
+      title="今は受け付けない依頼があります"
+      after={
+        <>
+          {reasons.length ? (
+            <Fold summary="理由を読む">
+              <Lines values={reasons} />
+            </Fold>
+          ) : null}
+          <Again look={look} />
+        </>
+      }
+    >
+      <Lines values={stops.map(({ message }) => message)} />
+    </Notice>
+  );
+}
+
+/** 要点だけを見せる。全文を並べると、狭い画面で送信ボタンが押し流される。 */
+function Cautions({ warnings }: { warnings: string[] }) {
+  const points = warnings.slice(0, shownWarnings).map(headline);
+  const whole = points.length === warnings.length && points.every((point, index) => point === warnings[index]);
+  return (
+    <Notice
+      title={`依頼の前に知っておくこと ${warnings.length} 件`}
+      after={
+        whole ? null : (
+          <Fold summary={`全文を読む（${warnings.length} 件）`}>
+            <Lines values={warnings} />
+          </Fold>
+        )
+      }
+    >
+      <Lines values={points} />
+    </Notice>
   );
 }
 
@@ -123,19 +201,17 @@ interface TargetReasonsProps {
 
 function TargetReasons({ title, targets, children }: TargetReasonsProps) {
   return (
-    <div className="border-b border-border">
-      <Section title={`${title} ${targets.length} 件`} note={targets.map(([name]) => name).join('、')}>
-        {children}
-        <dl className="space-y-3 text-sm wrap-anywhere">
-          {targets.map(([name, fault]) => (
-            <div key={name}>
-              <dt className="font-medium">{name}</dt>
-              <dd className="text-muted-foreground">{fault.message}</dd>
-            </div>
-          ))}
-        </dl>
-      </Section>
-    </div>
+    <Section title={`${title} ${targets.length} 件`} note={targets.map(([name]) => name).join('、')}>
+      {children}
+      <dl className="space-y-3 text-sm wrap-anywhere">
+        {targets.map(([name, fault]) => (
+          <div key={name}>
+            <dt className="font-medium">{name}</dt>
+            <dd className="text-muted-foreground">{fault.message}</dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
   );
 }
 
@@ -183,6 +259,18 @@ function Again({ look }: { look: ProjectLook }) {
     <Button variant="outline" size="sm" onClick={look.reload}>
       もう一度確認する
     </Button>
+  );
+}
+
+/** 案内の中で、続きを読みたい人だけが開く部分。 */
+function Fold({ summary, children }: { summary: string; children: ReactNode }) {
+  return (
+    <details className="min-w-0">
+      <summary className="w-fit cursor-pointer rounded-sm py-1.5 text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+        {summary}
+      </summary>
+      <div className="min-w-0 pt-1">{children}</div>
+    </details>
   );
 }
 

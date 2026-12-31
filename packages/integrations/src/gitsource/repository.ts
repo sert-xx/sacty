@@ -1,8 +1,12 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import type { GitUrl } from '@sacty/config/git-url';
 
 import { connectionFailure, offlineEnvironment, runGit } from './client.js';
 import { GitSourceError } from './error.js';
 import { once } from './source.js';
+import type { GitChange } from './source.js';
 
 export interface Version {
   commit: string;
@@ -42,6 +46,9 @@ const anonymousRefusal =
 
 /** Enough for a list of references over a slow line. */
 const contactTimeoutMs = 2 * 60_000;
+
+/** More than a person looks through to find an earlier version. */
+const maxChanges = 30;
 
 /** Every transfer leaves out content that is not requested by its own object ID. */
 const fetchArgs = [
@@ -180,6 +187,40 @@ export class RemoteRepository implements Repository {
     const input = missing.map((oid) => `${oid}\n`).join('');
     await this.#connect([...fetchArgs, '--stdin', 'origin'], { input });
     for (const oid of missing) this.#fetched.add(oid);
+  }
+
+  /**
+   * The versions of the branch itself that changed one of the paths, the latest
+   * first. Only the names in that many commits are fetched, never any content.
+   */
+  async history(commit: string, paths: readonly string[], depth: number): Promise<GitChange[]> {
+    checkCommit(commit);
+    await this.#connect([...fetchArgs, `--depth=${depth}`, 'origin', commit]);
+    const format = '--format=%H%x09%ct%x09%s';
+    const args = ['log', '-z', '--first-parent', `--max-count=${maxChanges}`, format, commit, '--', ...paths];
+    const output = await this.offline(args, { place: this.#url });
+    // Where the transfer ends, a commit looks as if it had added every file. Git
+    // lists those commits here, and has no such file if everything has arrived.
+    const ends = new Set((await readFile(join(this.#dir, 'shallow'), 'utf8').catch(() => '')).split('\n'));
+    const changes = output
+      .toString()
+      .split('\0')
+      .filter((row) => row !== '')
+      .map((row): GitChange => {
+        const [oid = '', seconds = '', ...title] = row.split('\t');
+        return { commit: oid, at: Number(seconds) * 1000, title: title.join('\t') };
+      })
+      .filter((change) => !ends.has(change.commit));
+    // Their names are here already, so that opening one of them needs no transfer.
+    for (const { commit: known } of changes) this.#commits.set(known, Promise.resolve());
+    return changes;
+  }
+
+  /** Every commit of the branch itself that `history` has fetched, the latest first. */
+  async line(commit: string): Promise<string[]> {
+    checkCommit(commit);
+    const output = await this.offline(['rev-list', '--first-parent', commit], { place: this.#url });
+    return output.toString().trim().split('\n');
   }
 
   offline(args: readonly string[], options?: OfflineOptions): Promise<Buffer> {

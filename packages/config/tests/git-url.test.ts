@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { parseGitScope, parseGitUrl } from '../src/git-url.js';
+import { onGitHub, parseGitScope, parseGitUrl } from '../src/git-url.js';
 
 function rejects(text: string, expected: RegExp): void {
   assert.throws(() => parseGitUrl(text), expected, text);
@@ -62,6 +62,34 @@ test('a key joins the spellings of one repository and nothing else', () => {
     ['git@git.example.org:team/app', 'git@git.example.org:/team/app'],
   ] as const) {
     assert.notEqual(key(a), key(b), b);
+  }
+});
+
+test('the second host of GitHub for SSH leads to the same repository, but keeps its own key', () => {
+  const name = (text: string): string | undefined => onGitHub(parseGitUrl(text));
+  for (const text of [
+    'https://github.com/Example/Project.git',
+    'git@github.com:Example/Project',
+    'ssh://git@ssh.github.com:443/Example/Project.git',
+    'ssh://ssh.github.com:443/Example/Project',
+    'git@SSH.github.com:Example/Project.git',
+    'git@ssh.github.com:/Example/Project',
+  ]) {
+    assert.equal(name(text), 'Example/Project', text);
+  }
+  const second = parseGitUrl('ssh://git@ssh.github.com:443/example/project.git');
+  assert.equal(second.github, undefined);
+  assert.equal(second.key, 'ssh://git@ssh.github.com:443/example/project');
+
+  for (const text of [
+    'https://git.example.org/example/project',
+    'https://ssh.github.com/example/project',
+    'ssh://git@ssh.github.com.example.org:443/example/project',
+    'ssh://git@other-ssh.github.com:443/example/project',
+    'ssh://git@ssh.github.com:443/project',
+    'ssh://git@ssh.github.com:443/example/project/part',
+  ]) {
+    assert.equal(name(text), undefined, text);
   }
 });
 

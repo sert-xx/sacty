@@ -69,6 +69,18 @@ export interface ProjectFault {
   message: string;
 }
 
+/**
+ * Whether a pull request may change the definition of a project in its own
+ * repository. Neither reading it nor working on its code implies this.
+ */
+export type ProposalPermission =
+  | {
+      /** The only repository that the pull request may go to, as owner/name. */
+      github: string;
+      fault?: never;
+    }
+  | { fault: ProjectFault; github?: never };
+
 export interface ProjectDefinition {
   /** Only for display. The registered name identifies the project. */
   name: string;

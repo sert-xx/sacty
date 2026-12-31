@@ -13,7 +13,6 @@ import { createContexts } from '../../src/contextgit.js';
 import { fields } from '../../src/contextgit/api.js';
 import type { Fields } from '../../src/contextgit/api.js';
 import { callApi, systemGh } from '../../src/github/gh.js';
-import { failsWith } from '../github/support.js';
 import { settings } from './support.js';
 
 // The browser test of the console puts this script in the place of gh. Here it
@@ -63,9 +62,8 @@ test('the synthetic GitHub of the browser test finds only the draft that was sen
   assert.deepEqual({ head, base, draft }, { head: branch, base: 'main', draft: true });
 
   const other = `sacty-v2/context-${'0'.repeat(24)}`;
-  const query = `state=open&head=${encodeURIComponent(`example:${other}`)}`;
-  for (const path of [`git/ref/heads/${other}`, `pulls?${query}`]) {
-    const lookup = callApi(systemGh, `repos/example/study/${path}`, undefined);
-    await assert.rejects(lookup, failsWith('unavailable'), path);
+  const query = `state=all&head=${encodeURIComponent(`example:${other}`)}`;
+  for (const path of [`git/matching-refs/heads/${encodeURIComponent(other)}`, `pulls?${query}`]) {
+    assert.deepEqual(await callApi(systemGh, `repos/example/study/${path}`, undefined), [], path);
   }
 });

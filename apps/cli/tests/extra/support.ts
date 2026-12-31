@@ -115,6 +115,8 @@ const unexpected: Service = {
   proposeKnowledge: refuse,
   contextFiles: refuse,
   editContext: refuse,
+  projectSettings: refuse,
+  editProject: refuse,
   previewPage: refuse,
   publishPage: refuse,
   reconcilePage: refuse,

@@ -2,6 +2,7 @@ import type { Config, ContextVersion } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { FixedDefinition, ProjectFault } from '@sacty/contracts/project';
 import type {
+  CatalogRecipient,
   ContextMaterial,
   ContextRecord,
   ContextSnapshot,
@@ -10,6 +11,7 @@ import type {
 } from '@sacty/contracts/task';
 import { compact } from '@sacty/domain/input/fields';
 import { chooseMode } from '@sacty/domain/intake';
+import { recipientsOf } from '@sacty/domain/recipients';
 
 import { ApplicationError, callPort } from './errors.js';
 import type { Projects, ResolvedProject } from './ports.js';
@@ -21,7 +23,8 @@ interface ProjectsPort {
 const messages = {
   context:
     'このプロジェクトの規約は、登録した Git の sacty.project.yaml で決まります。規約の指定を外してください',
-  changed: 'プロジェクトの定義か規約が、確認した後に更新されました。内容を確認し直してから依頼してください',
+  changed:
+    'プロジェクトの定義か規約、または AI の送信先が、確認した後に更新されました。内容を確認し直してから依頼してください',
 } as const;
 
 /**
@@ -44,9 +47,11 @@ export async function previewProject(
   if (reading.fault !== undefined) throw refusal(reading.fault);
   const { definition, environments = {}, faults, guidance, read_only = {}, warnings } = reading;
   const snapshot = guidance.fault === undefined ? guidance.snapshot : undefined;
+  const recipients = recipientsOf(config);
   const preview = compact<ProjectPreview>({
     ...definition,
-    preview: identify(definition, snapshot),
+    preview: identify(definition, snapshot, recipients),
+    recipients,
     faults: Object.keys(faults).length === 0 ? undefined : faults,
     read_only: Object.keys(read_only).length === 0 ? undefined : read_only,
     environments: Object.keys(environments).length === 0 ? undefined : environments,
@@ -86,23 +91,29 @@ export async function openProject(
   const request = { mode, target, issue, issue_url };
   const resolved = await callPort(() => projects.resolve(config, name, request, signal), signal);
   if (resolved.fault !== undefined) throw refusal(resolved.fault);
-  if (preview !== undefined && preview !== identify(resolved.definition, resolved.guidance.snapshot)) {
+  const { definition, guidance } = resolved;
+  if (preview !== undefined && preview !== identify(definition, guidance.snapshot, recipientsOf(config))) {
     throw new ApplicationError('conflict', messages.changed);
   }
   return resolved;
 }
 
 /** A repository that cannot be reached now may be used again without any correction. */
-function refusal({ code, message }: ProjectFault): ApplicationError {
+export function refusal({ code, message }: ProjectFault): ApplicationError {
   return new ApplicationError(code === 'unreachable' ? 'external' : 'scope', message);
 }
 
 /**
- * Changes with everything that the preview shows about the definition and the
- * guidance. An unrelated commit of the same repository does not change it.
+ * Changes with everything that the preview shows about the definition, the
+ * guidance and who can receive the work. An unrelated commit of the same
+ * repository does not change it.
  */
-function identify({ digest: definition, url }: FixedDefinition, guidance: ContextSnapshot | undefined): string {
-  return digest({ url, definition, context: guidance?.digest, record: guidance?.record });
+function identify(
+  { digest: definition, url }: FixedDefinition,
+  guidance: ContextSnapshot | undefined,
+  recipients: readonly CatalogRecipient[],
+): string {
+  return digest({ url, definition, context: guidance?.digest, record: guidance?.record, recipients });
 }
 
 /** Leaves out the origins, which can name places that only the operator may see. */

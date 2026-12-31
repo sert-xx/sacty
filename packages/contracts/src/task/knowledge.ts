@@ -1,6 +1,7 @@
 import type { Bundle, ContextVersion, GitDocument, GitLayer } from '../config.js';
 import type { Entry } from '../job.js';
 import type { Citation } from '../policy.js';
+import type { CatalogRecipient } from './http.js';
 
 /** What became of one rule or skill that a layer contains. */
 export const ItemUse = {
@@ -101,6 +102,9 @@ export interface ContextEdit {
   preview?: string;
 }
 
+/** The state of a proposal on GitHub. Only a merged one has changed the rules. */
+export type PullState = 'open' | 'merged' | 'closed';
+
 export interface ContextChange {
   applies?: string[];
   /** The digest that has to be repeated to save the change. */
@@ -113,6 +117,8 @@ export interface ContextChange {
   /** Only after the change has been saved. */
   commit?: string;
   url?: string;
+  /** Only of a pull request. A repeated confirmation finds it even if it was merged or closed. */
+  pull?: PullState;
 }
 
 /** How the shared decisions differ from those fixed at intake. */
@@ -133,6 +139,8 @@ export interface LearnRequest {
   revision: number;
   ref: string;
   note?: string;
+  /** Like those of a new request. */
+  recipients?: CatalogRecipient[];
 }
 
 /** Without a preview, the proposal is only checked. */

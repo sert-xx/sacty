@@ -185,7 +185,7 @@ test('a reply without an edit answers a request of a person exactly once', async
     const { next, change } = transition;
     assert.equal(change.event.kind, 'revise_unchanged');
     assert.match(change.event.detail, /下限を設けました/);
-    assert.deepEqual(next.candidate, { ...first.task.candidate, kept: 9 });
+    assert.deepEqual(next.candidate, { ...first.task.candidate, kept: 9, reply: '下限を設けました' });
     assert.equal(next.stage, 'observe');
     assert.deepEqual(next.checks, first.task.checks);
     assert.equal(next.guidance, undefined);
@@ -205,7 +205,15 @@ test('without a request or successful checks, a reply without an edit stops', as
     assert.equal(next.problem?.code, 'unchanged');
     assert.equal(next.after, 'blocked');
     assert.equal(next.candidate?.kept, undefined);
+    assert.equal(next.candidate?.reply, undefined);
   }
+});
+
+test('the reason for no edit does not outlast its version', async () => {
+  const candidate = first.task.candidate && { ...first.task.candidate, kept: 7, reply: '以前の理由' };
+  const { next } = await accept({ task: { ...first.task, candidate }, objects: first.objects }, reply(edit));
+  assert.equal(next.candidate?.id, authorId);
+  assert.deepEqual([next.candidate.kept, next.candidate.reply], [undefined, undefined]);
 });
 
 test('a reply without an edit continues with reviews or with the amended criteria', async () => {
@@ -246,6 +254,8 @@ test('neither a person nor the author can waive a missing check', async () => {
   assert.equal(missing.next.problem?.code, 'needs_check');
   assert.match(missing.next.problem.message, /結合試験を追加する/);
   assert.equal(missing.change.event.kind, 'needs_check');
+  // The decision after a recheck still needs the reason.
+  assert.equal(missing.next.candidate?.reply, '下限を設けました');
 
   // A check that was added since then only waits for a decision.
   const added = await accept({ ...setup, events: ['needs_check', 'recheck'] }, reply({}));

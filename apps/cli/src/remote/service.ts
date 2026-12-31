@@ -5,7 +5,8 @@ import type { RemoteClient } from './client.js';
 
 /**
  * Lets the same commands work on a service over HTTP. The service identifies
- * the creator by the token, so the one given here is not sent.
+ * whoever creates or changes something by the token, so the person given here
+ * is not sent.
  */
 export function createRemoteService(client: RemoteClient): Service {
   return {
@@ -20,15 +21,16 @@ export function createRemoteService(client: RemoteClient): Service {
       return client.call(`projects/${segment(project)}/survey${query}`, signal);
     },
 
-    act: async (id, action, signal) => client.call(`tasks/${segment(id)}/actions`, signal, { body: action }),
+    act: async (id, action, _by, signal) =>
+      client.call(`tasks/${segment(id)}/actions`, signal, { body: action }),
 
     // The service determines the number of rows.
     rows: async (_limit, signal) => client.call('tasks', signal),
     detail: async (id, signal) => client.call(`tasks/${segment(id)}`, signal),
     recall: async (id, lookup, signal) => client.call(`tasks/${segment(id)}/recall`, signal, { body: lookup }),
-    annotate: async (id, feedback, signal) =>
+    annotate: async (id, feedback, _by, signal) =>
       client.call(`tasks/${segment(id)}/feedback`, signal, { body: feedback }),
-    sharing: async (ref, revision, mode, signal) =>
+    sharing: async (ref, revision, mode, _by, signal) =>
       client.call(`artifacts/${segment(ref)}/sharing`, signal, { body: { revision, mode } }),
 
     previewProject: async (project, signal) => client.call(`projects/${segment(project)}/preview`, signal),
@@ -38,9 +40,13 @@ export function createRemoteService(client: RemoteClient): Service {
     },
     snapshotContext: async (id, signal) => client.call(`tasks/${segment(id)}/context`, signal),
     decisionChanges: async (id, signal) => client.call(`tasks/${segment(id)}/context/changes`, signal),
-    proposeKnowledge: async (id, request, signal) =>
+    proposeKnowledge: async (id, request, _by, signal) =>
       client.call(`admin/tasks/${segment(id)}/knowledge`, signal, { body: request }),
     editContext: async (edit, signal) => client.call('admin/context-edit', signal, { body: edit }),
+    projectSettings: async (project, signal) =>
+      client.call(`admin/projects/${segment(project)}/settings`, signal),
+    editProject: async (project, edit, _by, signal) =>
+      client.call(`admin/projects/${segment(project)}/settings`, signal, { body: edit }),
 
     get: unavailable,
     list: unavailable,

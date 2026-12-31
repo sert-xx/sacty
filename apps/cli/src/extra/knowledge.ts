@@ -65,6 +65,7 @@ export const knowledge: Command = {
         rule: rule.value || undefined,
         preview: preview.value || undefined,
       },
+      context.creator,
       context.signal,
     );
     if (context.json) printJson(context, result);

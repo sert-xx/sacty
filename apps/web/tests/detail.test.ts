@@ -6,6 +6,7 @@ import { WithdrawalsNote } from '@/features/actions/review-notes';
 import { TaskDetail } from '@/features/detail';
 import { Withdrawals } from '@/features/detail/cautions';
 import { initiallyOpen, MAX_LINES, parsePatch } from '@/features/detail/diff';
+import { History } from '@/features/detail/history';
 import {
   answerRows,
   attention,
@@ -14,12 +15,13 @@ import {
   citedRef,
   creatorLabel,
   currentOperation,
+  eventText,
   fixedFacts,
   followUpFacts,
   githubLink,
   issueAuthorLabel,
-  latestRequest,
   observations,
+  operatorLabel,
   outputRows,
   pastDecisions,
   pipeline,
@@ -257,23 +259,22 @@ test('指摘の撤回、保留、解消、未判断を取り違えない', () =>
 
 test('修正依頼への返答がない間は、以前の合格を今の判断として示さない', () => {
   const event = (revision: number, kind: string) => ({ revision, at: 0, kind, detail: `${kind} の内容` });
-  const history = [event(1, 'revise'), event(2, 'candidate'), event(4, 'revise')];
-  const waiting = detail({ task: task({ candidate }), history, decision: { verdict: 'pass' } });
-  assert.equal(latestRequest(waiting).asked?.revision, 4);
-  assert.deepEqual(followUpFacts(waiting, latestRequest(waiting)).at(-1), ['AI の判断', '未判定']);
+  const exchange = { asked: event(4, 'revise') };
+  const waiting = detail({ task: task({ candidate }), exchange, decision: { verdict: 'pass' } });
+  assert.deepEqual(followUpFacts(waiting).at(-1), ['AI の判断', '未判定']);
 
-  const answered = { ...waiting, history: [...history, event(6, 'revise_unchanged')] };
-  assert.equal(latestRequest(answered).reply?.revision, 6);
-  assert.deepEqual(followUpFacts(answered, latestRequest(answered)).at(-1), ['AI の判断', '合格']);
-  assert.deepEqual(latestRequest(detail({ history: [event(1, 'revise')] })), {});
+  const answered = { ...waiting, exchange: { ...exchange, latest: event(6, 'revise_unchanged') } };
+  assert.deepEqual(followUpFacts(answered).at(-1), ['AI の判断', '合格']);
+  // サーバーが選ばなければ、履歴に依頼があっても画面では補わない。
+  assert.deepEqual(followUpFacts(detail({ history: [event(1, 'revise')] })), []);
 
-  // 質問への回答ではない修正指示に、指摘時の質問があったように見せない。
+  // 質問への回答ではない修正の依頼に、指摘時の質問があったように見せない。
   const questionOf = (question: string) => {
     const answers = { 'direction-00000003': { question, answer: '単位も表示する', revision: 4 } };
     const view = { ...waiting, task: task({ candidate, answers }) };
-    return new Map(followUpFacts(view, latestRequest(view))).get('指摘時の質問');
+    return new Map(followUpFacts(view)).get('指摘時の質問');
   };
-  assert.equal(questionOf('修正指示'), undefined);
+  for (const heading of ['修正の依頼', '修正指示']) assert.equal(questionOf(heading), undefined);
   assert.equal(questionOf('単位は必要ですか'), '単位は必要ですか');
 });
 
@@ -552,6 +553,180 @@ test('同名の作成者を識別子で見分け、ローカルと共有トー�
   assert.equal(creatorLabel(undefined), '作成者の記録なし');
 });
 
+test('履歴には操作した人だけを示し、記録がない操作を作成者で補わない', () => {
+  const person = { id: '0123456789abcdef', name: '山田', source: 'oidc' };
+  assert.equal(operatorLabel({ by: person }), '操作した人 山田（01234567）');
+  const shared = { id: 'shared-token', name: '共有トークン', source: 'service' };
+  assert.equal(operatorLabel({ by: shared }), '操作した人 共有トークン');
+  assert.equal(operatorLabel({ by: null }), '操作した人の記録なし');
+  assert.equal(operatorLabel({}), null);
+
+  const creator = { ...person, id: 'fedcba9876543210', name: '佐藤' };
+  const view = detail({
+    task: task({ created_by: creator }),
+    history: [
+      { revision: 1, at: 0, kind: 'created', detail: '依頼を受け付けました' },
+      { revision: 2, at: 0, kind: 'pause', detail: '停止しました', by: null },
+      { revision: 3, at: 0, kind: 'accept', detail: '差分を承認しました', by: person },
+    ],
+  });
+  const html = renderHistory(view);
+  // 主な出来事と、すべての実行記録の両方に出る。
+  assert.equal(html.match(/操作した人 山田（01234567）/g)?.length, 2);
+  assert.equal(html.match(/操作した人の記録なし/g)?.length, 2);
+  assert.doesNotMatch(html, /佐藤/);
+});
+
+const unchangedReply = (summary: string) =>
+  `差分は同じです。記録済みの検証結果を使い、AI の判断をやり直します。実装担当の説明「${summary}」`;
+
+test('主な出来事は定型の内部処理だけを省き、判断、指摘と返答、担当の切替、保留、警告を残す', () => {
+  const person = { id: '0123456789abcdef', name: '山田', source: 'oidc' };
+  const routine: [kind: string, detail: string][] = [
+    ['workspace', '基準版 aaaaaaaaaaaa の 12 ファイルを実行環境に固定しました'],
+    ['retained', '試行を確定し、同じ実行環境を次の担当に引き継ぎました'],
+  ];
+  const kept: [kind: string, detail: string, title: string][] = [
+    ['approve', '提案を承認しました', '提案を承認'],
+    ['observed', 'scope · 依頼の範囲に収まっています', '観測を受領'],
+    ['handover', '上限に達したため、もう一方の AI に替えます', '担当を切り替え'],
+    ['rotate', '担当の AI を替えるため、環境を作り直します', '作業環境を作り直し'],
+    ['reconnecting', '実行先と通信できません。再照合 1/3', '再接続'],
+    ['unsure', '下限を確認してください', '判断を保留'],
+    ['revise', '修正を依頼しました。残数が空欄です', '修正を依頼'],
+    ['revise_unchanged', unchangedReply('元から 0 と表示します'), '指摘に返答（差分は変更なし）'],
+    // 後の版で増えた種類は、重要かどうか分からないので隠さない。
+    ['archived', '保管しました', 'archived'],
+  ];
+  const history = [...kept, ...routine].map(([kind, text], index) => ({
+    revision: index + 1,
+    at: 0,
+    kind,
+    detail: text,
+    ...(kind === 'revise' && { by: person }),
+  }));
+  const html = renderHistory(detail({ history }));
+  const [main, records] = html.slice(html.indexOf('主な出来事')).split('技術情報 · すべての実行記録 11 件');
+
+  for (const [, , title] of kept) assert.ok(main.includes(`>${title}</h3>`), title);
+  for (const [kind, text] of routine) {
+    assert.ok(!main.includes(kind) && !main.includes(text), kind);
+    assert.ok(records.includes(kind) && records.includes(text), kind);
+  }
+  assert.match(main, /定型の処理 2 件は省いています/);
+  assert.match(main, /修正を依頼<\/h3><p[^>]*>操作した人 山田（01234567）<\/p>.*?残数が空欄です/);
+  assert.match(main, /委任範囲 · 依頼の範囲に収まっています/);
+  assert.match(main, /差分は同じです。<\/p>.*実装担当の説明「元から 0 と表示します」/);
+  assert.doesNotMatch(main, /やり直します/);
+  // 技術情報では、保存した文を書き換えずに読める。
+  assert.ok(records.includes(unchangedReply('元から 0 と表示します')));
+  assert.ok(records.includes('scope · 依頼の範囲に収まっています'));
+
+  assert.doesNotMatch(renderHistory(detail({ history: history.slice(0, 1) })), /省いています/);
+});
+
+test('差分を変えない返答では、済んだ予定を除いて担当の説明を分け、形の違う文は変えない', () => {
+  const text = (kind: string, value: string) => eventText({ kind, detail: value });
+  const summary = '「0」は仕様です。\n変更しません。';
+  const split = { text: '差分は同じです。', report: summary };
+  assert.deepEqual(text('revise_unchanged', unchangedReply(summary)), split);
+  assert.deepEqual(text('amend_unchanged', `差分は同じです。訂正後の条件で確認します。${summary}`), split);
+  // 人や AI が同じ文を書いても、別の種類の出来事では削らない。
+  for (const kind of ['revise', 'candidate', 'needs_check'])
+    assert.deepEqual(text(kind, unchangedReply(summary)), { text: unchangedReply(summary) });
+  assert.deepEqual(text('revise_unchanged', '以前の形の返答'), { text: '以前の形の返答' });
+  assert.equal(text('review', 'scope · 範囲内です').text, '変更範囲 · 範囲内です');
+  assert.equal(text('candidate', 'constructor · を直しました').text, 'constructor · を直しました');
+});
+
+test('修正の確認では、指摘した人、返答、担当の説明、今の判断を別の行に示す', () => {
+  const by = { id: '0123456789abcdef', name: '山田', source: 'oidc' };
+  const asked = { revision: 4, at: 0, kind: 'revise', detail: '残数が空欄です' };
+  const latest = { revision: 6, at: 0, kind: 'revise_unchanged', detail: unchangedReply('仕様どおりです') };
+  const facts = (asker: typeof by | null) => {
+    const exchange = { asked: { ...asked, by: asker }, latest };
+    return followUpFacts(detail({ task: task({ candidate }), exchange, decision: { verdict: 'pass' } }));
+  };
+  assert.deepEqual(facts(by), [
+    ['指摘した人', '山田（01234567）'],
+    ['最新の指摘', 'r4　残数が空欄です'],
+    ['今回の返答', '差分は同じです。'],
+    ['実装担当の説明', '「仕様どおりです」'],
+    ['AI の判断', '合格'],
+  ]);
+  assert.deepEqual(facts(null)[0], ['指摘した人', '記録なし']);
+});
+
+test('指摘の後に自動修正が続いても、最初の返答を途中版での返答として残す', () => {
+  const event = (revision: number, kind: string, text: string) => ({ revision, at: 0, kind, detail: text });
+  const viewOf = (first: Detail['history'][number]) =>
+    detail({
+      task: task({ candidate }),
+      exchange: {
+        asked: event(4, 'revise', '9時から17時の間だけです'),
+        first,
+        latest: event(9, 'candidate', '検証を直しました'),
+      },
+      decision: { verdict: 'pass' },
+    });
+
+  const repaired = viewOf(event(6, 'candidate', '9:00〜17:00 に制限しました'));
+  assert.deepEqual(followUpFacts(repaired), [
+    ['最新の指摘', 'r4　9時から17時の間だけです'],
+    ['最初の返答', 'r6（途中版での返答）　9:00〜17:00 に制限しました'],
+    ['最新の報告', 'r9　検証を直しました'],
+    ['AI の判断', '合格'],
+  ]);
+  assert.match(
+    render(repaired),
+    /修正の確認.*履歴でこれまでのやり取りを見る.*確定した条件を示すものではありません。最初の返答の後にも報告/,
+  );
+  const explained = viewOf(event(6, 'revise_unchanged', unchangedReply('対象外です')));
+  assert.deepEqual(followUpFacts(explained)[1], [
+    '最初の返答',
+    'r6（途中版での返答）　差分は同じです。「対象外です」',
+  ]);
+});
+
+test('止まった修正を短い指示で続けても、起点の指摘を末尾まで、指摘した人と一緒に残す', () => {
+  const event = (revision: number, kind: string, text: string) => ({ revision, at: 0, kind, detail: text });
+  const by = { id: '0123456789abcdef', name: '山田', source: 'oidc' };
+  const limits = `${'受付の不具合です。'.repeat(20)}午前9時から午後5時の間。\n土曜は除く`;
+  const exchange = {
+    origin: { ...event(4, 'revise', limits), by },
+    asked: { ...event(9, 'revise', '検証の結果に従って修正してください'), by: null },
+    latest: event(11, 'candidate', '検証を直しました'),
+  };
+  const view = detail({ task: task({ candidate }), exchange, decision: { verdict: 'pass' } });
+  assert.deepEqual(followUpFacts(view), [
+    ['起点の指摘', `r4　指摘した人 山田（01234567）　${limits}`],
+    ['最新の指摘', 'r9　指摘した人 記録なし　検証の結果に従って修正してください'],
+    ['今回の返答', '検証を直しました'],
+    ['AI の判断', '合格'],
+  ]);
+  assert.match(
+    render(view),
+    /土曜は除く.*確定した条件を示すものではありません。起点の指摘の修正が止まり、.*差分全体で確かめて/,
+  );
+  // 間の指摘は本文を並べず、件数と読む場所だけを示す。
+  const longer = followUpFacts({ ...view, exchange: { ...exchange, between: 2 } });
+  assert.deepEqual(longer[1], ['間の指摘', '2 件。履歴で読めます。']);
+});
+
+test('済んだ修正の後に条件を変えたら、指摘と並べず、条件の変更と履歴への入口を示す', () => {
+  const amendments = [{ revision: 7, number: 1, before: '秒まで表示する', after: 'ミリ秒まで表示する' }];
+  const revised = { summary: '修正依頼（r3）時の版から変わったファイル 1 件' };
+  const view = detail({ task: task({ candidate, amendments }), criteria: ['ミリ秒まで表示する'], revised });
+  const html = render(view);
+  assert.match(
+    html,
+    /変更の概要.*履歴でこれまでのやり取りを見る.*受け入れ条件.*条件の変更履歴 · 1 件.*r7.*秒まで表示する/,
+  );
+  assert.doesNotMatch(html, /修正の確認|最新の指摘|今回の返答/);
+  // 修正を頼んでいなければ、履歴への入口も足さない。
+  assert.doesNotMatch(render({ ...view, revised: undefined }), /これまでのやり取り/);
+});
+
 test('Issue の著者は、分かっていて作成者と別の識別子のときだけ示す', () => {
   const author = { id: '2', name: 'octo', source: 'github' };
   const label = 'Issue の著者 octo';
@@ -586,6 +761,14 @@ test('未知の状態、工程、種類を、知っている値に見せない',
   const outputs = [{ ref: 'a@2', kind: 'memo' as OutputKind, digest: 'd', title: '控え' }];
   assert.equal(outputRows(task({ outputs }))[0].kind, '成果');
 });
+
+function renderHistory(view: Detail): string {
+  const nothing = () => undefined;
+  const navigation = { openTab: nothing, openArtifact: nothing, openRecord: nothing };
+  return renderToStaticMarkup(
+    createElement(NavigationProvider, { value: navigation }, createElement(History, { view })),
+  );
+}
 
 function render(view: Detail): string {
   const unused = () => Promise.reject(new Error('概要の表示では通信しません'));

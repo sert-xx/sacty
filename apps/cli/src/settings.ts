@@ -2,11 +2,13 @@ import { callPort } from '@sacty/application/errors';
 import { isRegistered } from '@sacty/application/projects';
 import { loadSettings } from '@sacty/bootstrap/settings';
 import type { StartOptions } from '@sacty/bootstrap/start';
+import { recipientsOf } from '@sacty/domain/recipients';
 import { createContexts } from '@sacty/integrations/contextgit';
 
 import { formatJson, type OutputContext } from './command.js';
 import { invalid } from './extra/arguments.js';
 import { row, terminalText } from './extra/output.js';
+import { recipientLines } from './show/recipients.js';
 
 /** Where the settings and the registered projects come from. */
 export interface SettingsPlace {
@@ -33,12 +35,16 @@ export async function checkSettings(
     config.backends ?? {},
     config.agents,
   ].map((entries) => Object.keys(entries).length);
+  const recipients = recipientsOf(config);
   if (json) {
     const contexts = Object.fromEntries(Object.entries(loaded).map(([name, { digest }]) => [name, digest]));
-    write(formatJson({ projects, registrations, contexts, backends, agents, problems, notices }));
+    write(formatJson({ projects, registrations, contexts, backends, agents, recipients, problems, notices }));
   } else {
     const counts = `対象 ${projects} / 規約 ${names.length} / 実行先 ${backends} / 担当 ${agents}`;
-    const lines = [`設定を確認しました。${counts}`];
+    const lines = [`設定を確認しました。${counts}`, ...recipientLines(recipients)];
+    if (agents > 0 && recipients.length === 0) {
+      lines.push(row('AI の送信先', 'なし', 'デモ応答だけを使う設定です'));
+    }
     // Nothing here has read the repositories, so it must not look as if they were fine.
     if (registrations > 0) {
       lines.push(`登録 ${registrations}（Git の内容は未確認）`, '内容の確認　projects 名前');

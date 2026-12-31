@@ -28,13 +28,26 @@ interface Sandbox {
   notes: string;
 }
 
+/** The variables that a test has changed so far. */
+const changed = new WeakMap<TestContext, Set<string>>();
+
+/**
+ * Lasts until the end of the test. Hooks run in the order they were added, so
+ * only the first change of a variable may restore it. A later one would bring
+ * back a value of the same test.
+ */
 function setVariable(t: TestContext, name: string, value: string): void {
-  const before = process.env[name];
+  const names = changed.get(t) ?? new Set<string>();
+  changed.set(t, names);
+  if (!names.has(name)) {
+    names.add(name);
+    const before = process.env[name];
+    t.after(() => {
+      if (before === undefined) delete process.env[name];
+      else process.env[name] = before;
+    });
+  }
   process.env[name] = value;
-  t.after(() => {
-    if (before === undefined) delete process.env[name];
-    else process.env[name] = before;
-  });
 }
 
 async function sandbox(t: TestContext): Promise<Sandbox> {
@@ -119,6 +132,26 @@ function skilled(request: Request): Request {
   return { ...request, context: { rules: [], skills, pack: packDigest(describeFiles(pack)) } };
 }
 
+test('a test that replaces the CLI twice leaves nothing for the next one', async (t) => {
+  const { TMPDIR, PATH } = process.env;
+  const areas: Sandbox[] = [];
+  await t.test('each replacement is used', async (t) => {
+    for (const [script, code] of [
+      ['exit 3', 'cli'],
+      ['reply', undefined],
+    ] as const) {
+      const area = await install(t, script);
+      areas.push(area);
+      assert.equal((await start(area, sample('implement'))).problem?.code, code);
+    }
+  });
+  assert.deepEqual([process.env.TMPDIR, process.env.PATH], [TMPDIR, PATH]);
+  assert.deepEqual(
+    areas.map(({ temporary }) => existsSync(temporary)),
+    [false, false],
+  );
+});
+
 test('an implementation returns every edit and leaves nothing behind', async (t) => {
   setVariable(t, 'SACTY_TEST_MARKER', 'private-value');
   const area = await install(
@@ -192,7 +225,89 @@ test('a cancelled run has no outcome', async (t) => {
 test('a missing CLI is reported', async (t) => {
   const area = await sandbox(t);
   setVariable(t, 'PATH', area.temporary);
-  assert.equal((await start(area, sample('implement'))).problem?.code, 'process');
+  assert.equal((await start(area, sample('implement'))).problem?.code, 'provider_missing');
+});
+
+test('a CLI that is there but cannot start is not reported as missing', async (t) => {
+  const area = await sandbox(t);
+  setVariable(t, 'PATH', area.temporary);
+  // A file without the permission to run it.
+  await writeFile(join(area.temporary, 'claude'), '#!/bin/sh\n', { mode: 0o600 });
+  const result = await execute(sample('implement'));
+  assert.equal(result.problem?.code, 'process');
+});
+
+test('a provider that fails midway leaves none of the edits', async (t) => {
+  const envelope = {
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    terminal_reason: 'api_error',
+    api_error_status: 401,
+    api_error_type: 'authentication_error',
+    usage,
+  };
+  const script = `printf changed > src/save.mjs; printf %s '${JSON.stringify(envelope)}'; exit 1`;
+  const { problem, ...rest } = await start(await install(t, script), sample('implement'));
+  assert.equal(problem?.code, 'provider_auth');
+  assert.deepEqual(rest, { usage });
+});
+
+/** With a login, Claude Code prints its whole work. */
+function signedIn(request: Request): Request {
+  return { ...request, credential: { mode: 'subscription', value: secret } };
+}
+
+test('the files that Claude Code has read do not count as its output with a login', async (t) => {
+  const work = JSON.stringify({ type: 'user', message: 'a'.repeat(1000) });
+  // More than 8 MiB in many lines.
+  const script = `printf changed > src/save.mjs; yes '${work}' | head -n 9000; reply`;
+  const area = await install(t, script);
+  assert.deepEqual(await start(area, signedIn(sample('implement'))), {
+    summary: answer.summary,
+    changes: { 'src/save.mjs': file('changed') },
+    usage,
+  });
+  // The other format has no reason to be that long.
+  assert.equal((await start(area, sample('implement'))).problem?.code, 'output_limit');
+});
+
+test('text beside the report of Claude Code only belongs to the output of a login', async (t) => {
+  const area = await install(t, 'echo warning; reply');
+  assert.equal((await start(area, signedIn(sample('implement')))).summary, answer.summary);
+  const { problem, ...rest } = await start(area, sample('implement'));
+  assert.equal(problem?.code, 'invalid_output');
+  assert.deepEqual(rest, { usage: { input_tokens: 0, output_tokens: 0 } });
+});
+
+test('a plan that is used up midway leaves none of the edits', async (t) => {
+  const window = { status: 'rejected', utilization: 1 };
+  const info = { status: 'rejected', rateLimitType: 'five_hour', isUsingOverage: false };
+  const events = [
+    { type: 'user', message: '合成機密の本文' },
+    { type: 'rate_limit_event', rate_limit_info: { ...info, unifiedWindows: { five_hour: window } } },
+    { type: 'assistant', is_api_error_message: true },
+    {
+      type: 'result',
+      subtype: 'success',
+      is_error: true,
+      terminal_reason: 'api_error',
+      api_error_status: 429,
+      api_error_type: 'rate_limit_error',
+      api_error: 'usage_limit_reached',
+      usage,
+    },
+  ];
+  const lines = events.map((event) => `'${JSON.stringify(event)}'`).join(' ');
+  const script = `printf changed > src/save.mjs; printf '%s\\n' ${lines}`;
+  const request = signedIn(sample('implement'));
+  const { problem, ...rest } = await start(await install(t, `${script}; exit 1`), request);
+  assert.equal(problem?.code, 'provider_quota');
+  assert.deepEqual(rest, { usage });
+  // A process that is left behind could have written more, so the end is not certain.
+  const open = await start(await install(t, `${script}; sleep 30 & exit 1`), request);
+  assert.equal(open.problem?.code, 'limit');
+  assert.deepEqual(open.usage, usage);
 });
 
 test('a consultation finds no files in its workspace', async (t) => {

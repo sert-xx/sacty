@@ -3,6 +3,7 @@ import type { Instructions, Result } from '@sacty/contracts/job';
 import type { Deliverable } from '@sacty/contracts/policy';
 import { hasWithheld, locate } from '@sacty/domain/job';
 import { consultable, readProhibitions } from '@sacty/domain/job/prohibitions';
+import { fixedAssignment } from '@sacty/domain/project';
 import { orchestrated } from '@sacty/domain/task';
 
 import { readBase, readManifest } from '../content.js';
@@ -82,7 +83,7 @@ async function confirmCitations(
   input: Instructions,
   response: Deliverable | undefined,
 ): Promise<Deliverable> {
-  const { respond: role } = pinned.roles;
+  const role = fixedAssignment(pinned, 'respond', activeAttempt(task).agent?.provider);
   // Nobody can have been asked without it.
   if (role === undefined) throw new ApplicationError('snapshot');
   const context: Partial<Material> = pinned.context.respond ?? {};

@@ -14,6 +14,7 @@ export type {
   DecisionRecord as DecisionRecordView,
   Detail as DetailView,
   ExampleComparison as ComparisonView,
+  Exchange as ExchangeView,
   HistoryEvent as EventView,
   Journal as RecordView,
   Judgment as JudgmentView,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { Agent, Auth, Bundle, Config, ContextVersion, Denial } from '@sacty/contracts/config';
+import type { Agent, Auth, Backend, Bundle, Config, ContextVersion, Denial } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { Citation, DecisionRecord, Deliverable } from '@sacty/contracts/policy';
 import type { FixedDefinition } from '@sacty/contracts/project';
@@ -25,7 +25,8 @@ import { original } from '../src/history.js';
 import { createStudy } from '../src/outputs.js';
 import type { Contexts, ContextSelection, ProjectReading, Projects } from '../src/ports.js';
 import { openTasks, type NewTask, type Tasks } from '../src/tasks.js';
-import { memoryStore, newTask, pinnedSettings } from './support.js';
+import { pack, packed } from './pack-support.js';
+import { memoryStore, newTask, pinnedSettings, reviewer } from './support.js';
 
 const auth: Auth = { mode: 'api-key', secret: 'synthetic-ref' };
 const lead: Agent = { provider: 'claude', model: 'synthetic-model' };
@@ -73,6 +74,16 @@ function changeOf({ file, text, layer, commit }: ContextEdit, seed: string): Con
     diff: `+${text}`,
     policy: 'pull_request',
     digest: 'composed',
+  };
+}
+
+/** Every proposal of these tests comes from the same person. */
+function guidanceFor(deps: Parameters<typeof createGuidance>[0]) {
+  const guidance = createGuidance(deps);
+  return {
+    ...guidance,
+    proposeKnowledge: (target: string, input: KnowledgeRequest, signal?: AbortSignal) =>
+      guidance.proposeKnowledge(target, input, reviewer, signal),
   };
 }
 
@@ -197,7 +208,7 @@ function createWorld() {
     meanwhile,
     contexts,
     deps,
-    service: createGuidance(deps),
+    service: guidanceFor(deps),
     accept,
     deliverSource,
     change,
@@ -289,7 +300,7 @@ function withRegistered(guidance: ProjectReading['guidance'], changes: Partial<P
     read: async () => ({ definition, warnings: [], faults: {}, guidance, ...changes }),
     resolve: async () => assert.fail('a preview decides nothing'),
   };
-  return { ...world, service: createGuidance({ ...world.deps, projects }) };
+  return { ...world, service: guidanceFor({ ...world.deps, projects }) };
 }
 
 test('a registered project shows its definition, its guidance and what is still missing', async () => {
@@ -309,10 +320,11 @@ test('a registered project shows its definition, its guidance and what is still 
 
   config.providers = {};
   config.backends = {};
-  const { warnings = [] } = await service.previewProject('shop');
-  assert.equal(warnings.length, 3);
-  assert.match(warnings[1], /AI の接続先がない.*providers/);
-  assert.match(warnings[2], /sacty-base .*backends/);
+  const { stops = [], warnings } = await service.previewProject('shop');
+  assert.deepEqual([stops.length, warnings], [2, ['使わないファイル']]);
+  assert.match(stops[0].message, /AI の接続先がない.*providers/);
+  assert.match(stops[1].message, /sacty-base .*運用者/);
+  assert.match(stops[1].reasons?.join() ?? '', /backends/);
   await assert.rejects(createGuidance(createWorld().deps).previewProject('stock'), { code: 'settings' });
 });
 
@@ -330,9 +342,38 @@ test('a preview tells what the CLI in use does with prohibitions, without changi
   config.agents.author = { provider: 'codex' };
   const { context, preview, warnings = [] } = await service.previewProject('shop');
   assert.equal(warnings.length, 2);
-  assert.match(warnings[0], /使う CLI は Codex です。Claude Code 用の禁止 1 件/);
+  assert.match(warnings[0], /^Claude Code 用の禁止 1 件は、使う CLI（Codex）には適用しません/);
   assert.match(warnings[1], /^実装では、.*直接の呼び出しだけを Codex が拒否します/);
   assert.deepEqual([context, preview], [before.context, before.preview]);
+
+  // With both connected, the preview speaks about the one that may take over as well.
+  config.alternates = { author: { provider: 'claude' } };
+  const connected = await service.previewProject('shop');
+  assert.match(connected.warnings?.[0] ?? '', /Claude Code が引き継いだ工程では適用します/);
+  assert.equal(connected.preview, before.preview);
+});
+
+test('a preview tells which backends can receive the files of a skill, before a request is refused', async () => {
+  const stages: Bundle = { implement: packed(pack).material };
+  const snapshot = { stages, digest: digest(stages), versions: [later] };
+  const { config, service } = withRegistered({ snapshot });
+  const separate: Backend = { kind: 'docker', image: 'worker' };
+  const shared: Backend = { ...separate, workspace: 'task' };
+  const look = async (backends: Record<string, Backend>) => {
+    config.backends = backends;
+    return service.previewProject('shop');
+  };
+
+  const free = await look({ local: shared });
+  assert.deepEqual([free.pack_backends, free.stops], [undefined, undefined]);
+  const some = await look({ local: separate, shared });
+  assert.deepEqual([some.pack_backends, some.stops], [['shared'], undefined]);
+  // The operator can change this at any time, so it is not part of what a person confirms.
+  assert.equal(some.preview, free.preview);
+
+  const none = await look({ local: separate });
+  assert.equal(none.pack_backends, undefined);
+  assert.match(none.stops?.[0].message ?? '', /補助ファイル.*相談も含めて.*workspace: task/);
 });
 
 test('guidance that cannot be used is a finding of the preview, but no guidance', async () => {
@@ -420,6 +461,9 @@ test('a confirmed proposal is written once and leaves a receipt', async () => {
   assert.equal(task.state, 'paused');
   assert.deepEqual(await world.tasks.read(task, `knowledge/${preview}`, digest(receipt)), receipt);
   assert.equal(world.store.events.at(-1)?.kind, 'knowledge_pr');
+  // Sacty tells who proposed it. Whoever reads Git does not learn it from the proposal.
+  assert.deepEqual(task.acts, [{ revision: 2, by: reviewer }]);
+  assert.doesNotMatch(JSON.stringify([world.writes, sent, receipt]), /user-3|確認者/);
 
   // The person did not receive the reply and repeats the request.
   const repeated = await world.service.proposeKnowledge(id, input);
@@ -553,7 +597,7 @@ test('the receipt of a written proposal is not lost silently', async () => {
     await lost.tasks.save(...change);
     throw new StoreError('database');
   };
-  const service = createGuidance({ ...lost.deps, tasks: { ...lost.tasks, save } });
+  const service = guidanceFor({ ...lost.deps, tasks: { ...lost.tasks, save } });
   assert.equal((await service.proposeKnowledge(id, input)).url, url);
   assert.equal((await lost.get()).knowledge_prs?.length, 1);
 
@@ -563,7 +607,7 @@ test('the receipt of a written proposal is not lost silently', async () => {
   const unsaved = async (): Promise<never> => {
     throw new StoreError('database');
   };
-  const other = createGuidance({ ...failed.deps, tasks: { ...failed.tasks, save: unsaved } });
+  const other = guidanceFor({ ...failed.deps, tasks: { ...failed.tasks, save: unsaved } });
   await assert.rejects(other.proposeKnowledge(id, again), {
     code: 'external',
     message: /pull\/7 .*履歴には保存できません/,

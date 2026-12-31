@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 
-import type { TaskDraft } from '@sacty/contracts/store';
+import type { ProposalRecord, TaskDraft } from '@sacty/contracts/store';
 import type { Attempt, Task } from '@sacty/contracts/task';
 
 export function temporaryDirectory(t: TestContext): string {
@@ -61,6 +61,19 @@ export function sampleAttempt(id: string): Attempt {
     created: true,
     confirmed: true,
     dispatched: true,
+  };
+}
+
+export function sampleProposal(reference: string, person: string, at: number): ProposalRecord {
+  return {
+    reference,
+    project: 'stock',
+    url: 'https://github.com/example/stock-context.git',
+    base: 'c'.repeat(64),
+    digest: 'd'.repeat(64),
+    reason: '表示名を直す🌱',
+    by: { id: person, name: `利用者🌸\0${person}`, source: 'oidc' },
+    at,
   };
 }
 

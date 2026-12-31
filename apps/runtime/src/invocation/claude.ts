@@ -11,6 +11,7 @@ import {
   helperServer,
   helperTool,
   type Launch,
+  printsWork,
   runtimeBinary,
   type Start,
   wireName,
@@ -27,7 +28,10 @@ export async function claude(start: Start): Promise<Launch> {
   const authoring = request.stage === 'implement';
   const tools = fileTools(start);
   const limits = tools.length > 0 ? limitRules(prohibitions, authoring) : [];
-  const args = ['-p', '--output-format', 'json', '--no-session-persistence'];
+  const streamed = printsWork(credential.mode);
+  const args = ['-p', '--output-format', streamed ? 'stream-json' : 'json', '--no-session-persistence'];
+  // The CLI does not print this format without it.
+  if (streamed) args.push('--verbose');
   args.push('--restricted', '--strict-mcp-config', '--permission-mode', 'dontAsk');
   // An empty list disables every built-in tool. Leaving it out would allow all.
   args.push('--tools', tools.join(','));
@@ -67,7 +71,7 @@ export async function claude(start: Start): Promise<Launch> {
     DISABLE_AUTOUPDATER: '1',
     ...connection(credential),
   };
-  return { args, env, last: '' };
+  return { args, env, last: '', streamed };
 }
 
 function fileTools({ access: { complete, listed }, prohibitions, request }: Start): string[] {

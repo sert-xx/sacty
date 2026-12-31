@@ -49,7 +49,7 @@ export class AttemptServer implements Service {
     if (request.id !== id || request.stage !== stage || !known) throw new Error('要求が試行と一致しません');
     if (this.#started === undefined) {
       this.#status = { id, phase: 'running' };
-      const attempt = obtain(() => this.#run(request, this.#signal));
+      const attempt = obtain(request, () => this.#run(request, this.#signal));
       const done = attempt.then((result) => {
         this.#status = { id, phase: 'finished', result: deliverable(result) };
       });

@@ -291,6 +291,20 @@ refuse "$not_now" publish "$id"
 refuse "$outdated" accept "$id" -rev "$verified"
 act accept
 expect '再承認できません。' '.task.state=="approved" and (.actions|index("publish"))!=null'
+
+# The same change has passed twice. A rejection of the earlier pass concerns the
+# approved version as well, and to resume one of the trials resumes both.
+act feedback -ref decision-3 -mode reject -reason '同じ差分の以前の判断に誤りがあるため'
+expect '以前の判断を不採用にしても、同じ差分が使えます。' '.task.state=="ready" and (.task.outputs|length)==2 and
+  all(.task.outputs[]; .withdrawn==true) and (.actions|index("publish"))==null and (.actions|index("accept"))==null'
+refuse "$not_now" publish "$id"
+act feedback -ref decision-3 -mode clear -reason '前提に誤りがないと確かめたため'
+sacty sharing "$(jq -er '.task.outputs[0].ref' "$dir/now")" -rev "$(jq -er .task.revision "$dir/now")" -mode resume >/dev/null
+look
+expect '同じ差分の試作がそろって再開しません。' '.task.state=="ready" and all(.task.outputs[]; .withdrawn!=true) and
+  (.actions|index("publish"))==null and (.actions|index("accept"))!=null'
+act accept
+expect '再開した版を承認し直せません。' '.task.state=="approved" and (.actions|index("publish"))!=null'
 restart
 deliver answered
 cmp -s "$dir/approved.patch" "$dir/answered.patch" || fail '同じ版のパッチが変わりました。'
@@ -311,6 +325,20 @@ expect '差し戻しで差分が変わりません。' --arg first "$first" '.ta
 refuse "$not_now" publish "$id"
 act accept
 expect '差し戻し後の版を承認できません。' '.task.state=="approved" and (.actions|index("publish"))!=null'
+
+# A rejection ends the approval. Permitting the use again does not bring it back.
+ruling=decision-$(jq -er '.task.decisions|length' "$dir/now")
+act feedback -ref "$ruling" -mode reject -reason '表示の前提を確かめ直すため'
+expect '不採用にしても承認が残っています。' '.task.state=="ready" and .task.outputs[-1].withdrawn==true and
+  (.actions|index("publish"))==null and (.actions|index("accept"))==null'
+refuse "$not_now" publish "$id"
+act feedback -ref "$ruling" -mode clear -reason '前提に誤りがないと確かめたため'
+sacty sharing "$(jq -er '.task.outputs[-1].ref' "$dir/now")" -rev "$(jq -er .task.revision "$dir/now")" -mode resume >/dev/null
+look
+expect '不採用の解除で承認が戻りました。' '.task.state=="ready" and (.actions|index("publish"))==null and (.actions|index("accept"))!=null'
+refuse "$not_now" publish "$id"
+act accept
+expect '解除した版を承認し直せません。' '.task.state=="approved" and (.actions|index("publish"))!=null'
 deliver revised
 
 sacty -json list >"$dir/now"
@@ -321,4 +349,4 @@ fingerprint "$repo" >"$dir/repo.after"
 cmp -s "$dir/repo.before" "$dir/repo.after" || fail 'デモ元のリポジトリが変わりました。'
 fingerprint "$legacy" >"$dir/legacy.after"
 cmp -s "$dir/legacy.before" "$dir/legacy.after" || fail '旧版の保存先が変わりました。'
-echo 'OK　質問、修正、テスト、レビュー、承認、指摘、再承認、パッチ適用、再起動、公開前の拒否を確認しました。'
+echo 'OK　質問、修正、テスト、レビュー、承認、指摘、不採用と解除、再承認、パッチ適用、再起動、公開前の拒否を確認しました。'

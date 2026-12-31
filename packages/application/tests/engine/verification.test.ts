@@ -22,6 +22,7 @@ import { acceptVerification } from '../../src/engine/verification.js';
 import { evidence } from '../../src/evidence.js';
 import { addFeedback } from '../../src/records/feedback.js';
 import { afterObservations, recordRun, type Transition } from '../../src/transitions.js';
+import { reviewer } from '../support.js';
 import {
   attempt,
   candidate,
@@ -371,7 +372,7 @@ test('a success in a place with another version goes on, but says so before the 
   const task = await world.edited({ environment: unsuited });
   const { next } = await accept(world, task, passed);
   assert.deepEqual([next.after, next.stage, next.problem], ['queued', 'observe', undefined]);
-  assert.equal(next.check_notes?.length, 2);
+  assert.equal(next.check_notes?.length, 1);
   assert.match(next.check_notes?.[0] ?? '', versions);
   assert.match(next.check_notes?.[0] ?? '', /環境 web に登録した版が合いません.*動作は未確認/);
 
@@ -379,7 +380,7 @@ test('a success in a place with another version goes on, but says so before the 
   for (const tools of [{ node: '20.19.0' }, undefined]) {
     const other = recent(tools);
     const { next: plain } = await accept(other, await other.edited({ environment: unsuited }), passed);
-    assert.deepEqual(plain.check_notes, ['変更箇所に対応する登録済みの検証 1 件を実行しました。']);
+    assert.deepEqual(plain.check_notes, []);
   }
 });
 
@@ -405,7 +406,7 @@ test('a new version that does not fit is told with the outcome, which stays the 
   const deps = { ...world.deps, statedVersions };
   const { next } = await acceptVerification(deps, world.turn(task), result({ checks: passed }));
   assert.deepEqual([next.after, next.stage, next.problem], ['queued', 'observe', undefined]);
-  assert.equal(next.check_notes?.length, 2);
+  assert.equal(next.check_notes?.length, 1);
   assert.match(next.check_notes?.[0] ?? '', /node 22（src\/\.nvmrc）に対して登録は 20\.18\.1/);
 });
 
@@ -506,7 +507,10 @@ test('a success is bound to the version, its checks and the settings', async () 
   const verified = await world.save(task, transition);
   assert.deepEqual([verified.stage, verified.retries, verified.reworks], ['observe', 0, 0]);
   assert.deepEqual([verified.checked, verified.check_seal], [candidate.digest, digest(passed)]);
-  assert.deepEqual(verified.check_notes, ['変更箇所に対応する登録済みの検証 1 件を実行しました。']);
+  // That the selected checks ran is part of the history. It is nothing to beware of.
+  assert.deepEqual(verified.check_notes, []);
+  const { detail } = transition.change.event;
+  assert.match(detail, /^検証 3 件（変更箇所に対応する 1 件を含む）がすべて成功しました。/);
 
   const [run, ...others] = verified.verifications ?? [];
   assert.equal(others.length, 0);
@@ -537,7 +541,7 @@ test('a success records what the settings tell about the network, without a warn
     assert.equal(change.event.kind, 'verified');
     assert.match(change.event.detail, expected);
     // Later stages receive the notes, and this one is not about the change.
-    assert.deepEqual(next.check_notes, ['変更箇所に対応する登録済みの検証 1 件を実行しました。']);
+    assert.deepEqual(next.check_notes, []);
   }
 });
 
@@ -624,7 +628,9 @@ async function watch(world: World, id: string): Promise<void> {
   const { revision, state } = await world.save(task, await accept(world, task, broken));
   assert.equal(state, 'blocked');
   const ref = `check-${revision}-1`;
-  await addFeedback(world.deps, id, { revision, ref, mode: 'watch', reason: '再発を追跡します' });
+  const note = { revision, ref, mode: 'watch', reason: '再発を追跡します' } as const;
+  const { acts } = await addFeedback(world.deps, id, note, reviewer);
+  assert.deepEqual(acts, [{ revision: revision + 1, by: reviewer }]);
 }
 
 test('a watched failure of another task never hides that this one has returned', async () => {
@@ -638,7 +644,8 @@ test('a watched failure of another task never hides that this one has returned',
   ];
   const task: Task = { ...(await world.edited()), revision: 3, verifications };
 
-  const { next } = await accept(world, task, broken);
+  const returned = await accept(world, task, broken);
+  const { next } = returned;
   assert.deepEqual(next.verifications?.at(-1)?.matches, { 1: { task: 'first', ref: 'check-2-1' } });
   const notes = next.check_notes ?? [];
   assert.equal(notes.length, 2);
@@ -648,6 +655,8 @@ test('a watched failure of another task never hides that this one has returned',
   assert.deepEqual([next.stage, next.reworks], ['implement', 1]);
   assert.match(next.repair ?? '', /再び失敗しました/);
   assert.doesNotMatch(next.repair ?? '', /別の依頼|first/);
+  // Who watches the other task stays in the record of that task.
+  for (const text of [reviewer.id, reviewer.name]) assert.ok(!saved(returned).includes(text));
 
   // A damaged record does not hide the next one, but a lost connection is no answer.
   world.memory.contents.set('first/checks/verify', Buffer.from('{}'));

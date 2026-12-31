@@ -56,6 +56,12 @@ test('a lesson starts from one record', () => {
     revision: 4,
     ref: 'check-3-1',
   });
+  const shown = { revision: 4, ref: 'check-3-1', recipients: [{ provider: 'codex', auth: 'subscription' }] };
+  assert.deepEqual(validateLearnRequest(shown), shown);
+  assert.throws(
+    () => validateLearnRequest({ ...shown, recipients: [{ provider: 'other', auth: 'subscription' }] }),
+    /AI の送信先/,
+  );
   assert.throws(() => validateLearnRequest({ revision: 4, ref: '' }), /原典の番号/);
   assert.throws(() => validateLearnRequest({ revision: 4, ref: 'check-3-1', note: '改\n行' }), /480文字/);
   assert.throws(() => validateLearnRequest({ revision: 4, ref: 'check-3-1', from: ['x'] }), /項目と値/);

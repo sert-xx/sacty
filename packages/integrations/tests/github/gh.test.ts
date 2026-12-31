@@ -6,6 +6,7 @@ import { afterEach, test } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { callApi, createVisible, systemGh } from '../../src/github/gh.js';
+import { presentName } from '../../src/github/repository.js';
 import { failsWith } from './support.js';
 
 const originalEnv = new Map<string, string | undefined>();
@@ -88,6 +89,39 @@ test('a visible write is only refused if GitHub answers so', async (t) => {
   }
   await fakeGh(t, "printf 'HTTP/2.0 201 Created\\n\\r\\n{}'");
   await create();
+});
+
+test('only an answer of GitHub proves that a name leads nowhere', async (t) => {
+  const dir = await fakeGh(
+    t,
+    `printf '%s\\n' "$@" >"$HOME/args"
+printf 'HTTP/2.0 200 OK\\nX-Synthetic: a/b\\r\\n\\r\\nExample/Renamed\\n'`,
+  );
+  assert.equal(await presentName(systemGh, 'example/former'), 'Example/Renamed');
+  assert.deepEqual((await readFile(join(dir, 'args'), 'utf8')).trim().split('\n'), [
+    'api',
+    '--hostname',
+    'github.com',
+    'repos/example/former',
+    '--include',
+    '--jq',
+    '.full_name',
+  ]);
+
+  await fakeGh(t, `printf 'HTTP/2.0 404 Not Found\\n\\r\\n{}'\nexit 1`);
+  assert.equal(await presentName(systemGh, 'example/former'), undefined);
+
+  for (const body of [
+    `printf 'HTTP/2.0 403 Forbidden\\n\\r\\n{}'\nexit 1`,
+    `printf 'HTTP/2.0 429 Too Many Requests\\n\\r\\n{}'\nexit 1`,
+    `printf 'HTTP/2.0 502 Bad Gateway\\n\\r\\n{}'\nexit 1`,
+    `printf '{"message":"Not Found"}'\nexit 1`,
+    `printf 'HTTP/2.0 200 OK\\nX-Synthetic: a/b\\r\\n\\r\\n'`,
+    'exit 0',
+  ]) {
+    await fakeGh(t, body);
+    await assert.rejects(presentName(systemGh, 'example/former'), failsWith('unavailable'), body);
+  }
 });
 
 test('a missing command and a canceled call are failures', async (t) => {

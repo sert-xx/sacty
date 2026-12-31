@@ -12,6 +12,7 @@ import type {
 } from '../policy.js';
 import type { DefinitionVersion } from '../project.js';
 import type { Basis, Output } from './artifact.js';
+import type { AttemptRecord } from './attempts.js';
 import type { EnvironmentImage, Preparation } from './environment.js';
 import type { Creator, Input, TaskMode } from './input.js';
 import type { Feedback } from './journal.js';
@@ -47,6 +48,13 @@ export const State = {
 } as const;
 export type State = (typeof State)[keyof typeof State];
 
+/** Who stored one revision of a task with an operation of their own. */
+export interface Act {
+  revision: number;
+  /** As the control process established it at that time. Never a credential. */
+  by: Creator;
+}
+
 /**
  * The stored summary of a request. It is not proof of what a worker returned.
  * Every acceptance or release compares it with the stored originals.
@@ -62,6 +70,11 @@ export interface Task {
   created_by?: Creator;
   /** Who wrote the issue. Not necessarily the person who made the request. */
   issue_author?: Creator;
+  /**
+   * The operations of people after the request, in order. The scheduler adds
+   * none. An earlier record can lack operations that a person has carried out.
+   */
+  acts?: Act[];
   input: Input;
   state: State;
   stage: Stage;
@@ -120,7 +133,19 @@ export interface Task {
   reworks: number;
   retries: number;
   runs: number;
+  /** The plain counts of the CLIs, which count differently. Never calculate an amount from them. */
   usage: Usage;
+  /**
+   * Every ended attempt of an agent, in the order of their ends. Empty at intake.
+   * Absent for a task that was accepted without these records. Never add them
+   * later, because a list that misses attempts would look complete.
+   */
+  attempts?: AttemptRecord[];
+  /**
+   * The revision in which a person has last handed the task back. A provider that
+   * was unavailable before it may be tried again. Only for a task with attempts.
+   */
+  renewed?: number;
   traffic: Traffic;
 
   // Consultation.

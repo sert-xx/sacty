@@ -78,7 +78,7 @@ async function act(kind: ActionKind, args: readonly string[], context: CommandCo
     throw invalid('遠隔操作には -rev N が必要です。show で確認した版を指定してください');
   }
   const details = await read?.(context, revision.value);
-  const { signal } = context;
+  const { creator, signal } = context;
   const service = await selectService(context, images?.value ?? []);
   const action: Action = {
     kind,
@@ -86,7 +86,7 @@ async function act(kind: ActionKind, args: readonly string[], context: CommandCo
     note: note.value || undefined,
     ...details,
   };
-  await printTask(context, await service.act(id, action, signal));
+  await printTask(context, await service.act(id, action, creator, signal));
 }
 
 /**

@@ -1,7 +1,7 @@
 'use client';
 
 import { Box, Check, Copy, FlaskConical, Folder, GitBranch, Layers, RefreshCw, User } from 'lucide-react';
-import { type KeyboardEvent, useId, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type Ref, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { TaskResources } from '@/features/resources';
 import type { Api } from '@/lib/api';
@@ -41,6 +41,8 @@ export interface TaskDetailProps {
   refresh: () => void;
   select: (id: string) => void;
   onNew: (refs?: string[]) => void;
+  /** 詳細の外にある操作から、タブと記録を開くための入口。 */
+  handle?: Ref<Navigation>;
 }
 
 function Header({
@@ -228,6 +230,7 @@ export function TaskDetail(props: TaskDetailProps) {
       openRecord: setRecord,
     };
   }, []);
+  useImperativeHandle(props.handle, () => navigation, [navigation]);
 
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = available.findIndex((tab) => tab.id === active);

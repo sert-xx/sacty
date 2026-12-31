@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import type { Service } from '@sacty/application/service';
 import type { Config } from '@sacty/contracts/config';
 import type { Artifact, Detail, SourceChange, Task, Withdrawal } from '@sacty/contracts/task';
+import { lastExchange } from '@sacty/domain/task';
 
 import { row } from '../src/extra/output.js';
 import { detail, id, task } from './extra/support.js';
@@ -265,6 +266,189 @@ test('a version that the checks say nothing about is shown before the approval',
   const text = await show(detail({ task: ready, actions: ['accept', 'revise'] }));
   const shown = text.indexOf(row('検証時の注意', note));
   assert.ok(shown >= 0 && shown < text.indexOf('次の操作　accept / revise'), text);
+});
+
+test('an approval names the shown version and counts only the cautions that apply to it', async () => {
+  const candidate = {
+    id: 'c',
+    digest: 'd'.repeat(64),
+    paths: ['src/a', 'test/a.test.ts'],
+    added: 2,
+    deleted: 1,
+    summary: '下限を追加',
+  };
+  const run = { candidate_id: 'c', digest: 'd', scope: 's', binding: 'b', image: 'i' };
+  const ready = task({ state: 'ready', stage: 'decide', candidate });
+  const actions: Detail['actions'] = ['accept', 'revise'];
+  const command = row('承認', `accept ${id} -rev 5`, '差分 dddddddddddd だけを承認し、PR は作成しません');
+
+  const plain = await show(detail({ task: ready, actions }));
+  includes(plain, [`${row('次の操作', 'accept / revise')}\n${command}\n`]);
+  assert.ok(!plain.includes('承認の前に確認'));
+
+  const noted = {
+    ...ready,
+    check_notes: ['版が合いません', '1 件がスキップされました'],
+    behavior: [
+      { ...run, id: 'old', status: 'unknown' as const },
+      { ...run, id: 'now', status: 'no_input' as const },
+    ],
+    answers: {
+      'unmet-00000003': { question: '在庫は', answer: '12 個', revision: 4 },
+      'decision-00000004': { question: '下限は', answer: '0', revision: 5 },
+    },
+  };
+  const shown = detail({
+    task: noted,
+    actions,
+    comparisons: [{ check: 1 }, { check: 2, rows: [{ input: '1', before: '0', after: '0' }] }],
+    test_edits: [{ file: 'test/a.test.ts', line: 3, ref: 'check-4-1' }],
+    current_behavior_id: 'now',
+  });
+  const cautions = [
+    '検証時の注意 2 件',
+    '比較できなかった検証 1 件',
+    '失敗ログに出たテスト行の変更 1 件',
+    '未実施の作業への回答 1 件',
+    '操作の比較が未確認',
+  ];
+  const summary = row('承認の前に確認', `${cautions.join(' / ')}（内容は上）`);
+  includes(await show(shown), [`${summary}\n${command}\n`]);
+
+  // Neither an approved version nor one whose sources are stopped can be approved now.
+  for (const parts of [
+    { task: { ...noted, state: 'approved' as const }, actions: ['revise'] as Detail['actions'] },
+    { source_warning: '停止中' },
+  ]) {
+    const text = await show({ ...shown, ...parts });
+    assert.ok(!text.includes('承認の前に確認') && !text.includes(`accept ${id}`));
+  }
+});
+
+const event = (revision: number, kind: string, text: string) => ({ revision, at: 0, kind, detail: text });
+const repaired = {
+  id: 'c',
+  digest: 'd'.repeat(64),
+  paths: ['src/a'],
+  added: 2,
+  deleted: 1,
+  summary: '検証を直しました',
+};
+/** A version that can be accepted, with the selection that the service adds to the history. */
+const revisedDetail = (history: Detail['history'], parts: Partial<Task> = {}): Detail => {
+  const ready = task({ state: 'ready', stage: 'decide', candidate: repaired, ...parts });
+  const exchange = lastExchange(history, ready);
+  return detail({ task: ready, history, actions: ['accept', 'revise'], ...(exchange && { exchange }) });
+};
+
+test('the last request is shown in full with its first reply and the latest report', async () => {
+  const by = { id: '0123456789abcdef', name: '山田', source: 'oidc' as const };
+  const limits = `${'受付の不具合です。'.repeat(20)}午前9時から午後5時の間だけです。`;
+  // The second line imitates a line of the overview.
+  const note = `${limits}\n${row('最新の報告', 'r9')}\u001b[2J\n祝日は受け付けません。`;
+  const history = [
+    event(1, 'candidate', '最初の版'),
+    { ...event(2, 'revise', '修正を依頼しました。単位も表示'), by },
+    event(3, 'candidate', '単位を加えました'),
+    event(4, 'ready', '条件どおりです'),
+    { ...event(5, 'revise', `修正を依頼しました。${note}`), by },
+    event(6, 'candidate', '9:00〜17:00 に制限しました'),
+    event(8, 'rework', '自動修正 1/2'),
+    event(9, 'candidate', repaired.summary),
+  ];
+  const text = await show(revisedDetail(history, { guidance: note }));
+  includes(text, [
+    `${row('最新の指摘', 'r5', '山田（01234567）')}\n      修正を依頼しました。${limits}\n`,
+    '\n      最新の報告　r9\ufffd[2J\n      祝日は受け付けません。\n最初の返答　r6　途中版での返答\n',
+    '\n      9:00〜17:00 に制限しました\n最新の報告　r9\n      検証を直しました\n',
+    '採否や確定した条件を示すものではありません。\n最初の返答の後にも報告があります。',
+    row('以前の指摘とその後の記録', `history ${id}`),
+    '承認の前に確認　最新の指摘と返答（内容は上）\n',
+  ]);
+  // Neither an earlier exchange nor the same text twice.
+  assert.doesNotMatch(text, /単位|補足|実装担当の報告|起点/);
+});
+
+test('a short request that continues a revision does not hide the one that began it', async () => {
+  const by = { id: '0123456789abcdef', name: '山田', source: 'oidc' as const };
+  const other = { id: 'fedcba9876543210', name: '佐藤', source: 'oidc' as const };
+  const limits = `${'受付の不具合です。'.repeat(20)}午前9時から午後5時の間。`;
+  const begun = [
+    event(1, 'candidate', '最初の版'),
+    event(2, 'ready', '条件どおりです'),
+    { ...event(3, 'revise', `${limits}\n土曜は除く`), by },
+    event(4, 'candidate', '9:00〜17:00 に制限しました'),
+    event(5, 'rework_limit', '自動修正の上限に達しました'),
+  ];
+  const last = [
+    { ...event(8, 'revise', '検証の結果に従って修正してください'), by: other },
+    event(9, 'candidate', repaired.summary),
+  ];
+  const origin = `${row('起点の指摘', 'r3', '山田（01234567）')}\n      ${limits}\n      土曜は除く\n`;
+  const asked = `${row('最新の指摘', 'r8', '佐藤（fedcba98）')}\n      検証の結果に従って修正してください\n`;
+  const text = await show(revisedDetail([...begun, ...last]));
+  includes(text, [
+    `${origin}${asked}${row('今回の返答', 'r9')}\n      検証を直しました\n`,
+    '採否や確定した条件を示すものではありません。\n起点の指摘の修正が止まり、最新の指摘で続けました。',
+    row('承認の前に確認', '起点と最新の指摘、返答（内容は上）'),
+  ]);
+  // The reply to the origin belongs to an earlier version, so it stays in the history.
+  assert.doesNotMatch(text, /9:00|間の指摘|最初の返答/);
+
+  const between = [event(6, 'revise', '単位も表示'), event(7, 'rework_limit', '上限')];
+  const longer = await show(revisedDetail([...begun, ...between, ...last]));
+  includes(longer, [`${origin}${row('間の指摘', '1 件', '下の history で読めます')}\n${asked}`]);
+  assert.ok(!longer.includes('単位も表示'));
+});
+
+test('an amendment of a finished version is not shown as a reply to the earlier request', async () => {
+  const history = [
+    event(1, 'candidate', '最初の版'),
+    event(2, 'ready', '条件どおりです'),
+    event(3, 'revise', '修正を依頼しました。単位も表示'),
+    event(4, 'candidate', '単位を加えました'),
+    event(5, 'ready', '条件どおりです'),
+    event(6, 'accept', '検証済みの差分を承認しました'),
+    event(7, 'amend', '条件 1 を変更しました'),
+    event(8, 'candidate', repaired.summary),
+    event(9, 'ready', '条件どおりです'),
+  ];
+  const amendments = [{ revision: 7, number: 1, before: '秒まで表示する', after: 'ミリ秒まで表示する' }];
+  const revised = { summary: '修正依頼（r3）時の版から変わったファイル 1 件' };
+  const text = await show({
+    ...revisedDetail(history, { amendments }),
+    criteria: ['ミリ秒まで表示する'],
+    revised,
+  });
+  includes(text, [
+    '現在の条件（r7 で変更）\n1. ミリ秒まで表示する\n',
+    row('実装担当の報告（この版の作成時）', repaired.summary),
+    row('以前の指摘とその後の記録', `history ${id}`),
+  ]);
+  assert.doesNotMatch(text, /最新の指摘|今回の返答|単位/);
+});
+
+test('a reply without an edit, a missing check and a missing reply are told apart', async () => {
+  const history = [event(2, 'candidate', '最初の版'), event(3, 'revise', '24時間にすべきです')];
+  const after = (...later: Detail['history']): Promise<string> => show(revisedDetail([...history, ...later]));
+
+  const announced = '記録済みの検証結果を使い、AI の判断をやり直します。';
+  const reply = `差分は同じです。${announced}実装担当の説明「日中だけの依頼です」`;
+  const unchanged = await after(event(4, 'revise_unchanged', reply));
+  includes(unchanged, [
+    '今回の返答　r4\n      差分は同じです。実装担当の説明「日中だけの依頼です」\n指摘と返答は、その時の発言です。',
+    row('実装担当の報告（この版の作成時）', repaired.summary),
+  ]);
+  assert.doesNotMatch(unchanged, /やり直します|最初の返答/);
+
+  // Only the first one is a reply. The other is a decision after the recheck.
+  const lacking = await after(event(4, 'needs_check', '境界の検証がない'), event(7, 'needs_check', '保留'));
+  includes(lacking, ['今回の返答　r4\n      境界の検証がない\n']);
+  assert.ok(!lacking.includes('保留'));
+
+  includes(await after(), ['採用した返答はまだありません。下の報告と検証は依頼時の版のものです。\n']);
+  const plain = await show(revisedDetail(history.slice(0, 1)));
+  assert.doesNotMatch(plain, /最新の指摘|以前の指摘/);
 });
 
 test('an unfinished decision never looks like a result', async () => {

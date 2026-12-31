@@ -225,6 +225,8 @@ test('an accepted request is fixed with its creator, version, rules and settings
     ['queued', 'respond', 1, 5, 2, false],
   );
   assert.deepEqual([task.base, task.excluded], [repository.commit, 1]);
+  // Unlike an earlier task, a new one records every attempt from the start.
+  assert.deepEqual(task.attempts, []);
   assert.deepEqual(world.loads, [{ project: 'stock', commit: repository.commit, names: ['base'] }]);
   assert.deepEqual(task.agent_names, {
     plan: 'lead',
@@ -269,6 +271,43 @@ test('later settings do not change what a repeated request returns', async () =>
     code: 'conflict',
   });
   assert.equal(store.records.size, 1);
+});
+
+test('a request without a preview only accepts the recipients that were shown with it', async () => {
+  const { intake, config, store } = createWorld();
+  const claude = { provider: 'claude', auth: 'api-key' } as const;
+  const codex = { provider: 'codex', auth: 'subscription' } as const;
+  const shown: NewInput = { ...question, recipients: [claude] };
+  const first = await intake.create(shown, 'key', requester);
+  assert.equal('recipients' in first.input, false);
+
+  const joined = { provider: 'codex' } as const;
+  config.providers.codex = { auth: { mode: 'subscription' } };
+  config.alternates = { lead: joined, author: joined, reviewer: joined, gather: joined };
+  const outdated = { code: 'conflict', message: /AI の送信先が、確認した後に更新されました/ };
+  const issue: NewInput = { project: 'stock', issue: 3 };
+  // Neither fewer, nor none, nor another order or kind of login is what a new request would use.
+  const others: NewInput['recipients'][] = [
+    [claude],
+    [],
+    [codex, claude],
+    [{ ...claude, auth: 'bedrock' }, codex],
+  ];
+  for (const recipients of others) {
+    await assert.rejects(intake.create({ ...question, recipients }, 'other', requester), outdated);
+    await assert.rejects(intake.create({ ...issue, recipients }, 'issue', requester), outdated);
+  }
+  assert.equal(store.records.size, 1);
+
+  // The answer to the first attempt may have been lost. What people see by now makes no second task.
+  assert.deepEqual(await intake.create(shown, 'key', requester), first);
+  const both = [claude, codex];
+  assert.deepEqual(await intake.create({ ...question, recipients: both }, 'key', requester), first);
+
+  const second = await intake.create({ ...question, recipients: both }, 'other', requester);
+  assert.notEqual(second.id, first.id);
+  // A client that shows nobody, like a command without a preview, has nothing to compare.
+  assert.notEqual((await intake.create(question, 'third', requester)).id, second.id);
 });
 
 test('the same key from another person is another request', async () => {
@@ -815,6 +854,22 @@ test('a lesson quotes one record and belongs to the person who asked for it', as
   const other = { ...request, note: '別の補足' };
   await assert.rejects(world.intake.learn(source.id, other, 'key', colleague), { code: 'conflict' });
   assert.equal(world.store.records.size, 2);
+});
+
+test('a lesson only goes to the recipients that were shown with it', async () => {
+  const world = createWorld();
+  const source = await finishTrial(world);
+  const request: LearnRequest = { revision: 1, ref: 'check-1-1' };
+  const learn = (recipients: LearnRequest['recipients']): Promise<Task> =>
+    world.intake.learn(source.id, { ...request, recipients }, 'key', requester);
+  await assert.rejects(learn([]), { code: 'conflict', message: /AI の送信先/ });
+  assert.equal(world.store.records.size, 1);
+
+  // Nothing was accepted, so the same key can follow after another look.
+  const task = await learn([{ provider: 'claude', auth: 'api-key' }]);
+  assert.equal('recipients' in task.input, false);
+  world.config.providers.claude = { auth: { mode: 'bedrock', secret: 'env:SYNTHETIC_KEY', region: 'r' } };
+  assert.deepEqual(await learn([{ provider: 'claude', auth: 'bedrock' }]), task);
 });
 
 test('a lesson needs a usable record and an orchestrator', async () => {

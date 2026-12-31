@@ -14,6 +14,7 @@ import type {
   ItemUse,
   LayerItem,
 } from '@sacty/contracts/task';
+import { cliNames } from '@sacty/domain/switching';
 
 import { row, shortDigest } from '../extra/output.js';
 import { brief } from './labels.js';
@@ -32,10 +33,11 @@ export interface GuidanceSummary {
   unavailable: UnavailableFeature[];
 }
 
-/** The entries of each kind in an overview. The full list has its own command. */
-const maxOverview = 5;
-
-const cliNames: Readonly<Record<ProviderName, string>> = { claude: 'Claude Code', codex: 'Codex' };
+/** Entries of one kind, such as everything that a layer protects. */
+interface Group {
+  label: string;
+  entries: { name: string; cells: string[] }[];
+}
 
 const useNames: Readonly<Record<ItemUse, string>> = {
   adopted: '採用',
@@ -76,21 +78,24 @@ export function summarize(material: ContextMaterial): GuidanceSummary {
   return summary;
 }
 
-/** The layers from the outermost parent to the project, and what became of their content. */
+/**
+ * The layers from the outermost parent to the project, and what became of their
+ * content in one line for each kind. The full list has its own command.
+ */
 export function overviewLines(material: ContextMaterial): string[] {
   const layers = material.versions.map((version, i) => {
     const { commit, name } = version;
     const edition = commit === '' ? uncommitted(version) : shortDigest(commit);
     return row(`  層 ${i + 1}`, placeOf(version) || name, edition);
   });
-  return [...layers, ...compositionLines(summarize(material), maxOverview)];
+  return [...layers, ...compositionLines(summarize(material), countLines)];
 }
 
 /** The versions, the composition and the decisions of a task or of a new request. */
 export function guidanceLines(material: ContextMaterial, title = '依頼に固定した規約'): string[] {
   const { digest, record, stages, versions } = material;
   const lines = [row(title, digest), ...versions.flatMap(versionLines)];
-  if (record !== undefined) lines.push(...compositionLines(summarize(material), Infinity));
+  if (record !== undefined) lines.push(...compositionLines(summarize(material), entryLines));
   // The same decision can apply to several stages.
   const decisions = new Map<string, string>();
   for (const stage of Object.values(stages)) {
@@ -143,7 +148,7 @@ function uncommitted({ digest, origin }: ContextVersion): string {
   return `${origin === 'builtin' ? 'Sacty v2 に付属' : '読み取った時の内容'}（${shortDigest(digest)}）`;
 }
 
-function compositionLines(summary: GuidanceSummary, limit: number): string[] {
+function compositionLines(summary: GuidanceSummary, show: (group: Group) => string[]): string[] {
   const { blocked, denials, record, rules, skills, unavailable } = summary;
   const items = record?.items ?? [];
   const kept = items.filter(({ locked, use }) => locked === true && use === 'adopted');
@@ -153,17 +158,30 @@ function compositionLines(summary: GuidanceSummary, limit: number): string[] {
   const lines = [row('採用', `規約 ${rules} 件`, `スキル ${skills.length} 件${names}`)];
   if (scripts.length > 0) lines.push(row('スキルのスクリプト', `${scripts.length} 件が起動の対象`, scriptNote));
   const unused = items.filter((item) => item.use !== 'adopted' && !reserves(item));
-  lines.push(
-    ...limited(kept, limit, (item) => row('保護', ...protectionCells(item))),
-    ...limited(reserved, limit, (item) =>
-      row('保護した名前', ...protectionCells(item), '使うスキルがなく、後の層の定義も使いません'),
-    ),
-    ...limited(unused, limit, ({ by, name, source, use }) => {
-      const cells = name === undefined ? [source] : [name, source];
-      return row('不採用', ...cells, by === undefined ? useNames[use] : `${useNames[use]}（${by}）`);
-    }),
-    ...limited(record?.warnings ?? [], limit, ({ message, source }) => row('注意', source, message)),
-  );
+  const nameOf = ({ name, source }: LayerItem): string => name ?? source;
+  const groups: Group[] = [
+    { label: '保護', entries: kept.map((item) => ({ name: nameOf(item), cells: protectionCells(item) })) },
+    {
+      label: '保護した名前',
+      entries: reserved.map((item) => ({
+        name: nameOf(item),
+        cells: [...protectionCells(item), '使うスキルがなく、後の層の定義も使いません'],
+      })),
+    },
+    {
+      label: '不採用',
+      entries: unused.map((item) => {
+        const { by, name, source, use } = item;
+        const reason = by === undefined ? useNames[use] : `${useNames[use]}（${by}）`;
+        return { name: nameOf(item), cells: [...(name === undefined ? [] : [name]), source, reason] };
+      }),
+    },
+    {
+      label: '規約の注意',
+      entries: (record?.warnings ?? []).map(({ message, source }) => ({ name: '', cells: [source, message] })),
+    },
+  ];
+  lines.push(...groups.flatMap(show));
   const bound = (['claude', 'codex'] as const)
     .filter((provider) => denials[provider] !== undefined)
     .map((provider) => `${cliNames[provider]} ${denials[provider] ?? 0} 件`);
@@ -173,12 +191,26 @@ function compositionLines(summary: GuidanceSummary, limit: number): string[] {
     ...blocked.map(({ provider, source, unenforceable }) =>
       row(`${cliNames[provider]} では実行できません`, source, unenforceable),
     ),
-    ...limited(unavailable, limit, ({ kind, name, source }) => {
-      const feature = name === undefined ? featureNames[kind] : `${featureNames[kind]} ${name}`;
-      return row('使えない機能', feature, source);
+    ...show({
+      label: '使えない機能',
+      entries: unavailable.map(({ kind, name, source }) => {
+        const feature = name === undefined ? featureNames[kind] : `${featureNames[kind]} ${name}`;
+        return { name: feature, cells: [feature, source] };
+      }),
     }),
   );
   return lines;
+}
+
+function entryLines({ entries, label }: Group): string[] {
+  return entries.map(({ cells }) => row(label, ...cells));
+}
+
+/** Entries without a name are only counted. Several layers can define the same name. */
+function countLines({ entries, label }: Group): string[] {
+  if (entries.length === 0) return [];
+  const names = [...new Set(entries.map(({ name }) => name))].filter((name) => name !== '');
+  return [row(label, `${entries.length} 件`, ...(names.length === 0 ? [] : [brief(names.join('、'))]))];
 }
 
 /** Whether the item only protects a name. A definition that a protection stops is refused, but not locked. */
@@ -189,11 +221,6 @@ function reserves({ locked, use }: LayerItem): boolean {
 /** Earlier records do not name the layer that protects a skill in use. */
 function protectionCells({ by, name, source }: LayerItem): string[] {
   return [name ?? source, ...(by === undefined ? [] : [`保護した層 ${by}`])];
-}
-
-function limited<T>(entries: readonly T[], limit: number, describe: (entry: T) => string): string[] {
-  const lines = entries.slice(0, limit).map((entry) => describe(entry));
-  return entries.length > limit ? [...lines, `  ほか ${entries.length - limit} 件`] : lines;
 }
 
 /** Every different entry once, because the same guidance often applies to several stages. */

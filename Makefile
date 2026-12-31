@@ -13,7 +13,8 @@ WEB_SOURCES = $(WEB_JS) .tools/web/package.json
 
 .PHONY: build worker image images demo-image contract-image service-image service-test-image demo-setup demo fmt \
 	check test images-script-test oidc-script-test web-tools web-check ui-test review-cycle-test learning-test \
-	integration publisher-test discovery-test manager-test container-test storage-test socket-test npm-image-test
+	integration publisher-test discovery-test manager-test container-test handover-test storage-test socket-test \
+	npm-image-test
 
 # The tests share Docker, bin and the demo repository.
 .NOTPARALLEL:
@@ -94,6 +95,11 @@ manager-test: demo-setup
 # others need no container and belong to check.
 container-test: demo-setup contract-image
 	SACTY_TEST_DOCKER=1 SACTY_TEST_CLI=1 sh scripts/selected-tests.sh 'SACTY_TEST_(DOCKER|CLI|KUBE_CONTEXT|OOM)'
+
+# One request changes sides in both directions, stops, and goes on after a kill.
+# The CLIs are real, their model API is synthetic. Not a part of integration yet.
+handover-test: build contract-image
+	sh scripts/test-handover.sh
 
 # WORKER_IMAGE has to exist already. Building it here would replace the tag of
 # the image under test. The script removes its own uniquely named image.

@@ -30,10 +30,17 @@ interface Loaded {
   error?: string;
 }
 
-export function ContextViewer({ api, catalog }: { api: ContextApi; catalog: ContextCatalog }) {
+interface ContextViewerProps {
+  api: ContextApi;
+  catalog: ContextCatalog;
+  /** 設定の表示と共通の選択。空なら、まだ選んでいない。 */
+  project: string;
+  onProject: (name: string) => void;
+}
+
+export function ContextViewer({ api, catalog, project: pickedProject, onProject }: ContextViewerProps) {
   const id = useId();
   const projects = projectNames(catalog);
-  const [pickedProject, setPickedProject] = useState('');
   const [pickedContext, setPickedContext] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -57,7 +64,11 @@ export function ContextViewer({ api, catalog }: { api: ContextApi; catalog: Cont
   }, [api, project, context, key]);
 
   if (!projects.length)
-    return <p className="text-sm text-muted-foreground">登録されたプロジェクトがありません。</p>;
+    return (
+      <p className="text-sm text-muted-foreground">
+        登録されたプロジェクトがありません。登録の方法は「プロジェクトの設定」で確かめられます。
+      </p>
+    );
 
   // 選び直した直後に、前の規約を新しい選択の内容として見せない。
   const current = loaded?.key === key ? loaded : null;
@@ -69,7 +80,7 @@ export function ContextViewer({ api, catalog }: { api: ContextApi; catalog: Cont
             id={`${id}-project`}
             className={selectClass}
             value={project}
-            onChange={(event) => setPickedProject(event.target.value)}
+            onChange={(event) => onProject(event.target.value)}
           >
             {project ? null : <option value="">選んでください</option>}
             {projects.map((name) => (

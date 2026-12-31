@@ -64,6 +64,19 @@ export function parseGitUrl(text: string): GitUrl {
   return { url, transport, host, key: relative ? `${login}${host}:${name}` : `${origin}/${name}` };
 }
 
+// GitHub also answers SSH on this host, for networks that block the usual port.
+const githubSsh =
+  /^(?:ssh:\/\/(?:[^@/]*@)?ssh\.github\.com(?::\d+)?\/|[^@/]*@ssh\.github\.com:)([^/]+\/[^/]+)$/;
+
+/**
+ * The repository on GitHub that a URL leads to, as owner/name, also through the
+ * second host for SSH. The keys stay different, because a permission for one host
+ * must not open a connection to the other. So use this to refuse, never to permit.
+ */
+export function onGitHub({ github, key }: GitUrl): string | undefined {
+  return github ?? githubSsh.exec(key)?.[1];
+}
+
 /**
  * The only reader for an entry of `git_access.repositories`, both for the check
  * of the settings and for the permission. An entry that ends with a slash covers
@@ -77,6 +90,19 @@ export function parseGitScope(text: string): (repository: GitUrl) => boolean {
   // The key of any repository below the slash starts with the key of the entry.
   const start = parseGitUrl(`${text}x`).key.slice(0, -1);
   return (repository) => repository.key.startsWith(start);
+}
+
+/**
+ * The only reader for an entry of `git_access.proposals`. Unlike above, a slash
+ * at the end is an error, because the entry would look like a wider permission.
+ */
+export function parseGitProposal(text: string): GitUrl {
+  if (text.endsWith('/')) {
+    throw new Error(
+      '登録した Git の URL を1件ずつ指定してください。末尾の / で、その下をまとめて許可することはできません',
+    );
+  }
+  return parseGitUrl(text);
 }
 
 function wrongForm(text: string): Error {

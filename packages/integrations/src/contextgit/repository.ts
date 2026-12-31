@@ -1,3 +1,5 @@
+import type { PullState } from '@sacty/contracts/task';
+
 /** An item below the directory of a layer. Its content has not been read. */
 export interface TreeEntry {
   /** Relative to the directory of the layer. */
@@ -17,7 +19,7 @@ export interface ContextRepository {
   read(entry: TreeEntry, signal: AbortSignal): Promise<Uint8Array>;
 }
 
-/** One new file content on top of a known commit. */
+/** One new file content on top of a known commit, saved without a review. */
 export interface ContextUpdate {
   /** The full name of the branch. */
   ref: string;
@@ -30,4 +32,5 @@ export interface ContextUpdate {
 export interface SavedUpdate {
   commit: string;
   url?: string;
+  pull?: PullState;
 }

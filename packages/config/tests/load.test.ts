@@ -40,13 +40,17 @@ test('omitted settings get their defaults and paths start at the file', () => {
 test('the providers determine the agents', () => {
   const both = edit(sample, 'providers:\n', `providers:\n${claude}`);
   const only = edit(both, '  codex:\n    auth: {mode: subscription}\n', '');
-  for (const [text, provider] of [
-    [sample, 'codex'],
-    [both, 'codex'],
-    [only, 'claude'],
+  for (const [text, provider, other] of [
+    [sample, 'codex', undefined],
+    [both, 'codex', 'claude'],
+    [only, 'claude', undefined],
   ] as const) {
-    for (const agent of Object.values(parse(text).agents)) assert.equal(agent.provider, provider);
+    const { agents, alternates } = parse(text);
+    for (const agent of Object.values(agents)) assert.equal(agent.provider, provider);
+    assert.equal(alternates?.['lead']?.provider, other);
+    if (alternates !== undefined) assert.deepEqual(Object.keys(alternates), Object.keys(agents));
   }
+  rejects(`${both}alternates: {lead: {provider: claude}}\n`, /alternates は未定義の項目/);
   rejects(edit(sample, '  codex:\n    auth: {mode: subscription}\n', ''), /接続が必要です/);
   rejects(edit(sample, '  codex:', '  other:'), /providers\.other: .*claude または codex/);
 });

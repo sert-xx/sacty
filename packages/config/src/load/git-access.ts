@@ -5,7 +5,7 @@ import { validateChecks } from '@sacty/domain/job';
 import { includes } from '@sacty/domain/project/compare';
 import { excluded, safePath } from '@sacty/system/worktree';
 
-import { parseGitScope, parseGitUrl } from '../git-url.js';
+import { parseGitProposal, parseGitScope, parseGitUrl } from '../git-url.js';
 import { validRef } from '../secrets.js';
 import { each } from './decode.js';
 import { checkRevision, resolvePath } from './location.js';
@@ -16,7 +16,15 @@ import { checkRevision, resolvePath } from './location.js';
  * later comparison are written alike. It opens nothing, neither here nor there.
  */
 export function resolveGitAccess(access: Readonly<GitAccess>, baseDir: string): GitAccess {
-  const { added_checks: added, checkouts, credentials, directories, guidance, repositories } = access;
+  const {
+    added_checks: added,
+    checkouts,
+    credentials,
+    directories,
+    guidance,
+    proposals,
+    repositories,
+  } = access;
   const resolved: GitAccess = {};
   if (repositories !== undefined) {
     // An empty list could mean everything or nothing, so it must be explicit.
@@ -27,6 +35,15 @@ export function resolveGitAccess(access: Readonly<GitAccess>, baseDir: string): 
     }
     numbered('repositories', repositories, parseGitScope);
     resolved.repositories = [...repositories];
+  }
+  if (proposals !== undefined) {
+    const permitted = numbered('proposals', proposals, parseGitProposal);
+    // With a second spelling, removing one entry would not withdraw the permission.
+    requireUnique(
+      'proposals',
+      permitted.map(({ key }) => key),
+    );
+    resolved.proposals = permitted.map(({ url }) => url);
   }
   if (directories !== undefined) {
     resolved.directories = numbered('directories', directories, (path) => localPath(path, baseDir));

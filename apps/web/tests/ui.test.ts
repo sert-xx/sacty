@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { cn } from 'cn';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Badge } from '@/components/ui/badge';
@@ -16,6 +17,12 @@ test('呼び出し側のクラスが、部品の既定のクラスより優先�
   const html = renderToStaticMarkup(createElement(Button, { className: 'h-12' }, '保存'));
   assert.match(html, /\bh-12\b/);
   assert.doesNotMatch(html, /\bh-9\b/);
+});
+
+test('shadcn/ui で追加する部品も、今の部品と同じ cn を使う', async () => {
+  const config = JSON.parse(await readFile(new URL('../components.json', import.meta.url), 'utf8'));
+  const utils = await import(config.aliases.utils);
+  assert.equal(utils.cn, cn);
 });
 
 test('入力欄とバッジは、渡した属性と内容を出力する', () => {

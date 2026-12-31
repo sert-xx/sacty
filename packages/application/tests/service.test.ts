@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { Decisions, Engine, Guidance, Intake, PagePublishing, Records, Service } from '../src/service.js';
+import type {
+  Decisions,
+  Engine,
+  Guidance,
+  Intake,
+  PagePublishing,
+  ProjectEditing,
+  Records,
+  Service,
+} from '../src/service.js';
 
-type Parts = [Intake, Decisions, Records, Guidance, PagePublishing, Engine];
+type Parts = [Intake, Decisions, Records, Guidance, ProjectEditing, PagePublishing, Engine];
 
 type Keys<Part> = Part extends unknown ? keyof Part : never;
 type Missing = Exclude<keyof Service, Keys<Parts[number]>>;

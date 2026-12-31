@@ -21,7 +21,9 @@ import type { GitHubApi } from './api.js';
 import { ContextGitError } from './error.js';
 import { saveDirectly } from './github.js';
 import { saveLocal } from './local.js';
-import { propose } from './proposal.js';
+import { findEarlier, propose } from './proposal.js';
+import type { EarlierPull, Proposal } from './proposal.js';
+import type { Destination } from './pulls.js';
 import { ContextReader } from './reader.js';
 import type { ContextSource } from './reader.js';
 import type { SavedUpdate } from './repository.js';
@@ -57,7 +59,10 @@ export async function editContext(
   const layer = edited.git[index];
   if (index < 0 || !writable(layer, edit, proposal)) throw new ContextGitError('policy');
 
+  const earlier = await findConfirmed(api, layer, edit, signal);
   const reader = new ContextReader(api);
+  // A merge moves the branch, so a repeated confirmation is checked where it was made.
+  if (earlier !== undefined) reader.pin(layer, layerBranch(layer), earlier.base);
   const options = { project: proposal?.project, editing: true, signal };
   const source = await reader.read(edited, options);
   const change: Change = {
@@ -116,7 +121,7 @@ export async function editContext(
   };
   if (proposal !== undefined) result.applies = applies;
   if (!edit.preview) return result;
-  if (edit.preview !== result.preview) throw new ContextGitError('conflict');
+  if (edit.preview !== result.preview) throw new ContextGitError('conflict', { place: earlier?.url });
   return { ...result, ...(await save(api, change, result.preview, signal)) };
 }
 
@@ -242,16 +247,39 @@ async function save(
   signal: AbortSignal | undefined,
 ): Promise<SavedUpdate> {
   const { edit, layer, proposal, base, path } = change;
-  const { ref, name, github: repository = '' } = layer;
-  const update = { ref, base, path, text: edit.text, title: `docs: ${name} の規約を更新` };
+  const { text } = edit;
+  const destination = destinationOf(layer, edit, preview);
+  const { repository, target, title } = destination;
+  const update = { ref: layer.ref, base, path, text, title };
   if (layer.path !== undefined) return { commit: await saveLocal(layer.path, update, signal) };
-  const target = layerBranch(layer);
   if (layer.write === 'direct') return saveDirectly(api, repository, target, update, signal);
-  const branch = edit.issue
-    ? `feat/issue-${edit.issue}-context-${preview.slice(0, 12)}`
-    : `sacty-v2/context-${preview.slice(0, 24)}`;
   const permit = proposal === undefined ? undefined : () => proposal.permit();
-  return propose(api, { ...update, repository, target, branch, body: describe(change), permit }, signal);
+  const content = { base, files: [{ path, text }], body: describe(change), permit };
+  const { commit, url, state } = await propose(api, { ...destination, ...content }, signal);
+  return { commit, url, pull: state };
+}
+
+/** The pull request that an earlier attempt with the same confirmation has created. */
+async function findConfirmed(
+  api: GitHubApi,
+  layer: GitLayer,
+  edit: ContextEdit,
+  signal: AbortSignal | undefined,
+): Promise<EarlierPull | undefined> {
+  if (!edit.preview || layer.write !== 'pull_request') return undefined;
+  return findEarlier(api, destinationOf(layer, edit, edit.preview), signal);
+}
+
+function destinationOf(
+  layer: GitLayer,
+  { issue }: ContextEdit,
+  preview: string,
+): Destination & Pick<Proposal, 'title'> {
+  const branch = issue
+    ? `feat/issue-${issue}-context-${preview.slice(0, 12)}`
+    : `sacty-v2/context-${preview.slice(0, 24)}`;
+  const { name, github: repository = '' } = layer;
+  return { repository, target: layerBranch(layer), branch, title: `docs: ${name} の規約を更新` };
 }
 
 /** The text of the pull request. It never refers to the task or its evidence. */

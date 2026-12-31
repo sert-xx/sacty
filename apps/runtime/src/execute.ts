@@ -10,6 +10,7 @@ import { verify } from './checks.js';
 import { runAgent } from './execute/agent.js';
 import { type Area, createArea, remove } from './execute/area.js';
 import { withPermittedFiles } from './invocation.js';
+import { withStatus } from './usage.js';
 
 /**
  * Runs one stage in directories of its own and removes them afterwards. Always
@@ -30,10 +31,11 @@ export async function execute(
   if (!executable(request)) return fail('invalid_request', 'ワーカーへの要求を検証できませんでした。');
   // Neither the skills of another version nor missing ones may go unnoticed.
   if (request.context.pack !== packDigest(pack && describeFiles(pack))) {
-    return fail(
+    const problem = fail(
       'context',
       'スキルのファイル一式が届いていないか、固定した内容と一致しません。実行環境を作り直してください。続く場合は、制御側と実行イメージの版をそろえてください。',
     );
+    return withStatus(request, problem, 'unstarted');
   }
   const deadline = new AbortController();
   const timer = setTimeout(() => {
@@ -46,11 +48,18 @@ export async function execute(
     root = await mkdtemp(join(tmpdir(), 'sacty-'));
     // Used for everything that follows. A file that is only left out in some
     // places would look as if the worker had deleted it.
-    return await runStage(withPermittedFiles(request), root, interrupted, onProgress, pack);
+    const result = await runStage(withPermittedFiles(request), root, interrupted, onProgress, pack);
+    // A CLI that ran has left its own details.
+    return withStatus(request, result, 'unstarted');
   } catch {
     // The error may quote paths or output.
-    if (root === undefined) return fail('workspace', '作業領域を作れません。空き容量を確認してください。');
-    return fail('process', '工程を最後まで実行できませんでした。実行環境を作り直してください。');
+    if (root === undefined) {
+      const problem = fail('workspace', '作業領域を作れません。空き容量を確認してください。');
+      return withStatus(request, problem, 'unstarted');
+    }
+    const problem = fail('process', '工程を最後まで実行できませんでした。実行環境を作り直してください。');
+    // The CLI may have run, and unknown is not free.
+    return withStatus(request, problem, 'unreported');
   } finally {
     clearTimeout(timer);
     // Only a leftover process can prevent this, and the caller looks for those.

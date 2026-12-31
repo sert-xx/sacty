@@ -16,7 +16,15 @@ import {
   layerOf,
   reduceEditor,
 } from './editor-state';
-import { type ContextChange, draftProblem, fileNames, savedUrl, shortId, writeMode } from './model';
+import {
+  type ContextChange,
+  draftProblem,
+  earlierPull,
+  fileNames,
+  savedUrl,
+  shortId,
+  writeMode,
+} from './model';
 import { Diff, ErrorText, Field, Prose, selectClass } from './parts';
 import { type ContextApi, describeFailure, openLayers, previewEdit, saveEdit, tokenProblem } from './requests';
 
@@ -135,9 +143,10 @@ export function ContextEditor({ api, profiles, preferred = '', notify, refresh, 
       if (signal.aborted) return;
       dispatch({ type: 'saved', change: result });
       notify(
-        result.policy === 'pull_request'
-          ? 'ドラフト PR を作成しました。マージ後の依頼から反映されます。'
-          : 'Git に保存しました。変更は新しい依頼から反映されます。',
+        earlierPull(result) ||
+          (result.policy === 'pull_request'
+            ? 'ドラフト PR を作成しました。マージ後の依頼から反映されます。'
+            : 'Git に保存しました。変更は新しい依頼から反映されます。'),
       );
       refresh();
     });
@@ -154,7 +163,7 @@ export function ContextEditor({ api, profiles, preferred = '', notify, refresh, 
     <form autoComplete="off" noValidate onSubmit={submit} className="min-w-0">
       <fieldset disabled={Boolean(busy)} className="grid min-w-0 gap-5">
         <h3 ref={heading} tabIndex={-1} className="text-sm font-medium outline-none">
-          {titles[step]}
+          {step === 'done' && change && earlierPull(change) ? '作成済みの PR がありました' : titles[step]}
         </h3>
         <ErrorText>{error}</ErrorText>
         {accepted ? null : (
@@ -178,7 +187,7 @@ export function ContextEditor({ api, profiles, preferred = '', notify, refresh, 
           <Field
             id={`${id}-profile`}
             label="規約"
-            hint="変更は差分を確認してから Git に保存します。プロジェクトや実行先の設定は、運用者が設定ファイルで変更します。"
+            hint="変更は差分を確認してから Git に保存します。Git の URL で登録したプロジェクトの設定は「プロジェクトの設定」で、実行先などの運用設定は運用者が設定ファイルで変更します。"
           >
             <select
               id={`${id}-profile`}
@@ -384,9 +393,10 @@ function Saved({ change }: { change: ContextChange }) {
         </p>
       ) : null}
       <p className="leading-relaxed">
-        {change.policy === 'pull_request'
-          ? 'ドラフト PR を作成しました。マージ後の新しい依頼から反映されます。'
-          : '新しい依頼から反映されます。実行中の依頼は変更されません。'}
+        {earlierPull(change) ||
+          (change.policy === 'pull_request'
+            ? 'ドラフト PR を作成しました。マージ後の新しい依頼から反映されます。'
+            : '新しい依頼から反映されます。実行中の依頼は変更されません。')}
       </p>
       {url ? (
         <a

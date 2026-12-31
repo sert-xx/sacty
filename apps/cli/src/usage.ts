@@ -11,13 +11,18 @@ export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を
   -config のファイルに projects があり、2 つの変数がなければ、~/.sacty/config.yaml は読みません。
   -state の既定は SACTY_V2_STATE、なければホームディレクトリの .sacty-v2 です。
   -driver と -dsn-ref は設定ファイルの database の代わりに使います。
-  -admin-ref は遠隔から Git の規約と知識を提案するときに指定します。
+  -admin-ref は遠隔から Git の規約と知識を提案するときと、project-edit に指定します。
   -json は機械向けの JSON で表示します。共通の引数はコマンド名の前に置きます。
 
 準備と運用
-  check                     設定、登録、規約を検査（秘密は取得しない）
-  projects                  選べるプロジェクトと、使えない登録の理由
+  check                     設定、登録、規約を検査し、AI の送信先を表示（秘密は取得しない）
+  projects                  選べるプロジェクトと、使えない登録の理由、AI の送信先
   projects NAME [-context]  今の定義、作業対象、規約と確認値を Git から読む（-context は規約の内訳）
+  project-edit NAME         登録した Git の今の設定、変更の履歴、提案済みの PR（変更は次の順）
+    project-edit NAME -draft [-restore コミット] > 控え.yaml    編集するか、前の版に戻す控えを書き出す
+    project-edit NAME -check < 控え.yaml                 差分、影響、確認値を表示（Git には書かない）
+    project-edit NAME -preview 確認値 < 控え.yaml        確認した内容をドラフト PR に。再実行すると照合
+  convert-v1 [-name NAME -url URL] < エクスポート.json v1.31.0 でエクスポートしたプロジェクトから設定案を表示（保存、登録、接続はしない）
   survey PROJECT [-target NAME] [-backend NAME]  言語、依存、CI、その実行先で利用できる作業環境を調査（作業対象が 1 件なら -target は省略可）
   prepare -project NAME [-target NAME] [-preview 確認値] [-environment NAME] [-backend NAME]  未変更の版で環境を検証
   context [NAME]            運用設定の contexts にある規約とスキルの合成結果と Git の版（登録したプロジェクトは projects NAME -context）
@@ -27,7 +32,7 @@ export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を
   work [-drain]             画面なしで処理（-drain で判断待ちまで）
   bridge -backend NAME -token-ref env:NAME  コンテナ実行 API を起動
   manager -backend NAME [-as manager] [-publish] [-health-port N]  同居する Agent Manager を起動
-  catalog                   遠隔サービスで選べる対象を表示（-server を指定した場合だけ）
+  catalog                   遠隔サービスで選べる対象と AI の送信先を表示（-server を指定した場合だけ）
   version                   版を表示
 
 依頼
@@ -37,14 +42,18 @@ export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を
     [-mode ask|research|epic|research-epic|page|inspect|plan|quick|auto] [-from ID@版 ...] [-context NAME] [-backend NAME] [-environment NAME]
     [-lenses acceptance,scope,maintenance] [-path PATH ...] [-key KEY]
     -body - で本文を標準入力から読みます。-key は重複送信を防ぐ識別子です。
+    Git の URL で登録したプロジェクトで開発すると決まっているなら、-mode plan を付けます。ask で届いた提案は承認できません。
     -target は、プロジェクトの repositories.yaml に書かれた作業対象の名前です。
-    -preview を付けると、確認した後にプロジェクトの内容が変わっていた場合は受け付けません。
-    作業対象の名前と確認値は projects NAME で表示します。
+    -preview を付けると、確認した後にプロジェクトの内容か AI の送信先が変わっていた場合は受け付けません。
+    ただし、接続方式が同じまま base_url、region、認証の参照などを変えても検出せず、受け付けて新しい接続先へ送ります。
+    受付済みの依頼は、使った接続先の設定が変わると保留になります。
+    作業対象の名前、確認値、AI の送信先は projects NAME で表示します。
     総合判断では常に3観点を確認します。-lenses は統括を使わない設定（defaults.orchestration: false）でだけ有効です。
 
 確認
   list                      直近のタスクと作成者
   show ID                   結果と次の操作
+  show ID -costs            試行ごとの担当、使用量、標準 API の単価で換算した額と根拠
   show ID -context          受付時の Git の版とプロジェクトの決定（-json で規約全体）
   show ID -context -compare  現在の設定と Git で決定の追加、変更、適用外を調べる
   artifact ID@版           指定した成果と元の依頼・根拠

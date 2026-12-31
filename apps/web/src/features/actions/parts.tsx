@@ -36,13 +36,14 @@ export function Quote({ label, children }: { label: string; children: ReactNode 
   );
 }
 
-export function Facts({ rows }: { rows: [name: string, value: string | undefined][] }) {
+// 狭い画面では見出しの下に置き、長い本文に横幅をすべて使う。
+export function Facts({ rows }: { rows: readonly (readonly [name: string, value: string | undefined])[] }) {
   return (
-    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
+    <dl className="grid grid-cols-1 gap-x-4 gap-y-2.5 text-sm sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-y-1.5">
       {rows
         .filter(([, value]) => value)
         .map(([name, value]) => (
-          <div key={name} className="col-span-2 grid grid-cols-subgrid">
+          <div key={name} className="grid min-w-0 sm:col-span-2 sm:grid-cols-subgrid">
             <dt className="text-muted-foreground">{name}</dt>
             <dd className="whitespace-pre-wrap wrap-anywhere">{value}</dd>
           </div>

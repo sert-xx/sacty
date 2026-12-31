@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Agent, AgentRole, Provider } from '@sacty/contracts/config';
 import { agentStands, shippedAgents } from '@sacty/domain/project/grant';
 
-import { builtinAgent, builtinAgents, builtinDefaults } from '../src/builtin.js';
+import { builtinAgent, builtinAgents, builtinAlternates, builtinDefaults } from '../src/builtin.js';
 
 const codex: Provider = { auth: { mode: 'subscription' } };
 const claude: Provider = { auth: { mode: 'api-key', secret: 'synthetic-item' } };
@@ -27,6 +27,12 @@ test('the connected provider determines every agent', () => {
   assert.deepEqual(builtinAgents({ codex }), codexAgents);
   assert.deepEqual(builtinAgents({ claude }), claudeAgents);
   assert.deepEqual(builtinAgents({ claude, codex }), codexAgents);
+});
+
+test('only two connected providers leave another one', () => {
+  assert.deepEqual(builtinAlternates({ claude, codex }), claudeAgents);
+  const others: Record<string, Provider>[] = [{}, { codex }, { claude }];
+  for (const providers of others) assert.equal(builtinAlternates(providers), undefined);
 });
 
 test('missing and unknown providers are rejected', () => {

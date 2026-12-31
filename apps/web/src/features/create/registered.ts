@@ -1,5 +1,7 @@
 // Git で登録したプロジェクトへの依頼を、確認した定義に照らす処理。通信はしない。
 // 対象の決め方はサーバーが改めて判断する。ここでは、送る前に人へ示せることだけを扱う。
+import { lookup } from '@/lib/lookup';
+import { recipientNames } from '@/lib/recipients';
 import type { ProjectFault, ProjectPreview, TaskMode } from '@/lib/types';
 
 /** 作業対象が決まらないと始められない種類。ほかは、対象を選んだときだけコードを読む。 */
@@ -34,6 +36,20 @@ export function targetsOf(
 export function limitOf({ readable }: Targets, target: string): string {
   return readable.find(([name]) => name === target)?.[1].message ?? '';
 }
+
+/** 選んだ対象の Git とブランチ。似た名前の対象を取り違えないよう、依頼の前に示す。 */
+export function targetPlace(preview: ProjectPreview | undefined, target: string): string {
+  const found = lookup(preview?.definition.targets ?? {}, target);
+  return found ? `${found.repository} · ${found.branch ?? '既定のブランチ'}` : '';
+}
+
+/** 使うスキルの補助ファイルを渡せる実行先か。渡せない実行先では、相談も含めて受け付けられない。 */
+export function takesPack({ pack_backends: able }: ProjectPreview, backend: string): boolean {
+  return able === undefined || able.includes(backend);
+}
+
+/** 注意の要点。先頭の 1 文だけで意味が通るように、サーバーが書いている。 */
+export const headline = (text: string): string => text.split('。', 1)[0];
 
 const githubPattern =
   /^(?:https:\/\/|ssh:\/\/(?:[^/@]+@)?|[^/:@]+@)github\.com(?::\d+)?[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/i;
@@ -93,8 +109,14 @@ export function changesBetween(before: ProjectPreview, after: ProjectPreview): s
     const moved = repository !== before.definition.targets[name].repository;
     return `作業対象 ${name} の${moved ? `リポジトリが ${repository} に` : '設定が'}変わりました`;
   };
+  const receiving = ({ recipients }: ProjectPreview) => JSON.stringify(recipients ?? []);
+  const receivers = recipientNames(after.recipients);
   // 運用者の許可は定義の外で変わる。版が同じでも、使えるかどうかは比べる。
   const changes = [
+    // 件数が多いと後ろは畳まれるので、依頼とコードを受け取る相手は先頭で知らせる。
+    ...(receiving(before) === receiving(after)
+      ? []
+      : [receivers ? `AI の送信先が ${receivers}に変わりました` : 'AI の送信先がなくなりました']),
     ...now.usable
       .filter((name) => !old.usable.includes(name))
       .map((name) => {

@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { Agent, Auth, Config, Environment, Project } from '@sacty/contracts/config';
-import type { Task } from '@sacty/contracts/task';
+import type { Agent, Auth, Config, Environment, Project, ProviderName } from '@sacty/contracts/config';
+import type { Attempt, AttemptRecord, Task } from '@sacty/contracts/task';
 
-import { agentStands, allowed, currentGrant, validComparison } from '../../src/project.js';
-import { accepted } from './support.js';
+import {
+  agentStands,
+  allowed,
+  currentGrant,
+  fixedAssignment,
+  permittedProviders,
+  releaseWithdrawal,
+  usedProviders,
+  validComparison,
+  withdrawal,
+} from '../../src/project.js';
+import { accepted, type Accepted } from './support.js';
 
 type Change = (config: Config) => void;
 
@@ -170,6 +180,187 @@ test('an update may replace one shipped agent of a role by another', () => {
     assert.equal(agentStands(config, role, { agent, auth }, shipped), expected, name);
     assert.equal(agentStands(config, role, undefined, shipped), false, name);
     assert.equal(agentStands(config, undefined, { agent, auth }, shipped), false, name);
+  }
+});
+
+const codexAuth: Auth = { mode: 'subscription' };
+const claudeAuth: Auth = { mode: 'api-key', secret: 'test-ref' };
+const codexAgents: Config['agents'] = {
+  lead: { provider: 'codex', model: 'codex-lead' },
+  author: { provider: 'codex', model: 'codex-author' },
+};
+const claudeAgents: Config['agents'] = {
+  lead: { provider: 'claude', model: 'claude-lead' },
+  author: { provider: 'claude', model: 'claude-author' },
+};
+
+/** A task that was accepted while both providers were connected, or only Claude Code. */
+function connected(both = true): Accepted {
+  const { config, task, pinned } = accepted();
+  config.providers = { codex: { auth: codexAuth }, claude: { auth: claudeAuth } };
+  config.agents = codexAgents;
+  config.alternates = claudeAgents;
+  task.agent_names = { implement: 'author', decide: 'lead' };
+  const codex = {
+    implement: { agent: codexAgents.author, auth: codexAuth },
+    decide: { agent: codexAgents.lead, auth: codexAuth },
+  };
+  const claude = {
+    implement: { agent: claudeAgents.author, auth: claudeAuth },
+    decide: { agent: claudeAgents.lead, auth: claudeAuth },
+  };
+  pinned.roles = both ? codex : claude;
+  if (both) pinned.alternates = claude;
+  // Cloned one by one, so that a change of the settings does not reach what was fixed.
+  return { config: structuredClone(config), task, pinned: structuredClone(pinned) };
+}
+
+/** Leaves the settings as they are resolved with one connection only. */
+function keepOnly(config: Config, provider: ProviderName): void {
+  config.providers = { [provider]: config.providers[provider] };
+  config.agents = provider === 'codex' ? codexAgents : claudeAgents;
+  delete config.alternates;
+}
+
+function record(provider: ProviderName, code?: string): AttemptRecord {
+  return {
+    id: `${provider}-${code ?? 'accepted'}`,
+    revision: 2,
+    stage: 'implement',
+    digest: 'd',
+    agent: { provider, auth: 'subscription' },
+    started: 0,
+    ...(code !== undefined && { code }),
+    usage: { status: 'undetailed' },
+  };
+}
+
+test('both providers that were connected at intake are fixed, and Codex starts', () => {
+  const { config, task, pinned } = connected();
+  assert.deepEqual(permittedProviders(task, pinned, config), ['codex', 'claude']);
+  assert.equal(fixedAssignment(pinned, 'implement')?.agent.model, 'codex-author');
+  assert.equal(fixedAssignment(pinned, 'implement', 'claude')?.agent.model, 'claude-author');
+  assert.deepEqual(fixedAssignment(pinned, 'implement', 'claude')?.auth, claudeAuth);
+  // To divide the rest of the work belongs to the orchestrator.
+  assert.equal(fixedAssignment(pinned, 'replan', 'claude')?.agent.model, 'claude-lead');
+  assert.equal(fixedAssignment(pinned, 'verify'), undefined);
+});
+
+test('the provider whose result was accepted last comes first', () => {
+  const { config, task, pinned } = connected();
+  const orders: [AttemptRecord[], ProviderName[]][] = [
+    [[], ['codex', 'claude']],
+    [[record('codex', 'provider_quota')], ['codex', 'claude']],
+    [
+      [record('codex'), record('claude')],
+      ['claude', 'codex'],
+    ],
+    [
+      [record('claude'), record('codex', 'provider_auth')],
+      ['claude', 'codex'],
+    ],
+    [
+      [record('claude'), record('codex')],
+      ['codex', 'claude'],
+    ],
+  ];
+  for (const [attempts, expected] of orders) {
+    assert.deepEqual(permittedProviders({ ...task, attempts }, pinned, config), expected);
+  }
+});
+
+test('a provider that is connected after intake neither joins nor stops the task', () => {
+  const { config, task, pinned } = connected(false);
+  assert.deepEqual(permittedProviders(task, pinned, config), ['claude']);
+  assert.equal(allowed(task, pinned, { config, revision: 0 }), true);
+  assert.equal(fixedAssignment(pinned, 'implement', 'codex'), undefined);
+  assert.equal(withdrawal(task, pinned, { config, revision: 0 }, ['codex']), 'revoked');
+});
+
+test('a connection that has worked must stay, and one that has not is only left out', () => {
+  // What is known to have worked, the connection that is left, and whether the task goes on.
+  const cases: [ProviderName[] | undefined, ProviderName, boolean][] = [
+    [undefined, 'codex', true],
+    [undefined, 'claude', false],
+    [[], 'codex', true],
+    [[], 'claude', true],
+    [['codex'], 'codex', true],
+    [['codex'], 'claude', false],
+    [['claude'], 'claude', true],
+    [['claude'], 'codex', false],
+    [['codex', 'claude'], 'codex', false],
+    [['codex', 'claude'], 'claude', false],
+  ];
+  for (const [used, left, expected] of cases) {
+    const { config, task, pinned } = connected();
+    keepOnly(config, left);
+    const name = `${used?.join() ?? 'no record'}, ${left} is left`;
+    assert.deepEqual(permittedProviders(task, pinned, config), [left], name);
+    assert.equal(withdrawal(task, pinned, { config, revision: 0 }, used) === undefined, expected, name);
+  }
+  const { config, task, pinned } = connected();
+  config.providers = {};
+  assert.equal(withdrawal(task, pinned, { config, revision: 0 }, []), 'revoked');
+});
+
+test('another login or an unknown model of the other provider only takes that one away', () => {
+  const changes: Change[] = [
+    ({ providers }) => (providers.claude.auth.secret = 'other-ref'),
+    ({ providers }) => (providers.claude.auth = { mode: 'subscription', secret: 'test-ref' }),
+    ({ alternates = {} }) => (alternates.lead = { provider: 'claude', model: 'custom' }),
+    ({ alternates = {} }) => delete alternates.author,
+  ];
+  for (const [index, change] of changes.entries()) {
+    const { config, task, pinned } = connected();
+    change(config);
+    const settings = { config, revision: 0 };
+    assert.deepEqual(permittedProviders(task, pinned, config), ['codex'], `${index + 1}`);
+    assert.equal(withdrawal(task, pinned, settings, ['codex']), undefined, `${index + 1}`);
+    assert.equal(withdrawal(task, pinned, settings, ['claude']), 'revoked', `${index + 1}`);
+  }
+});
+
+test('only accepted results and running attempts count as work of a provider', () => {
+  const running = (provider?: ProviderName): Attempt => ({
+    spec: { id: 'running', image: 'worker', stage: 'observe', ttl_seconds: 60 },
+    agent: provider && { provider, auth: 'subscription' },
+    digest: 'd',
+    started: 0,
+    deadline: 1,
+    created: true,
+    confirmed: true,
+    dispatched: true,
+  });
+  assert.equal(usedProviders({ active: running('codex') }), undefined);
+  assert.deepEqual(usedProviders({ attempts: [] }), []);
+  const attempts = [record('codex', 'provider_quota'), record('claude'), record('claude')];
+  assert.deepEqual(usedProviders({ attempts }), ['claude']);
+  // A verification has no agent.
+  assert.deepEqual(usedProviders({ attempts, active: running() }), ['claude']);
+  assert.deepEqual(usedProviders({ attempts, active: running(), peers: [running('codex')] }), [
+    'claude',
+    'codex',
+  ]);
+});
+
+test('a step without an agent needs every permission but the connections', () => {
+  const cases: Record<string, [Change, boolean]> = {
+    connections: [(config) => Object.assign(config, { providers: {}, agents: {}, alternates: {} }), true],
+    login: [({ providers }) => (providers.codex.auth = { mode: 'api-key', secret: 'other-ref' }), true],
+    project: [({ projects }) => delete projects.sample, false],
+    branch: [editProject({ branch: 'release' }), false],
+    'write scope': [editProject({ allowed_paths: ['docs'] }), false],
+    check: [editProject({ checks: [['node', 'other']] }), false],
+    image: [editEnvironment({ image: 'web:next' }), false],
+    backend: [({ backends }) => delete backends?.local, false],
+    context: [({ contexts }) => delete contexts?.base, false],
+  };
+  for (const [name, [change, expected]] of Object.entries(cases)) {
+    const { config, task, pinned } = connected();
+    change(config);
+    const settings = { config, revision: 0 };
+    assert.equal(releaseWithdrawal(task, pinned, settings), expected ? undefined : 'revoked', name);
+    assert.equal(withdrawal(task, pinned, settings), 'revoked', name);
   }
 });
 

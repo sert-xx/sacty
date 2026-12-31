@@ -22,8 +22,14 @@ test('a request keeps every stated choice', () => {
     allowed_paths: ['src', 'test/stock.test.mjs'],
     target: 'web',
     preview,
+    recipients: [
+      { provider: 'codex', auth: 'subscription' },
+      { provider: 'claude', auth: 'bedrock' },
+    ],
   };
   assert.deepEqual(validateNewInput(input), input);
+  // Unlike other lists, an empty one is a statement: no AI was shown.
+  assert.deepEqual(validateNewInput({ ...typed, recipients: [] }), { ...typed, recipients: [] });
 });
 
 test('an unstated choice disappears instead of becoming a value', () => {
@@ -133,6 +139,10 @@ test('each wrong choice gets its own explanation', () => {
     [{ environment: '-image' }, /作業環境/],
     [{ target: '../web' }, /作業対象/],
     [{ preview: 'c'.repeat(63) }, /確認値/],
+    [{ recipients: [{ provider: 'other', auth: 'api-key' }] }, /AI の送信先/],
+    [{ recipients: [{ provider: 'codex', auth: '' }] }, /AI の送信先/],
+    [{ recipients: [{ provider: 'codex' }] }, /項目と値/],
+    [{ recipients: [{ provider: 'codex', auth: 'api-key', secret: 'x' }] }, /項目と値/],
     [{ lenses: ['scope'] }, /必須/],
     [{ lenses: ['acceptance', 'acceptance'] }, /重複なく/],
     [{ from: [id] }, /ID@版/],

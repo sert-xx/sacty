@@ -5,6 +5,8 @@ import { canonicalJson } from '@sacty/contracts/json';
 import type { Files } from '@sacty/contracts/worktree';
 import { fail } from '@sacty/domain/job';
 
+import { withStatus } from '../usage.js';
+
 /**
  * Runs one stage. Everything that goes wrong is a problem in the result.
  *
@@ -23,8 +25,11 @@ export type Run = (
 const envelopeBytes = 2048;
 
 /**
- * An ID stands for one execution of one request. Only the remaining time and the
- * value of the credential can change until the request is sent again.
+ * An ID stands for one execution of one request. Until the request is sent again,
+ * only the remaining time and the value of the credential can change, and the
+ * wish for the details of the usage. A sender takes that back if somebody on the
+ * way seems to refuse it, and the first request may still have arrived. What the
+ * attempt returns was decided by the request that started it.
  */
 export function identify(request: Request): string {
   const { credential } = request;
@@ -32,16 +37,18 @@ export function identify(request: Request): string {
     ...request,
     timeout_seconds: 0,
     credential: credential && { ...credential, value: '' },
+    usage_details: undefined,
   });
 }
 
 /** Without a result, the attempt would stay open and could never be repeated. */
-export async function obtain(work: () => Promise<Result>): Promise<Result> {
+export async function obtain(request: Request, work: () => Promise<Result>): Promise<Result> {
   try {
     return await work();
   } catch {
     // The error can quote a credential or the output of a command.
-    return fail('process', '担当の実行が中断しました。実行環境を作り直してください。');
+    const problem = fail('process', '担当の実行が中断しました。実行環境を作り直してください。');
+    return withStatus(request, problem, 'unreported');
   }
 }
 

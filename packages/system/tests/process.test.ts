@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { inspect } from 'node:util';
 
 import { ProcessError, run } from '../src/process.js';
-import type { ProcessFailure, RunOptions, RunResult } from '../src/process.js';
+import type { OutputName, ProcessFailure, RunOptions, RunResult } from '../src/process.js';
 import { gone, readPid } from './process/support.js';
 
 function sh(script: string, options?: RunOptions): Promise<RunResult> {
@@ -145,6 +145,23 @@ test('a caller can follow output beyond the limit', async () => {
   assert.equal(result.stdout.toString(), 'START');
   assert.equal(size, 300_005);
   assert.equal(last, 'last');
+});
+
+test('output that is only passed on is not kept and has no limit', async () => {
+  let size = 0;
+  const onOutput = (chunk: Buffer, name: OutputName): void => {
+    if (name === 'stdout') size += chunk.length;
+  };
+  const options: RunOptions = { discard: true, maxBytes: 5, onOutput };
+  const result = await sh('printf "%300000s" x; printf err >&2; exit 3', options);
+  assert.equal(size, 300_000);
+  assert.equal(result.stdout.length, 0);
+  assert.equal(result.stderr.toString(), 'err');
+  assert.equal(result.code, 3);
+  assert.equal(result.truncated, undefined);
+  // The receiver has to learn that something may be missing.
+  assert.equal((await sh('sleep 30 & exit 3', { discard: true })).truncated, true);
+  await assert.rejects(sh('sleep 30 & exit 0', { discard: true }), because('incomplete_output'));
 });
 
 test('an error of the receiver stops the command', async () => {

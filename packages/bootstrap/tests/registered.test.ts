@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
@@ -125,7 +125,7 @@ test('without an AI, a registered project can be looked at but not worked on', a
   t.after(close);
 
   const shown = await service.previewProject('stock');
-  assert.match(shown.warnings?.join('\n') ?? '', /AI の接続先がない.*providers/);
+  assert.match(shown.stops?.[0].message ?? '', /AI の接続先がない.*providers/);
   assert.deepEqual(await service.projectContext('stock', 'stock'), shown.context);
   assert.ok(!JSON.stringify(shown).includes(dir));
   await assert.rejects(service.create(input, 'first', creator), ApplicationError);
@@ -145,13 +145,13 @@ test('a task is held while no project is registered, and continues at its own ve
   const held = await cleared.service.get(id);
   assert.deepEqual([held.state, held.problem?.code], ['blocked', 'unregistered']);
   const retry = { kind: 'retry', revision: held.revision } as const;
-  await assert.rejects(cleared.service.act(id, retry), { code: 'scope' });
+  await assert.rejects(cleared.service.act(id, retry, creator), { code: 'scope' });
   await cleared.close();
 
   await put({ 'rules.md': '後から変えた規約\n' });
   const restored = await open();
   t.after(restored.close);
-  const task = await restored.service.act(id, retry);
+  const task = await restored.service.act(id, retry, creator);
   assert.deepEqual([task.state, task.definition], ['queued', accepted]);
 });
 
@@ -204,7 +204,7 @@ test('guidance on this host is fixed at intake, needs its permission and never s
   const held = await withdrawn.service.get(task.id);
   assert.deepEqual([held.state, held.problem?.code], ['blocked', 'forbidden']);
   const retry = { kind: 'retry', revision: held.revision } as const;
-  await assert.rejects(withdrawn.service.act(task.id, retry), { code: 'scope' });
+  await assert.rejects(withdrawn.service.act(task.id, retry, creator), { code: 'scope' });
   await withdrawn.close();
   assert.ok(!JSON.stringify([shown, confirmed, task, history, fixed, held]).includes(dir));
 
@@ -212,7 +212,7 @@ test('guidance on this host is fixed at intake, needs its permission and never s
   await configure(`git_access: {${directories}}\n`);
   const restored = await open();
   t.after(restored.close);
-  const resumed = await restored.service.act(task.id, retry);
+  const resumed = await restored.service.act(task.id, retry, creator);
   assert.deepEqual([resumed.state, resumed.context_digest], ['queued', task.context_digest]);
   const { context, warnings } = await restored.service.previewProject('stock');
   assert.match(JSON.stringify(context?.stages), /Git にある決まり/);
@@ -257,21 +257,21 @@ test('work on a local copy never moves to another one, and continues once its ow
   assert.deepEqual([held.state, held.problem?.code, held.base], ['blocked', 'forbidden', heads[0]]);
   assert.ok(!JSON.stringify(held).includes(dir));
   const retry = { kind: 'retry', revision: held.revision } as const;
-  await assert.rejects(moved.service.act(accepted.id, retry), { code: 'scope' });
+  await assert.rejects(moved.service.act(accepted.id, retry, creator), { code: 'scope' });
   // Only a new request starts from the copy that is assigned now.
   assert.equal((await moved.service.create(request, 'second', creator)).base, heads[1]);
   await moved.close();
 
   await assign();
   const removed = await open();
-  await assert.rejects(removed.service.act(accepted.id, retry), { code: 'scope' });
+  await assert.rejects(removed.service.act(accepted.id, retry, creator), { code: 'scope' });
   await assert.rejects(removed.service.create(request, 'third', creator), { message: /git_access\.checkouts/ });
   await removed.close();
 
   await assign(copies[0]);
   const restored = await open();
   t.after(restored.close);
-  const task = await restored.service.act(accepted.id, retry);
+  const task = await restored.service.act(accepted.id, retry, creator);
   assert.deepEqual([task.state, task.base], ['queued', heads[0]]);
 });
 
@@ -344,6 +344,85 @@ esac
   assert.equal((await service.create(input, 'second', creator)).notes_only, true);
 });
 
+test('a definition can be shown and compared without a permission to propose, and GitHub is not asked', async (t) => {
+  const { dir, open, put } = await place(t);
+  const log = join(dir, 'gh.log');
+  await writeFile(join(dir, 'bin', 'gh'), `#!/bin/sh\necho called >>'${log}'\nexit 1\n`, { mode: 0o755 });
+  const added = await put({ 'sacty.project.yaml': definition, 'rules.md': '在庫数は推測しない\n' });
+  const head = await put({ 'rules.md': '在庫数は必ず数える\n' });
+  const { close, service } = await open();
+  t.after(close);
+
+  const shown = await service.projectSettings('stock');
+  assert.deepEqual([shown.url, shown.commit, shown.branch], [url, head, 'main']);
+  assert.deepEqual(shown.files, { project: definition });
+  assert.deepEqual(
+    shown.history.map(({ commit }) => commit),
+    [added],
+  );
+  const files = { project: definition.replace('在庫管理', '在庫') };
+  const edit = { base: shown.digest, files, reason: '表示名を短くする' };
+  const { change } = await service.editProject('stock', edit, creator);
+  assert.match(change?.diff ?? '', /^\+name: 在庫$/m);
+  assert.match(change?.unwritable ?? '', /git_access\.proposals/);
+  assert.equal(change?.preview, undefined);
+  await assert.rejects(readFile(log), { code: 'ENOENT' });
+});
+
+test('a confirmed change needs the permission and the repository that it was confirmed with', async (t) => {
+  const { configure, dir, open, put } = await place(t);
+  const log = join(dir, 'gh.log');
+  // There is no pull request yet. GitHub answers nothing else, and the test sees what was asked.
+  const script = `#!/bin/sh
+case "$4" in
+  */pulls?state=all*) echo '[]' ;;
+  *) echo "$4" >>'${log}'; exit 1 ;;
+esac
+`;
+  await writeFile(join(dir, 'bin', 'gh'), script, { mode: 0o755 });
+  const head = await put({ 'sacty.project.yaml': definition, 'rules.md': '在庫数は推測しない\n' });
+  const permit = (...urls: readonly string[]): Promise<void> =>
+    configure(`git_access: {proposals: ${JSON.stringify(urls)}}\n`);
+
+  await permit(url);
+  const first = await open();
+  const { digest } = await first.service.projectSettings('stock');
+  const files = { project: definition.replace('在庫管理', '在庫') };
+  const edit = { base: digest, files, reason: '表示名を短くする' };
+  const { change } = await first.service.editProject('stock', edit, creator);
+  assert.ok(change?.preview);
+  const confirmed = { ...edit, preview: change.preview };
+  await first.close();
+
+  await configure('');
+  const withdrawn = await open();
+  const forbidden = { code: 'scope', message: /git_access\.proposals/ };
+  await assert.rejects(withdrawn.service.editProject('stock', confirmed, creator), forbidden);
+  await withdrawn.close();
+
+  // The name now leads to another repository, which has a permission of its own. With
+  // the same commits in both, only the URL tells them apart.
+  const [own, other] = ['stock-context', 'shared-rules'].map((name) =>
+    join(dir, 'served', 'example', `${name}.git`),
+  );
+  git(other, 'pull', '-q', own, 'main');
+  const otherUrl = 'https://github.com/example/shared-rules.git';
+  await permit(url, otherUrl);
+  const moved = await open({ stock: otherUrl });
+  assert.equal((await moved.service.projectSettings('stock')).digest, digest);
+  await assert.rejects(moved.service.editProject('stock', confirmed, creator), { code: 'conflict' });
+  await moved.close();
+  await assert.rejects(readFile(log), { code: 'ENOENT' });
+
+  // With both back, the same confirmation goes to its own repository.
+  await permit(url);
+  const restored = await open();
+  t.after(restored.close);
+  const unanswered = { code: 'external', message: /同じ内容でもう一度/ };
+  await assert.rejects(restored.service.editProject('stock', confirmed, creator), unanswered);
+  assert.equal(await readFile(log, 'utf8'), `repos/example/stock-context/git/commits/${head}\n`);
+});
+
 test('a task whose guidance a list has granted is held without the list, and continues with it', async (t) => {
   const { configure, open, put } = await place(t);
   await put({ 'rules.md': '共通の決まり\n' }, 'shared-rules');
@@ -361,7 +440,7 @@ test('a task whose guidance a list has granted is held without the list, and con
   const held = await unlisted.service.get(accepted.id);
   assert.deepEqual([held.state, held.problem?.code], ['blocked', 'forbidden']);
   const retry = { kind: 'retry', revision: held.revision } as const;
-  await assert.rejects(unlisted.service.act(accepted.id, retry), { code: 'scope' });
+  await assert.rejects(unlisted.service.act(accepted.id, retry, creator), { code: 'scope' });
   // A new request can read the same parent, because this reading proves that it needs no login.
   const fresh = await unlisted.service.create(input, 'second', creator);
   assert.equal(fresh.context_digest, accepted.context_digest);
@@ -371,7 +450,7 @@ test('a task whose guidance a list has granted is held without the list, and con
   await configure(list);
   const restored = await open();
   t.after(restored.close);
-  const task = await restored.service.act(accepted.id, retry);
+  const task = await restored.service.act(accepted.id, retry, creator);
   assert.deepEqual(
     [task.state, task.definition, task.context_digest],
     ['queued', accepted.definition, accepted.context_digest],

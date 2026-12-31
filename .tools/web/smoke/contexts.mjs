@@ -1,11 +1,11 @@
 // Editing the rules of a project in Git. The settings file belongs to the operator.
 import assert from 'node:assert/strict';
+import { openProjects } from './tasks.mjs';
 
 const text = '検証用の売上記録です。';
 
 export async function contexts({ app, ui }) {
-  await ui.click('規約');
-  await ui.dialog('プロジェクトの規約');
+  await openProjects(ui);
   await ui.screens('contexts');
   await ui.click('Git の規約を編集');
   await ui.see('編集する規約を開く');
@@ -30,6 +30,12 @@ export async function contexts({ app, ui }) {
   await ui.click('編集を続ける');
   await ui.focused('本文');
   await ui.holds('本文', text);
+  // Reading the rules in force in between costs neither the text nor the access.
+  await ui.click('現在の規約');
+  await ui.absent('field', '本文');
+  await ui.click('Git の規約を編集');
+  await ui.holds('本文', text);
+  await ui.absent('field', '管理トークン');
   await ui.screens('context-edit');
   await ui.click('差分を確認');
   await ui.see(text, '[aria-label="変更の差分"]');

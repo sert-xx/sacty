@@ -6,17 +6,19 @@
  * these three must never import it.
  */
 export { actions } from './task/actions.js';
+export { attribute } from './task/acts.js';
 export { canEscalate, earlyObserver, pendingParts, validAssignment, validParts } from './task/attempts.js';
 export { currentBehavior, currentHistory, exploring } from './task/behavior.js';
 export {
+  decisionNotes,
   earlierPosition,
   earlierReport,
-  notesWithUnasked,
   openProblems,
   retracted,
   standingRepair,
 } from './task/earlier.js';
-export { checkRef, feedbackActions, withdrawn } from './task/feedback.js';
+export { lastExchange } from './task/exchange.js';
+export { checkRef, feedbackActions, overruled, withdrawn } from './task/feedback.js';
 export {
   checked,
   currentJudgment,
@@ -25,7 +27,7 @@ export {
   judgmentBasis,
   readyToJudge,
 } from './task/judgment.js';
-export { awaited, halted, lacksCheck, latest, sentBack } from './task/revision.js';
+export { awaited, halted, lacksCheck, latest, sameTrials, sentBack } from './task/revision.js';
 export { shorten } from './task/text.js';
 export { unmetProblem, unmetQuestion } from './task/unmet.js';
 export {

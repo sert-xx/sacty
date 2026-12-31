@@ -3,6 +3,7 @@
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import type { Navigation } from '@/features/detail/parts';
 import type { Api } from '@/lib/api';
 import { useFormFocus } from '@/lib/form-focus';
 import type { ActionKind, Detail } from '@/lib/types';
@@ -18,6 +19,8 @@ export interface ActionSession {
   settle: (kind: ActionKind, updated: Target) => void;
   refresh: () => void;
   close: () => void;
+  // 何も送らずに閉じ、閉じ終えてから本文の該当箇所を開く。
+  leave: (visit: (navigation: Navigation) => void) => void;
 }
 
 export interface ActionDialogProps {
@@ -38,6 +41,10 @@ export function sendFrom(
 ): Promise<Target> {
   return sendAction(session.api, opened.task, session.detail.task, kind, fields);
 }
+
+// 見出しとボタンを残し、間の本文だけをスクロールさせる枠。
+// 本文を出す高さが残らないほど低い画面では、上限を外して全体をスクロールさせる。
+export const dialogFrame = 'flex min-w-0 flex-col gap-4 [@media(min-height:24rem)]:max-h-[calc(100dvh-4rem)]';
 
 export function ActionForm({
   session,
@@ -87,17 +94,17 @@ export function ActionForm({
   };
 
   return (
-    <form onSubmit={submit} className="flex max-h-[calc(100dvh-4rem)] min-h-0 min-w-0 flex-col gap-4">
+    <form onSubmit={submit} className={dialogFrame}>
       <DialogHeader ref={heading} tabIndex={-1} className="pr-8">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription className="wrap-anywhere">{opened.task.input.title}</DialogDescription>
       </DialogHeader>
-      <fieldset
-        disabled={busy || done}
-        className="-mx-1 grid min-h-0 min-w-0 flex-1 content-start gap-4 overflow-y-auto px-1 py-1 leading-relaxed"
-      >
-        {children}
-      </fieldset>
+      {/* fieldset 自体をスクロールさせると、長い本文が枠からあふれ、下のボタンに重なる。 */}
+      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-1 leading-relaxed">
+        <fieldset disabled={busy || done} className="grid min-w-0 gap-4">
+          {children}
+        </fieldset>
+      </div>
       {error ? (
         <p role="alert" className="text-sm leading-relaxed text-destructive wrap-anywhere">
           {error}

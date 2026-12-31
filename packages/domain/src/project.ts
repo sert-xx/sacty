@@ -23,6 +23,7 @@ export { dependencyEdits, unprepared, unpreparedProblem } from './project/depend
 export {
   applyEnvironment,
   formatter,
+  holdsPack,
   matchesPreparation,
   type ResolvedEnvironment,
   resolveEnvironment,
@@ -32,8 +33,12 @@ export {
   agentStands,
   allowed,
   currentGrant,
+  fixedAssignment,
   type Grant,
+  permittedProviders,
+  releaseWithdrawal,
   selectedChecks,
+  usedProviders,
   validComparison,
   withdrawal,
 } from './project/grant.js';
@@ -50,6 +55,7 @@ export {
 export { networkNote } from './project/network.js';
 export { pick, readable, sameTarget, type Target, within } from './project/scope.js';
 export { chooseEnvironment, type EnvironmentMatch, matchEnvironment } from './project/selection.js';
+export { definitionEdits, registeredOnGitHub } from './project/separation.js';
 export {
   currentProject,
   type CurrentSettings,

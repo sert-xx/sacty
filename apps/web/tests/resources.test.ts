@@ -29,6 +29,7 @@ import {
   visibleDiff,
 } from '../src/features/resources/model';
 import { ReleaseChecks } from '../src/features/resources/pages';
+import { type Records, RecordsSection } from '../src/features/resources/records';
 import {
   changeSharing,
   createProposal,
@@ -369,12 +370,32 @@ describe('記録の検索と追記', () => {
     assert.deepEqual(sent[0]?.options, { key: 'key-1' });
   });
 
+  it('知識案には、見せた AI の送信先を、なかった場合も含めて添える', async () => {
+    const { api, sent } = fakeApi(() => ({ id: 'study' }));
+    const codex = { provider: 'codex', auth: 'subscription' } as const;
+    for (const recipients of [[codex], []]) {
+      await requestStudy(api, journal(), 'decision-1', '', 'key-1', recipients);
+      assert.deepEqual(sent.at(-1)?.body, { revision: 12, ref: 'decision-1', note: '', recipients });
+    }
+  });
+
   it('不採用の影響を、修正の引き継ぎの有無に合わせて説明する', () => {
     const effect = 'この判断までの撤回も無効になります。';
     assert.ok(feedbackHelp('reject', true).endsWith(effect));
     assert.ok(!feedbackHelp('reject', false).includes(effect));
     assert.ok(feedbackHelp('reject', undefined).includes(`依頼では、${effect}`));
     assert.equal(feedbackHelp('watch', true), feedbackHelp('watch', false));
+    assert.match(
+      feedbackHelp('reject', false),
+      /条件と差分が同じ試作すべて.*今の版なら承認も取り消し、解除しても戻しません/,
+    );
+  });
+
+  it('解除だけでは使えず、再開が要ることを、止める前と解除する前に示す', () => {
+    for (const mode of ['withdraw', 'clear'] as const) {
+      assert.match(feedbackHelp(mode, false), /解除.*「成果の引き継ぎ」で再開/, mode);
+    }
+    assert.match(feedbackHelp('withdraw', false), /停止中は同じ差分に戻す修正も止まります/);
   });
 
   it('状態と環境のうち、記録にあるものだけを示す', () => {
@@ -570,6 +591,47 @@ describe('関連情報タブの表示', () => {
     const html = render(view, catalog({ manage: false }));
     assert.doesNotMatch(html, /Git への提案を確認/);
     assert.match(html, /管理用の認証を設定した画面が必要です/);
+  });
+
+  it('知識案の依頼には、元の依頼がデモでも、今の設定の送信先を示す', () => {
+    const entry: Recollection = { ref: 'check-3-1', kind: 'check', title: '検証 1', text: '' };
+    const idle = () => Promise.resolve();
+    const records: Records = {
+      query: '',
+      setQuery: nothing,
+      results: null,
+      record: journal({ id: 'task-a', study_trial: 'task-a@4', study_quote: '残数が負', entries: [entry] }),
+      busy: false,
+      error: '',
+      search: idle,
+      open: idle,
+      reload: idle,
+      back: nothing,
+      studyKey: () => 'key-1',
+    };
+    const form = (demo: boolean, recipients: Catalog['recipients']) =>
+      renderToStaticMarkup(
+        createElement(RecordsSection, {
+          api: fakeApi(failing(new Error('最初の表示では通信しません'))).api,
+          records,
+          recipients,
+          task: detail({ demo }).task,
+          anchor: { current: null },
+          manage: false,
+          notify: nothing,
+          refresh: nothing,
+          select: nothing,
+          onPropose: nothing,
+        }),
+      );
+    for (const demo of [true, false]) {
+      const told = form(demo, [{ provider: 'codex', auth: 'subscription' }]);
+      assert.match(told, /AI の送信先は Codex（OpenAI、定額契約）です。.*知識案を依頼<\/button>/);
+    }
+    // デモだけの設定では、サーバーが空の一覧を返す。
+    const simulated = form(true, []);
+    assert.match(simulated, /知識案を依頼<\/button>/);
+    assert.doesNotMatch(simulated, /AI の送信先/);
   });
 });
 

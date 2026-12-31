@@ -1,11 +1,12 @@
 import { maxChecks } from '@sacty/contracts/config';
 import type { Config, Environment, GitAccess } from '@sacty/contracts/config';
-import type { ProjectFault, TargetDefinition } from '@sacty/contracts/project';
+import type { ProjectFault, ProposalPermission, TargetDefinition } from '@sacty/contracts/project';
 import { lookup } from '@sacty/domain/policy/shape';
 import type { RepositoryPermission } from '@sacty/domain/project';
 import { includes } from '@sacty/domain/project/compare';
+import { adviseSelection } from '@sacty/domain/project/selectable';
 
-import { parseGitScope, parseGitUrl } from './git-url.js';
+import { parseGitProposal, parseGitScope, parseGitUrl } from './git-url.js';
 
 export type { RepositoryPermission };
 
@@ -58,9 +59,38 @@ export function repositoryPermission(url: string, policy: RepositoryPolicy): Rep
 }
 
 /** Finds an invalid URL when the settings are read, instead of at the first request. */
-export function checkGitAccess({ checkouts = {}, repositories = [] }: GitAccess): void {
+export function checkGitAccess({ checkouts = {}, proposals = [], repositories = [] }: GitAccess): void {
   readScopes(repositories);
+  readProposals(proposals);
   readCheckouts(checkouts);
+}
+
+/**
+ * The only rule for a pull request that changes the definition of a project. The
+ * policy already names the registered URL, so nothing else can be the
+ * destination. The permission is stated for that repository and not for a name:
+ * every name and spelling of it shares one entry, and a name that moves to
+ * another repository loses it. Ask again right before writing.
+ */
+export function permitProposal(policy: RepositoryPolicy): ProposalPermission {
+  const { access, registered } = policy;
+  const { github, key } = parseGitUrl(registered);
+  if (repositoryPermission(registered, policy) !== 'granted') {
+    return forbidden(
+      `登録した Git ${registered} の利用が許可されていません。運用者が運用設定の git_access.repositories に URL を追加し、再起動してください`,
+    );
+  }
+  if (github === undefined) {
+    return forbidden(
+      `${registered} は github.com にないため、設定変更の PR を作れません。差分を確認し、プロジェクトの編集者が Git で反映してください`,
+    );
+  }
+  if (!readProposals(access?.proposals ?? []).includes(key)) {
+    return forbidden(
+      `${registered} に設定変更の PR を作る許可がありません。読み取りの許可とは別に、運用者が運用設定の git_access.proposals にこの URL を追加し、再起動してください`,
+    );
+  }
+  return { github };
 }
 
 /**
@@ -119,10 +149,14 @@ export function matchEnvironments(
     else excluded.push([name, reason]);
   }
   if (environments.length > 0) return { environments, excluded: Object.fromEntries(excluded) };
-  const reasons = excluded.map(([name, reason]) => `${name} は${reason}`).join('、');
-  return forbidden(
-    `使える作業環境がありません${reasons === '' ? '' : `（${reasons}）`}。運用者が運用設定の environments を確認するか、プロジェクトの編集者が対象の environments と checks を直してください`,
-  );
+  // Often one reason holds for all of them, and the advice should not get lost behind it.
+  const reasons = [...Map.groupBy(excluded, ([, reason]) => reason)]
+    .map(([reason, group]) => `${group.map(([name]) => name).join('、')} は${reason}`)
+    .join('。');
+  const advice =
+    adviseSelection({ checks, environments: wanted }, registered) ??
+    '運用者が運用設定の environments を確認するか、プロジェクトの編集者が対象の environments と checks を直してください';
+  return forbidden(`使える作業環境がありません${reasons === '' ? '' : `（${reasons}）`}。${advice}`);
 }
 
 function mismatch(environment: Environment | undefined, selected: readonly string[][]): string | undefined {
@@ -146,6 +180,16 @@ function readScopes(repositories: readonly string[]): ReturnType<typeof parseGit
         `git_access.repositories の${index + 1}件目: ${reasonOf(error)}。末尾の / は、その下のすべてのリポジトリを許す時だけ付けてください`,
         { cause: error },
       );
+    }
+  });
+}
+
+function readProposals(proposals: readonly string[]): string[] {
+  return proposals.map((entry, index) => {
+    try {
+      return parseGitProposal(entry).key;
+    } catch (error) {
+      throw new Error(`git_access.proposals の${index + 1}件目: ${reasonOf(error)}`, { cause: error });
     }
   });
 }

@@ -83,6 +83,7 @@ export function TaskResources({ api, detail, catalog, notify, refresh, select, o
         task={task}
         manage={catalog.manage}
         records={records}
+        recipients={catalog.recipients}
         anchor={anchor}
         notify={notify}
         refresh={refresh}

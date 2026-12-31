@@ -1,7 +1,7 @@
 import type { Config, Database, Defaults, Provider } from '@sacty/contracts/config';
 import { lookup } from '@sacty/system/worktree/files';
 
-import { builtinAgents, builtinDefaults } from '../builtin.js';
+import { builtinAgents, builtinAlternates, builtinDefaults } from '../builtin.js';
 import { validateAuth, validRef } from '../secrets.js';
 import { resolveBackend } from './backend.js';
 import { resolveContexts } from './context.js';
@@ -66,6 +66,8 @@ export function resolveSettings(settings: Partial<Settings>, baseDir: string): C
     agents,
     backends: each('backends', backends, (backend) => resolveBackend(backend, baseDir)),
   };
+  const alternates = builtinAlternates(providers);
+  if (alternates !== undefined) config.alternates = alternates;
   if (environments !== undefined) config.environments = environments;
   if (database !== undefined) {
     validateDatabase(database);

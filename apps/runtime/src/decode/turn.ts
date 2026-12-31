@@ -1,4 +1,5 @@
 import type { Result, Usage } from '@sacty/contracts/job';
+import type { UsageDetails } from '@sacty/contracts/usage';
 import { fail, validUsage } from '@sacty/domain/job';
 
 import { isRecord } from '../sources/query.js';
@@ -6,8 +7,14 @@ import { isRecord } from '../sources/query.js';
 /** The limit of one answer in bytes. */
 export const maxAnswer = 64 * 1024;
 
+/** The totals never contain the details. Whether they are returned is up to the request. */
+export interface Consumption {
+  usage: Usage;
+  details: UsageDetails;
+}
+
 /** What a CLI reports about its turn. The answer is JSON text that nobody has checked yet. */
-export type Turn = { usage: Usage; answer: string } | { usage: Usage; failure: Result };
+export type Turn = Consumption & ({ answer: string } | { failure: Result });
 
 export const noUsage: Readonly<Usage> = Object.freeze({ input_tokens: 0, output_tokens: 0 });
 

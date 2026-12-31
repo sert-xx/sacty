@@ -1,8 +1,11 @@
 import { ApplicationError } from '@sacty/application/errors';
 import { createGitRules } from '@sacty/config/git-rules';
 import { findConfig, loadConfig, standardConfig } from '@sacty/config/load';
+import { permitProposal } from '@sacty/config/permit';
+import { readPricing } from '@sacty/config/pricing';
 import { readRegistry, type Registry } from '@sacty/config/registry';
 import type { Config } from '@sacty/contracts/config';
+import type { PriceList, Pricing } from '@sacty/contracts/pricing';
 
 import type { StartOptions } from './paths.js';
 
@@ -22,9 +25,9 @@ export interface LoadedSettings {
 }
 
 /**
- * Reads the settings file and the registered projects for one start. Neither a
- * repository nor a login is touched, so that one project that cannot be reached
- * never keeps the others or the accepted tasks from continuing.
+ * Reads the settings file, the registered projects and the prices for one start.
+ * Neither a repository nor a login is touched, so that one project that cannot be
+ * reached never keeps the others or the accepted tasks from continuing.
  */
 export async function loadSettings(
   options: StartOptions,
@@ -42,6 +45,7 @@ export async function loadSettings(
   if (options.database !== undefined) config.database = options.database;
   const empty = !hasProjects(config);
   if (empty && registry.cleared !== true) throw new ApplicationError('invalid', messages.missing);
+  config.pricing = await readPricing({ env, backends: Object.keys(config.backends ?? {}) });
   return {
     config,
     problems: findProblems(config),
@@ -50,6 +54,8 @@ export async function loadSettings(
       ...registry.warnings,
       ...describeUnusedGuidance(config),
       ...describeUnusedChecks(config),
+      ...describeUnusedProposals(config),
+      ...describeReplacedPrices(config.pricing),
       ...describeGaps(config, file === undefined),
     ],
   };
@@ -135,6 +141,46 @@ function describeUnusedChecks(config: Config): string[] {
           `${name}: 運用設定の git_access.added_checks にある対象 ${target} の url が、登録した Git と違うため使いません`,
       );
   });
+}
+
+/** Permissions for a proposal that nobody can make. The URLs are checked already, so they hold no login. */
+function describeUnusedProposals(config: Config): string[] {
+  const { git_access: access, registrations = {} } = config;
+  const rules = gitRules(config);
+  return (access?.proposals ?? []).flatMap((url) => {
+    const registered = Object.values(registrations).find((item) => rules.sameRepository(item, url));
+    if (registered === undefined) {
+      return [
+        `${url}: 運用設定の git_access.proposals にありますが、登録した Git にないため使いません。登録した URL と同じか確認してください`,
+      ];
+    }
+    // A registration that may not even be read already has its own problem.
+    if (rules.permission(registered, registered) === 'denied') return [];
+    const { fault } = permitProposal({ access, registered, shared: isShared(config) });
+    return fault === undefined ? [] : [`運用設定の git_access.proposals: ${fault.message}`];
+  });
+}
+
+/**
+ * Without it, nobody would notice that a variable is misspelled or missing for
+ * one of several processes. It names the models but never a rate.
+ */
+function describeReplacedPrices({ backends = {}, common, edition }: Pricing): string[] {
+  const replaced = (list: PriceList): string =>
+    Object.values(list)
+      .flatMap((models) => Object.entries(models))
+      .filter(([, { overridden }]) => overridden)
+      .map(([model]) => model)
+      .join('、');
+  const places = [
+    ['共通', replaced(common)],
+    ...Object.entries(backends).map(([name, list]) => [`実行先 ${name}`, replaced(list)]),
+  ].filter(([, models]) => models !== '');
+  if (places.length === 0) return [];
+  const listed = places.map(([place, models]) => `${place}（${models}）`).join('、');
+  return [
+    `費用の計算に、運用者が指定した単価を使います。${listed}。指定のない項目は、内蔵の ${edition} 版の単価です`,
+  ];
 }
 
 function describeGaps({ providers }: Config, standard: boolean): string[] {

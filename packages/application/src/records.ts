@@ -8,7 +8,7 @@ import { addFeedback } from './records/feedback.js';
 import { openJournal } from './records/journal.js';
 import { listRows } from './records/rows.js';
 import { changeSharing } from './records/sharing.js';
-import { confirmedVersion } from './release.js';
+import { confirmedVersion, confirmHandover } from './release.js';
 import type { Dependencies, Records } from './service.js';
 import { currentVersion } from './versions.js';
 
@@ -36,7 +36,8 @@ export function createRecords(deps: Pick<Dependencies, 'tasks' | 'store' | 'sett
     if (displayed !== undefined && displayed !== task.candidate.digest) throw new ApplicationError('conflict');
     if (!deliver) return (await currentVersion(deps, task)).patch;
     if (!deliverable.has(task.state)) throw new ApplicationError('not_ready');
-    return (await confirmedVersion(deps, task, signal)).patch;
+    const settings = await confirmHandover(deps, task, signal);
+    return (await confirmedVersion({ tasks, settings: async () => settings }, task, signal)).patch;
   }
 
   return {
@@ -48,8 +49,8 @@ export function createRecords(deps: Pick<Dependencies, 'tasks' | 'store' | 'sett
     patch: (id, deliver, signal) => readPatch(id, deliver, undefined, signal),
     patchAt: (id, deliver, digest, signal) => readPatch(id, deliver, digest, signal),
     recall: (id, lookup, signal) => openJournal(deps, id, lookup, signal),
-    annotate: (id, feedback, signal) => addFeedback(deps, id, feedback, signal),
+    annotate: (id, feedback, by, signal) => addFeedback(deps, id, feedback, by, signal),
     artifact: (project, ref, signal) => loadArtifact(deps, project, ref, signal),
-    sharing: (ref, revision, mode, signal) => changeSharing(deps, ref, revision, mode, signal),
+    sharing: (ref, revision, mode, by, signal) => changeSharing(deps, ref, revision, mode, by, signal),
   };
 }

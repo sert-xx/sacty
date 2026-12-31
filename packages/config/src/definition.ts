@@ -98,7 +98,7 @@ const targetFields = explicit(
  */
 export function readDefinition(registeredName: string, files: DefinitionContents): DefinitionReading {
   const { project, repositories } = files;
-  const identity = digest({ project: contentHash(project), repositories: contentHash(repositories) });
+  const identity = definitionDigest(files);
   if (project === undefined) {
     return {
       definition: {
@@ -126,6 +126,25 @@ export function readDefinition(registeredName: string, files: DefinitionContents
     return { fault: invalid(definitionFiles.repositories, error) };
   }
   return { definition: { ...common, ...targets }, declared: true, digest: identity, warnings: [] };
+}
+
+/** Identifies a version, also one that nobody can use because of an error. */
+export function definitionDigest({ project, repositories }: DefinitionContents): string {
+  return digest({ project: contentHash(project), repositories: contentHash(repositories) });
+}
+
+/**
+ * Why one file by itself is no definition, without any advice. The other file can
+ * have an error as well, and people correct them one after the other.
+ */
+export function definitionFileError(file: keyof DefinitionContents, data: Uint8Array): string | undefined {
+  try {
+    if (file === 'project') readProject(data);
+    else readTargets(data);
+    return undefined;
+  } catch (error) {
+    return reasonOf(error);
+  }
 }
 
 const unusedRepositories =

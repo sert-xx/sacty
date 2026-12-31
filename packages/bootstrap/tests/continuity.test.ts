@@ -43,6 +43,8 @@ const divided: Brief = {
 };
 /** A person at the console, unlike the one at the command line. */
 const visitor: Creator = { id: 'shared-token', name: '共有トークン', source: 'service' };
+/** Somebody who has logged in, with the same access as everyone else. */
+const reviewer: Creator = { id: 'd'.repeat(64), name: '確認者', source: 'oidc' };
 
 const program = fileURLToPath(new URL('../../../apps/cli/src/main.ts', import.meta.url));
 const working: ReadonlySet<State> = new Set(['queued', 'running', 'cleaning']);
@@ -201,7 +203,7 @@ test('the command line and the console continue the same requests after a restar
   const unchanged = [own.id, 'queued', 1, 'service'];
   assert.deepEqual(await rows(screen), [[made.id, 'queued', 1, 'local'], unchanged]);
 
-  await screen.service.act(made.id, { kind: 'pause', revision: made.revision });
+  await screen.service.act(made.id, { kind: 'pause', revision: made.revision }, visitor);
   const refused = await sacty(paths, 'resume', made.id, '-rev', '1');
   assert.deepEqual([refused.code, refused.stdout], [1, '']);
   assert.match(refused.stderr, /更新されました/);
@@ -219,11 +221,11 @@ test('the command line and the console continue the same requests after a restar
   const { task, history } = await again.service.detail(made.id);
   assert.deepEqual(task, resumed);
   assert.deepEqual(
-    history.map(({ revision, kind }) => [revision, kind]),
+    history.map(({ revision, kind, by }) => [revision, kind, by?.source]),
     [
-      [1, 'created'],
-      [2, 'pause'],
-      [3, 'resume'],
+      [1, 'created', undefined],
+      [2, 'pause', 'service'],
+      [3, 'resume', 'local'],
     ],
   );
   // Whoever has lost the first answer gets the same request in its current state.
@@ -248,7 +250,7 @@ test('only the displayed version is accepted, although every step follows a rest
 
   const other = await open();
   const note = '在庫がないことを文字で表示してください';
-  await other.service.act(id, { kind: 'revise', revision: first.revision, note });
+  await other.service.act(id, { kind: 'revise', revision: first.revision, note }, reviewer);
   await other.close();
   worker.stock = 'なし\n';
   const second = await advance(open, id);
@@ -262,7 +264,8 @@ test('only the displayed version is accepted, although every step follows a rest
   assert(before !== undefined && now !== undefined);
   assert.notEqual(now.digest, before.digest);
   const conflict = { code: 'conflict' };
-  await assert.rejects(screen.service.act(id, { kind: 'accept', revision: first.revision }), conflict);
+  const outdated = { kind: 'accept', revision: first.revision } as const;
+  await assert.rejects(screen.service.act(id, outdated, visitor), conflict);
   await assert.rejects(screen.service.patchAt(id, false, before.digest), conflict);
   await assert.rejects(screen.service.patchAt(id, true, before.digest), conflict);
   assert.deepEqual(await screen.service.get(id), second);
@@ -272,6 +275,20 @@ test('only the displayed version is accepted, although every step follows a rest
   assert.deepEqual([accepted.state, accepted.candidate], ['approved', now]);
   const again = await open();
   t.after(again.close);
+  // Three people have taken part. Neither the restarts nor the agents add or replace one.
+  const { task, history } = await again.service.detail(id);
+  assert.deepEqual(task.created_by, visitor);
+  assert.deepEqual(task.acts, [
+    { revision: first.revision + 1, by: reviewer },
+    { revision: accepted.revision, by: { id: 'local', name: 'ローカル利用者', source: 'local' } },
+  ]);
+  assert.deepEqual(
+    history.filter(({ by }) => by !== undefined).map(({ kind, by }) => [kind, by?.name]),
+    [
+      ['revise', reviewer.name],
+      ['accept', 'ローカル利用者'],
+    ],
+  );
   await assert.rejects(again.service.patchAt(id, true, before.digest), conflict);
   const patch = await again.service.patchAt(id, true, now.digest);
   assert.deepEqual(patch.match(/^[-+](?![-+]).*$/gm), ['-5', '+なし']);
@@ -316,7 +333,7 @@ test('a restart with a lower limit keeps both authors of a divided change', { ti
   await first.service.work(true);
   const proposal = await first.service.get(id);
   assert.equal(proposal.state, 'proposal', proposal.problem?.message);
-  await first.service.act(id, { kind: 'approve', revision: proposal.revision });
+  await first.service.act(id, { kind: 'approve', revision: proposal.revision }, visitor);
   worker.held = 'implement';
   await assert.rejects(first.service.work(true, stopping.signal), { name: 'AbortError' });
   await first.close();
@@ -386,8 +403,8 @@ test('a publication that a restart has interrupted can only be reconciled', asyn
   await first.service.work(true);
   const ready = await first.service.get(id);
   assert.equal(ready.state, 'ready', ready.problem?.message);
-  const approved = await first.service.act(id, { kind: 'accept', revision: ready.revision });
-  await assert.rejects(first.service.act(id, { kind: 'publish', revision: approved.revision }), {
+  const approved = await first.service.act(id, { kind: 'accept', revision: ready.revision }, visitor);
+  await assert.rejects(first.service.act(id, { kind: 'publish', revision: approved.revision }, visitor), {
     code: 'ERR_INVALID_STATE',
   });
 
@@ -398,12 +415,12 @@ test('a publication that a restart has interrupted can only be reconciled', asyn
   const { revision } = left;
   time += 179_999;
   for (const kind of ['publish', 'reconcile'] as const) {
-    await assert.rejects(again.service.act(id, { kind, revision }), { code: 'action' });
+    await assert.rejects(again.service.act(id, { kind, revision }, reviewer), { code: 'action' });
   }
   assert.equal(sent.length, 1);
 
   time += 1;
-  const published = await again.service.act(id, { kind: 'reconcile', revision });
+  const published = await again.service.act(id, { kind: 'reconcile', revision }, reviewer);
   assert.deepEqual([published.state, published.published_url], ['published', draftUrl]);
   assert.deepEqual(published.candidate, ready.candidate);
   // The adapter finds the existing draft by its branch, so both calls have to name the same one.
@@ -440,13 +457,13 @@ test('a reason that the publisher elsewhere has proven ends an open publication'
     const ready = await service.get(id);
     assert.equal(ready.state, 'ready', ready.problem?.message);
     base = ready.base;
-    const { revision } = await service.act(id, { kind: 'accept', revision: ready.revision });
+    const { revision } = await service.act(id, { kind: 'accept', revision: ready.revision }, visitor);
     publisher = () => Promise.reject(new Error('synthetic'));
-    await assert.rejects(service.act(id, { kind: 'publish', revision }), { code: 'external' });
+    await assert.rejects(service.act(id, { kind: 'publish', revision }, visitor), { code: 'external' });
     return service.get(id);
   };
   const reconcile = async ({ id, revision }: Task): Promise<Task> => {
-    await assert.rejects(service.act(id, { kind: 'reconcile', revision }), { code: 'external' });
+    await assert.rejects(service.act(id, { kind: 'reconcile', revision }, visitor), { code: 'external' });
     return service.get(id);
   };
 

@@ -50,6 +50,7 @@ export const feedback: Command = {
     const task = await context.service.annotate(
       id,
       { revision: revision.value, ref: ref.value, mode, reason: reason.value },
+      context.creator,
       context.signal,
     );
     // The reason stays in this record. Say so while the person still has it in mind.
@@ -75,7 +76,8 @@ export const sharing: Command = {
     if (revision.value < 1 || mode === undefined) {
       throw invalid('-rev と、-mode stop または resume を指定してください');
     }
-    await printTask(context, await context.service.sharing(ref, revision.value, mode, context.signal));
+    const { creator, service, signal } = context;
+    await printTask(context, await service.sharing(ref, revision.value, mode, creator, signal));
   },
 };
 

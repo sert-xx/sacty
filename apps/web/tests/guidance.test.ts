@@ -3,8 +3,14 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GuidanceRecord } from '@/features/guidance';
-import { describeGuidance, guidanceOrigin, layerPlace, skillText } from '@/features/guidance/model';
-import type { ContextMaterial, StageMaterial } from '@/lib/types';
+import {
+  describeGuidance,
+  groupStages,
+  guidanceOrigin,
+  layerPlace,
+  skillText,
+} from '@/features/guidance/model';
+import type { ContextMaterial, Stage, StageMaterial } from '@/lib/types';
 
 const stage: StageMaterial = {
   rules: [],
@@ -106,6 +112,40 @@ test('依頼に影響することだけを開いて示し、禁止の中身と�
     assert.ok(html.includes(part), part);
   assert.doesNotMatch(html, /secret-area|<details[^>]* open=""|style=/);
   assert.ok(!html.includes('b'.repeat(40)));
+});
+
+test('使えない連携が多くても、名前を 3 件まで開いて示し、残りと取得元は畳む', () => {
+  const unavailable = [1, 2, 3, 4, 5].map((n) => ({
+    kind: 'mcp' as const,
+    name: `tool-${n}`,
+    source: `team/${n}.yaml`,
+  }));
+  const many = { ...material, stages: { plan: { ...stage, unavailable } } };
+  const [shown, ...folded] = renderToStaticMarkup(createElement(GuidanceRecord, { material: many })).split(
+    '<details',
+  );
+  assert.match(shown, /使えない連携 5 件.*tool-1.*tool-3.* ほか 2 件/);
+  assert.doesNotMatch(shown, /tool-4|team\/1\.yaml/);
+  assert.match(folded.join(''), /tool-5.*team\/5\.yaml/);
+});
+
+test('本文が同じ工程は 1 つにまとめ、違う工程は分けたまま、渡した順に示す', () => {
+  const rules = [{ source: 'team/AGENTS.md', text: '本文' }];
+  const names: [Stage, string][] = [
+    ['plan', '要件・設計'],
+    ['implement', '実装'],
+    ['review', '観測'],
+    ['decide', '総合判断'],
+  ];
+  const common = { ...stage, rules };
+  // 禁止と連携は採用の記録で示すので、本文が同じなら分けない。
+  const stages = { plan: common, implement: { ...stage, rules: [] }, review: { ...common, denials: [] } };
+  const groups = groupStages({ ...material, stages }, names);
+  assert.deepEqual(
+    groups.map(({ labels }) => labels),
+    [['要件・設計', '観測'], ['実装']],
+  );
+  assert.deepEqual(groups[0].content.rules, rules);
 });
 
 test('起動の対象があるときだけ、禁止では止まらないことを開いて示す', () => {

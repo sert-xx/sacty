@@ -3,7 +3,7 @@ import { createService } from '@sacty/application/factory';
 import type { Service } from '@sacty/application/service';
 import { systemSecret } from '@sacty/config/secrets';
 import type { Database } from '@sacty/contracts/config';
-import type { Store } from '@sacty/contracts/store';
+import type { OpenedStore } from '@sacty/contracts/store';
 import { openStore } from '@sacty/storage/index';
 
 import type { StartOptions } from './paths.js';
@@ -59,7 +59,7 @@ export async function openService(
   }
 }
 
-async function openJournal(database: Database | undefined, state: string): Promise<Store> {
+async function openJournal(database: Database | undefined, state: string): Promise<OpenedStore> {
   const { driver, dsn } = database ?? { driver: 'sqlite', dsn: '' };
   if (driver === 'postgres' || driver === 'mysql') return openStore({ driver, dsn: await systemSecret(dsn) });
   if (state === '') {

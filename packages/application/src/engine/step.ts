@@ -10,6 +10,7 @@ import { hold, problem, retainOwner, revoke, settle, type Transition } from '../
 import { advance } from './attempt.js';
 import { clean } from './cleanup.js';
 import { collect } from './collect.js';
+import { keepRecord } from './ledger.js';
 import { prepare } from './prepare.js';
 import { canOverlap, reserve } from './reserve.js';
 import type { EngineDependencies, Outcome, Turn } from './turn.js';
@@ -48,7 +49,7 @@ export async function step(
   try {
     await deps.tasks.save(stored, outcome.next, outcome.change);
   } catch (error) {
-    // A removal adds nothing that could be too large, and what follows it is already decided.
+    // A removal adds no more than short records, and what follows it is already decided.
     if (!isStoreError(error, 'too_large') || stored.task.after !== undefined) throw error;
     const { next, change } = refuse(stored.task, outcome.next, error);
     await deps.tasks.save(stored, next, change);
@@ -59,7 +60,7 @@ export async function step(
 /**
  * Stops a task whose next state the store cannot take. It goes back to what is
  * stored, so that nothing unsaved can be checked, accepted or published. Only
- * the usage is kept: the attempt ends here and never reports it again.
+ * the usage is kept, with its record: the attempt ends here and never reports it again.
  */
 function refuse(task: Task, unsaved: Task, { message }: StoreError): Transition {
   const id = unsaved.active?.spec.id;
@@ -69,6 +70,7 @@ function refuse(task: Task, unsaved: Task, { message }: StoreError): Transition 
   const stopped = problem(base, { code: 'too_large', message: `${message.replace(/。$/, '')}。${tooLarge}` });
   stopped.next.usage = unsaved.usage;
   stopped.next.traffic = unsaved.traffic;
+  stopped.next = keepRecord(stopped.next, unsaved, id, 'too_large');
   return stopped;
 }
 

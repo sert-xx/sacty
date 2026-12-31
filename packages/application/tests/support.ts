@@ -4,6 +4,8 @@ import type { Creator, Pinned } from '@sacty/contracts/task';
 import type { NewTask, TaskStore } from '../src/tasks.js';
 
 export const requester: Creator = { id: 'user-1', name: '依頼者', source: 'https://login.example' };
+/** Another person with the same access. */
+export const reviewer: Creator = { ...requester, id: 'user-3', name: '確認者' };
 
 export function newTask(changes: Partial<NewTask> = {}): NewTask {
   return {

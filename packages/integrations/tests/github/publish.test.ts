@@ -38,6 +38,10 @@ class Remote {
   afterWrite: (kind: string) => void = () => undefined;
   /** Fails a write that then has no effect. */
   beforeWrite: (kind: string) => void = () => undefined;
+  /** Where GitHub leads a name now. This login finds nothing under any other name. */
+  names: Record<string, string | undefined> = { [repo]: repo };
+  /** Every name whose present form was asked for. */
+  asked: string[] = [];
 
   readonly gh: Gh = async (args, { input } = {}) => {
     const [command, action] = args;
@@ -46,12 +50,20 @@ class Remote {
     const prefix = `repos/${repo}/git/`;
     assert.deepEqual(args.slice(0, 3), ['api', '--hostname', 'github.com']);
     if (path === `repos/${repo}/pulls`) return this.create(args, input ?? '');
+    if (args.includes('--jq')) return this.presentName(path.slice('repos/'.length));
     assert.ok(path.startsWith(prefix), path);
     // Only with the headers can a refusal of GitHub be told from a lost answer.
     assert.equal(args.includes('--include'), path === `${prefix}refs`);
     const route = path.slice(prefix.length);
     return JSON.stringify(input === undefined ? this.read(route) : this.write(route, input));
   };
+
+  presentName(name: string): string {
+    this.asked.push(name);
+    const found = this.names[name];
+    if (found === undefined) throw new GitHubError('refused', undefined, 404);
+    return `HTTP/2.0 200 OK\nX-Synthetic: value\r\n\r\n${found}\n`;
+  }
 
   read(route: string): unknown {
     const ref = (name: string, sha: string) => [{ ref: `refs/heads/${name}`, object: { sha } }];
@@ -301,12 +313,96 @@ test('the application learns from the code what a failure proves', () => {
     collision: 'blocked',
     changed: 'blocked',
     base_moved: 'refused',
+    settings: 'refused',
+    renamed: 'refused',
     refused: 'refused',
     unwritten: 'unwritten',
   };
   for (const [code, failure] of Object.entries(expected)) {
     assert.equal(publicationFailure(new GitHubError(code as GitHubFailure)), failure, code);
   }
+});
+
+test('nothing follows a former name of the destination to another repository', async () => {
+  const remote = new Remote();
+  remote.names = { [repo]: 'other/test' };
+  await assert.rejects(remote.publish(), failsWith('renamed'));
+  assert.deepEqual(remote.writes, []);
+
+  // GitHub ignores the letter case.
+  const same = new Remote();
+  same.names = { [repo]: repo.toUpperCase() };
+  assert.equal(await same.publish(), link);
+  assert.deepEqual(same.asked, [repo]);
+  // The draft exists now, so nothing is created and nothing has to be asked.
+  assert.equal(await same.publish(), link);
+  assert.deepEqual(same.asked, [repo]);
+});
+
+/** Creates the draft, unless the test must not get that far. */
+function publisherOf(remote: Remote): () => Promise<string> {
+  return async () => {
+    remote.addDraft();
+    return head;
+  };
+}
+
+test('settings of a registered project do not become a draft under any name', async () => {
+  const cases: [reserved: string[], asked: string[]][] = [
+    [['other/test', 'Sample/Test'], []],
+    [
+      ['gone/test', 'former/test'],
+      ['gone/test', 'former/test'],
+    ],
+  ];
+  for (const [reserved, asked] of cases) {
+    for (const elsewhere of [false, true]) {
+      const remote = new Remote();
+      remote.names = { [repo]: repo, 'former/test': 'Sample/test' };
+      const publisher = elsewhere ? publisherOf(remote) : undefined;
+      await assert.rejects(remote.publish(createRelease({ reserved, publisher })), failsWith('settings'));
+      assert.deepEqual([remote.asked, remote.writes, remote.pulls], [asked, [], []]);
+    }
+  }
+});
+
+test('the same files are published where no project is registered', async () => {
+  const reserved = ['gone/test', 'former/test'];
+  for (const elsewhere of [false, true]) {
+    const remote = new Remote();
+    // The former name now belongs to another repository.
+    remote.names = { [repo]: repo, 'former/test': 'former/test' };
+    const publisher = elsewhere ? publisherOf(remote) : undefined;
+    assert.equal(await remote.publish(createRelease({ reserved, publisher })), link);
+    assert.deepEqual(remote.asked, elsewhere ? reserved : [...reserved, repo]);
+  }
+});
+
+test('without an answer about a reserved name, nothing is created', async () => {
+  for (const status of [undefined, 401, 403, 429]) {
+    for (const elsewhere of [false, true]) {
+      const remote = new Remote();
+      const gh: Gh = async (args, options) => {
+        if (!args.includes('--jq')) return remote.gh(args, options);
+        throw new GitHubError(status === undefined ? 'unavailable' : 'refused', undefined, status);
+      };
+      const publisher = elsewhere ? publisherOf(remote) : undefined;
+      const release = createRelease({ reserved: ['former/test'], publisher });
+      await assert.rejects(createGitHub(gh).publish(release), failsWith('unwritten'), String(status));
+      assert.deepEqual([remote.writes, remote.pulls], [[], []]);
+    }
+  }
+});
+
+test('a draft from before the registration is confirmed all the same', async () => {
+  const remote = new Remote();
+  await remote.publish();
+  remote.names = {};
+  const reserved = [repo];
+  assert.equal(await remote.publish(createRelease({ reserved })), link);
+  assert.equal(await remote.publish(createRelease({ reserved, publisher: async () => head })), link);
+  assert.equal(remote.pulls.length, 1);
+  assert.deepEqual(remote.asked, [repo]);
 });
 
 test('an interrupted publication continues from its branch', async () => {

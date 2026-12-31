@@ -5,7 +5,8 @@ import type { GitAccess } from '@sacty/contracts/config';
 import type { GitRules } from '@sacty/domain/project';
 import { within } from '@sacty/system/worktree/paths';
 
-import { parseGitUrl } from './git-url.js';
+import { onGitHub, parseGitUrl } from './git-url.js';
+import type { GitUrl } from './git-url.js';
 import { sameTarget } from './load/location.js';
 import { findCheckouts, repositoryPermission } from './permit.js';
 
@@ -19,6 +20,11 @@ export function createGitRules(access: GitAccess | undefined, shared: boolean): 
     sameRepository(a, b) {
       const key = keyOf(a);
       return key !== undefined && key === keyOf(b);
+    },
+
+    onGitHub(repository) {
+      const url = read(repository);
+      return url && onGitHub(url);
     },
 
     permission(repository, registered = '') {
@@ -44,8 +50,12 @@ export function createGitRules(access: GitAccess | undefined, shared: boolean): 
 
 /** Undefined for a text that is no usable URL. It never names the same repository as another one. */
 function keyOf(url: string): string | undefined {
+  return read(url)?.key;
+}
+
+function read(url: string): GitUrl | undefined {
   try {
-    return parseGitUrl(url).key;
+    return parseGitUrl(url);
   } catch {
     return undefined;
   }

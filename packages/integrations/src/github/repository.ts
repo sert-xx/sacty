@@ -34,6 +34,27 @@ export function sameUrl(value: unknown, expected: string): value is string {
   return typeof value === 'string' && value.toLowerCase() === expected.toLowerCase();
 }
 
+/**
+ * The present name of a repository. GitHub leads a former name to the renamed or
+ * transferred repository. Undefined only if GitHub answers that this login finds
+ * nothing there. Any other failure must not look like that.
+ */
+export async function presentName(gh: Gh, repo: string, signal?: AbortSignal): Promise<string | undefined> {
+  requireRepo(repo);
+  const args = ['api', '--hostname', 'github.com', `repos/${repo}`, '--include', '--jq', '.full_name'];
+  let output: string;
+  try {
+    output = await gh(args, { signal });
+  } catch (error) {
+    if (error instanceof GitHubError && error.status === 404) return undefined;
+    throw new GitHubError('unavailable');
+  }
+  // The headers come first. Without them, a missing repository looks like a lost connection.
+  const name = output.trimEnd().split('\n').at(-1) ?? '';
+  requireRepo(name);
+  return name;
+}
+
 /** The login can be changed and reused by someone else. Only the number is stable. */
 function issueAuthor(user: unknown): Creator | undefined {
   if (user === undefined || user === null) return undefined;

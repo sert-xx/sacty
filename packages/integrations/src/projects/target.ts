@@ -56,7 +56,8 @@ export async function resolveTarget(
   const permitted = permitTarget(target, policy);
   if (permitted.fault !== undefined) return { fault: permitted.fault };
   // An answer only needs the base environment and runs no check. An inspection does.
-  const asks = questionMode(request.mode) && request.mode !== 'inspect';
+  const questions = questionMode(request.mode);
+  const asks = questions && request.mode !== 'inspect';
   const matched = asks ? undefined : matchEnvironments(target, config.environments);
   if (matched?.fault !== undefined) return { fault: matched.fault };
 
@@ -75,6 +76,8 @@ export async function resolveTarget(
     checks: asks ? undefined : target.checks,
     allowed_paths: target.allowed_paths,
     environments: matched?.environments,
+    // The definition has no switch for it. Without it, a repair could undo an earlier one unnoticed.
+    carry_corrections: (!questions && Boolean(config.defaults.orchestrator)) || undefined,
   });
   return compact<ResolvedTarget>({
     project: resolveProject(fields, config.defaults, ''),

@@ -4,7 +4,9 @@ import { validateBrief } from '@sacty/domain/policy';
 import { orchestrated } from '@sacty/domain/task';
 
 import { ApplicationError, checkInput } from '../errors.js';
+import type { Settings } from '../ports.js';
 import { confirmedVersion, confirmSources } from '../release.js';
+import { requireSeparate } from '../separation.js';
 import type { Dependencies } from '../service.js';
 import { forgetDirections, remember } from './answers.js';
 import { clear, enqueue, type Operation, type Outcome } from './operation.js';
@@ -51,9 +53,11 @@ export async function approve(
 export async function accept(
   deps: ApprovalDependencies,
   { task, next }: Operation,
+  pinned: Pinned,
+  settings: Settings,
   signal?: AbortSignal,
 ): Promise<Outcome> {
-  await confirmedVersion(deps, task, signal);
+  requireSeparate(await confirmedVersion(deps, task, signal), task, pinned, settings);
   next.state = 'approved';
   return { detail: '検証済みの差分を承認しました' };
 }

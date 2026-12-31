@@ -54,7 +54,7 @@ DEMO_API_KEY=synthetic-local-demo-value bin/sacty-v2 -config examples/sacty-v2.m
 node examples/manager/local.mjs .local/agent-manager/api.sock sacty-v2-demo:dev
 ```
 
-[設定例](../examples/sacty-v2.manager.yaml) の `manager` が統括から見える実行先です。`-as NAME` で別の接続名を選べます。`-backend NAME` は Manager が管理する Docker または Kubernetes の設定を選びます。両方に `workspace: task` と同じ `image` を指定します。制御側には Docker ソケットや kubeconfig を渡す必要がありません。実際のプロジェクトでは `backends: [manager]` と明記し、他の実行先を選択できないようにします。
+[設定例](../examples/sacty-v2.manager.yaml) の `manager` が統括から見える実行先です。`-as NAME` で別の接続名を選べます。`-backend NAME` は Manager が管理する Docker または Kubernetes の設定を選びます。両方に `workspace: task` と同じ `image` を指定します。制御側には Docker ソケットや kubeconfig を渡す必要がありません。実際のプロジェクトでは `backends: [manager]` と明記し、他の実行先を選択できないようにします。デモの `providers` には模擬用に両方の接続先があるので、[送ってよい接続先だけ](configuration.md#送る相手を決める)に書き換えます。
 
 ## 標準版に必要な環境
 
@@ -96,7 +96,7 @@ URL で登録したプロジェクトから公開するときの書き方は、[
 1. `/v2/ensure` で `spec.runtime` に対して環境を一つ確保します。`image` は運用者設定と一致するときだけ使用し、未登録なら `403 access` です。`spec.instance` で指定された実体が既になければ、作り直さず `404 missing` を返します。`/usr/local/bin/sacty-runtime runtime RUNTIME local LIFETIME` を起動し、自動再起動は無効にします。標準イメージの `/usr/local/bin/kouba-worker` は同じプログラムの別名です。LIFETIME は `min(86400, ttl_seconds × 10)` 秒です。同じ環境の後続試行では `spec.id` と `stage` が変わります。作業用の書き込み先は /tmp のみです。
 2. `/v2/inspect` では対象が本当に存在しなければ `missing`、準備中は `starting`、停止済みなら `lost`。通信障害は HTTP 503 です。稼働中は下記の方法で Runtime へ照会し、戻りの `status` に不変の `instance` を足します。最初の `ready` から統括はその実体 ID を固定します。指定された実体と異なる場合は投入も削除もせず HTTP 409 です。
 3. `/v2/load` ではローカルの `source.files` または接続を許可された GitHub の指定コミットを一度だけ準備します。同じ入力なら同じ `manifest`、異なる入力なら 409 を返します。統括は `manifest` 全体から基準版の指紋を計算するため、中継時に項目を変えません。実行前に GitHub 認証を撤去します。取得が不要な後続試行には基準版の指紋と差分だけが届きます。
-4. `/v2/submit` は同じ試行 ID と同じ意味の入力に対して同じ状態または結果を返します。残り時間と資格値の更新だけを許します。`running` または `finished` を返し、結果は環境を破棄するまで照会可能にします。複数 ID が同時に実行できます。`finished` には必ず `result` を付けます。
+4. `/v2/submit` は同じ試行 ID と同じ意味の入力に対して同じ状態または結果を返します。残り時間と資格値の更新、任意の `usage_details` の有無の違いだけを許します。`running` または `finished` を返し、結果は環境を破棄するまで照会可能にします。複数 ID が同時に実行できます。`finished` には必ず `result` を付けます。
 5. `/v2/remove` は環境単位です。実体 ID を照合し、確保中ならその処理の完了を待って停止・破棄します。既に消えていれば成功。統括は `inspect` の `missing` まで確認します。期限後に結果を発見しても採用しません。切断自体はキャンセルの意思表示ではありません。
 6. `/v2/publish` は任意です。標準版で許可するには起動時に `-publish` を追加します。`source: github` の許可対象・基準ブランチだけに限定します。標準版は、`-publish` がない場合と、許可対象や基準ブランチが一致しない場合に、何も始めず `422 unwritten` を返します。独自実装も、公開を始めていないと確実に言えるときだけ同じ符号を返せます。`403 access` は拒否の理由を特定できないため、統括は公開の結果を未確認として扱います。承認済みの入力を [Git 専用エントリーポイント](../docker/sacty-github) に渡し、ドラフト PR の head SHA を返します。公開ごとに AI や作業ファイルのない環境を使います。同じタスクの再送では既存 ref と PR を照合します。PR があれば何も書き込まず、基準ブランチが進んでいても、内容を確かめた head SHA を返します。基準の移動を理由に断るのは、PR がないときだけです。統括も基準と PR を gh で照合します。
 
@@ -135,6 +135,15 @@ URL で登録したプロジェクトから公開するときの書き方は、[
 | `result.unmet` | `inspect`・`submit` の応答 | 依頼に必要だが、できなかった作業 |
 
 対応していない版では、項目を落とさず `400 invalid` を返します。統括は `source.pack` と `manifest.pack` を照合し、欠けや違いがあれば作業を始めません。`denials` と `unmet` の欠落は統括から確認できないため、中継の実装で守る必要があります。
+
+使用量の内訳も任意の項目です。欠けても作業の結果は変わらず、費用を計算できなくなるだけです。
+
+| 項目 | 届く場所 | 意味 |
+|---|---|---|
+| `request.usage_details` | `submit` の要求 | AI の工程で、使用量の内訳を求める。求めなければ内訳は返らない |
+| `result.usage.details` | `inspect`・`submit` の応答 | モデルごとの件数と、報告の有無。形は [OpenAPI](../api/manager-v2.yaml) の `UsageDetails` |
+
+`usage_details` は、同じ試行の再送で外れることがあります。意味の違う入力として `409` にせず、同じ状態か結果を返してください。
 
 確保・回収の成功は 200 と `{}`。起動環境には [標準イメージ](../docker/Dockerfile) を使います。独自の宣言で工程や結果の内容を解釈する必要はありません。
 

@@ -10,7 +10,7 @@ import { ServerDatabase, type Connection, type Pool } from '../src/server/databa
 import { PostgresPool } from '../src/server/postgres.js';
 import { DuplicateError, run, type Result, type Row, type Statement } from '../src/sql.js';
 import { SqlStore } from '../src/store.js';
-import { sampleDraft, sampleTask } from './support.js';
+import { sampleDraft, sampleProposal, sampleTask } from './support.js';
 
 const created = { kind: 'created', detail: '' };
 
@@ -164,6 +164,42 @@ test('the loser of a simultaneous creation receives the task of the winner', asy
   await assert.rejects(save(storedTask('different')), { code: 'key' });
   // The key is free, so the id must belong to another request.
   await assert.rejects(save(undefined), { code: 'conflict' });
+});
+
+test('people who confirm a change at the same moment on two hosts are both recorded', async () => {
+  const other = sampleProposal('a'.repeat(24), 'user-1', 1);
+  const own = sampleProposal(other.reference, 'user-2', 2);
+  const stored: Row[] = [];
+  const written: unknown[] = [];
+  const pool = new RecordingPool(({ sql, values }) => {
+    if (sql.startsWith('INSERT INTO page_slots')) {
+      // The other host has committed since the row was looked for.
+      stored.push({ rev: '1', body: JSON.stringify({ proposal_records: [other] }) });
+      return new DuplicateError();
+    }
+    if (sql.startsWith('UPDATE page_slots')) written.push(JSON.parse(String(values[0])));
+    return sql.startsWith('SELECT') ? { rows: stored } : undefined;
+  });
+  await new SqlStore(new ServerDatabase('postgres', pool)).proposalRecords.keep(own);
+  assert.deepEqual(written, [{ proposal_records: [other, own] }]);
+  assert.deepEqual(pool.statements, [
+    ...['BEGIN', 'SELECT rev,body FROM', 'INSERT INTO page_slots', 'ROLLBACK'],
+    ...['BEGIN', 'SELECT rev,body FROM', 'UPDATE page_slots SET', 'COMMIT'],
+  ]);
+  assert.deepEqual(pool.broken, [false, false]);
+});
+
+test('a person who cannot be recorded is reported', async () => {
+  const keep = async (answer: Partial<Result> | Error, code: string) => {
+    const pool = new RecordingPool(({ sql }) => (sql.startsWith('INSERT') ? answer : undefined));
+    const store = new SqlStore(new ServerDatabase('mysql', pool));
+    await assert.rejects(store.proposalRecords.keep(sampleProposal('a'.repeat(24), 'user-1', 1)), { code });
+    assert.ok(!pool.statements.includes('COMMIT'));
+    return pool.statements.filter((statement) => statement === 'BEGIN').length;
+  };
+  assert.equal(await keep(new Error('lost'), 'database'), 1);
+  // It must not go on for ever, whatever the database answers.
+  assert.equal(await keep(new DuplicateError(), 'conflict'), 10);
 });
 
 test('only the saves of the lease holder depend on the lease', async () => {

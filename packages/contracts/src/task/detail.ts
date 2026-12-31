@@ -1,8 +1,34 @@
 import type { CorrectionBasis, Decision, Judgment } from '../policy.js';
 import type { Event } from '../store.js';
 import type { Artifact, Basis, OutputKind } from './artifact.js';
-import type { ActionKind } from './input.js';
+import type { CostSummary } from './attempts.js';
+import type { ActionKind, Creator } from './input.js';
 import type { Task } from './task.js';
+
+export interface HistoryEvent extends Event {
+  /**
+   * The person or the token behind the operation. Null if a person acted, but
+   * the record does not tell who. Absent if the event does not come from an
+   * operation on the existing task.
+   */
+  by?: Creator | null;
+}
+
+/**
+ * What a person last asked to revise, and what the author has reported since.
+ * All of these are statements. None of them tells what has been adopted.
+ */
+export interface Exchange {
+  /** The request that began the same unfinished revision, only if `asked` is a later one. */
+  origin?: HistoryEvent;
+  /** The number of requests between these two. Absent if there are none. */
+  between?: number;
+  asked: HistoryEvent;
+  /** The first reply to `asked`, only if a later report has taken its place. */
+  first?: HistoryEvent;
+  /** The last reply to `asked`. Absent while the author still owes one. */
+  latest?: HistoryEvent;
+}
 
 export interface Example {
   input: string;
@@ -96,7 +122,7 @@ export interface Withdrawal {
 /** A task with everything derived from it for display. None of it is stored. */
 export interface Detail {
   task: Task;
-  history: Event[];
+  history: HistoryEvent[];
   /** The actions that are possible now. */
   actions: ActionKind[];
   decision: Decision;
@@ -114,6 +140,10 @@ export interface Detail {
   behavior_differences?: Record<string, string[]>;
   watched_values?: string[];
   reconsideration?: Reconsideration;
+  /** Absent if nobody has asked to revise a version, or if other work has begun after that revision. */
+  exchange?: Exchange;
   revised?: Revised;
   withdrawn?: Withdrawal[];
+  /** Absent if the task has no records of its attempts. Then nothing is known about its cost. */
+  cost?: CostSummary;
 }

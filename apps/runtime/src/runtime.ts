@@ -20,6 +20,7 @@ import { listen, type ListenOptions, type Service } from './server/listener.js';
 import { decodeToken, loginSealed } from './server/login.js';
 import { decodeMessage } from './server/message.js';
 import { isRecord } from './sources/query.js';
+import { withStatus } from './usage.js';
 
 /**
  * Where the base comes from. For `github` a login is lent as a file, for
@@ -221,7 +222,7 @@ export class Runtime implements Service {
     }
     const attempt: Attempt = { identity, passed: 0, held: false };
     this.#attempts.set(id, attempt);
-    if (this.#contaminated) attempt.result = residualProcess();
+    if (this.#contaminated) attempt.result = withStatus(request, residualProcess(), 'unstarted');
     else this.#start(attempt, { ...own, files }, base);
     return { status: describe(id, attempt) };
   }
@@ -239,7 +240,8 @@ export class Runtime implements Service {
       if (attempt.outcome === undefined) attempt.passed = passed;
     };
     const pack = request.context.pack === undefined ? undefined : base.pack;
-    const result = await obtain(() => run(request, this.#signal, reporting ? onProgress : undefined, pack));
+    const work = (): Promise<Result> => run(request, this.#signal, reporting ? onProgress : undefined, pack);
+    const result = await obtain(request, work);
     const outcome = deliverable(origin === 'local' ? result : withOriginals(result, base.files));
 
     attempt.outcome = outcome;

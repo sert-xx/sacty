@@ -14,6 +14,7 @@ import { createGitRules } from '../src/git-rules.js';
 import { parseConfig } from '../src/load.js';
 import { matchEnvironments, permitTarget, repositoryPermission } from '../src/permit.js';
 import type { RepositoryPolicy } from '../src/permit.js';
+import { draftFromExport } from '../src/project-export.js';
 import { readRegistry } from '../src/registry.js';
 import { chooseTarget } from '../src/target.js';
 
@@ -67,6 +68,30 @@ test('the example of a Git project works as a whole, alone and shared', async (t
   // As the guide says, research needs no code, and the only target needs no name.
   assert.deepEqual(chooseTarget(definition, { mode: 'research' }), {});
   assert.deepEqual(chooseTarget(definition, { mode: 'plan' }), { target: 'web' });
+});
+
+test('a target of v1 needs a selected check in the example, but not where one always runs', async () => {
+  const target = { scope: 'repo', target: 'https://github.com/example/warehouse' };
+  const project = { name: '在庫管理', targets: [target] };
+  const { files, notes, open } = draftFromExport(JSON.stringify({ sacty: 'project', version: 5, project }));
+  assert.deepEqual(open, []);
+  assert.match(notes[0], /検証（checks）は入れていません.*PR にする前に/);
+
+  const settings = await example('settings');
+  const use = (repositories: string, text = settings) => {
+    const { definition, fault } = readDefinition('stock', {
+      project: Buffer.from(files.project ?? ''),
+      repositories: Buffer.from(repositories),
+    });
+    assert.ok(definition, fault?.message);
+    return matchEnvironments(definition.targets.warehouse, parseConfig(text, '/srv').environments);
+  };
+  assert.match(use(files.repositories).fault?.message ?? '', /編集者が.*その対象の checks に/);
+  const selected = `${files.repositories}    checks: [["node","--test"]]\n`;
+  assert.ok(use(selected).environments?.includes('nodejs'));
+
+  const always = `${settings}\nenvironments: {nodejs: {image: app:1, checks: [[node, --test]]}}\n`;
+  assert.deepEqual(use(files.repositories, always).environments, ['nodejs']);
 });
 
 test('a registration alone permits its own repository, but no code of another one', async (t) => {

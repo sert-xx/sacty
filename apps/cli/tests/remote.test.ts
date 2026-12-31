@@ -26,6 +26,8 @@ interface Call {
 interface Answer {
   status?: number;
   location?: string;
+  /** Whether it carries the mark that the service gives to its own explanations. */
+  marked?: boolean;
   body: unknown;
 }
 
@@ -53,8 +55,9 @@ async function remote(t: TestContext, answer: (call: Call) => Answer): Promise<R
         body: text === '' ? undefined : parseJson(text),
       };
       calls.push(call);
-      const { status = 200, location, body } = answer(call);
+      const { status = 200, location, marked, body } = answer(call);
       if (location !== undefined) response.setHeader('Location', location);
+      if (marked) response.setHeader('X-Sacty-Error', '1');
       response.statusCode = status;
       response.end(typeof body === 'string' ? body : JSON.stringify(body));
     })();
@@ -114,7 +117,7 @@ test('commands for a service never use anything of this machine', async (t) => {
     ],
   );
   assert.ok(calls.every((call) => call.access === `Bearer ${access}` && call.admin === undefined));
-  // The service identifies the creator. A local name would only pretend to.
+  // The service identifies whoever creates or cancels a task. A local name would only pretend to.
   assert.deepEqual(calls[5].body, { project: 'app', title: '残数', request: '本文' });
   assert.equal(calls[5].key, 'k1');
   assert.deepEqual(calls[6].body, { kind: 'cancel', revision: 3 });
@@ -177,9 +180,14 @@ test('projects of a service are shown like those of this machine', async (t) => 
   const version = { name: 'stock', url, ref: '', commit: 'c', digest: 'e' };
   const context = { digest: 'd', stages: {}, versions: [version] };
   const seal = 'f'.repeat(64);
-  const preview = { url, commit: 'b'.repeat(40), digest: 'a', preview: seal, definition, context };
+  let recipients: unknown = [
+    { provider: 'codex', auth: 'subscription' },
+    { provider: 'claude', auth: 'api-key' },
+  ];
+  const fixed = { url, commit: 'b'.repeat(40), digest: 'a', definition };
+  const preview = { ...fixed, preview: seal, recipients, context };
   const { calls, env } = await remote(t, ({ url: path = '' }) => {
-    if (path === '/api/catalog') return { body: { projects: { app: {} }, registered } };
+    if (path === '/api/catalog') return { body: { projects: { app: {} }, registered, recipients } };
     if (path === '/api/projects/stock/preview') return { body: preview };
     if (path.startsWith('/api/contexts/')) return { body: context };
     return { status: 503, body: { error: 'Git に接続できません' } };
@@ -192,7 +200,14 @@ test('projects of a service are shown like those of this machine', async (t) => 
     `stock   ${row(url, '')}`,
     '在庫管理@bbbbbbbbbbbb',
   ]);
-  includes(await output(['projects', 'stock'], {}, { env }), ['在庫管理（stock）', row('確認値', seal)]);
+  const shown = await output(['projects', 'stock'], {}, { env });
+  includes(shown, ['在庫管理（stock）', row('確認値', seal)]);
+  for (const text of [list, shown]) {
+    includes(text, [
+      row('AI の送信先', 'まず Codex（OpenAI、定額契約）'),
+      'Claude Code（Anthropic、API キー）に引き継ぐことがあります',
+    ]);
+  }
   includes(await output(['projects', 'stock', '-context'], {}, { env }), ['新しい依頼で使う規約　d']);
   // One that cannot be read keeps nobody from the others.
   await refused(start(['projects', 'broken'], {}, { env }).done, /^Git に接続できません$/);
@@ -206,6 +221,10 @@ test('projects of a service are shown like those of this machine', async (t) => 
       'GET /api/projects/broken/preview',
     ],
   );
+
+  // An earlier service does not tell, so nothing is claimed.
+  recipients = undefined;
+  assert.ok(!(await output(['projects'], {}, { env })).includes('AI の送信先'));
 });
 
 test('the administrative token is limited to proposals', async (t) => {
@@ -235,6 +254,55 @@ test('the administrative token is limited to proposals', async (t) => {
   const unset = { ...env, SACTY_V2_ADMIN_REF: 'env:SACTY_TEST_UNSET' };
   await refused(start(knowledge, {}, { env: unset }).done, /認証情報を取得できません/);
   assert.equal(calls.length, 2);
+});
+
+test('a change of a project goes through the service with nothing but the edit', async (t) => {
+  const url = 'https://github.com/example/stock-context.git';
+  const base = 'a'.repeat(64);
+  const settings = {
+    url,
+    commit: 'b'.repeat(40),
+    digest: base,
+    branch: 'main',
+    files: { project: 'version: 1\nname: 在庫\n' },
+    history: [],
+    proposals: [],
+  };
+  const preview = 'c'.repeat(64);
+  const proposal = { url: 'https://github.com/example/stock-context/pull/7', state: 'open', reference: 'c' };
+  let answer: Answer = { body: { proposal } };
+  const { calls, env } = await remote(t, ({ method }) => (method === 'GET' ? { body: settings } : answer));
+  const draft = await output(['project-edit', 'stock', '-draft'], {}, { env });
+  const input = draft.replace('reason: ""', 'reason: 表示名を直す');
+  const send = ['project-edit', 'stock', '-preview', preview];
+  includes(await output(send, {}, { env, input }), [proposal.url, 'マージ待ち']);
+  const target = '/api/admin/projects/stock/settings';
+  // Neither the local person nor a destination is sent.
+  const edit = { base, files: settings.files, reason: '表示名を直す', preview };
+  assert.deepEqual(
+    calls.map(({ method, url, admin, body }) => [method, url, admin, body]),
+    [
+      ['GET', target, operator, undefined],
+      ['POST', target, operator, edit],
+    ],
+  );
+
+  // Only a refusal of the service itself is certain to have made nothing.
+  const unknown = /PR ができているかは/;
+  answer = { status: 409, marked: true, body: { error: '設定が更新されました' } };
+  await refused(start(send, {}, { env, input }).done, /^設定が更新されました\n今回は PR を作っていません/);
+  answer = { status: 400, marked: true, body: { error: '許可がありません' } };
+  await refused(start(send, {}, { env, input }).done, /^許可がありません$/);
+  answer = { status: 503, marked: true, body: { error: '結果を確認できません' } };
+  await refused(start(send, {}, { env, input }).done, unknown);
+  answer = { status: 409, body: '<html>proxy</html>' };
+  await refused(start(send, {}, { env, input }).done, unknown);
+
+  const sent = calls.length;
+  const secret = input.replace('name: 在庫', 'password: synthetic-value');
+  await refused(start(send, {}, { env, input: secret }).done, /認証情報と見られる値/);
+  await refused(start(send, {}, { env: { ...env, SACTY_V2_ADMIN_REF: '' }, input }).done, /-admin-ref/);
+  assert.equal(calls.length, sent);
 });
 
 test('a redirect never receives a token', async (t) => {

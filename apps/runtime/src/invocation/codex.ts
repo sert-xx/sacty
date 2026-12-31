@@ -22,7 +22,17 @@ const isolation = [
   'skills.include_instructions=false',
   'skills.bundled.enabled=false',
   'features.multi_agent=false',
+  // Disabling that feature still leaves some models with tools that start agents.
+  'agents.enabled=false',
+  // Nobody could answer the CLI. The result of the role is what asks a person.
+  'tools.experimental_request_user_input.enabled=false',
   'features.goals=false',
+  // On by default. The CLI itself would contact what the account has connected,
+  // and its sandbox for commands does not limit that. The servers below stay.
+  'features.apps=false',
+  'features.plugins=false',
+  // Also on by default. It can cost extra, and a patch cannot hold the image.
+  'features.image_generation=false',
   'shell_environment_policy.exclude=["*API_KEY*","*TOKEN*","*SECRET*","*CREDENTIAL*"]',
 ];
 

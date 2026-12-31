@@ -19,16 +19,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import type { Store } from '@sacty/contracts/store';
+import type { OpenedStore } from '@sacty/contracts/store';
 
 import { openStore } from '../src/index.js';
 import { checkJournal } from './journal-behavior.js';
-import { privateDirectory, sampleDraft, temporaryDirectory } from './support.js';
+import { privateDirectory, sampleDraft, sampleProposal, temporaryDirectory } from './support.js';
 
 const databaseFile = 'sacty-v2.db';
 const created = { kind: 'created', detail: '' };
 
-function open(directory: string): Promise<Store> {
+function open(directory: string): Promise<OpenedStore> {
   return openStore({ driver: 'sqlite', directory });
 }
 
@@ -262,6 +262,30 @@ test('a damaged body is reported for its own task and never written over', async
   }
 });
 
+test('damaged records of people are reported and never written over', async (t) => {
+  const directory = privateDirectory(t);
+  const path = await makeJournal(directory);
+  const store = await open(directory);
+  t.after(() => store.close());
+  const { proposalRecords: records } = store;
+  const record = sampleProposal('a'.repeat(24), 'user-1', 1);
+  await records.keep(record);
+  for (const body of ['', '[]', '{}', '{"proposal_records":{}}']) {
+    makeDatabase(path, `UPDATE page_slots SET body='${body}'`);
+    await assert.rejects(records.find([record.reference]), { code: 'damaged' });
+    const other = sampleProposal(record.reference, 'user-2', 2);
+    await assert.rejects(records.keep(other), { code: 'damaged' });
+
+    const db = new DatabaseSync(path);
+    const rows = db.prepare('SELECT rev,body FROM page_slots').all();
+    db.close();
+    assert.deepEqual(
+      rows.map((row) => ({ ...row })),
+      [{ rev: 1, body }],
+    );
+  }
+});
+
 test('rejects what cannot be stored', async (t) => {
   const store = await open(privateDirectory(t));
   t.after(() => store.close());
@@ -274,4 +298,17 @@ test('rejects what cannot be stored', async (t) => {
   await assert.rejects(store.save(sampleDraft('task'), created, [large]), { code: 'too_large' });
   await assert.rejects(store.save(sampleDraft('task', { revision: 1 }), created), { code: 'conflict' });
   assert.deepEqual(await store.list(9), []);
+
+  const { proposalRecords: records } = store;
+  const record = sampleProposal('a'.repeat(24), 'user-1', 1);
+  const { by, reference } = record;
+  for (const changes of [
+    { reference: '' },
+    { by: { ...by, id: '' } },
+    { by: { ...by, source: '' } },
+    { at: 1.5 },
+  ]) {
+    await assert.rejects(records.keep({ ...record, ...changes }), TypeError);
+  }
+  assert.deepEqual(await records.find([reference, '']), []);
 });

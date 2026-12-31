@@ -3,6 +3,7 @@ import type { Detail } from '@sacty/contracts/task';
 
 import { row, shortDigest } from '../extra/output.js';
 import { comparisonLines } from './comparison.js';
+import { exchangeLines } from './exchange.js';
 import { brief, excerpt, reviewLabel } from './labels.js';
 
 /** The current version of the change and what has been established about it. */
@@ -27,25 +28,26 @@ export function evidenceLines(detail: Detail): string[] {
   return lines;
 }
 
-function candidateLines({ task, revised }: Detail): string[] {
+function candidateLines({ exchange, revised, task }: Detail): string[] {
   const { candidate } = task;
   const lines: string[] = [];
   if (candidate !== undefined) {
     const { summary, paths, added, deleted, digest, size_notice: notice } = candidate;
-    lines.push(
-      '',
-      // The author wrote this before the verification.
-      row('実装担当の報告（この版の作成時）', summary),
-      `変更 ${paths.length} ファイル ＋${added} −${deleted}  ${shortDigest(digest)}`,
-    );
+    lines.push('');
+    if (exchange !== undefined) lines.push(...exchangeLines(exchange));
+    // The author wrote this before the verification. A reply with a new version has the same text.
+    if (exchange?.latest?.kind !== 'candidate') lines.push(row('実装担当の報告（この版の作成時）', summary));
+    lines.push(`変更 ${paths.length} ファイル ＋${added} −${deleted}  ${shortDigest(digest)}`);
     if (notice) lines.push(row('規模の目安', notice));
   }
-  if (revised === undefined) return lines;
-  const { summary, changed = [], dropped = [] } = revised;
-  lines.push(summary);
-  if (changed.length > 0) lines.push(row('変わったファイル', changed.join('、')));
-  if (dropped.length > 0) lines.push(row('差分から外れたファイル', dropped.join('、')));
-  return [...lines, row('指摘とその後の記録', `history ${task.id}`)];
+  if (revised !== undefined) {
+    const { summary, changed = [], dropped = [] } = revised;
+    lines.push(summary);
+    if (changed.length > 0) lines.push(row('変わったファイル', changed.join('、')));
+    if (dropped.length > 0) lines.push(row('差分から外れたファイル', dropped.join('、')));
+  }
+  if (revised === undefined && exchange === undefined) return lines;
+  return [...lines, row('以前の指摘とその後の記録', `history ${task.id}`)];
 }
 
 function checkLines({ command, exit, output }: Check, index: number): string[] {

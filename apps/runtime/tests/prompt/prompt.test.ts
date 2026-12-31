@@ -79,7 +79,7 @@ test('a direction separates facts from requested changes', () => {
   const guide = '疑問や報告だけの点は変更への合意とみなさず';
   const check = '加えて、最新の指示 human_direction の点は観点を問わず確かめ';
   const said = '前の記録は残っていますか。';
-  const answers = { a: { question: '修正指示', answer: said, revision: 4 } };
+  const answers = { a: { question: '修正の依頼', answer: said, revision: 4 } };
   const patch = '+changed\n';
   const long = '+'.repeat(120 * 1024 + 1);
   const scheduled: Partial<Instructions> = { work_order: { trigger: '前提の変更', group: 1 }, part: 1 };
@@ -101,6 +101,91 @@ test('a direction separates facts from requested changes', () => {
     const text = prompt(request, '', '');
     const told = [write, reply, guide, check].filter((part) => count(text, part) === 1);
     assert.deepEqual(told, expected, name);
+  }
+});
+
+// A role that reads "the total is missing" as a condition would have it removed.
+test('everyone who proposes, makes or judges a change tells a report from a wanted result', () => {
+  const guide = '書かれた状態は求める結果ではなく、確かめて依頼や条件と照らす対象です';
+  const wanted = 'どうしてほしいかを述べたものは求める結果で、以前の依頼と違えば新しいほうを優先します';
+  const unclear = '材料が足りず確かめられないことは書き分け、後者を「再現しない」とは書きません';
+  const said = '一覧の順が逆です。';
+  const answers = { a: { question: '修正の依頼', answer: said, revision: 4 } };
+  const patch = '+changed\n';
+  const cases: [string, Request, number][] = [
+    ['author', sample('implement', { patch, answers, human_direction: said }), 1],
+    ['automatic repair', sample('implement', { patch, answers, repair: '失敗' }), 1],
+    ['schedule', sample('replan', { answers }), 1],
+    ['observer', sample('observe', { patch, answers, lens: 'acceptance' }), 1],
+    ['decision', decision({ answers }), 1],
+    ['review without an answer', sample('review', { patch, lens: 'scope', human_direction: said }), 1],
+    ['proposal', sample('plan', { human_direction: said }), 1],
+    // An open request can also end in a proposal.
+    ['consultation', sample('respond', { mode: 'ask', answers }), 1],
+    ['nothing said', sample('implement', { patch, repair: '失敗' }), 0],
+    ['decision on the request', decision(), 0],
+    ['first proposal', sample('plan'), 0],
+    ['choice of an environment', sample('choose', { answers }), 0],
+  ];
+  for (const [name, request, expected] of cases) {
+    const text = prompt(request, '', '');
+    const told = [guide, wanted, unclear].map((part) => count(text, part));
+    assert.deepEqual(told, [expected, expected, expected], name);
+  }
+  // A repair quotes what the report shows to be broken, never the report itself.
+  const quoted = 'それが反している依頼や条件を引用します';
+  assert.equal(count(prompt(decision({ answers }), '', ''), quoted), 1);
+});
+
+// The orchestrator can still quote a report. Its author must neither follow the
+// words blindly nor ignore a defect that they have revealed.
+test('a repair that rests on a report is checked before anything changes', () => {
+  const checked = '今の動作が依頼や条件に反すると確かめた場合だけ、依頼や条件を満たすように直します';
+  const unchanged = 'ほかに直す点がなければ、ファイルを変更せずに終えます';
+  const direct = '人の指示と食い違わず、報告だけを根拠にしていない点です';
+  const said = '一覧の順が逆です。';
+  const answers = { a: { question: '修正の依頼', answer: said, revision: 4 } };
+  const patch = '+changed\n';
+  const repair = `明示された条件\u3000${said}`;
+  const cases: [string, Request, number[]][] = [
+    ['automatic repair', sample('implement', { patch, answers, repair }), [1, 1, 0]],
+    ['repair of a part', sample('implement', { answers, repair, part: 1 }), [1, 1, 0]],
+    ['direct answer', sample('implement', { patch, answers, repair, human_direction: said }), [0, 0, 1]],
+    ['nothing said', sample('implement', { patch, repair }), [0, 0, 0]],
+    ['no repair', sample('implement', { answers }), [0, 0, 0]],
+    ['schedule', sample('replan', { answers, repair }), [0, 0, 0]],
+  ];
+  for (const [name, request, expected] of cases) {
+    const text = prompt(request, '', '');
+    const told = [checked, unchanged, direct].map((part) => count(text, part));
+    assert.deepEqual(told, expected, name);
+  }
+});
+
+test('a report about a proposal becomes a condition only after a check', () => {
+  const text = prompt(sample('plan', { human_direction: '一覧の順が逆です。' }), '', '');
+  for (const part of [
+    'human_direction の求める結果に合わせて直し、元の条件を保ちます',
+    '依頼や既存の仕様に反すると確かめた場合だけ、正しい結果を条件に加えます',
+    '反しなければ今の結果を excludes に書き、確かめられず案が変わるなら question で尋ねます',
+  ]) {
+    assert.equal(count(text, part), 1, part);
+  }
+});
+
+// The next request reads what was said about an earlier result only in its text.
+test('a report about an earlier result does not amend the next request', () => {
+  const paired = '「人の補足」は同じ番号の「質問」と対で読みます';
+  const reported = '当時の状態を報告しただけのものは、訂正とも求める結果ともみなしません';
+  const references = [{ ref: 'r1', text: '質問 r1/r4　修正の依頼\n人の補足 r1/r4　一覧の順が逆です。' }];
+  for (const stage of ['respond', 'plan', 'replan', 'implement', 'observe', 'review', 'decide'] as const) {
+    const told = (input: Partial<Instructions>): number[] => {
+      const request = stage === 'decide' ? decision(input) : sample(stage, { lens: 'scope', ...input });
+      const text = prompt(request, '', '');
+      return [count(text, paired), count(text, reported)];
+    };
+    assert.deepEqual(told({ references }), [1, 1], stage);
+    assert.deepEqual(told({}), [0, 0], stage);
   }
 });
 
@@ -302,11 +387,13 @@ test('only a consultation with packed skills learns how to cite them', () => {
 
 test('a proposal and a decision learn what the checks of an environment can confirm', () => {
   const heading = '検証する作業環境（environment）';
+  const asks = 'question で尋ねます';
+  const difference = `environment と違うと分かるときだけ、${asks}`;
   const parts = [
     heading,
     '実際に測った版ではありません',
     '不明なことだけを理由に、尋ねたり保留にしたりしません',
-    'question で尋ねます',
+    difference,
     'environment は proposal を返すときだけ使います',
     '環境の違いだけなら needs_check にしません',
     // A version and a number of tests do not tell people what has worked.
@@ -337,6 +424,8 @@ test('a proposal and a decision learn what the checks of an environment can conf
       [],
       name,
     );
+    // A proposal may ask about other things. The environment adds no question but its own.
+    assert.equal(count(text, asks) - count(plain, asks), expected[parts.indexOf(difference)], name);
   }
 });
 

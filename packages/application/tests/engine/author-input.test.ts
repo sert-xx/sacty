@@ -112,6 +112,23 @@ test('an author receives the adopted correction and no dismissed proposal', asyn
   }
 });
 
+// A quote is only matched literally, so a report can pass for a stated condition.
+test('a repair that quotes a report does not present it as an agreement', async () => {
+  const report = '単位が二重に出ます';
+  const answers = { 'direction-00000002': { question: '修正の依頼', answer: report, revision: 3 } };
+  const changes = { ...passed, stage: 'implement', reports: reported(), answers } as const;
+  const { edit, request } = await createWorld({ changes });
+  const quoted = { ...correction, source: report, expected: '単位を二重に表示する' };
+  await edit((next) => [decide(next, change({ corrections: [quoted] }))]);
+  const { repair = '', answers: said } = (await request()).input;
+  const [basis = '', ...adopted] = repair.split('\n');
+  assert.match(basis, /報告は、引用されていても、その状態にする合意ではありません。/);
+  // Only a real violation has to be repaired, not everything that has a quote.
+  assert.match(basis, /依頼や条件に実際に反する不具合は必ず直します。/);
+  assert.ok(adopted.includes(`明示された条件\u3000${report}`));
+  assert.deepEqual(said, answers);
+});
+
 test('an earlier failure is only context for the next repair', async () => {
   const unreached = await failTwice([0, 1], [1]);
   const { input } = await unreached.request();

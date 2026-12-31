@@ -77,20 +77,24 @@ export function earlierPosition({ file, line }: Signal): { decision: number; ite
 }
 
 const unasked = '以前の判断で修正対象とした問題のうち';
+const repeated = '修正の繰り返し\u3000';
 
 /**
- * The notes on the current version, with the number of problems that the next
- * decision is not asked about. Call it before that decision is recorded.
+ * The notes on the current version, for the decision that is about to be
+ * recorded: the number of problems that it is not asked about, and `recurrence`
+ * if it orders a repair again. Those of the previous decision end here, because
+ * the same version can be judged again. Those about its checks still apply.
  */
-export function notesWithUnasked(task: Task): string[] {
-  // The same version can be judged again after an answer.
-  const notes = (task.check_notes ?? []).filter((note) => !note.startsWith(unasked));
+export function decisionNotes(task: Task, recurrence?: string): string[] {
+  const earlier = [unasked, repeated];
+  const notes = (task.check_notes ?? []).filter((note) => !earlier.some((start) => note.startsWith(start)));
   const left = earlierReport(task, task.decisions ?? [])?.left ?? 0;
   if (left > 0) {
     notes.push(
       `${unasked} ${left} 件は、件数の上限のため今回の総合判断で個別に確認していません。総合判断の履歴を確認してください。`,
     );
   }
+  if (recurrence !== undefined) notes.push(`${repeated}${recurrence}`);
   return notes;
 }
 

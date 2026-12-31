@@ -27,6 +27,11 @@ export interface Release {
   author?: ProviderName;
   /** Required if the runtime fetched the source. */
   publisher?: Publisher;
+  /**
+   * Repositories as owner/name that must not receive this version as a new draft,
+   * also not under another name. It would change the settings of a project there.
+   */
+  reserved?: readonly string[];
 }
 
 export interface GitHub {
@@ -61,6 +66,9 @@ const failures: ReadonlyMap<unknown, PublicationFailure> = new Map<unknown, Publ
   ['changed', 'blocked'],
   // An earlier call may have checked the base before it moved.
   ['base_moved', 'refused'],
+  // It may also have looked before the repository was registered or renamed.
+  ['settings', 'refused'],
+  ['renamed', 'refused'],
   ['refused', 'refused'],
   ['unwritten', 'unwritten'],
 ]);

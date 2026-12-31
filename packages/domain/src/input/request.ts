@@ -8,7 +8,7 @@ import { validateCriteria } from '../policy/brief.js';
 import { validateLenses } from '../policy/review.js';
 import { integer, list, shape, text } from '../policy/shape.js';
 import { short } from '../policy/text.js';
-import { checkIssue, chosen, compact, confirmed, listed, plain } from './fields.js';
+import { checkIssue, chosen, compact, confirmed, listed, plain, recipientTexts, shown } from './fields.js';
 import { parseIssueUrl } from './issue-url.js';
 
 const isTexts = list(text);
@@ -29,6 +29,7 @@ const isNewInput = shape<NewInput>(
     target: text,
     issue_url: text,
     preview: text,
+    recipients: recipientTexts,
   },
 );
 const modes = Object.values(TaskMode);
@@ -76,6 +77,7 @@ export function validateNewInput(value: unknown): NewInput {
     issue_url: issue_url || undefined,
     target: registered(value.target, '作業対象'),
     preview: confirmed(value.preview),
+    recipients: shown(value.recipients),
     criteria,
     lenses,
     mode: chosen(value.mode, isMode, `進め方は ${modes.join('、')} から選んでください`),

@@ -71,6 +71,8 @@ export function service(operations: Partial<Service>): Service {
     proposeKnowledge: unexpected,
     contextFiles: unexpected,
     editContext: unexpected,
+    projectSettings: unexpected,
+    editProject: unexpected,
     previewPage: unexpected,
     publishPage: unexpected,
     reconcilePage: unexpected,

@@ -29,6 +29,8 @@ export interface RunOptions {
   maxBytes?: number | undefined;
   /** 'truncate' keeps the first maxBytes and lets the command finish. */
   overflow?: 'error' | 'truncate' | undefined;
+  /** Only passes stdout on to onOutput. The result has none of it, and maxBytes does not apply. */
+  discard?: boolean | undefined;
   /** Writes stderr into stdout, in the order in which the command wrote them. */
   combined?: boolean | undefined;
   /** Receives all output, including what exceeds a limit. An error it throws stops the command. */
@@ -41,7 +43,7 @@ export interface RunResult {
   stderr: Buffer;
   /** 128 plus the signal number for a command that was ended by a signal. */
   code: number;
-  /** Set when stdout is not complete. */
+  /** Set when stdout, or what onOutput has received of it, is not complete. */
   truncated?: boolean;
 }
 
@@ -121,7 +123,7 @@ export async function run(
   args: readonly string[],
   options: RunOptions = {},
 ): Promise<RunResult> {
-  const { input, signal, timeoutMs, maxBytes = defaultMaxBytes, overflow, onOutput } = options;
+  const { input, signal, timeoutMs, maxBytes = defaultMaxBytes, overflow, discard, onOutput } = options;
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
     throw new RangeError('出力の上限は 0 以上の整数です');
   }
@@ -141,7 +143,8 @@ export async function run(
     } catch (error) {
       interrupt(error);
     }
-    (name === 'stdout' ? stdout : stderr).add(chunk);
+    if (name === 'stderr') stderr.add(chunk);
+    else if (discard !== true) stdout.add(chunk);
     if (stdout.truncated && overflow !== 'truncate') interrupt(new ProcessError('output_limit'));
   };
   const closed = outputs.map((stream) => {

@@ -63,8 +63,17 @@ export function previewLines(name: string, preview: ProjectPreview): string[] {
     ...guidance,
     '',
     ...warnings.map((text) => row('注意', text)),
+    ...stopLines(preview),
     ...requestLines(name, preview, targets),
   ];
+}
+
+/** Beside the request, because the end of a long output is what a person sees first. */
+function stopLines({ stops = [] }: ProjectPreview): string[] {
+  return stops.flatMap(({ message, reasons = [] }) => [
+    row('要対応', message),
+    ...reasons.map((reason) => row('  理由', reason)),
+  ]);
 }
 
 export function summarizePreview({ context, ...rest }: ProjectPreview): PreviewSummary {
@@ -136,8 +145,14 @@ function requestLines(name: string, preview: ProjectPreview, targets: readonly T
   // A change finds a target that is alone without its name. A question never does.
   const named = usable.length > 0 && (targets.length > 1 || !changeable);
   const option = named ? ` -target ${placeholder}` : '';
-  const command = `create -project ${name}${option} -preview ${preview.preview} -title '…'`;
+  const { pack_backends: able } = preview;
+  // The default backend may be one of the others, and only the service knows it.
+  const place = able === undefined ? '' : ` -backend ${able[0]}`;
+  const command = `create -project ${name}${option}${place} -preview ${preview.preview} -title '…'`;
   const lines = [row('確認値', preview.preview), row('依頼', command)];
+  if (able !== undefined) {
+    lines.push(`  使うスキルに補助ファイルがあるため、使える実行先は ${able.join('、')} だけです。`);
+  }
   if (usable.length === 0) return lines;
   if (!changeable) {
     lines.push('  コードを変える依頼は、今はできません。相談や調査では、-target を付けるとコードを読みます。');

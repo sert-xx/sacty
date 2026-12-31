@@ -14,7 +14,9 @@ import { amendmentRevision } from '@sacty/domain/policy';
 import { latest, orchestrated } from '@sacty/domain/task';
 
 import { row, shortDigest } from '../extra/output.js';
+import { approvalLines } from './approval.js';
 import { overviewLines } from './artifact.js';
+import { costBrief, dollars, resumeLines } from './costs.js';
 import { evidenceLines } from './evidence.js';
 import { judgmentLines } from './judgment.js';
 import {
@@ -132,7 +134,8 @@ function deliveredLines(detail: Detail, artifact: Artifact, config: Config | und
   if (latest(task)?.withdrawn !== true && !warning) {
     lines.push(row('次の依頼', requestCommand(task, [artifact.ref])), ...targetLines(task));
   }
-  return [...lines, row(`実行 ${task.runs} 回`, `入力 ${received} / 出力 ${sent} トークン`)];
+  lines.push(row(`実行 ${task.runs} 回`, `入力 ${received} / 出力 ${sent} トークン`));
+  return [...lines, ...costBrief(detail)];
 }
 
 function targetLines({ definition, input }: Task): string[] {
@@ -153,7 +156,8 @@ function progressLines(detail: Detail): string[] {
     lines.push(row(`ソース取得 ${loads} 回（直近 ${files} ファイル）`, traffic));
   }
   lines.push(...paths('変更範囲', task.input.allowed_paths), ...paths('修正先', task.revision_paths));
-  if (task.runs > 0) lines.push(runLine(task));
+  if (task.runs > 0) lines.push(runLine(detail));
+  lines.push(...costBrief(detail));
   if (task.demo) lines.push('デモ応答を使用。検証コマンドは実行されます。');
   // The list of unmet work is already shown in full, and this message only shortens it.
   const listed = task.unmet !== undefined && task.problem?.code === 'unmet';
@@ -161,17 +165,19 @@ function progressLines(detail: Detail): string[] {
   return lines;
 }
 
-function runLine({ runs, reworks, max_reworks: limit, usage }: Task): string {
-  const { input_tokens: received, output_tokens: sent, reported_usd: cost = 0 } = usage;
+function runLine({ cost, task }: Detail): string {
+  const { demo, max_reworks: limit, reworks, runs, usage } = task;
+  const { input_tokens: received, output_tokens: sent, reported_usd: estimate = 0 } = usage;
   const cells = [`試行 ${runs} 回`, `自動修正 ${reworks}/${limit} 回`];
   if (received > 0 || sent > 0) cells.push(`入力 ${received} / 出力 ${sent} トークン`);
-  if (cost > 0) cells.push(`CLI 報告額 $${cost.toFixed(4)}`);
+  // The lines about the cost already have it for a task with such records.
+  if (estimate > 0 && (demo || cost === undefined)) cells.push(`CLI の見積額 ${dollars(estimate)}`);
   return row(...cells);
 }
 
 /** What the person and the agents have agreed on so far. */
 function agreementLines(detail: Detail): string[] {
-  const { task, criteria = [], decision_notice: notice } = detail;
+  const { task, criteria = [], decision_notice: notice, exchange } = detail;
   const lines = [...proposalLines(task), ...scheduleLines(task)];
   if (!orchestrated(task)) {
     for (const name of ['plan', ...task.input.lenses]) {
@@ -179,7 +185,9 @@ function agreementLines(detail: Detail): string[] {
       if (pair !== undefined) lines.push(row('回答', name, `${pair.question} ${brief(pair.answer)}`));
     }
   }
-  if (task.guidance) lines.push(row('補足', brief(task.guidance)));
+  // The last request of a person is shown in full next to the change.
+  const repeated = exchange?.asked.detail.endsWith(task.guidance ?? '') === true;
+  if (task.guidance && !repeated) lines.push(row('補足', brief(task.guidance)));
   const { from = [] } = task.input;
   if (task.study !== undefined && from.length === 1) {
     lines.push(row('知識案の出典', from[0], task.study.ref));
@@ -252,7 +260,7 @@ function nextLines(detail: Detail): string[] {
   const { task, actions, history } = detail;
   const lines = task.published_url ? [task.published_url] : [];
   if (actions.length > 0) lines.push(row('次の操作', actions.join(' / ')));
-  lines.push(...continuationLines(detail));
+  lines.push(...resumeLines(detail), ...approvalLines(detail), ...continuationLines(detail));
   if (actions.includes(ActionKind.cleanup)) {
     const reason = history.at(-1)?.detail;
     lines.push('未処理の片付けがあります。', ...(reason ? [reason] : []));

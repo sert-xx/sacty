@@ -38,6 +38,7 @@ export const pagePublish: Command = {
       revision.value,
       target.value,
       preview.value,
+      context.creator,
       context.signal,
     );
     await printPageTask(context, task);
@@ -53,7 +54,8 @@ export const pageReconcile: Command = {
     const pageId = options.text('page-id');
     options.parse(rest);
     if (revision.value < 1) throw invalid('page-reconcile には -rev を指定してください');
-    const task = await context.service.reconcilePage(id, revision.value, pageId.value, context.signal);
+    const { creator, service, signal } = context;
+    const task = await service.reconcilePage(id, revision.value, pageId.value, creator, signal);
     await printPageTask(context, task);
   },
 };
@@ -77,7 +79,7 @@ export const pageRelease: Command = {
       );
     }
     const release = { revision: revision.value, edition: edition.value, stopped: true, absent: true };
-    const task = await context.service.releasePage(id, release, context.signal);
+    const task = await context.service.releasePage(id, release, context.creator, context.signal);
     await printPageTask(context, task, ['', '保留を解除しました。再送はしていません。']);
   },
 };

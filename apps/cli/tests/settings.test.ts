@@ -5,7 +5,8 @@ import { test, type TestContext } from 'node:test';
 
 import { parseJson } from '@sacty/contracts/json';
 
-import { directory, includes, refused, start } from './support.js';
+import { row } from '../src/extra/output.js';
+import { directory, includes, output, refused, start } from './support.js';
 
 const settings = `version: 1
 defaults: {backend: local, context: base}
@@ -31,7 +32,10 @@ test('the settings are checked without a journal or a secret', async (t) => {
   const file = await fixture(t);
   const started = start(['-config', file, 'check']);
   await started.done;
-  assert.match(started.output, /^設定を確認しました。対象 1 \/ 規約 1 \/ 実行先 1 \/ 担当 \d+\n$/);
+  assert.match(
+    started.output,
+    /^設定を確認しました。対象 1 \/ 規約 1 \/ 実行先 1 \/ 担当 \d+\nAI の送信先\u3000Codex（OpenAI、API キー）\n$/,
+  );
   assert.equal(started.opened.length, 0);
 
   const json = start(['-json', '-config', file, 'check']);
@@ -39,6 +43,30 @@ test('the settings are checked without a journal or a secret', async (t) => {
   includes(json.output, ['"projects": 1', '"backends": 1', '"base": "']);
   await refused(start(['-config', file, 'check', 'extra']).done, /引数/);
   await refused(start(['-config', join(file, '../missing.yaml'), 'check']).done, /設定ファイル/);
+});
+
+test('the check tells who can receive the code, without the reference to a secret', async (t) => {
+  const file = await fixture(t);
+  const claude = "  claude: {auth: {mode: subscription, secret: 'env:SACTY_TEST_OTHER'}}\n";
+  const both = settings.replace('backends:\n', `${claude}backends:\n`);
+  await writeFile(file, both);
+  const text = await output(['-config', file, 'check']);
+  includes(text, [
+    row('AI の送信先', 'まず Codex（OpenAI、API キー）'),
+    '自動で Claude Code（Anthropic、定額契約）に引き継ぐことがあります。依頼やコードは両方に渡り得ます。',
+  ]);
+  const json = await output(['-json', '-config', file, 'check']);
+  assert.deepEqual((JSON.parse(json) as { recipients: unknown }).recipients, [
+    { provider: 'codex', auth: 'api-key' },
+    { provider: 'claude', auth: 'subscription' },
+  ]);
+  for (const shown of [text, json]) assert.ok(!shown.includes('SACTY_TEST_'));
+
+  // Both are connected for the simulated CLI as well, but nothing leaves for an AI.
+  await writeFile(file, both.replace('worker:test', 'sacty-v2-demo:dev'));
+  const demo = await output(['-config', file, 'check']);
+  includes(demo, [row('AI の送信先', 'なし', 'デモ応答だけを使う設定です')]);
+  assert.ok(!demo.includes('OpenAI') && !demo.includes('引き継ぐ'));
 });
 
 test('registered projects are checked before an AI is connected', async (t) => {
@@ -56,6 +84,7 @@ test('registered projects are checked before an AI is connected', async (t) => {
     '案内　AI の接続先がない',
   ]);
   includes(good.output, ['内容の確認　projects 名前']);
+  assert.ok(!good.output.includes('AI の送信先'));
   assert.equal(good.opened.length, 0);
   const guidance = start(['-config', file, 'context', 'sacty'], {}, register({ sacty: url }));
   await refused(guidance.done, /projects sacty -context/);

@@ -257,8 +257,6 @@ async function acceptChecks(
   const matches = await matchFailures(deps, turn, verification, failed, signal);
   const matched = Object.keys(matches);
   if (matched.length > 0) verification.matches = matches;
-  const extra = checks.length - project.checks.length;
-  if (extra > 0) notes.push(`変更箇所に対応する登録済みの検証 ${extra} 件を実行しました。`);
   // The change can reach other places than those that the environment was chosen for.
   const conflicts = conflictingPlaces(task, pinned);
   const environment = task.environment?.name ?? '';
@@ -333,7 +331,10 @@ function pass(next: Task, version: string, checks: Check[], pinned: Pinned, reco
     }
     if (completeReports(next.reports, target(next))) afterObservations(next, pinned);
   }
-  const detail = `検証 ${checks.length} 件がすべて成功しました。${networkNote(pinned.backend)}`;
+  // That the selected checks ran is a fact for the history, not a note to beware of.
+  const extra = checks.length - pinned.project.checks.length;
+  const selected = extra > 0 ? `（変更箇所に対応する ${extra} 件を含む）` : '';
+  const detail = `検証 ${checks.length} 件${selected}がすべて成功しました。${networkNote(pinned.backend)}`;
   return finish(next, 'queued', { kind: 'verified', detail }, [record]);
 }
 

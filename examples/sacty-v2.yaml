@@ -6,7 +6,7 @@ defaults:
   # orchestration: false  # 統括を使わず、観点別レビューだけで判定する場合
   concurrency: 3        # 同時に動かすワーカーの総数
   timeout_seconds: 900
-  max_reworks: 3       # 省略時は 1。修正が必要な場合だけ使用
+  max_reworks: 3       # 自動修正の上限。省略時は 1。修正が必要な場合だけ使い、その分の費用と時間が増える
 projects:
   app:
     path: ../my-app
@@ -31,15 +31,19 @@ contexts:
     layers: [./contexts/shared]
     stages:
       review: [./contexts/review]
-providers: # 担当とモデルは接続先から決まる。両方あれば codex を使うので、不要な方は削除する
-  claude:
-    auth:
-      mode: subscription
-      secret: env:CLAUDE_CODE_OAUTH_TOKEN
+# 依頼、規約、対象のコードを送ってよい接続先だけを書く。担当とモデルは接続先から決まる。
+# Claude Code だけを使うときは、codex を消して claude のコメントを外す。
+# 両方を書くと、Codex CLI を使えないと確認できた工程などを Claude Code の接続先にも送る。
+# 両方への送信を許可できる場合だけにする。docs/configuration.md の「送る相手を決める」を参照
+providers:
   codex:
     auth:
       mode: subscription
       # auth_file: ~/.codex/auth.json
+  # claude:
+  #   auth:
+  #     mode: subscription
+  #     secret: env:CLAUDE_CODE_OAUTH_TOKEN
 backends:
   local:
     kind: docker

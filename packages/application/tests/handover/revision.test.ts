@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { Request } from '@sacty/contracts/job';
 import type { Correction } from '@sacty/contracts/policy';
-import { target } from '@sacty/domain/task';
+import { orderedAnswers } from '@sacty/domain/job';
+import { lastExchange, target } from '@sacty/domain/task';
 
 import { stock } from '../decisions/support.js';
 import { file } from '../engine/author-support.js';
@@ -13,6 +15,11 @@ const amended = '負の数を表示しない';
 
 function occurrences(text: string | undefined, part: string): number {
   return (text ?? '').split(part).length - 1;
+}
+
+/** The words of the person, each with the question or the heading that it is read with. */
+function said({ input }: Request): string[][] {
+  return orderedAnswers(input.answers).map(({ question, answer }) => [question, answer]);
 }
 
 test('a paused revision keeps the words and the files of the person under amended criteria', async () => {
@@ -38,6 +45,47 @@ test('a paused revision keeps the words and the files of the person under amende
   await reply(judge, pass());
   await act({ kind: 'accept' });
   assert.equal((await current()).state, 'approved');
+});
+
+test('a report can leave the version as it is, and a later wish still changes it', async () => {
+  const { act, current, observe, present, reply, start } = createHandover();
+  await reply(await present(only(await start(), 'implement'), '0 個\n'), pass());
+  const { candidate: reported } = await current();
+
+  const report = '単位が二重に出ます';
+  const author = only(await act({ kind: 'revise', note: report }), 'implement');
+  assert.equal(author.input.human_direction, report);
+  await reply(author, edit({}, '単位は一度だけ表示されます'));
+  const checked = only(await observe(), 'decide');
+  // The words reach the decision as they were sent, and not as an order or a condition.
+  const heading = '修正の依頼';
+  assert.deepEqual(said(checked), [[heading, report]]);
+  assert.deepEqual(checked.input.criteria, [criterion]);
+  assert.match(checked.input.author_note ?? '', /変更しなかった理由「単位は一度だけ/);
+  await reply(checked, pass());
+  const kept = await current();
+  assert.deepEqual([kept.state, kept.reworks, kept.candidate?.digest], ['ready', 0, reported?.digest]);
+
+  const wish = '単位は付けない';
+  const revising = only(await act({ kind: 'revise', note: wish }), 'implement');
+  const incomplete = await present(revising, '0（個）\n');
+  const fix: Correction = {
+    refs: [],
+    basis: 'explicit',
+    source: wish,
+    example: '数の後に単位が残る',
+    expected: '数だけを表示する',
+  };
+  // The next author no longer has a direction of its own, but still reads both notes.
+  const repairing = only(await reply(incomplete, change(fix)), 'implement');
+  assert.equal(repairing.input.human_direction, undefined);
+  assert.deepEqual(said(repairing), [
+    [heading, report],
+    [heading, wish],
+  ]);
+  await reply(await present(repairing, '0\n'), pass());
+  const done = await current();
+  assert.deepEqual([done.state, done.reworks], ['ready', 1]);
 });
 
 test('a correction outlasts a failed check until a decision answers it', async () => {
@@ -76,6 +124,34 @@ test('a correction outlasts a failed check until a decision answers it', async (
   await reply(again, pass(responses(again, 'keep')));
   const { state, reworks } = await current();
   assert.deepEqual([state, reworks], ['ready', 2]);
+});
+
+test('a direction at the limit orders one implementation, and no automatic repair comes back', async () => {
+  const { act, current, reply, start, verify } = createHandover();
+  const failure = 'FAIL 在庫 want 0';
+  const fail = async (author: Request, text: string): Promise<Request[]> => {
+    const checking = await reply(author, edit({ 'src/stock.ts': file(text) }));
+    return verify(only(checking, 'verify'), failure);
+  };
+  const assertStopped = async (): Promise<void> => {
+    const { problem, reworks, state } = await current();
+    assert.deepEqual([state, problem?.code, reworks], ['blocked', 'rework_limit', 1]);
+  };
+
+  const first = only(await start({ max_reworks: 1 }), 'implement');
+  const repairing = only(await fail(first, '空\n'), 'implement');
+  assert.deepEqual(await fail(repairing, 'なし\n'), []);
+  await assertStopped();
+
+  // The failure reaches the author, although the person does not repeat it.
+  const note = '指摘のとおりに直してください';
+  const author = only(await act({ kind: 'revise', note }), 'implement');
+  assert.equal(author.input.human_direction, note);
+  assert.match(author.input.repair ?? '', /検証 1 が終了コード 1/);
+  assert.equal(author.input.evidence?.at(0)?.output, failure);
+
+  assert.deepEqual(await fail(author, '欠品\n'), []);
+  await assertStopped();
 });
 
 test('a withdrawn correction is asked about again after an amendment', async () => {
@@ -132,6 +208,28 @@ test('an implementation ordered with an amendment runs once, even if nothing has
   assert.deepEqual([state, reworks, decisions.length], ['approved', 0, 2]);
   assert.equal(candidate?.digest, before.candidate?.digest);
   assert.deepEqual(verifications, before.verifications);
+});
+
+test('the reply to an amendment is never shown beside the request of a finished revision', async () => {
+  const { act, current, events, observe, present, reply, start } = createHandover();
+  const exchange = async () => {
+    const history = events.map((event, i) => ({ ...event, revision: i + 1, at: 0 }));
+    return lastExchange(history, await current());
+  };
+  await reply(await present(only(await start(), 'implement'), '0\n'), pass());
+  const author = only(await act({ kind: 'revise', note: '単位も表示する' }), 'implement');
+  await reply(await present(author, '0 個\n'), pass());
+  await act({ kind: 'accept' });
+  const settled = await exchange();
+  assert.deepEqual([settled?.asked.kind, settled?.latest?.kind], ['revise', 'candidate']);
+
+  const amending = only(await act({ kind: 'amend', criterion: amended, implement_now: true }), 'implement');
+  assert.equal(await exchange(), undefined);
+  await reply(amending, edit({}, '負の数は表示されません'));
+  await reply(only(await observe(), 'decide'), pass());
+  assert.equal((await current()).state, 'ready');
+  assert.ok(events.some(({ kind }) => kind === 'amend_unchanged'));
+  assert.equal(await exchange(), undefined);
 });
 
 test('a paused order of an implementation applies to the criteria of the next amendment', async () => {

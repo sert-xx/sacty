@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { Config, Denial } from '@sacty/contracts/config';
+import type { Config, Denial, ProviderName } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { Check, Manifest } from '@sacty/contracts/job';
 import type { Brief, Citation, Deliverable } from '@sacty/contracts/policy';
 import type { Object as StoredObject } from '@sacty/contracts/store';
-import type { Pinned, PinnedProject, Task } from '@sacty/contracts/task';
+import type { Assignment, Pinned, PinnedProject, Task, UsedAgent } from '@sacty/contracts/task';
 import type { Files } from '@sacty/contracts/worktree';
 import { describe, guideSource } from '@sacty/domain/job';
 import { inspectionReport } from '@sacty/domain/project';
@@ -74,10 +74,13 @@ interface Setup {
   denials?: Denial[];
   from?: string[];
   objects?: StoredObject[];
+  alternates?: Pinned['alternates'];
+  /** The agent that the attempt was reserved for. */
+  agent?: UsedAgent;
 }
 
-/** The consultation runs with Claude Code. */
-function settingsWith({ denials, skills: given }: Setup): Pinned {
+/** The consultation starts with Claude Code. */
+function settingsWith({ alternates, denials, skills: given }: Setup): Pinned {
   const plain = pinnedSettings(60);
   const material = given === undefined ? { rules: [], skills: {} } : packed(given).material;
   return {
@@ -85,6 +88,7 @@ function settingsWith({ denials, skills: given }: Setup): Pinned {
     backend: { ...plain.backend, workspace: 'task' },
     context: { respond: { ...material, denials } },
     roles: { respond: { agent: { provider: 'claude' }, auth: { mode: 'subscription' } } },
+    ...(alternates !== undefined && { alternates }),
   };
 }
 
@@ -164,6 +168,7 @@ function createWorld() {
         created: true,
         confirmed: true,
         dispatched: true,
+        ...(setup.agent !== undefined && { agent: setup.agent }),
       };
       stored = await tasks.save(stored, running, { event });
       const turn: Turn = { task: stored.task, pinned, settings, slots: 1 };
@@ -322,6 +327,22 @@ test('a quote from a file that the rules hide from its worker is not adopted', a
     await assert.rejects(hidden(response), { code: 'invalid' }, rule);
     const visible = await createWorld().consult({ ...setup, denials: harmless });
     assert.equal((await visible(response)).after, 'delivered', rule);
+  }
+});
+
+test('after a handover, a quote is judged by the rules of the side that has answered', async () => {
+  const codex: Assignment = { agent: { provider: 'codex' }, auth: { mode: 'subscription' } };
+  const cases: [ProviderName | undefined, boolean][] = [
+    [undefined, false],
+    ['claude', false],
+    ['codex', true],
+  ];
+  for (const [provider, adopted] of cases) {
+    const agent = provider && { provider, auth: 'subscription' as const };
+    const setup: Setup = { denials: [{ provider: 'claude', source: 'team/agents', rule: 'Read(./src/**)' }] };
+    const reply = await createWorld().consult({ ...setup, alternates: { respond: codex }, agent });
+    if (adopted) assert.equal((await reply(answer())).after, 'delivered');
+    else await assert.rejects(reply(answer()), { code: 'invalid' }, provider);
   }
 });
 

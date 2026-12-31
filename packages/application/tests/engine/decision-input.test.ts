@@ -38,12 +38,20 @@ function earlier(id: string): DecisionRecord {
 
 test('a decision answers every report and every earlier decision that still stands', async () => {
   const signal = { file: 'src/stock.mjs', line: 1, fact: '負数になる', impact: '誤表示', uncertainty: '' };
+  // The author left a version as it was, so it passed twice. A person has rejected one of the passes.
+  const passes = ['decide-3', 'decide-4'].map((id): DecisionRecord => ({
+    ...earlier(id),
+    judgment: { verdict: 'pass', action: '条件を満たします', responses: [] },
+  }));
   const { current, edit, request, problem } = await createWorld({
     changes: {
       ...judging,
       reports: reported({ acceptance: [signal] }),
-      decisions: [earlier('decide-1'), earlier('decide-2')],
-      feedback: [{ revision: 1, ref: 'decision-1', mode: 'reject', reason: '前提が違う' }],
+      decisions: [earlier('decide-1'), earlier('decide-2'), ...passes],
+      feedback: [
+        { revision: 1, ref: 'decision-1', mode: 'reject', reason: '前提が違う' },
+        { revision: 1, ref: 'decision-3', mode: 'reject', reason: '前提が違う' },
+      ],
     },
   });
   const { input } = await request();
@@ -55,7 +63,11 @@ test('a decision answers every report and every earlier decision that still stan
   assert.deepEqual([input.patch, input.evidence?.length], [version.patch, 2]);
   assert.deepEqual([input.author_note, input.repair_bases], [candidate.summary, undefined]);
 
-  // The author has left the version as it is, so the note is about an older request.
+  // The author has left the version as it is, so only the reason answers the last request.
+  const reply = '境界の例は 0 になります';
+  await edit((next) => void (next.candidate = { ...candidate, kept: 2, reply }));
+  assert.equal(decisionInput(current()).author_note, `差分を変更しなかった理由「${reply}」`);
+  // An earlier record holds no reason, and the summary is about an older request.
   await edit((next) => void (next.candidate = { ...candidate, kept: 2 }));
   assert.equal(decisionInput(current()).author_note, undefined);
   // Without all of the reports, there is nothing to decide yet.

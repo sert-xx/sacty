@@ -1,12 +1,14 @@
-import type { Pinned, Task, Version } from '@sacty/contracts/task';
+import type { Creator, Pinned, Task, Version } from '@sacty/contracts/task';
 import { caption } from '@sacty/domain/behavior';
 import { runningSettings } from '@sacty/domain/project';
+import { versionAuthor } from '@sacty/domain/switching';
 import { currentBehavior, orchestrated, withdrawals } from '@sacty/domain/task';
 
 import { ApplicationError, callPort } from '../errors.js';
-import { confirmPermission } from '../permission.js';
+import { confirmWithoutAgents } from '../permission.js';
 import { publicationFailure, type PublicationFailure, type Release } from '../ports.js';
 import { confirmedVersion } from '../release.js';
+import { requireSeparate, reservedRepositories } from '../separation.js';
 import type { Dependencies } from '../service.js';
 import type { StoredTask } from '../tasks.js';
 import { clear } from './operation.js';
@@ -36,20 +38,27 @@ const notStarted =
  * it, so both are the same call.
  *
  * The intention is stored first. An uncertain outcome keeps the task in the
- * publishing state, where only a reconciliation is possible.
+ * publishing state, where only a reconciliation is possible. The outcome belongs
+ * to whoever made this call, not to the person who approved the version.
  */
 export async function publish(
   deps: PublicationDependencies,
   stored: StoredTask,
+  by: Creator,
   signal?: AbortSignal,
 ): Promise<Task> {
   const { tasks, github, now } = deps;
   const { task } = stored;
   requireFinished(task, now());
   const pinned = await tasks.pinned(task);
-  const settings = await confirmPermission(deps, task, pinned, signal);
+  const settings = await confirmWithoutAgents(deps, task, pinned, signal);
   const version = await confirmedVersion({ tasks, settings: async () => settings }, task, signal);
+  // An interrupted call may have left a draft before the repository was registered. Only
+  // GitHub knows, so a reconciliation looks there, and the adapter creates nothing new.
+  if (task.state !== 'publishing') requireSeparate(version, task, pinned, settings);
   const release = await prepare(deps, task, pinned, version);
+  const reserved = reservedRepositories(version, task, pinned, settings);
+  if (reserved.length > 0) release.reserved = reserved;
   signal?.throwIfAborted();
 
   const started = now();
@@ -59,6 +68,7 @@ export async function publish(
   clear(intention, 'problem');
   const claimed = await tasks.save(stored, intention, {
     event: { kind: 'publishing', detail: '承認済みの差分と公開先を照合しています' },
+    by,
   });
 
   const next = structuredClone(claimed.task);
@@ -79,13 +89,13 @@ export async function publish(
     if (refusal === undefined && failure !== 'unknown') next.action_at = task.action_at;
     const { message } = next.problem;
     const kind = refusal === undefined ? 'publish_unconfirmed' : 'publish_failed';
-    await tasks.save(claimed, next, { event: { kind, detail: message } });
+    await tasks.save(claimed, next, { event: { kind, detail: message }, by });
     throw new ApplicationError('external', message, { cause: error });
   }
   next.state = 'published';
   next.published_url = url;
   const event = { kind: 'published', detail: 'ドラフト PR を確認しました' };
-  return (await tasks.save(claimed, next, { event })).task;
+  return (await tasks.save(claimed, next, { event, by })).task;
 }
 
 /** Without a stored outcome, the publication may still be running in another process. */
@@ -102,12 +112,12 @@ async function prepare(
   version: Version,
 ): Promise<Omit<Release, 'task'>> {
   // The login must not reach other content that the name of the image refers to by now.
-  const { project, backend, roles } = runningSettings(task, pinned);
+  const { project, backend } = runningSettings(task, pinned);
   const target = task.github ?? '';
   if (target === '' || project.github !== target || project.branch !== task.branch || version.patch === '') {
     throw new ApplicationError('not_ready');
   }
-  const release: Omit<Release, 'task'> = { project, version, author: roles.implement?.agent.provider };
+  const release: Omit<Release, 'task'> = { project, version, author: versionAuthor(task, pinned) };
   const record = task.decisions?.at(-1);
   if (orchestrated(task) && record !== undefined) {
     const behavior = currentBehavior(task);

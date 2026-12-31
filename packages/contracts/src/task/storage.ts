@@ -41,7 +41,14 @@ export interface Pinned {
   reserved_dirs?: Record<string, true>;
   backend: Backend;
   context: Bundle;
+  /** The agents that a task starts with. */
   roles: Partial<Record<Stage, Assignment>>;
+  /**
+   * The agents of the other provider for the same stages, if both were connected
+   * at intake. A provider that is connected later is never added. Which one has
+   * worked is part of the attempts, because a change here voids the evidence.
+   */
+  alternates?: Partial<Record<Stage, Assignment>>;
   /** In seconds. */
   timeout: number;
 }

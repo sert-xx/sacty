@@ -1,18 +1,21 @@
-import type { SharingMode, Task } from '@sacty/contracts/task';
+import type { Creator, SharingMode, Task } from '@sacty/contracts/task';
+import { sameTrials } from '@sacty/domain/task';
 
 import { ApplicationError } from '../errors.js';
 import { confirmTransfer, findOutput } from '../outputs.js';
 import type { Dependencies } from '../service.js';
 
 /**
- * Stops or resumes the use of a result by later tasks. The result itself stays
- * readable. A stop needs no settings, so that it is possible at any time.
+ * Stops or resumes the use of a result by later tasks. For a trial, this always
+ * concerns every trial of the same change. The result itself stays readable. A
+ * stop needs no settings, so that it is possible at any time.
  */
 export async function changeSharing(
   deps: Pick<Dependencies, 'tasks' | 'settings'>,
   ref: string,
   revision: number,
   mode: SharingMode,
+  by: Creator,
   signal?: AbortSignal,
 ): Promise<Task> {
   if (mode !== 'stop' && mode !== 'resume') throw new ApplicationError('invalid');
@@ -34,12 +37,12 @@ export async function changeSharing(
   }
 
   const next = structuredClone(task);
-  for (const candidate of next.outputs ?? []) {
-    if (candidate.ref !== ref) continue;
-    if (mode === 'stop') candidate.withdrawn = true;
-    else delete candidate.withdrawn;
+  for (const result of sameTrials(next, output)) {
+    if (mode === 'stop') result.withdrawn = true;
+    // A withdrawn log can still stop the one trial that ended with it.
+    else if ((result.holds ?? []).length === 0) delete result.withdrawn;
   }
   signal?.throwIfAborted();
   const detail = `成果 ${ref} の引き継ぎを${mode === 'stop' ? '停止' : '再開'}しました`;
-  return (await deps.tasks.save(stored, next, { event: { kind: 'sharing', detail } })).task;
+  return (await deps.tasks.save(stored, next, { event: { kind: 'sharing', detail }, by })).task;
 }

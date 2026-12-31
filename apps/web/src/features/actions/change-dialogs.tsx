@@ -3,7 +3,7 @@
 import { useId, useState } from 'react';
 import { Label } from '@/components/ui/label';
 import { type ActionDialogProps, ActionForm, sendFrom, useOpened } from './action-form';
-import { canRequestWithAmend, redirectModes } from './available';
+import { canRequestWithAmend, redirectModes, redirectNote } from './available';
 import { ACTION_LABELS, INTENTS } from './labels';
 import { Hint, NOTE_LIMIT, Quote, selectClass, TextField } from './parts';
 import { type AmendRequest, InputError } from './request';
@@ -146,9 +146,7 @@ export function RedirectDialog({ session }: ActionDialogProps) {
         limit={NOTE_LIMIT}
         placeholder="前提の訂正や、変更してほしい点"
       />
-      <Hint>
-        元の依頼と今回の補足を使ってやり直します。以前の成果は保存され、他の依頼の参照版は変わりません。開発は提案の承認後に始まります。
-      </Hint>
+      <Hint>{redirectNote(opened.task)}</Hint>
     </ActionForm>
   );
 }

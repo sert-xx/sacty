@@ -8,12 +8,13 @@ export type Decoder<T> = (node: Node, path: string) => T;
 
 type Schema<T> = { readonly [Name in keyof T]-?: Decoder<NonNullable<T[Name]>> };
 
-function at(path: string, name: string): string {
+/** The path of an entry for an error. A name in the wrong format could be anything, so it is not repeated. */
+export function at(path: string, name: string): string {
   const shown = namePattern.test(name) ? name : '（不正な名前）';
   return path === '' ? shown : `${path}.${shown}`;
 }
 
-function wrong(path: string, expected: string): Error {
+export function wrong(path: string, expected: string): Error {
   return new Error(`${path === '' ? '設定' : path} には${expected}を指定してください`);
 }
 

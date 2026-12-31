@@ -117,6 +117,25 @@ test('added checks that no task can use are reported and stop nothing', async (t
   assert.doesNotMatch(loaded.notices.join('\n'), /secret-check/);
 });
 
+test('a permission for a proposal that nobody can make is reported and stops nothing', async (t) => {
+  const { env, select } = await place(t);
+  const hosted = 'https://git.example.org/team/context.git';
+  const unread = 'https://github.com/example/unread.git';
+  const missing = 'https://github.com/example/missing.git';
+  const repositories = `repositories: ["${url}", "${hosted}"]`;
+  const proposals = `proposals: [git@github.com:Example/project-context, "${hosted}", "${unread}", "${missing}"]`;
+  const options = await select(`${connected}git_access: {${repositories}, ${proposals}}\n`);
+  const registered = json({ sacty: url, alias: url, hosted, unread });
+  const { notices, problems } = await loadSettings(options, { ...env, ...registered });
+  // Only the registration itself is wrong here, and one problem says so.
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^unread: .*git_access\.repositories/);
+  const unused = notices.filter((notice) => notice.includes('git_access.proposals'));
+  assert.equal(unused.length, 2);
+  assert.match(unused[0], /team\/context\.git は github\.com にない/);
+  assert.match(unused[1], /missing\.git: .*登録した Git にない/);
+});
+
 test('settings with projects stay as they were and never open the default file', async (t) => {
   const { env, register, select } = await place(t);
   await register('projects: [');
@@ -178,6 +197,45 @@ test('nothing starts without any project or with a selected file that is missing
   await assert.rejects(openService(missing, undefined, env), shows(/設定ファイル .* を読み取れません/));
   const both = { ...env, ...json({ sacty: url }), SACTY_CONFIG: join(dir, 'projects.yaml') };
   await assert.rejects(openService(options, undefined, both), shows(/同時に指定できません/));
+  await assert.rejects(stat(options.state), { code: 'ENOENT' });
+});
+
+test('the prices of the operator are read at the start and change nothing else', async (t) => {
+  const { env, select } = await place(t);
+  const options = await select(settings);
+  const prices = (value: object): NodeJS.ProcessEnv => ({ ...env, SACTY_PRICING_JSON: JSON.stringify(value) });
+  const { config: standard, notices } = await loadSettings(options, env);
+  assert.equal(standard.pricing?.common.codex['gpt-6.1-terra'].rates.input, 1);
+  assert.deepEqual(notices, []);
+
+  const loaded = await loadSettings(
+    options,
+    prices({
+      version: 1,
+      prices: { codex: { 'gpt-6.1-terra': { input: 0.8125 } } },
+      backends: { local: { claude: { 'claude-opus-5-6': { output: 16.0625 } } } },
+    }),
+  );
+  const { pricing, ...others } = loaded.config;
+  assert.ok(pricing);
+  assert.equal(pricing.common.codex['gpt-6.1-terra'].rates.input, 0.8125);
+  assert.equal(pricing.common.claude['claude-opus-5-6'].rates.output, 20);
+  assert.equal(pricing.backends?.local.claude['claude-opus-5-6'].rates.output, 16.0625);
+  // Neither an agent nor a permission depends on a price.
+  assert.deepEqual({ ...others, pricing: standard.pricing }, standard);
+  assert.deepEqual([loaded.problems, loaded.notices.length], [[], 1]);
+  assert.match(
+    loaded.notices[0],
+    /共通（gpt-6\.1-terra）、実行先 local（gpt-6\.1-terra、claude-opus-5-6）.*2026-12-30 版/,
+  );
+  assert.doesNotMatch(loaded.notices[0], /8125|0625/);
+
+  const unknown = prices({ version: 1, backends: { remote: {} } });
+  const expected = /SACTY_PRICING_JSON: backends\.remote は使えません.*local/;
+  await assert.rejects(openService(options, undefined, unknown), (error) => {
+    assert.match(describeFailure(error).message, expected);
+    return true;
+  });
   await assert.rejects(stat(options.state), { code: 'ENOENT' });
 });
 

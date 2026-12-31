@@ -40,6 +40,14 @@ export interface GitFile {
   pointer?: true;
 }
 
+/** A commit that changed something. The title is as somebody has written it. */
+export interface GitChange {
+  commit: string;
+  /** In milliseconds since the Unix epoch. */
+  at: number;
+  title: string;
+}
+
 export interface ReadOptions {
   /** Marks the pointers of Git LFS instead of failing, if a file may turn out to be unused. */
   pointers?: boolean;

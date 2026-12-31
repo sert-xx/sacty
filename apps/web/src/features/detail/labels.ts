@@ -193,6 +193,18 @@ export const REFUSALS: Names = {
   forbidden: '今の設定では許可されていない内容です',
 };
 
+/** 担当の AI を使えない保留。auth と limit は、別の担当に引き継がずに止めたもの。 */
+export const AGENT_STOPS: Names = {
+  providers_unavailable: '使える AI がないため止めました',
+  provider_auth: 'AI の認証を直す必要があります',
+  auth: 'AI の認証を直す必要があります',
+  provider_quota: 'AI の利用上限で止まりました',
+  limit: 'AI の利用上限で止まりました',
+  provider_model: '指定した AI のモデルを使えません',
+  provider_missing: 'AI の CLI が実行環境にありません',
+  unexpected_model: '指定と違うモデルが使われたため止めました',
+};
+
 export const EVENTS: Names = {
   created: '依頼を登録',
   proposal: '提案が完成',
@@ -209,8 +221,8 @@ export const EVENTS: Names = {
   observed: '観測を受領',
   overlap: '検証中に観測を開始',
   observation_unavailable: '一部の観測を保留',
-  amend_unchanged: '今の差分を再評価',
-  revise_unchanged: '今の差分を再評価',
+  amend_unchanged: '条件の変更に返答（差分は変更なし）',
+  revise_unchanged: '指摘に返答（差分は変更なし）',
   retry_observer: '観測を再取得',
   operation: '比較する操作を検討',
   operation_unavailable: '操作の提案を取得できず',
@@ -266,18 +278,51 @@ export const EVENTS: Names = {
   request: '工程の入力を確認',
   auth: '認証を確認',
   limit: '利用上限に到達',
+  handover: '担当を切り替え',
+  providers_unavailable: '使える AI がなく保留',
+  provider_auth: '認証を使えず',
+  provider_quota: '利用上限に到達',
+  provider_model: '指定のモデルを使えず',
+  provider_missing: 'CLI が見つからず',
+  unexpected_model: '指定と違うモデルを使用',
+  cli: 'CLI が失敗',
+  process: 'CLI を実行できず',
+  output_limit: '出力の上限で停止',
+  too_large: '結果が大きく保存できず',
+  deadline: '期限切れ',
   scope: '変更範囲を確認',
   unchanged: '変更なし',
   lost: '実行環境を確認',
   timeout: '時間切れ',
   turn_limit: 'ターン上限で停止',
+  redirect: '依頼を訂正',
+  delivered: '成果を保存',
+  sharing: '成果の引き継ぎを変更',
+  inspect: '登録した検査で点検',
+  inspected: '点検の結果',
+  inspection_context: '点検の結果を渡す範囲を決定',
+  inspection_unavailable: '点検を実行できず',
+  baseline: '変更前の検証に合格',
+  'baseline-failure': '変更前の検証に失敗あり',
+  rotate: '作業環境を作り直し',
+  reference: '参照する成果を確認',
+  usage: '使用量を記録できず',
+  usage_totals: '使用量の内訳なしで続行',
 };
 
+/**
+ * うまく進んだときに毎回残る定型の記録。主な出来事では省き、すべての実行記録で示す。
+ * 保留、警告、担当の切替を伝えることのある種類と、知らない種類は、ここに入れない。
+ */
 export const TECHNICAL_EVENTS: readonly string[] = [
   'reserved',
   'prepared',
+  'workspace',
+  'selection_workspace',
   'dispatch',
   'started',
   'running',
+  'overlap',
+  'retained',
   'cleaned',
 ];

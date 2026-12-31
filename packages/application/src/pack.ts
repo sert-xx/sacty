@@ -3,13 +3,14 @@
  * that its guidance names. Every environment of the task loads it once, and no
  * request carries it again.
  */
-import type { Bundle } from '@sacty/contracts/config';
+import type { Bundle, Config } from '@sacty/contracts/config';
 import { parseJson } from '@sacty/contracts/json';
 import { isStoreError, type Object as StoredObject } from '@sacty/contracts/store';
 import type { Pinned, Task } from '@sacty/contracts/task';
 import type { Files } from '@sacty/contracts/worktree';
 import { describeFiles, packDigest } from '@sacty/domain/job';
 import { lookup } from '@sacty/domain/policy/shape';
+import { holdsPack } from '@sacty/domain/project';
 
 import { ApplicationError } from './errors.js';
 import { evidence } from './evidence.js';
@@ -26,6 +27,18 @@ export function packOf(context: Bundle): string | undefined {
 }
 
 /**
+ * The backends that accept requests with this guidance, the default one first.
+ * Undefined if the guidance has no pack or if every backend can hold it.
+ */
+export function packBackends({ backends = {}, defaults }: Config, stages: Bundle): string[] | undefined {
+  if (packOf(stages) === undefined) return undefined;
+  const names = Object.keys(backends).sort();
+  const able = names.filter((name) => holdsPack(backends[name]));
+  if (able.length === names.length) return undefined;
+  return able.sort((a, b) => Number(b === defaults.backend) - Number(a === defaults.backend));
+}
+
+/**
  * Prepares the packs of a new task for its first save, including those of every
  * option that can still be chosen. `packs` has the files by their digest.
  */
@@ -35,7 +48,7 @@ export function packObjects(
 ): StoredObject[] {
   const options = Object.values(selection?.contexts ?? {}).map(({ stages }) => stages);
   const named = new Set([context, ...options].flatMap((bundle) => packOf(bundle) ?? []));
-  if (named.size > 0 && backend.workspace !== 'task') throw new ApplicationError('scope', packUnsupported);
+  if (named.size > 0 && !holdsPack(backend)) throw new ApplicationError('scope', packUnsupported);
   return [...named].map((pack) => {
     const files = lookup(packs, pack);
     if (files === undefined || !identifies(pack, files)) {

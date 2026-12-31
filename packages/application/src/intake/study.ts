@@ -28,7 +28,7 @@ const instructions = [
 export async function deriveLesson(
   deps: Pick<Dependencies, 'tasks'>,
   task: Task,
-  { ref, note }: LearnRequest,
+  { ref, note, recipients }: LearnRequest,
   signal?: AbortSignal,
 ): Promise<Pick<Submission, 'input' | 'study'>> {
   const entry = await original(deps, task, ref, signal);
@@ -47,6 +47,7 @@ export async function deriveLesson(
     backend,
     environment: defined ? undefined : environment,
     from: [source.trial],
+    recipients,
   });
   return { input, study: createStudy(entry) };
 }

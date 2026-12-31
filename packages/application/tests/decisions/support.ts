@@ -2,7 +2,7 @@ import type { Agent, Auth, Config } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { DecisionRecord, Judgment } from '@sacty/contracts/policy';
 import type { Object as StoredObject } from '@sacty/contracts/store';
-import type { Action, Attempt, Pinned, PinnedProject, Task, Version } from '@sacty/contracts/task';
+import type { Action, Attempt, Creator, Pinned, PinnedProject, Task, Version } from '@sacty/contracts/task';
 import { bindObservation, observerLenses } from '@sacty/domain/policy';
 import { judgmentBasis, target } from '@sacty/domain/task';
 import { recordVerification } from '@sacty/domain/verification';
@@ -133,7 +133,12 @@ export function createWorld(project: PinnedProject = stock) {
     keep,
 
     /** A version whose checks passed and that the orchestrator has judged. */
-    judged(changes: Partial<Task> = {}, judgment: Partial<Judgment> = {}): Promise<Task> {
+    judged(
+      changes: Partial<Task> = {},
+      judgment: Partial<Judgment> = {},
+      edited: Version = version,
+    ): Promise<Task> {
+      const content = digest(edited);
       const checks = project.checks.map((command) => ({
         command,
         exit: 0,
@@ -146,18 +151,19 @@ export function createWorld(project: PinnedProject = stock) {
         stage: 'decide',
         candidate: {
           id: 'edit',
-          digest: digest(version),
-          paths: ['src/stock.ts'],
+          digest: content,
+          paths: Object.keys(edited.delta).sort(),
           added: 1,
           deleted: 0,
           summary: '0 を表示する',
         },
         checks,
-        checked: digest(version),
+        checked: content,
         check_seal: digest(checks),
         ...changes,
       });
-      const { verification } = recordVerification({ ...next, active: attempt }, checks, undefined);
+      const active = { ...attempt, digest: content };
+      const { verification } = recordVerification({ ...next, active }, checks, undefined);
       next.verifications = [verification];
       const reports = observerLenses().map((lens) =>
         bindObservation({ summary: '確認しました', signals: [] }, lens, target(next)),
@@ -166,20 +172,26 @@ export function createWorld(project: PinnedProject = stock) {
       const decision: DecisionRecord = {
         id: 'decide',
         candidate_id: 'edit',
-        digest: digest(version),
+        digest: content,
         ...judgmentBasis(next, []),
         judgment: { verdict: 'pass', action: '条件を満たします', responses: [], ...judgment },
       };
       next.decisions = [decision];
       return keep(next, [
-        evidence('version/edit', version),
-        evidence('checks/verify', { digest: digest(version), checks }),
+        evidence('version/edit', edited),
+        evidence('checks/verify', { digest: content, checks }),
         evidence('decision/decide', decision),
       ]);
     },
 
-    act(task: Task, action: Omit<Action, 'revision'>, signal?: AbortSignal): Promise<Task> {
-      return decisions.act(task.id, { ...action, revision: task.revision }, signal);
+    /** The person who made the request acts, unless a test names another one. */
+    act(
+      task: Task,
+      action: Omit<Action, 'revision'>,
+      signal?: AbortSignal,
+      by: Creator = requester,
+    ): Promise<Task> {
+      return decisions.act(task.id, { ...action, revision: task.revision }, by, signal);
     },
   };
 }

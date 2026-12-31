@@ -7,7 +7,7 @@ import { orchestrated, withdrawn } from '@sacty/domain/task';
 import { ApplicationError } from './errors.js';
 import { fixedContext } from './fixed-context.js';
 import { checkSources } from './outputs.js';
-import { confirmPermission } from './permission.js';
+import { confirmWithoutAgents } from './permission.js';
 import type { Settings } from './ports.js';
 import type { Dependencies } from './service.js';
 
@@ -67,7 +67,7 @@ export async function confirmShareable(
   signal?: AbortSignal,
 ): Promise<Settings> {
   const { pinned } = await fixedContext(deps.tasks, task);
-  const settings = await confirmPermission(deps, task, pinned, signal);
+  const settings = await confirmWithoutAgents(deps, task, pinned, signal);
   const { internal } = await checkSources({ tasks: deps.tasks, settings: async () => settings }, task, signal);
   const { inspections = [] } = pinned.project;
   if (internal || inspections.length > 0) throw new ApplicationError('sharing');

@@ -439,6 +439,28 @@ test('a repair that did not hold is pointed out to the author', async () => {
   assert.match(task.check_notes?.at(-1) ?? '', /総合判断 1/);
 });
 
+test('a note about an earlier decision ends with it, but one about the checks stays', async () => {
+  const skipped = '検証 1 で 3 件中 1 件がスキップされました。';
+  const spent = { reworks: 2, max_reworks: 2, check_notes: [skipped] };
+  const { deps, observed, judge, edit } = await createWorld({
+    ...past,
+    changes: { ...past.changes, ...spent },
+  });
+  await observed();
+  const stopped = await judge(ruling({ verdict: 'change', corrections: [correction] }));
+  assert.equal(stopped.problem?.code, 'rework_limit');
+  assert.equal(stopped.check_notes?.length, 2);
+  assert.match(stopped.check_notes?.[1] ?? '', /総合判断 1/);
+
+  // The author explains why the version stays as it is, and the next decision agrees.
+  const reply = '0 と表示されます';
+  await edit((next) => void (next.candidate = { ...candidate, kept: next.revision + 1, reply }));
+  const passed = await judge(ruling());
+  assert.deepEqual([passed.after, passed.check_notes], ['ready', [skipped]]);
+  const { trial } = await loadArtifact(deps, 'stock', passed.outputs?.at(-1)?.ref ?? '');
+  assert.deepEqual(trial?.notes, [skipped]);
+});
+
 test('a carried problem needs an answer and its unaltered original', async () => {
   const carried: Setup = { ...past, changes: { ...past.changes, carry_corrections: true } };
   const answer = (use: 'keep' | 'dismiss') =>

@@ -4,18 +4,32 @@ import type { Command, CommandContext } from './command.js';
 import { invalid, splitTask } from './extra/arguments.js';
 import { printJson, printLines } from './extra/output.js';
 import { CommandOptions } from './options.js';
+import { costLines } from './show/costs.js';
 import { detailLines } from './show/detail.js';
 import { changeLines, guidanceLines } from './show/guidance.js';
 
 export const show: Command = {
-  usage: 'show ID\nshow ID -context [-compare]',
+  usage: [
+    'show ID',
+    'show ID -costs',
+    'show ID -context [-compare]',
+    '-costs は、試行ごとの担当、結果、使用量、標準 API の単価で換算した額と、その根拠です。遠隔でも同じ表示です。',
+  ].join('\n'),
   async run(args, context) {
     const [id, rest] = splitTask(args);
     const options = new CommandOptions();
     const guidance = options.flag('context');
     const compare = options.flag('compare');
+    const costs = options.flag('costs');
     options.parse(rest);
     const { service, signal } = context;
+    if (costs.value) {
+      if (guidance.value || compare.value) throw invalid('-costs は show ID -costs の形で指定してください');
+      const detail = await service.detail(id, signal);
+      if (context.json) printJson(context, { cost: detail.cost, attempts: detail.task.attempts });
+      else printLines(context, costLines(detail));
+      return;
+    }
     if (compare.value) {
       if (!guidance.value) throw invalid('-compare は show ID -context -compare の形で指定してください');
       const changes = await service.decisionChanges(id, signal);

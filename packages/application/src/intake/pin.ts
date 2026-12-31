@@ -32,7 +32,11 @@ export function fixSettings(
   const { project, backend, registered } = place;
   const option = environments?.options.at(0);
   const environment = option && environments && profileOf(environments, option);
-  const roles = Object.entries(agents).map(([name, agent]) => [name, assignmentOf(config, agent)] as const);
+  const { alternates, providers } = config;
+  const assign = (known: Config['agents']): Pinned['roles'] =>
+    Object.fromEntries(
+      Object.entries(agents).map(([name, agent]) => [name, assignmentOf(known, providers, agent)]),
+    );
   return compact<Pinned>({
     selection: choosing && environments ? fixOptions(environments, stage, project.checks) : undefined,
     environment,
@@ -46,7 +50,8 @@ export function fixSettings(
     // Until the choice has been made, only the image of the backend is certain.
     backend: choosing || !environment ? baseBackend(place) : { ...backend, image: environment.image },
     context: rules.stages,
-    roles: Object.fromEntries(roles),
+    roles: assign(config.agents),
+    alternates: alternates && assign(alternates),
     timeout: config.defaults.timeout_seconds,
   });
 }
@@ -91,7 +96,7 @@ export function assignAgents({ defaults }: Config, { stage, choosing }: Route): 
   return names;
 }
 
-function assignmentOf({ agents, providers }: Config, name: string): Assignment {
+function assignmentOf(agents: Config['agents'], providers: Config['providers'], name: string): Assignment {
   const agent = lookup(agents, name);
   const provider = agent && lookup(providers, agent.provider);
   if (agent === undefined || provider === undefined) throw new ApplicationError('settings');

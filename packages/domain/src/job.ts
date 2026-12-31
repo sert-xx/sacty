@@ -20,7 +20,15 @@ export {
   orderedAnswers,
 } from './job/reference.js';
 export { supportsDiscovery, supportsEnvironment, validateRequest } from './job/request.js';
-export { addUsage, biomeConfig, fail, touchesBiomeConfig, validateResult, validUsage } from './job/result.js';
+export {
+  addUsage,
+  biomeConfig,
+  fail,
+  touchesBiomeConfig,
+  validateResult,
+  validDetails,
+  validUsage,
+} from './job/result.js';
 export { sampleKey, validSample } from './job/sample.js';
 export {
   describe,

@@ -142,6 +142,20 @@ export function redirectModes(task: Task): { modes: Intent[]; initial: Intent } 
   return { modes, initial: modes.find((mode) => mode === wanted) ?? modes[0] ?? 'ask' };
 }
 
+/**
+ * 訂正しても作業環境は決まらない。登録したプロジェクトの相談では、届いた提案を承認できるように案内しない。
+ * 点検や、成果を引き継いだ開発の提案には作業環境があり、承認できる。
+ */
+export function redirectNote({ definition, environment, notes_only: notes, study }: Task): string {
+  const kept =
+    '元の依頼と今回の補足を使ってやり直します。以前の成果は保存され、他の依頼の参照版は変わりません。';
+  // 開発の提案を選べない依頼では、開発への進み方を示さない。
+  if (notes || study) return kept;
+  return definition && !environment
+    ? `${kept}この依頼に届く提案は承認できません。開発に進むときは、届いた成果の「${ACTION_LABELS.follow}」を使います。`
+    : `${kept}開発は提案の承認後に始まります。`;
+}
+
 // 入力欄の見出しにする質問。
 export function questionFor(kind: DirectionKind | 'approve', detail: Detail): string {
   const { task, judgment } = detail;

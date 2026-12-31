@@ -9,7 +9,7 @@ import { ApplicationError } from '../errors.js';
 import type { Dependencies } from '../service.js';
 import { beginPlan, checkpoint } from '../transitions.js';
 import { answerKey, remember } from './answers.js';
-import type { Operation, Outcome } from './operation.js';
+import { renew, type Operation, type Outcome } from './operation.js';
 
 /**
  * Divides the remaining work again. The approved proposal and the criteria stay
@@ -29,6 +29,7 @@ export async function replan(
     throw new ApplicationError('invalid', '理由に使えない文字があります。通常の文章で入力してください');
   }
   next.state = 'queued';
+  renew(next);
   return { detail: '残作業の分担を見直します', objects };
 }
 

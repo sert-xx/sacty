@@ -1,6 +1,7 @@
 import { ApiError } from '@/lib/api';
 import { lookup } from '@/lib/lookup';
 import { initialProject, projectNames, registration } from '@/lib/projects';
+import { recipientNote } from '@/lib/recipients';
 import type {
   Catalog,
   CatalogBackend,
@@ -19,6 +20,7 @@ import {
   needsCode,
   onlyTarget,
   readIssueUrl,
+  takesPack,
   type Targets,
   targetsOf,
 } from './registered';
@@ -80,8 +82,12 @@ export interface RegisteredPlan extends Targets {
   repositories: Record<string, string>;
   /** 確認した内容の識別値。空なら、まだ確認できていない。 */
   preview: string;
+  /** 識別値が含む AI の送信先。設定の一覧とは読んだ時が違うので、こちらを見せる。 */
+  recipients: Catalog['recipients'];
   /** 規約を読めない理由。ある間は受け付けられない。 */
   unready: string;
+  /** 使うスキルの補助ファイルを渡せない、今の実行先。空なら、そのまま使える。 */
+  unfit: string;
 }
 
 export type FieldName =
@@ -318,7 +324,9 @@ function settleRegistered(
       scope: defined?.allowed_paths ?? [],
       repositories,
       preview: preview?.preview ?? '',
+      recipients: preview?.recipients,
       unready: preview?.context_fault?.message ?? '',
+      unfit: preview && !takesPack(preview, backend) ? backend : '',
     },
   };
 }
@@ -376,11 +384,33 @@ export function surveyPath(project: string, target: string, backend: string): st
   return `/api/projects/${encodeURIComponent(project)}/survey${query ? `?${query}` : ''}`;
 }
 
+/**
+ * 登録したプロジェクトの相談は作業環境を決めずに受け付けるので、出た提案を承認できない。
+ * 開発と決めている人が依頼をやり直さずに済むよう、送る前に選ぶ種類を示す。
+ */
 export function modeNote(plan: Plan): string {
+  if (plan.registered && plan.mode === 'ask') {
+    const reading = plan.notes ? '依頼文・規約・資料だけを使い、コードは取得しません。' : '';
+    // 使える作業対象がなければ開発の種類は候補にないので、選ぶようには案内しない。
+    if (!plan.modes.includes('plan'))
+      return `${reading}調査や企画などの成果を返します。今は開発に使える作業対象がありません。`;
+    return `${reading}開発すると決まっているなら、種類で「${modeLabels.plan}」を選んでください。自動で選ぶと提案までで終わり、開発には新しい依頼が必要です。`;
+  }
   if (plan.notes && plan.registered)
     return '依頼文・規約・資料だけを使い、コードは取得しません。開発に進むときは、できた成果から作業対象を選んで依頼します。';
   if (plan.notes) return '依頼文と資料だけを使います。コードは変更できません。';
   return modeNotes[plan.mode];
+}
+
+const callsAgent = (plan: Plan): boolean => !plan.preparing && plan.mode !== 'inspect';
+
+/** この依頼を受け取り得る AI。AI を呼び出さない種類と、デモ応答だけで動く依頼では空文字列。 */
+export function sendNote({ recipients }: Pick<Catalog, 'recipients'>, plan: Plan): string {
+  if (!plan.project || !callsAgent(plan)) return '';
+  const note = recipientNote(plan.registered ? plan.registered.recipients : recipients);
+  if (!note || !plan.demo) return note;
+  // 作業環境のイメージは実行先のものに代わる。デモ用でなければ、実際の AI に送る。
+  return plan.registered || plan.environments.length ? `デモ用でない作業環境では、${note}` : '';
 }
 
 export function backendLabel(catalog: Catalog, name: string): string {
@@ -525,6 +555,11 @@ export function check(draft: Draft, plan: Plan): Problem | null {
       : `選んでいた${label} ${name} は、今は使えません。選び直してください。`;
     return { field, message };
   }
+  if (plan.registered?.unfit)
+    return {
+      field: 'backend',
+      message: `実行先 ${plan.registered.unfit} には、使うスキルの補助ファイルを渡せません。別の実行先を選んでください。`,
+    };
   const found = plan.registered ? checkTarget(draft, plan, plan.registered) : null;
   if (found) return found;
   if (plan.preparing) return null;
@@ -553,12 +588,15 @@ export function check(draft: Draft, plan: Plan): Problem | null {
 export function toInput(catalog: Catalog, draft: Draft, plan: Plan): NewTaskInput {
   const { registered } = plan;
   const input: NewTaskInput = { project: plan.project, mode: plan.mode, backend: plan.backend };
+  // どちらも、見た内容か送信先が今と違えば、サーバーが受け付けずに知らせる。
   if (registered) {
-    // 規約は登録した Git で決まる。見た内容と違えば、サーバーが受け付けずに知らせる。
+    // 規約は登録した Git で決まる。識別値は、規約のほかに送信先も含む。
     input.preview = registered.preview;
     if (registered.target) input.target = registered.target;
   } else {
     input.context = plan.context;
+    // 「送信先なし」も見せた内容なので、空の一覧のまま送る。
+    if (catalog.recipients && callsAgent(plan)) input.recipients = catalog.recipients;
   }
   if (plan.environment) input.environment = plan.environment;
   if (!catalog.orchestrator) input.lenses = ['acceptance', ...draft.lenses];

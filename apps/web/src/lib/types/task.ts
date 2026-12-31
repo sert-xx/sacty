@@ -2,6 +2,7 @@
 
 import type {
   Attempt as StoredAttempt,
+  AttemptRecord as StoredAttemptRecord,
   BehaviorRun as StoredBehaviorRun,
   Detail as StoredDetail,
   Task as StoredTask,
@@ -25,24 +26,31 @@ export type {
   Signal,
   Verdict,
 } from '@sacty/contracts/policy';
-export type { Event as HistoryEvent } from '@sacty/contracts/store';
 export type {
   Action as ActionInput,
   ActionKind,
   Candidate,
   Comparison as ExampleComparison,
+  CostGap,
+  CostSummary,
   EnvironmentImage,
+  Exchange,
+  HistoryEvent,
   Input as TaskInput,
   Match as RecordMatch,
   NewInput as NewTaskInput,
   Part,
   Preparation,
+  PricedUsage,
   QuoteChange,
+  RecordedStatus,
   ScheduleRecord,
   SourceChange,
   SourceOutline,
   TestEdit,
   Traffic,
+  UsageRecord,
+  UsedAgent,
   Withdrawal,
 } from '@sacty/contracts/task';
 
@@ -52,6 +60,12 @@ export type {
 
 /** 実行中の処理。担当と経過時間の表示にだけ使う。 */
 export type Attempt = Pick<StoredAttempt, 'lens' | 'verify_id' | 'part' | 'started' | 'deadline'>;
+
+/** 終わった AI の試行。code は、結果を採用しなかった理由で、採用した試行では省略される。 */
+export type AttemptRecord = Pick<
+  StoredAttemptRecord,
+  'id' | 'revision' | 'stage' | 'lens' | 'part' | 'agent' | 'started' | 'code' | 'usage'
+>;
 
 /** 検証の番号は 1 始まり。failed は最初に失敗した番号で、すべて成功なら省略される。 */
 export type Verification = Pick<
@@ -169,6 +183,8 @@ type TaskFields = Pick<
 export interface Task extends TaskFields {
   active?: Attempt;
   peers?: Attempt[];
+  /** 終わった順。試行ごとの記録を始める前に受け付けた依頼では省略される。 */
+  attempts?: AttemptRecord[];
   verifications?: Verification[];
   measuring?: BehaviorRun;
   behavior?: BehaviorRun[];

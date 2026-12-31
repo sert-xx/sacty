@@ -46,7 +46,9 @@ const brief = { goal: '目的', criteria: ['条件'], approach: ['方針'], excl
 const approve = { kind: 'approve', note: '', revision: 2, brief };
 const amend = { kind: 'amend', note: '', revision: 4, criterion: '条件', replace: 1, implement_now: true };
 const feedback = { revision: 4, ref: 'check-1', mode: 'watch', reason: '再発を確認' };
-const learn = { revision: 4, ref: 'decision-1', note: '' };
+const recipients = [{ provider: 'codex', auth: 'subscription' }];
+const shown = { ...input, recipients };
+const learn = { revision: 4, ref: 'decision-1', note: '', recipients };
 const lookup = { ref: 'check-1', diff: true };
 const edit = { profile: 'team', layer: 'team', commit: 'a'.repeat(40), file: 'rules.md', text: '本文' };
 const knowledge = { revision: 4, layer: 'team', name: 'stock', preview: 'b'.repeat(64) };
@@ -70,40 +72,41 @@ test('every operation of the console reaches the service with its input', async 
     ['GET /api/tasks', undefined, 200, ['rows', 500]],
     ['POST /api/tasks', input, 201, ['create', input, 'request-1', creator]],
     ['POST /api/tasks', imported, 201, ['create', imported, 'request-1', creator]],
+    ['POST /api/tasks', shown, 201, ['create', shown, 'request-1', creator]],
     [`GET /api/tasks/${id}`, undefined, 200, ['detail', id]],
-    [`POST /api/tasks/${id}/actions`, approve, 200, ['act', id, approve]],
-    [`POST /api/tasks/${id}/actions`, amend, 200, ['act', id, amend]],
+    [`POST /api/tasks/${id}/actions`, approve, 200, ['act', id, approve, creator]],
+    [`POST /api/tasks/${id}/actions`, amend, 200, ['act', id, amend, creator]],
     [`GET /api/tasks/${id}/context`, undefined, 200, ['snapshotContext', id]],
     [`GET /api/tasks/${id}/context/changes`, undefined, 200, ['decisionChanges', id]],
     [`POST /api/tasks/${id}/recall`, lookup, 200, ['recall', id, lookup]],
     [`POST /api/tasks/${id}/recall`, {}, 200, ['recall', id, {}]],
-    [`POST /api/tasks/${id}/feedback`, feedback, 200, ['annotate', id, feedback]],
+    [`POST /api/tasks/${id}/feedback`, feedback, 200, ['annotate', id, feedback, creator]],
     [`POST /api/tasks/${id}/learn`, learn, 201, ['learn', id, learn, 'request-1', creator]],
     [`POST /api/tasks/${id}/pages/preview`, { target: 'guide' }, 200, ['previewPage', id, 'guide']],
     [
       `POST /api/tasks/${id}/pages/publish`,
       { target: 'guide', revision: 4, preview: 'digest' },
       200,
-      ['publishPage', id, 4, 'guide', 'digest'],
+      ['publishPage', id, 4, 'guide', 'digest', creator],
     ],
     [
       `POST /api/tasks/${id}/pages/reconcile`,
       { revision: 4, page_id: 'page-1' },
       200,
-      ['reconcilePage', id, 4, 'page-1'],
+      ['reconcilePage', id, 4, 'page-1', creator],
     ],
-    [`POST /api/tasks/${id}/pages/release`, release, 200, ['releasePage', id, release]],
+    [`POST /api/tasks/${id}/pages/release`, release, 200, ['releasePage', id, release, creator]],
     [`GET /api/artifacts/${encodeURIComponent(ref)}`, undefined, 200, ['artifact', '', ref]],
     [`GET /api/artifacts/${ref}`, undefined, 200, ['artifact', '', ref]],
     [
       `POST /api/artifacts/${encodeURIComponent(ref)}/sharing`,
       { revision: 4, mode: 'stop' },
       200,
-      ['sharing', ref, 4, 'stop'],
+      ['sharing', ref, 4, 'stop', creator],
     ],
     ['GET /api/admin/contexts/team', undefined, 200, ['contextFiles', 'team']],
     ['POST /api/admin/context-edit', edit, 200, ['editContext', edit]],
-    [`POST /api/admin/tasks/${id}/knowledge`, knowledge, 200, ['proposeKnowledge', id, knowledge]],
+    [`POST /api/admin/tasks/${id}/knowledge`, knowledge, 200, ['proposeKnowledge', id, knowledge, creator]],
   ];
   for (const [line, body, status, call] of cases) {
     calls.length = 0;
@@ -268,6 +271,49 @@ test('the creator is the person who logged in, whatever the request claims', asy
   assert.equal(calls.length, 1);
 });
 
+test('every operation on a task belongs to the person who logged in for it', async (t) => {
+  const { calls, service: recorded } = recorder({ id });
+  const send = await start(t, { service: recorded, settings: oidc });
+  const knownAs = async (subject: string): Promise<Creator> => {
+    const me = await send({ line: 'GET /api/me', headers: loginHeaders(subject) });
+    return JSON.parse(me.body) as Creator;
+  };
+  const operations: Exchange[] = [
+    { line: `POST /api/tasks/${id}/actions`, body: approve },
+    { line: `POST /api/tasks/${id}/feedback`, body: feedback },
+    { line: `POST /api/artifacts/${ref}/sharing`, body: { revision: 4, mode: 'stop' } },
+    {
+      line: `POST /api/tasks/${id}/pages/publish`,
+      body: { target: 'guide', revision: 4, preview: 'digest' },
+    },
+    { line: `POST /api/tasks/${id}/pages/reconcile`, body: { revision: 4, page_id: '' } },
+    { line: `POST /api/tasks/${id}/pages/release`, body: release },
+    { line: `POST /api/admin/tasks/${id}/knowledge`, body: knowledge },
+  ];
+  for (const subject of ['subject-1', 'subject-2']) {
+    const person = await knownAs(subject);
+    const headers = { ...loginHeaders(subject), 'X-Forwarded-User': 'subject-3', 'X-Kouba-Admin': admin };
+    for (const { line, body } of operations) {
+      calls.length = 0;
+      assert.equal((await send({ line, body, headers })).status, 200, line);
+      assert.deepEqual(
+        calls.map((call) => call.at(-1)),
+        [person],
+        line,
+      );
+      // The credentials and the subject end at the gate.
+      assert.doesNotMatch(JSON.stringify(calls), /subject-|issuer|synthetic/);
+
+      for (const claim of [{ by: creator }, { acts: [{ revision: 5, by: creator }] }]) {
+        const claimed = await send({ line, body: { ...(body as object), ...claim }, headers });
+        assert.equal(claimed.status, 400, line);
+      }
+      assert.equal(calls.length, 1, line);
+    }
+  }
+  assert.notEqual((await knownAs('subject-1')).id, (await knownAs('subject-2')).id);
+});
+
 test('a request of a page that another person opened is refused', async (t) => {
   const { calls, service: recorded } = recorder({ id });
   const send = await start(t, { service: recorded, settings: oidc });
@@ -317,6 +363,9 @@ test('ambiguous or unknown input starts nothing', async (t) => {
     ['POST /api/tasks', { ...imported, issue_url: 42 }],
     ['POST /api/tasks', { ...imported, preview: null }],
     ['POST /api/tasks', { ...imported, issue_author: creator }],
+    ['POST /api/tasks', { ...input, recipients: null }],
+    ['POST /api/tasks', { ...input, recipients: [{ provider: 'codex' }] }],
+    ['POST /api/tasks', { ...input, recipients: [{ provider: 'other', auth: 'api-key' }] }],
     [actions, { state: 'approved', kind: 'publish', revision: 1 }],
     [actions, { kind: 'accept' }],
     [actions, { kind: 'merge', revision: 1 }],

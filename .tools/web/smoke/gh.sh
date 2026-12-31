@@ -1,14 +1,14 @@
 #!/bin/sh
 # Stands in for GitHub. It keeps what would be sent next to itself and never
 # connects. Creating a branch or a PR loses its reply, so the caller has to look
-# it up. Only a branch or a draft that was really sent can be found.
+# it up. Besides main, only a branch or a draft that was really sent can be found.
 set -eu
 d=$(dirname "$0")
 base=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 tree=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 new=cccccccccccccccccccccccccccccccccccccccc
 head=dddddddddddddddddddddddddddddddddddddddd
-sent() { grep -qsF "$2" "$d/$1" || exit 1; }
+sent() { grep -qsF "$2" "$d/$1"; }
 case "$1-$2" in
 api---hostname)
   case "$4" in
@@ -23,18 +23,25 @@ api---hostname)
   git/trees) cat >"$d/patch"; printf '{"sha":"%s"}' "$new";;
   git/commits) cat >"$d/commit"; printf '{"sha":"%s"}' "$head";;
   git/refs) cat >"$d/refs"; exit 1;;
-  git/ref/heads/sacty-v2/context-*)
-    ref=refs/${endpoint#git/ref/}
-    sent refs "\"ref\":\"$ref\""
-    printf '{"ref":"%s","object":{"type":"commit","sha":"%s"}}' "$ref" "$head";;
-  git/commits/"$head") printf '{"sha":"%s","tree":{"sha":"%s"},"parents":[{"sha":"%s"}]}' "$head" "$new" "$base";;
+  git/matching-refs/heads/main) printf '[{"ref":"refs/heads/main","object":{"type":"commit","sha":"%s"}}]' "$base";;
+  git/matching-refs/heads/sacty-v2%2Fcontext-*)
+    ref=refs/heads/sacty-v2/context-${endpoint##*-}
+    if sent refs "\"ref\":\"$ref\""; then
+      printf '[{"ref":"%s","object":{"type":"commit","sha":"%s"}}]' "$ref" "$head"
+    else
+      printf '[]'
+    fi;;
+  git/commits/"$head")
+    message=$(sed -n 's/.*"message":"\([^"]*\)".*/\1/p' "$d/commit")
+    printf '{"sha":"%s","tree":{"sha":"%s"},"parents":[{"sha":"%s"}],"message":"%s"}' "$head" "$new" "$base" "$message";;
   pulls) cat >"$d/pr"; exit 1;;
-  'pulls?state=open&head=example%3Asacty-v2%2Fcontext-'*)
+  'pulls?state=all&head=example%3Asacty-v2%2Fcontext-'*)
     branch=sacty-v2/context-${endpoint##*-}
-    sent pr "\"head\":\"$branch\""
-    sent pr '"base":"main"'
-    sent pr '"draft":true'
-    printf '[{"number":7,"html_url":"https://github.com/example/study/pull/7","state":"open","draft":true,"head":{"ref":"%s","sha":"%s","repo":{"full_name":"example/study"}},"base":{"ref":"main"}}]' "$branch" "$head";;
+    if sent pr "\"head\":\"$branch\"" && sent pr '"base":"main"' && sent pr '"draft":true'; then
+      printf '[{"number":7,"html_url":"https://github.com/example/study/pull/7","state":"open","merged_at":null,"draft":true,"head":{"ref":"%s","sha":"%s","repo":{"full_name":"example/study"}},"base":{"ref":"main","repo":{"full_name":"example/study"}}}]' "$branch" "$head"
+    else
+      printf '[]'
+    fi;;
   *) exit 3;;
   esac;;
 *) exit 4;;

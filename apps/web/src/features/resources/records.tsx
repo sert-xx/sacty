@@ -5,7 +5,8 @@ import { type FormEvent, type RefObject, useEffect, useRef, useState } from 'rea
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { Api } from '@/lib/api';
-import type { FeedbackMode, Journal, RecallQuery, Recollection, Task } from '@/lib/types';
+import { recipientNote } from '@/lib/recipients';
+import type { Catalog, FeedbackMode, Journal, RecallQuery, Recollection, Task } from '@/lib/types';
 import {
   decisionSource,
   feedbackHelp,
@@ -128,6 +129,8 @@ export function useRecords(api: Api, task: string): Records {
 interface Shared {
   api: Api;
   records: Records;
+  /** 新しい依頼を受け取り得る AI。 */
+  recipients: Catalog['recipients'];
   notify: (message: string) => void;
   refresh: () => void;
   select: (id: string) => void;
@@ -228,21 +231,26 @@ function FeedbackForm({
   );
 }
 
-function StudyForm({ api, records, notify, refresh, select, journal, entry }: Shared & Opened) {
+function StudyForm({ api, records, recipients, notify, refresh, select, journal, entry }: Shared & Opened) {
   const operation = useOperation();
   const [note, setNote] = useState('');
+  // 知識案は今の設定で動く。元の依頼がデモでも、実際の AI に送ることがある。
+  const receiving = recipientNote(recipients);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void operation.run(async () => {
       const key = records.studyKey(journal.id, entry.ref);
       try {
-        const created = await requestStudy(api, journal, entry.ref, note, key);
+        const created = await requestStudy(api, journal, entry.ref, note, key, recipients);
         notify('知識案を依頼しました');
         if (operation.mounted()) select(created.id);
         refresh();
       } catch (error) {
-        // 記録の版だけを取り直す。key は変えず、受付済みなら同じ依頼として扱う。
-        if (isConflict(error) && operation.mounted()) await records.reload();
+        // 記録の版と AI の送信先だけを取り直す。key は変えず、受付済みなら同じ依頼として扱う。
+        if (isConflict(error)) {
+          refresh();
+          if (operation.mounted()) await records.reload();
+        }
         throw error;
       }
     });
@@ -270,6 +278,7 @@ function StudyForm({ api, records, notify, refresh, select, journal, entry }: Sh
             )}
           </Field>
         </fieldset>
+        {receiving ? <Hint>{receiving}</Hint> : null}
         <ErrorText>{operation.error}</ErrorText>
         <Button type="submit" disabled={operation.busy}>
           {operation.busy ? '処理中…' : '知識案を依頼'}

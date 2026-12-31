@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
-import type { Request, Result } from '@sacty/contracts/job';
+import type { Credential, Request, Result } from '@sacty/contracts/job';
 import type { Signal } from '@sacty/contracts/policy';
 import { validateResult } from '@sacty/domain/job';
 import type { RunResult } from '@sacty/system/process';
 
 import { classify, decodeAgent } from '../src/decode.js';
-import { decision, digest, document, file, sample } from './prompt/requests.js';
+import { decision, digest, document, file, sample, secret } from './prompt/requests.js';
 
 const done = { summary: '保存しました。', dependency: '', question: '' };
 const unused = { input_tokens: 0, output_tokens: 0 };
@@ -74,6 +74,7 @@ test('a failure in the envelope is never a result', async () => {
   const cases: [object, string][] = [
     [{ is_error: true, result: 'Failed to authenticate: expired' }, 'auth'],
     [{ is_error: true, result: 'API Error: rate limit' }, 'limit'],
+    [{ is_error: true, result: 'Try again later', api_error_type: 'rate_limit_error' }, 'limit'],
     [{ subtype: 'error_max_turns', is_error: undefined }, 'turn_limit'],
     [{ subtype: 'error_during_execution', errors: ['Too many requests'] }, 'limit'],
     [{ subtype: undefined }, 'cli'],
@@ -83,6 +84,67 @@ test('a failure in the envelope is never a result', async () => {
   for (const [extra, code] of cases) rejected(await decode(sample('implement'), done, extra), code);
   for (const text of ['', 'done', '[]', '{"type":"result"']) {
     rejected(await decodeAgent(sample('implement'), output([text]), ''), 'invalid_output');
+  }
+});
+
+const keys = ['api-key', 'bedrock'] as const;
+
+/** An implementation by Claude Code that also asks for the details of its usage. */
+function connected(mode: Credential['mode']): Request {
+  return { ...sample('implement'), credential: { mode, value: secret }, usage_details: true };
+}
+
+test('only a login of Claude Code can print anything beside its report', async () => {
+  const usage = { input_tokens: 8, output_tokens: 3 };
+  const report = envelope(done, { usage, total_cost_usd: 0.03 });
+  const text = JSON.stringify(report);
+  const missing = { ...unused, details: { status: 'unreported' } };
+  const lines: Record<string, unknown[]> = {
+    'text before it': ['warning', report],
+    'text after it': [report, 'warning'],
+    'an event before it': [{ type: 'system' }, report],
+    'an event after it': [report, { type: 'system' }],
+    'an earlier report': [envelope(done, { usage, total_cost_usd: 0.01 }), report],
+  };
+  for (const [name, events] of Object.entries(lines)) {
+    for (const mode of keys) {
+      const result = await decodeAgent(connected(mode), output(events), '');
+      rejected(result, 'invalid_output');
+      // The amount is unknown and not zero.
+      assert.deepEqual(result.usage, missing, `${mode}: ${name}`);
+    }
+    const result = await decodeAgent(connected('subscription'), output(events), '');
+    assert.deepEqual([result.problem, result.summary], [undefined, done.summary], name);
+    assert.equal(result.usage.reported_usd, 0.03, name);
+  }
+  // Within one line, no format separates the two.
+  for (const line of [`warning ${text}`, `${text} warning`, `${text}${text}`]) {
+    for (const mode of [...keys, 'subscription'] as const) {
+      const result = await decodeAgent(connected(mode), output([line]), '');
+      rejected(result, 'invalid_output');
+      assert.deepEqual(result.usage, missing, `${mode}: ${line}`);
+    }
+  }
+});
+
+test('a report that names both a success and an error is a failure and keeps its amount', async () => {
+  const usage = { input_tokens: 8, output_tokens: 3 };
+  const error = { is_error: true, result: 'API Error: 500', usage, total_cost_usd: 0.03 };
+  const failed = envelope(done, error);
+  const success = envelope(done, { usage, total_cost_usd: 0.01 });
+  const cases: [Credential['mode'], unknown[]][] = [
+    ['api-key', [failed]],
+    ['bedrock', [failed]],
+    ['subscription', [failed]],
+    ['subscription', [failed, 'warning']],
+    ['subscription', [success, failed]],
+  ];
+  for (const [mode, events] of cases) {
+    for (const code of [0, 1]) {
+      const result = await decodeAgent(connected(mode), output(events, code), '');
+      rejected(result, 'cli');
+      assert.equal(result.usage.reported_usd, 0.03, `${mode}: ${JSON.stringify(events)}`);
+    }
   }
 });
 
@@ -137,6 +199,20 @@ test('the messages of the CLI explain a failure without being repeated', () => {
     rejected(result, code);
     assert.ok(!JSON.stringify(result).includes(marker));
   }
+});
+
+test('a limit of an organization and a busy service each get the advice that fits', () => {
+  const codex = (message: string): object => ({ type: 'turn.failed', error: { message } });
+  const claude = { is_error: true, result: 'API Error: 529', api_error_type: 'overloaded_error' };
+  const cap =
+    'You hit your spend cap set by the owner of your workspace. Ask an owner to increase your spend cap to continue.';
+  const cases: [object, string, RegExp][] = [
+    [codex(cap), 'limit', /組織の上限/],
+    [codex('Selected model is at capacity. Please try a different model.'), 'cli', /混雑.*時間を置いて/],
+    [envelope(null, claude), 'cli', /混雑.*時間を置いて/],
+    [codex('stream disconnected'), 'cli', /指定のモデル.*接続先/],
+  ];
+  for (const [event, code, advice] of cases) rejected(classify(output([event], 1)), code, advice);
 });
 
 test('a recovered connection does not discard a completed Codex turn', async (t) => {

@@ -128,6 +128,19 @@ for (const { provider, credential, key, others = [], url } of connections) {
   });
 }
 
+test('only a login of Claude Code prints its whole work', async (t) => {
+  const formats = { subscription: 'stream-json', 'api-key': 'json', bedrock: 'json' } as const;
+  for (const [mode, format] of Object.entries(formats)) {
+    const credential = { mode, value: secret, ...(mode === 'bedrock' && { region }) } as Credential;
+    const run = await start(t, { ...sample('implement'), credential });
+    const streamed = format === 'stream-json';
+    assert.equal(option(run, '--output-format'), format, mode);
+    assert.equal(run.args.includes('--verbose'), streamed, mode);
+    assert.equal(run.streamed, streamed, mode);
+  }
+  assert.equal((await start(t, sample('implement', {}, 'codex'))).streamed, false);
+});
+
 test('a Codex login is only written to a private file', async (t) => {
   const request = sample('implement', {}, 'codex');
   const run = await start(t, { ...request, credential: { mode: 'subscription', value: login } });
@@ -198,6 +211,46 @@ test('Codex reads the prompt from its input and writes a separate answer file', 
     'skills.bundled.enabled=false',
   ]) {
     assert.ok(settings(run).includes(setting), setting);
+  }
+});
+
+test('Codex starts without apps, images, agents or questions but keeps the runtime servers', async (t) => {
+  const helpers = '/tmp/helpers.json';
+  const credentials: Credential[] = [
+    { mode: 'subscription', value: login },
+    ...connections
+      .filter(({ provider }) => provider === 'codex')
+      .map(({ credential }) => ({ ...credential, value: secret })),
+  ];
+  const requests = [
+    sample('respond', { mode: 'ask' }, 'codex'),
+    sample('plan', {}, 'codex'),
+    sample('implement', {}, 'codex'),
+    // Has no shell, because the prompt holds the whole input.
+    sample('observe', { lens: 'scope', patch: '+a\n', source_paths: ['src'] }, 'codex'),
+  ];
+  for (const credential of credentials) {
+    for (const request of requests) {
+      const name = `${credential.mode} ${request.stage}`;
+      const home = await temporary(t);
+      const received = { ...request, credential };
+      const run = await prepare(received, '/workspace', home, '/tmp/guide', { helpers });
+      const switches = settings(run).filter((setting) => /^(features|agents|tools)\./.test(setting));
+      const features = ['multi_agent', 'goals', 'apps', 'plugins', 'image_generation'];
+      const off = [
+        ...features.map((feature) => `features.${feature}=false`),
+        'agents.enabled=false',
+        'tools.experimental_request_user_input.enabled=false',
+      ];
+      assert.deepEqual(switches.sort(), off.sort(), name);
+      assert.ok(!run.args.includes('--enable'), name);
+
+      const servers = settings(run)
+        .filter((setting) => setting.startsWith('mcp_servers.'))
+        .map((setting) => setting.slice('mcp_servers.'.length, setting.indexOf('=')));
+      const own = request.stage === 'respond' ? ['sacty', 'sacty_helper'] : ['sacty_helper'];
+      assert.deepEqual(servers, own, name);
+    }
   }
 });
 

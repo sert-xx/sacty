@@ -14,7 +14,10 @@ import {
   publishNote,
   questionFor,
   redirectModes,
+  redirectNote,
 } from '../src/features/actions/available';
+import { Dialog } from '../src/components/ui/dialog';
+import { AcceptanceNotes, AcceptDialog } from '../src/features/actions/accept-dialog';
 import { TaskActions } from '../src/features/actions/index';
 import { briefLength, draftOf, editedBrief } from '../src/features/actions/brief';
 import {
@@ -29,7 +32,13 @@ import {
 } from '../src/features/actions/request';
 import { DirectionGuide } from '../src/features/actions/direction-dialog';
 import { DirectionNotes } from '../src/features/actions/review-notes';
-import { recordAfter, UnsentStore, unsentFor } from '../src/features/actions/unsent';
+import {
+  recordAfter,
+  type UnsentEntry,
+  UnsentStore,
+  unsentFor,
+  unsentInputs,
+} from '../src/features/actions/unsent';
 import type { Api } from '../src/lib/api';
 import type { ActionKind, Brief, Catalog, Detail, Output, Task } from '../src/lib/types';
 
@@ -208,6 +217,22 @@ describe('使える操作', () => {
     assert.equal(redirectModes(task({ notes_only: true })).modes.includes('plan'), false);
   });
 
+  it('依頼の訂正では、届いた提案を承認できるときだけ、承認後に始まると伝える', () => {
+    const definition = { url: 'https://github.com/example/shop', commit: 'c', digest: 'd' };
+    const survey = { commit: 'c', files: 1, bytes: 1, tests: 0 };
+    const environment = { name: 'node', image: 'node:24', reason: '版が合う', survey };
+    // 従来のプロジェクトと、作業環境を決めて受け付けた依頼は、訂正後の提案も承認できる。
+    for (const approvable of [task(), task({ definition, environment })])
+      assert.match(redirectNote(approvable), /提案の承認後に始まります。$/);
+    const consulted = redirectNote(task({ definition }));
+    assert.match(consulted, /提案は承認できません。.*「この成果から依頼」/);
+    assert.doesNotMatch(consulted, /承認後に始まります/);
+    // 開発の提案を選べない依頼では、どちらも伝えない。
+    const study = { ref: 'task-a@3', fingerprint: 'study-a' };
+    for (const limited of [task({ definition, notes_only: true }), task({ study })])
+      assert.doesNotMatch(redirectNote(limited), /開発|承認/);
+  });
+
   it('訂正先の初期値は、選べる進め方だけから決める', () => {
     assert.equal(redirectModes(task({ preference: 'epic' })).initial, 'epic');
     assert.equal(redirectModes(task({ outputs: [output()] })).initial, 'research');
@@ -263,6 +288,7 @@ describe('使える操作', () => {
           refresh: unused,
           select: unused,
           onNew: unused,
+          navigation: { current: null },
         }),
       );
       // 先頭の 2 つは、状態の説明と、全体を囲む枠の始まり。
@@ -406,6 +432,21 @@ describe('未送信の入力', () => {
     assert.equal(recordAfter(history, 'answer', kept), undefined);
   });
 
+  it('承認の前には、受領の記録がない入力だけを、そのタスクの分だけ示す', () => {
+    const store = new UnsentStore();
+    const kept = { note: '負の在庫は対象外です', question: '', revision: 7 };
+    const history = [{ revision: 8, at: 2, kind: 'revise', detail: `修正を依頼しました。${kept.note}` }];
+    const kinds = (view: Detail) => unsentInputs(store, view).map(({ kind }) => kind);
+    store.keep('task-a', 'revise', kept);
+    store.keep('task-b', 'answer', kept);
+    assert.deepEqual(kinds(detail()), ['revise']);
+    assert.deepEqual(kinds(detail({ id: 'task-b' })), ['answer']);
+    assert.deepEqual(kinds(detail({ revision: 8 }, { history })), []);
+    // 失敗の後に書き直した文は、まだ届いていない。
+    store.edit('task-a', 'revise', { note: '負の在庫も対象です' });
+    assert.deepEqual(kinds(detail({ revision: 8 }, { history })), ['revise']);
+  });
+
   it('接続ごとに分け、別の資格情報に引き継がない', () => {
     const first = fakeApi(async () => ({})).api;
     const second = fakeApi(async () => ({})).api;
@@ -439,6 +480,179 @@ describe('修正を依頼する前の説明', () => {
     assert.doesNotMatch(rejected, /以前の理由/);
     const cleared = { ...latest, revision: 7, mode: 'clear' as const, reason: '解除の理由' };
     assert.equal(notes(detail({ decisions, feedback: [older, latest, cleared] })), '');
+  });
+});
+
+describe('差分を承認する前の注意', () => {
+  const notes = (view: Detail, unsent: UnsentEntry[] = []) =>
+    renderToStaticMarkup(
+      createElement(AcceptanceNotes, { detail: view, unsent, leave: () => assert.fail('描画だけで呼ばれた') }),
+    );
+
+  it('当てはまるものがなければ、何も足さない', () => {
+    assert.equal(notes(detail()), '');
+    const compared = [{ check: 1, rows: [{ input: '1', before: '0', after: '0' }] }];
+    const run = { id: 'run-a', candidate_id: 'candidate-a', digest: 'digest-a', scope: '' };
+    for (const status of ['same', 'skipped'] as const) {
+      const behavior = [{ ...run, status }];
+      assert.equal(notes(detail({ behavior }, { comparisons: compared, current_behavior_id: 'run-a' })), '');
+    }
+  });
+
+  it('検証の注意は 3 件まで開いて示し、比較できなかったものも数える', () => {
+    const run = { candidate_id: 'candidate-a', digest: 'digest-a', scope: '' };
+    const behavior = [
+      { ...run, id: 'run-old', status: 'unknown' as const },
+      { ...run, id: 'run-a', status: 'no_input' as const },
+    ];
+    const view = detail(
+      { check_notes: ['注意その一', '注意その二'], behavior },
+      { comparisons: [{ check: 2 }], current_behavior_id: 'run-a' },
+    );
+    const html = notes(view);
+    const [shown, folded] = html.split('<details');
+    assert.match(shown, /検証時の注意.4 件.*注意その一.*注意その二.*検証 2 の動作は/);
+    assert.match(folded, /残り 1 件の注意.*操作の比較は「未実施」です/);
+    // 以前の候補の比較は、今の差分の注意にしない。
+    assert.doesNotMatch(html, /確認できず/);
+    // 以前の指摘との比較は専用の注意が伝えるため、二重に数えない。
+    const reconsideration = { previous: '前', then: '当時', now: '今', quote: '原文', reason: '理由' };
+    assert.match(notes({ ...view, reconsideration }), /検証時の注意.3 件/);
+  });
+
+  it('失敗ログに出たテスト行の変更は、場所と元の失敗への入口を示す', () => {
+    const edits = [1, 2, 3, 4].map((line) => ({ file: 'test/a.test.ts', line, ref: 'check-4-1' }));
+    const html = notes(detail({}, { test_edits: edits }));
+    const [shown, folded] = html.split('<details');
+    assert.match(shown, /テスト行を 4 件変更しています.*<button[^>]*>test\/a\.test\.ts:1 の元の失敗/);
+    assert.doesNotMatch(shown, /a\.test\.ts:4/);
+    assert.match(folded, /残り 1 件の変更.*a\.test\.ts:4/);
+  });
+
+  it('再承認では直近の指摘と返答だけを示し、変更しなかった理由は開いておく', () => {
+    const event = (revision: number, kind: string, text: string) => ({ revision, at: 0, kind, detail: text });
+    const history = [event(3, 'revise', '以前の指摘'), event(4, 'candidate', '以前の返答')];
+    const asked = event(5, 'revise', '最新の指摘');
+    const fixed = event(6, 'candidate', '直した報告');
+    const changed = notes(
+      detail(
+        {},
+        {
+          history,
+          exchange: { asked, latest: fixed },
+          revised: { summary: '変わったファイル 1 件', changed: ['src/a.ts'] },
+        },
+      ),
+    );
+    assert.match(changed, /変わったファイル 1 件.*<details>.*r5.最新の指摘.*直した報告.*src\/a\.ts/);
+    assert.doesNotMatch(changed, /以前の指摘|以前の返答|起点/);
+    const repaired = notes(
+      detail(
+        {},
+        {
+          exchange: { asked, first: fixed, latest: event(9, 'candidate', '検証だけの直し') },
+          revised: { summary: '変わったファイル 1 件' },
+        },
+      ),
+    );
+    assert.match(
+      repaired,
+      /<details open="">.*r6（途中版での返答）.直した報告.*r9.検証だけの直し.*その時の発言です.*承認せずに履歴の/,
+    );
+    const same = notes(
+      detail(
+        {},
+        {
+          exchange: { asked, latest: event(6, 'revise_unchanged', '仕様どおりのため変更しない') },
+          revised: { summary: '同じ内容です' },
+        },
+      ),
+    );
+    assert.match(same, /同じ内容です.*<details open="">.*仕様どおりのため変更しない/);
+    // 止まった修正を続けたときは、短い指示だけで承認しないよう、起点の指摘も開いておく。
+    const origin = event(3, 'revise', '土曜は除く');
+    const revised = { summary: '変わったファイル 1 件' };
+    const continued = notes(detail({}, { exchange: { origin, asked, latest: fixed }, revised }));
+    assert.match(
+      continued,
+      /<details open="">.*起点と最新の指摘、返答.*r3.土曜は除く.*r5.最新の指摘.*直した報告.*差分全体で確かめて/,
+    );
+    // 済んだ修正の後に別の作業を始めたときは、指摘を並べず、履歴への入口だけを残す。
+    const other = notes(detail({}, { history: [asked, fixed], revised }));
+    assert.match(other, /変わったファイル 1 件.*<button[^>]*>承認せずに履歴のやり取りを見る/);
+    assert.doesNotMatch(other, /<details|最新の指摘|今回の返答|直した報告/);
+  });
+
+  it('変更しなかった返答は、済んだ予定を出さず、担当の説明と今の判断を分けて示す', () => {
+    const by = { id: 'u1', name: '山田', source: 'local' };
+    const reply =
+      '差分は同じです。記録済みの検証結果を使い、AI の判断をやり直します。実装担当の説明「仕様どおりです」';
+    const asked = { revision: 3, at: 0, kind: 'revise', detail: '残数が空欄です', by };
+    const latest = { revision: 4, at: 0, kind: 'revise_unchanged', detail: reply };
+    const revised = { summary: '同じ内容です' };
+    const html = notes(detail({}, { exchange: { asked, latest }, revised }));
+    assert.match(
+      html,
+      /指摘した人.*山田.*残数が空欄です.*差分は同じです。<.*実装担当の説明<.*「仕様どおりです」.*AI の判断<.*合格/,
+    );
+    assert.doesNotMatch(html, /やり直します/);
+    // 返答がなければ、依頼前の判断を今の判断として示さない。
+    assert.doesNotMatch(notes(detail({}, { exchange: { asked }, revised })), /AI の判断|合格/);
+  });
+
+  it('未送信の入力は送られないことと、使える操作での伝え方を示す', () => {
+    const input = { note: '負の在庫は対象外です', question: '', revision: 6 };
+    const view = detail({}, { actions: ['accept', 'revise'] });
+    const again = notes(view, [{ kind: 'revise', input }]);
+    assert.match(again, /送られません.*「修正を依頼」を開き、再利用.*r6 での入力.*負の在庫は対象外です/);
+    assert.match(notes(view, [{ kind: 'answer', input }]), /「修正を依頼」に書いてください/);
+  });
+
+  it('人の回答で進めた未実施の作業を、版と一緒に示す', () => {
+    const answers = {
+      'unmet-00000003': { question: '在庫を確かめる', answer: '12 個だった', revision: 4 },
+      'decision-00000005': { question: '下限は？', answer: '0 にする', revision: 6 },
+    };
+    const html = notes(detail({ answers }));
+    assert.match(html, /人の回答で進めた作業.1 件.*r4.12 個だった.*在庫を確かめる/);
+    assert.doesNotMatch(html, /下限は/);
+  });
+});
+
+describe('承認の画面の枠', () => {
+  const unused = () => assert.fail('描画だけで呼ばれた');
+  const asked = { revision: 5, at: 0, kind: 'revise', detail: '受付時間を直す\n土曜は除く' };
+  const session = {
+    api: fakeApi(async () => ({})).api,
+    detail: detail({}, { exchange: { asked }, revised: { summary: '変わったファイル 1 件' } }),
+    busy: true,
+    run: unused,
+    settle: unused,
+    refresh: unused,
+    close: unused,
+    leave: unused,
+  };
+  const html = renderToStaticMarkup(createElement(Dialog, null, createElement(AcceptDialog, { session })));
+
+  it('本文だけをスクロールさせ、操作のボタンは本文の外に置く', () => {
+    const parts = html.match(
+      /<div class="[^"]*\boverflow-y-auto\b[^"]*"><fieldset([^>]*)>(.*)<\/fieldset><\/div>(.*)$/s,
+    );
+    assert.ok(parts, 'スクロールする本文が見つからない');
+    const [, field, body, after] = parts;
+    // 送信中は入力を止める。止める枠そのものはスクロールさせない。
+    assert.match(field, /disabled=""/);
+    assert.doesNotMatch(field, /overflow/);
+    assert.match(body, /土曜は除く.*承認せずに履歴のやり取りを見る/s);
+    assert.doesNotMatch(body, /type="submit"|戻る/);
+    assert.match(after, /戻る.*type="submit"/s);
+  });
+
+  it('見出しと本文を横に並べるのは、広い画面だけにする', () => {
+    const list = html.match(/<dl class="([^"]*)"/)?.[1].split(' ') ?? [];
+    assert.ok(list.includes('grid-cols-1'));
+    const columns = list.filter((name) => name.includes('grid-cols-['));
+    assert.deepEqual(columns, ['sm:grid-cols-[auto_minmax(0,1fr)]']);
   });
 });
 

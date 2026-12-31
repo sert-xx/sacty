@@ -3,12 +3,12 @@ import test from 'node:test';
 
 import type { Agent, Auth, Backend, Config } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
-import type { Pinned, PinnedProject, Task } from '@sacty/contracts/task';
+import type { Attempt, AttemptRecord, Pinned, PinnedProject, Task } from '@sacty/contracts/task';
 import type { GitRules, RepositoryPermission } from '@sacty/domain/project';
 
 import { describeFailure } from '../src/errors.js';
 import { evidence } from '../src/evidence.js';
-import { confirmPermission, revoked, WithdrawnError } from '../src/permission.js';
+import { confirmPermission, confirmWithoutAgents, revoked, WithdrawnError } from '../src/permission.js';
 import type { Settings } from '../src/ports.js';
 import { openTasks, type NewTask } from '../src/tasks.js';
 import { memoryStore, newTask, pinnedSettings } from './support.js';
@@ -125,6 +125,66 @@ test('a withdrawn permission stops the task without revealing the settings', asy
     assert.ok(revoked.message.includes(section), section);
   }
   assert.match(revoked.message, /新しい依頼を作成/);
+});
+
+test('a step without an agent leaves out the connection and nothing else', async () => {
+  const { task, pinned } = await accept();
+  const unconnected = configured((next) => Object.assign(next, { providers: {}, agents: {} }));
+  await assert.rejects(confirmPermission(provide(unconnected, 2), task, pinned), { code: 'scope' });
+  assert.equal((await confirmWithoutAgents(provide(unconnected, 2), task, pinned)).config, unconnected);
+
+  const reduced = { ...unconnected, contexts: {} };
+  await assert.rejects(confirmWithoutAgents(provide(reduced, 2), task, pinned), (error) => {
+    assert.ok(error instanceof WithdrawnError);
+    assert.equal(error.problem, revoked);
+    return true;
+  });
+});
+
+test('only a provider that the task relies on has to stay connected', async () => {
+  const codex: Agent = { provider: 'codex' };
+  const { task, pinned: settled } = await accept();
+  const pinned: Pinned = {
+    ...settled,
+    roles: { respond: { agent: codex, auth }, decide: { agent: codex, auth } },
+    alternates: settled.roles,
+  };
+  // The settings after the connection that the task started with was removed.
+  const deps = provide(configured(), 2);
+  const row = (provider: 'codex' | 'claude', code?: string): AttemptRecord => ({
+    id: provider,
+    revision: 1,
+    stage: 'respond',
+    digest: 'c0ffee',
+    agent: { provider, auth: 'api-key' },
+    started: 0,
+    code,
+    usage: { status: 'undetailed' },
+  });
+  const active: Attempt = {
+    spec: { id: 'a', image: 'worker', stage: 'respond', ttl_seconds: 60 },
+    digest: 'c0ffee',
+    started: 0,
+    deadline: 1,
+    created: false,
+    confirmed: false,
+    dispatched: false,
+  };
+  const cases: [string, Partial<Task>, boolean][] = [
+    ['no records', {}, false],
+    ['nothing has run', { attempts: [] }, true],
+    ['it has only failed', { attempts: [row('codex', 'provider_quota'), row('claude')] }, true],
+    ['its result was accepted', { attempts: [row('codex'), row('claude')] }, false],
+    ['it is running', { attempts: [], active: { ...active, agent: row('codex').agent } }, false],
+    ['the other one is running', { attempts: [], active: { ...active, agent: row('claude').agent } }, true],
+    // Its login would be sent, whether the attempt names it or not.
+    ['an attempt without a name', { attempts: [], active }, false],
+  ];
+  for (const [name, changes, permitted] of cases) {
+    const confirmed = confirmPermission(deps, { ...task, ...changes }, pinned);
+    if (permitted) assert.equal((await confirmed).revision, 2, name);
+    else await assert.rejects(confirmed, { code: 'scope' }, name);
+  }
 });
 
 test('a registered project tells who can restore its permission', async () => {

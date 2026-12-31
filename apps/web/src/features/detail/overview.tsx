@@ -2,6 +2,7 @@
 
 import { ArtifactBody, BriefBody, Citations, Origins } from './artifact';
 import { Reconsideration, TestEdits, Withdrawals } from './cautions';
+import { authNotice } from './cost';
 import { DiffStats } from './diff-view';
 import { CheckLog, EvidenceSummary } from './evidence';
 import { nameOf, WORKING } from './labels';
@@ -9,10 +10,9 @@ import {
   type AnswerRow,
   answerRows,
   attention,
+  exchangeNote,
   fixedFacts,
-  type FollowUp,
   followUpFacts,
-  latestRequest,
   list,
   running,
   selectionFacts,
@@ -41,12 +41,19 @@ function Notices({ view }: { view: DetailView }) {
   const { task: t } = view;
   const notice = attention(view);
   const label = notice?.evidence;
+  const login = authNotice(view);
   return (
     <>
       {notice && (
         <Callout tone="attention" title={notice.title}>
           <Prose>{notice.body}</Prose>
           {label && <TextButton onClick={() => openTab('evidence')}>{label}</TextButton>}
+        </Callout>
+      )}
+      {login && (
+        <Callout tone="hold" title={login.title}>
+          <Prose>{login.body}</Prose>
+          <TextButton onClick={() => openTab('history')}>履歴で担当と費用を見る</TextButton>
         </Callout>
       )}
       {t.page_pending && (
@@ -198,21 +205,25 @@ function needsPreparation(t: TaskView): boolean {
   return t.input.mode === 'prepare' || t.environment?.baseline?.passed === false || undecided;
 }
 
-function ChangeSummary({ view, request }: { view: DetailView; request: FollowUp }) {
+function ChangeSummary({ view }: { view: DetailView }) {
   const { openTab } = useNavigation();
+  const { exchange, revised } = view;
   const candidate = view.task.candidate;
   if (!candidate) return null;
   const paths = list(candidate.paths);
+  const past = <TextButton onClick={() => openTab('history')}>履歴でこれまでのやり取りを見る</TextButton>;
   return (
     <>
-      {request.asked && (
-        <Section title="修正の確認">
-          <Facts rows={followUpFacts(view, request)} />
+      {exchange && (
+        <Section title="修正の確認" aside={past}>
+          <Facts rows={followUpFacts(view)} />
+          <Hint>{exchangeNote(exchange)}</Hint>
         </Section>
       )}
-      <Section title={request.asked ? '今の版の変更' : '変更の概要'}>
-        {/* 返答で作られた版の報告は、上の「今回の返答」と同じ文になる。 */}
-        {request.reply?.kind !== 'candidate' && (
+      {/* 修正が済んだ後に別の作業を始めると、指摘は並べない。読む場所だけを残す。 */}
+      <Section title={exchange ? '今の版の変更' : '変更の概要'} aside={!exchange && revised && past}>
+        {/* 返答で作られた版の報告は、上に示した最新の返答と同じ文になる。 */}
+        {exchange?.latest?.kind !== 'candidate' && (
           <>
             <p className="mb-1 text-xs text-muted-foreground">実装担当の報告（この版の作成時）</p>
             <Prose>{candidate.summary}</Prose>
@@ -386,10 +397,11 @@ function ProposalBasis({ view }: { view: DetailView }) {
   );
 }
 
-function Guidance({ task: t, request }: { task: TaskView; request: FollowUp }) {
+function Guidance({ view }: { view: DetailView }) {
+  const { exchange, task: t } = view;
   const paths = list(t.revision_paths);
   // 直近の修正依頼と同じ文は、上の「修正の確認」に出ている。
-  const repeated = request.asked?.detail.endsWith(t.guidance ?? '') ?? false;
+  const repeated = exchange?.asked.detail.endsWith(t.guidance ?? '') ?? false;
   if ((!t.guidance && !paths.length) || repeated) return null;
   return (
     <Section title="直近の補足">
@@ -438,12 +450,11 @@ function hasBackground(view: DetailView): boolean {
 
 function Progress({ view }: { view: DetailView }) {
   const { task: t } = view;
-  const request = latestRequest(view);
   return (
     <>
       {needsPreparation(t) && <Preparation task={t} />}
       {t.candidate ? (
-        <ChangeSummary view={view} request={request} />
+        <ChangeSummary view={view} />
       ) : t.brief ? (
         <Purpose task={t} brief={t.brief} />
       ) : (
@@ -452,7 +463,7 @@ function Progress({ view }: { view: DetailView }) {
       <Criteria view={view} />
       {t.brief && !t.candidate && <Approach task={t} brief={t.brief} />}
       {t.candidate && <EvidenceSummary view={view} />}
-      <Guidance task={t} request={request} />
+      <Guidance view={view} />
       {hasBackground(view) && <Background view={view} />}
       {t.demo && <Hint>デモでは実装・レビューの応答を再現し、検証コマンドと差分検査を実行します。</Hint>}
     </>
