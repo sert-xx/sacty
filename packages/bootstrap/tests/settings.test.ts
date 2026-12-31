@@ -155,15 +155,20 @@ test('a permission for a proposal that nobody can make is reported and stops not
   assert.match(unused[1], /missing\.git: .*登録した Git にない/);
 });
 
-test('only the settings of the operator permit a draft before the approval', async (t) => {
+test('the retired list of repositories for drafts stops the start and says what to do', async (t) => {
   const { env, options, select } = await place(t);
   const registered = { ...env, ...json({ sacty: url }) };
-  const listed = await loadSettings(await select(`${connected}pr_first: [example/shop]\n`), registered);
-  assert.deepEqual([names(listed), listed.config.pr_first], [[[], ['sacty'], []], ['example/shop']]);
-  // A registration alone permits nothing, with or without a settings file.
-  for (const start of [await select(connected), options]) {
-    assert.equal('pr_first' in (await loadSettings(start, registered)).config, false);
+  // An empty list used to prevent every draft, so none of them may be ignored.
+  for (const list of [' [example/shop]', ' []', '']) {
+    const start = await select(`${connected}pr_first:${list}\n`);
+    await assert.rejects(openService(start, undefined, registered), (error) => {
+      const { message } = describeFailure(error);
+      assert.match(message, /pr_first は廃止.*削除してください/, list);
+      assert.doesNotMatch(message, /example\/shop/);
+      return true;
+    });
   }
+  await assert.rejects(stat(options.state), { code: 'ENOENT' });
 });
 
 test('settings with projects stay as they were and never open the default file', async (t) => {

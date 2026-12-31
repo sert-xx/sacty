@@ -24,6 +24,7 @@ import {
   listFile,
   openWith,
   stockFile,
+  storeAsBefore,
   visitor,
   workerSettings,
 } from './worker-support.js';
@@ -244,7 +245,7 @@ test('a restart with a lower limit keeps both authors of a divided change', { ti
   assert.deepEqual(verified?.checks, [['node', '--test']]);
 });
 
-test('a publication that a restart has interrupted can only be reconciled', async (t) => {
+test('an approved publication that a restart has interrupted can only be reconciled', async (t) => {
   const { paths } = await createPlace(t, connectedSettings);
   const worker = createWorker();
   worker.stock = '0\n';
@@ -269,6 +270,7 @@ test('a publication that a restart has interrupted can only be reconciled', asyn
   });
   t.after(first.close);
   const { id } = await first.service.create(input, 'first', visitor);
+  await storeAsBefore(paths, id);
   await first.service.work(true);
   const ready = await first.service.get(id);
   assert.equal(ready.state, 'ready', ready.problem?.message);
@@ -321,6 +323,7 @@ test('a reason that the publisher elsewhere has proven ends an open publication'
   /** Leaves a request whose first publication has an unknown outcome. */
   const lose = async (key: string): Promise<Task> => {
     const { id } = await service.create(input, key, visitor);
+    await storeAsBefore(paths, id);
     await service.work(true);
     const ready = await service.get(id);
     assert.equal(ready.state, 'ready', ready.problem?.message);

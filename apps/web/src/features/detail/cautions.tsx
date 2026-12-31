@@ -1,5 +1,8 @@
 'use client';
 
+import { availableActions, trialWithdrawn } from '@/features/actions/available';
+import { ACTION_LABELS } from '@/features/actions/labels';
+import { correctionPath } from '@/lib/publication';
 import { BASES, nameOf } from './labels';
 import { type Fact, list, short } from './model';
 import { Callout, Code, Facts, Fold, Prose, TextButton, useNavigation } from './parts';
@@ -26,7 +29,7 @@ export function Reconsideration({ view }: { view: DetailView }) {
   );
 }
 
-function withdrawalFacts(r: WithdrawalView): Fact[] {
+function withdrawalFacts(r: WithdrawalView, asksAgain: boolean): Fact[] {
   const rows: Fact[] = [
     ['問題例', r.example],
     ['必要だった結果', r.expected],
@@ -48,9 +51,22 @@ function withdrawalFacts(r: WithdrawalView): Fact[] {
   if (r.rejected)
     rows.push([
       '現在の扱い',
-      '人が判断を不採用にしたため、この撤回は無効です。再開後の判断で改めて確認します。',
+      `人が判断を不採用にしたため、この撤回は無効です。${asksAgain ? '再開後の判断で改めて確認します。' : ''}`,
     ]);
   return rows;
+}
+
+/** 不採用を勧められない段階で、撤回が誤りだったときにすること。 */
+function correctionAdvice(view: DetailView, path: 'pull' | 'none'): string {
+  const { task } = view;
+  const revise = `「${ACTION_LABELS.revise}」`;
+  if (path === 'none')
+    return '撤回が誤りなら、問題例と必要な結果を新しい依頼に書いてください。この依頼では、もう修正を反映できません。';
+  if (trialWithdrawn(task))
+    return `引き継ぎを停止しているため、同じ PR を直せません。直すには、「関連情報」で不採用などの追記を解除し、「成果の引き継ぎ」で再開してから、問題例と必要な結果を${revise}に書いてください。不採用を解除すると、撤回は有効に戻ります。`;
+  return availableActions(view, false).includes('revise')
+    ? `撤回が誤りなら、不採用にせず、問題例と必要な結果を${revise}に書いてください。不採用にすると、再開するまで同じ PR を直せません。`
+    : `撤回が誤りで直したいときも、不採用にしないでください。再開するまで同じ PR を直せなくなります。${revise}を選べるようになったら、問題例と必要な結果を書いてください。`;
 }
 
 // 保存された判断の引用だけを出す。影響を受ける人や範囲を画面側で補わない。
@@ -59,19 +75,30 @@ export function Withdrawals({ view }: { view: DetailView }) {
   const rows = list(view.withdrawn);
   if (!rows.length) return null;
   const latest = list(view.task.decisions).length;
-  const rejectable = view.judgment?.verdict === 'pass' && latest > 0 && rows.some((r) => !r.rejected);
+  const path = correctionPath(view.task);
+  // 止めた版の PR を直すには不採用の解除が要り、解除すると撤回は有効に戻る。確認し直すとは伝えない。
+  const halted = path === 'pull' && trialWithdrawn(view.task);
+  const asksAgain = path !== 'none' && !halted;
+  const correctable =
+    view.judgment?.verdict === 'pass' && latest > 0 && (halted || rows.some((r) => !r.rejected));
   const item = (r: WithdrawalView, index: number) => (
     <div key={`${r.decision}:${r.from ?? 0}:${r.item ?? index}`} className="border-t border-border pt-3">
-      <Facts rows={withdrawalFacts(r)} />
+      <Facts rows={withdrawalFacts(r, asksAgain)} />
     </div>
   );
   return (
     <Callout tone="withdrawn" title={`以前に直すと決めた問題を ${rows.length} 件撤回しています`}>
       <Prose>依頼と照らして、撤回の理由を確認してください。</Prose>
-      {rejectable && (
+      {correctable && path !== 'task' && <Prose>{correctionAdvice(view, path)}</Prose>}
+      {correctable && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <TextButton onClick={() => openRecord(`decision-${latest}`)}>判断の原文を開く</TextButton>
-          <TextButton onClick={() => openTab('resources')}>誤りなら「関連情報」で判断を不採用にする</TextButton>
+          {path === 'task' && (
+            <TextButton onClick={() => openTab('resources')}>
+              誤りなら「関連情報」で判断を不採用にする
+            </TextButton>
+          )}
+          {halted && <TextButton onClick={() => openTab('resources')}>「関連情報」を開く</TextButton>}
         </div>
       )}
       {rows.slice(0, 3).map(item)}

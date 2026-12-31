@@ -19,10 +19,25 @@
 
 原文は、ここにない資料も参照します。レビュー全体の進め方（`pr-review.md`、`self-review.md` など）、設計書の D、リポジトリのレビュー用スキルの R、文章のスキル `writing` です。この機能では使わないため、含めていません。担当はファイルを開けず、渡された本文だけを読みます。
 
+## 公開した PR の見直しで使うもの
+
+作業イメージの中の Runtime も、公開した PR を[自動でレビュー](../../docs/guide.md#pr-を作った後の自動レビュー)するときだけ、この資料の一部を使います。3 つの担当に分けて、原文のまま渡します。採否を決める統括には渡しません。
+
+| 担当 | コードの変更 | 文書だけの変更 |
+|---|---|---|
+| `acceptance` | C-1、C-2、C-4 | U-1、U-2 |
+| `scope` | C-15、X-1 | X-1 |
+| `maintenance` | C-6、C-18 | U-3、U-4、U-6 |
+
+コードなら 7 観点、文書なら 6 観点です。変更したファイルの拡張子がすべて `.md`、`.mdx`、`.markdown`、`.adoc`、`.rst` のどれかなら文書、ほかが 1 つでもあればコードとして扱います。
+
+分担は `apps/runtime/src/prompt/viewpoints.ts` にあります。資料はビルドのときに `bin/sacty-runtime` へ入るため、変更したらビルドと作業イメージの構築をやり直してください。
+
 ## 更新するとき
 
 元版のコミットを決めて 30 ファイルをまとめて置き換え、上の出典を直します。個別に書き換えないでください。その後、次の試験を実行します。
 
 ```sh
 node --test .tools/web/review.test.mjs
+node_modules/.bin/tsx --test scripts/node/tests/bundle.test.ts apps/runtime/tests/prompt/viewpoints.test.ts
 ```

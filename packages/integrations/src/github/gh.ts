@@ -87,7 +87,10 @@ export const systemGh: Gh = async (args, { input, signal } = {}) => {
   throw new GitHubError('refused', undefined, Number(refused));
 };
 
-/** Calls the REST API. With a payload it creates something, otherwise it reads. */
+/**
+ * Calls the REST API. With a payload it creates something, otherwise it reads. The
+ * path `graphql` always takes a payload, and there the query decides.
+ */
 export async function callApi(
   gh: Gh,
   path: string,

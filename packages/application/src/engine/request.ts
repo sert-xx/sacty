@@ -7,7 +7,7 @@ import { nextStep } from '@sacty/domain/behavior';
 import { supportsDiscovery, validateCredential, validateRequest } from '@sacty/domain/job';
 import { changeChecks, fixedAssignment, formatter, preflight } from '@sacty/domain/project';
 import { guidanceOf, noGuidance } from '@sacty/domain/switching';
-import { orchestrated } from '@sacty/domain/task';
+import { answersEarlier, orchestrated } from '@sacty/domain/task';
 
 import { confirmDecisions, confirmRuns, readBase, workingDelta, workingFiles } from '../content.js';
 import {
@@ -161,7 +161,8 @@ async function agentWork(
     input: await workerInput(deps, turn, stage, version, signal),
     discovery: discovery && task.notes_only !== true && supportsDiscovery(stage),
     format: implementing && task.environment ? formatter(pinned, version?.delta ?? {}) : undefined,
-    carry_corrections: carried && (implementing || stage === 'decide'),
+    // The repair of a published version hands its problems on without the setting as well.
+    carry_corrections: answersEarlier(task) && (implementing || stage === 'decide'),
     // Only a record has a place for them, and the other side may have refused them.
     ...(reserved !== undefined && totals !== true && { usage_details: true }),
   };

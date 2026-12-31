@@ -19,6 +19,7 @@ import { callPort, isApplicationError } from '../errors.js';
 import { loadArtifact } from '../outputs.js';
 import type { Dependencies } from '../service.js';
 import { compareExamples } from './examples.js';
+import { pullPosts } from './pull-posts.js';
 import { describeRevision } from './revised.js';
 import { compareSources } from './source-changes.js';
 import { findTestEdits } from './test-edits.js';
@@ -49,6 +50,7 @@ export async function readDetail(
     comparisons: some(await compareExamples(deps, task)),
     test_edits: some(await findTestEdits(deps, task)),
     exchange: lastExchange(history, task),
+    pull_posts: pullPosts(task),
     revised: await describeRevision(deps, task),
     decision_notice: decisionNotice(task),
     cost: await costOf(deps, task, signal),

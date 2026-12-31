@@ -7,6 +7,7 @@ import type {
   DecisionRecord,
   InternalMode,
   Order,
+  PullRepair,
   Reports,
   Stage,
 } from '../policy.js';
@@ -30,6 +31,7 @@ import type {
   UnmetRecord,
   Verification,
 } from './progress.js';
+import type { PullFeed, PullReview } from './pull.js';
 
 export const State = {
   queued: 'queued',
@@ -225,11 +227,38 @@ export interface Task {
   /** What the last look at the pull request has shown. Absent until then. */
   pr_status?: PullRequestStatus;
   /**
+   * The last automatic look at the pull request has failed. Whatever the task tells
+   * about it, also a success, is then only what the looks before have found. Absent
+   * once a look has succeeded. Looks only happen in the state `published` and while a
+   * revision has stopped, so it says nothing at any other time or after the merge.
+   */
+  pr_watch_failed?: true;
+  /**
+   * The last reading of the posts and checks. It only describes the commit in its
+   * own `head`, so compare that with `pr_head` before use. Absent until then.
+   *
+   * While a revision has stopped, a reading is only kept if it shows the merge of the
+   * commit in `pr_previous`. That is no approval and no delivery of the revision.
+   */
+  pr_feed?: PullFeed;
+  /**
+   * The last review after the publication. Like the reading above, it only
+   * describes the commit in its own `head`. Absent until the first one.
+   */
+  pr_review?: PullReview;
+  /**
+   * What the repairs of such reviews were started for. It is only ever added to, while
+   * the review itself is replaced. Every later decision answers all of it, also without
+   * `carry_corrections`. Absent until the first repair, and in earlier records.
+   */
+  pr_repairs?: PullRepair[];
+  /**
    * The published commit that a revision continues, in the pull request that
-   * `published_url` still names. Set when a person asks for the revision, which
-   * removes `pr_head` and `pr_status` until it is published as the child of this
-   * commit. A revision that brings back the published content needs no commit, so
-   * `pr_head` is then this one again. Absent until the first revision.
+   * `published_url` still names. Set when a person asks for the revision or when the
+   * repair of a review starts. Either removes `pr_head` and `pr_status` until the
+   * revision is published as the child of this commit. A revision that brings back
+   * the published content needs no commit, so `pr_head` is then this one again.
+   * Absent until the first revision.
    */
   pr_previous?: string;
   page_pending?: PendingPage;

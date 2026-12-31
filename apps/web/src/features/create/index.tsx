@@ -13,8 +13,10 @@ import {
   blank,
   changeProject,
   check,
+  demoNote,
   type Draft,
   draftNote,
+  environmentOptions,
   type FieldName,
   isOutdated,
   keepLost,
@@ -101,6 +103,7 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
   const surveyed = surveyTarget(plan);
   const place = targetPlace(look.preview, plan.registered?.target ?? '');
   const unfit = plan.registered?.unfit ?? '';
+  const simulated = demoNote(plan);
   const recipients = sendNote(catalog, plan);
   const drafting = draftNote(catalog, plan);
   const manual = !plan.issue && !plan.preparing;
@@ -126,7 +129,10 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
 
   const fieldId = (name: string) => `${id}-${name}`;
   const errorId = fieldId('error');
-  const told = [recipients && 'recipients', drafting && 'drafting'].filter(Boolean).map(fieldId).join(' ');
+  const told = [simulated && 'simulated', recipients && 'recipients', drafting && 'drafting']
+    .filter(Boolean)
+    .map(fieldId)
+    .join(' ');
   const describe = (name: FieldName, hint: boolean) => ({
     'aria-invalid': problem?.field === name || undefined,
     'aria-describedby':
@@ -339,9 +345,9 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
           />
         ) : null}
         {manual && plan.mode === 'quick' ? criteria : null}
-        {plan.demo ? (
-          <p className="text-sm text-muted-foreground">
-            デモ応答を使う実行先です。在庫表示のサンプルだけを対象にします。
+        {simulated ? (
+          <p id={fieldId('simulated')} className="text-sm text-muted-foreground">
+            {simulated}
           </p>
         ) : null}
         {recipients ? (
@@ -459,10 +465,7 @@ function RequestForm({ api, catalog, initialRefs, onCreated, onCancel, notify, r
                 name="environment"
                 label="作業環境"
                 value={plan.environment}
-                options={keepLost(
-                  plan.environment,
-                  named(plan.environments, plan.environments.length ? '自動選択' : '指定しない'),
-                )}
+                options={environmentOptions(catalog, plan)}
                 invalid={problem?.field === 'environment'}
                 describedBy={problem?.field === 'environment' ? errorId : undefined}
                 onChange={(environment) => edit({ environment })}

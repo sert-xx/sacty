@@ -15,9 +15,9 @@ import {
   input,
   openWith,
   visitor,
+  workerSettings,
 } from './worker-support.js';
 
-const permitted = `${connectedSettings}pr_first: [example/shop]\n`;
 /** A drain that never becomes idle has to fail instead of keeping the test run open. */
 const limit = { timeout: 120_000 };
 
@@ -31,7 +31,7 @@ interface Place {
 }
 
 async function leaveBehind(t: TestContext): Promise<Place> {
-  const { paths } = await createPlace(t, permitted);
+  const { paths } = await createPlace(t, connectedSettings);
   const worker = createWorker();
   worker.stock = '0\n';
   const sent: string[] = [];
@@ -110,12 +110,12 @@ test('a start resumes every publication left behind, however many tasks are newe
   assert.equal(sent.length, left.length);
 });
 
-test('a withdrawn permission holds back old publications, and its return starts none', limit, async (t) => {
+test('a removed repository holds back old publications, and its return starts none', limit, async (t) => {
   const place = await leaveBehind(t);
   const { paths, open, sent, left } = place;
   await addNewer(place, repeat(240, { state: 'delivered' }));
 
-  for (const settings of [connectedSettings, permitted]) {
+  for (const settings of [workerSettings, connectedSettings]) {
     await writeFile(paths.config, settings);
     const { service, close } = await open();
     try {

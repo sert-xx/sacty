@@ -28,6 +28,8 @@ export interface ProjectReading {
   environments?: Record<string, string[]>;
   /** The repository of each of these targets that is on GitHub, as owner/name. */
   github?: Record<string, string>;
+  /** Those of them without a local copy. Their environment has to fetch the code by itself. */
+  fetched?: string[];
   /** A project whose guidance has an error can still be shown. */
   guidance: ProjectGuidance | ProjectRefusal;
   fault?: never;

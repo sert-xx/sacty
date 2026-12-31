@@ -18,13 +18,15 @@ import type {
   Task,
   Withdrawal,
 } from '@sacty/contracts/task';
+import { State } from '@sacty/contracts/task';
 import { orderedAnswers } from '@sacty/domain/job';
-import { decisionRef, repairText } from '@sacty/domain/policy';
+import { repairText } from '@sacty/domain/policy';
+import { actions as possibleActions, mergedMeanwhile, overtaken } from '@sacty/domain/task';
 
 import { splitAnswers } from '../show/labels.js';
 import { Options, splitTask } from './arguments.js';
 import type { Command } from './command.js';
-import { printJson, printLines, row, shortDigest } from './output.js';
+import { printJson, printLines, reviewsPull, row, shortDigest, stoppedTrial } from './output.js';
 
 const verdictNames: Readonly<Record<Verdict, string>> = {
   pass: '合格',
@@ -124,7 +126,7 @@ function decisionLines(detail: Detail): string[] {
   const lines = [
     row(task.demo ? 'デモの総合判断' : 'AI の総合判断', `実行記録は logs ${task.id} で確認できます。`),
     ...reconsiderationLines(detail.reconsideration),
-    ...withdrawalLines(task.id, detail.withdrawn ?? []),
+    ...withdrawalLines(detail),
   ];
   if (task.measuring !== undefined) lines.push(row('操作の比較', '未完了です。'));
   lines.push(...(detail.watched_values ?? []).map((value) => row('修正した値の推移', value)));
@@ -153,8 +155,61 @@ function reconsiderationLines(notice: Reconsideration | undefined): string[] {
   ];
 }
 
-function withdrawalLines(id: string, withdrawals: readonly Withdrawal[]): string[] {
+/**
+ * Where a mistake in the judged version can still be corrected. In the task, a
+ * revision stays possible after a rejection. Once the version is in a pull request,
+ * a rejection also stops the revision of it. Undefined if no revision leads on.
+ */
+function correctionPath(task: Task): 'task' | 'pull' | undefined {
+  const { pr_first: first, pr_status: status, state } = task;
+  if (state === State.canceled || overtaken(task) || mergedMeanwhile(task)) return undefined;
+  if (state === State.published && (first !== true || status === 'merged')) return undefined;
+  const issued = state === State.published || state === State.publishing || reviewsPull(task);
+  return first === true && issued ? 'pull' : 'task';
+}
+
+/** Whether the pull request takes no revision until a person allows the use of its version again. */
+function haltedPull(task: Task): boolean {
+  return correctionPath(task) === 'pull' && stoppedTrial(task) !== undefined;
+}
+
+/** What to do about a mistaken withdrawal. `valid` tells whether any of them still holds. */
+function correctionLines({ source_warning: warning, task }: Detail, valid: boolean): string[] {
+  const { id } = task;
+  const path = correctionPath(task);
+  const order = `問題例と必要な結果を revise ${id} -note で伝えてください。`;
+  if (haltedPull(task)) {
+    return [
+      '  引き継ぎを停止しているため、同じ PR を直せません。',
+      `  直すには、不採用などの追記を feedback の -mode clear で解除し、sharing の -mode resume で再開してから、${order}不採用を解除すると、撤回は有効に戻ります。`,
+    ];
+  }
+  if (!valid) return [];
+  if (path === undefined) {
+    return [
+      '  撤回が誤りなら、問題例と必要な結果を新しい依頼に書いてください。この依頼では、もう修正を反映できません。',
+    ];
+  }
+  if (path === 'task') {
+    return [
+      `  撤回が誤りなら、合格の判断を feedback で不採用にできます。番号は recall ${id} で確認してください。`,
+    ];
+  }
+  // The task alone does not tell that its sources cannot be used.
+  return !warning && possibleActions(task).includes('revise')
+    ? [`  撤回が誤りなら、不採用にせず、${order}不採用にすると、再開するまで同じ PR を直せません。`]
+    : [
+        `  撤回が誤りで直したいときも、不採用にしないでください。再開するまで同じ PR を直せなくなります。revise を使えるようになったら、${order}`,
+      ];
+}
+
+function withdrawalLines(detail: Detail): string[] {
+  const { task } = detail;
+  const withdrawals: readonly Withdrawal[] = detail.withdrawn ?? [];
   if (withdrawals.length === 0) return [];
+  // A halted pull request takes a revision only after the rejection is lifted, which restores the withdrawal.
+  const asksAgain = correctionPath(task) !== undefined && !haltedPull(task);
+  const asked = asksAgain ? '再開後の判断で改めて確認します。' : '';
   const lines = [
     row(
       '注意',
@@ -173,20 +228,11 @@ function withdrawalLines(id: string, withdrawals: readonly Withdrawal[]): string
       row('    経過', `${origin}判断 ${withdrawal.decision} で撤回 · 差分 ${shortDigest(withdrawal.digest)}`),
     );
     if (withdrawal.rejected === true) {
-      lines.push(
-        row(
-          '    現在の扱い',
-          '人が判断を不採用にしたため、この撤回は無効です。再開後の判断で改めて確認します。',
-        ),
-      );
+      lines.push(row('    現在の扱い', `人が判断を不採用にしたため、この撤回は無効です。${asked}`));
     }
   }
-  if (withdrawals.some(({ rejected }) => rejected !== true)) {
-    lines.push(
-      `  撤回が誤りなら、合格の判断を feedback で不採用にできます。番号は recall ${id} で確認してください。`,
-    );
-  }
-  return lines;
+  const valid = withdrawals.some(({ rejected }) => rejected !== true);
+  return [...lines, ...correctionLines(detail, valid)];
 }
 
 function behaviorLines(detail: Detail): string[] {
@@ -297,10 +343,11 @@ function sourcePlace({ file, line }: Signal): string {
   return file === '' ? '' : ` · ${file}:${line}`;
 }
 
-/** The file of an earlier problem names a decision, and its line a correction. */
+/** The file of an earlier problem names what has adopted it, and its line a correction. */
 function earlierPlace({ file, line }: Signal): string {
-  const decision = Number(/^decision-([0-9]+)$/.exec(file)?.[1] ?? 0);
-  return decision < 1 || line < 1 || file !== decisionRef(decision) ? '' : ` · 判断 ${decision} の修正 ${line}`;
+  const decided = file.replace(/^decision-(?=[1-9][0-9]*$)/, '判断 ');
+  const origin = decided.replace(/^pull-(?=[1-9][0-9]*$)/, '公開後レビュー ');
+  return line < 1 || origin === file ? '' : ` · ${origin} の修正 ${line}`;
 }
 
 function answerLines({ answers }: Task): string[] {

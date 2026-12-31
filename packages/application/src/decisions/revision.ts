@@ -5,6 +5,8 @@ import { ApplicationError } from '../errors.js';
 import { answerKey, direct, remember, rememberDirection, settleUnmet } from './answers.js';
 import { clear, enqueue, type Operation, type Outcome } from './operation.js';
 
+const superseded = '人が修正を依頼したため、それより前の自動修正の案は使いません。';
+
 /** Settles an open question. The version stays the same and only its judgment is repeated. */
 export function answer({ task, next, action }: Operation): Outcome {
   const { note = '' } = action;
@@ -71,6 +73,15 @@ export function revise({ task, next, action }: Operation): Outcome {
     // The same pull request is updated later, and only if it still ends with this commit.
     next.pr_previous = task.pr_head;
     clear(next, 'pr_head', 'pr_status');
+  }
+  // Both are about the version so far. The revision can bring back the same commit,
+  // and a repair that was proposed before the person has decided must not start then.
+  clear(next, 'pr_watch_failed');
+  const { pr_review: review } = next;
+  if (review?.phase === 'fix') {
+    review.phase = 'attention';
+    review.summary = `${superseded}${review.summary}`;
+    delete review.repair;
   }
   clear(next, 'work_order', 'parts', 'amend_request', 'direct_amendment', 'revision_paths');
   if (paths !== undefined) {

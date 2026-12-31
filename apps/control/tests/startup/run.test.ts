@@ -154,6 +154,37 @@ test('a registration that cannot be used is explained, but the console starts', 
   await running.done;
 });
 
+test('the log tells where a draft can appear without an approval', async (t) => {
+  const project = { path: '/private/tool', branch: 'main', checks: [], max_files: 0, max_lines: 0 };
+  const config: Config = {
+    ...settings(undefined),
+    projects: {
+      tool: project,
+      shop: { ...project, github: 'example/shop' },
+      trial: { ...project, github: 'example/trial', backends: ['demo'] },
+    },
+    registrations: { stock: 'https://github.com/example/project-context' },
+    providers: { codex: { auth: { mode: 'api-key', secret: 'env:PRIVATE_KEY' } } },
+    agents: { lead: { provider: 'codex' } },
+    backends: {
+      local: { kind: 'docker', image: 'worker:1' },
+      demo: { kind: 'docker', image: 'sacty-v2-demo:1' },
+    },
+  };
+  const current = async () => ({ config, revision: 0 });
+  const running = start(t, { notices: ['案内'], service: { current } });
+  await running.url;
+  const [, notice, line = '', ...others] = running.lines;
+  assert.deepEqual([notice, others], ['案内', []]);
+  assert.match(
+    line,
+    /承認を待たずにドラフト PR を自動で作成.*公開先は shop → example\/shop、登録したプロジェクトの GitHub の作業対象 です$/,
+  );
+  assert.doesNotMatch(line, /tool|private/i);
+  running.stop.abort();
+  await running.done;
+});
+
 for (const leaves of [false, true]) {
   const client = leaves ? 'a client that has left' : 'a waiting client';
   test(`an operation of ${client} is recorded before the journal closes`, async (t) => {

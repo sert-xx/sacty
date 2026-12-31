@@ -197,7 +197,7 @@ export interface Judgment {
 
 /** Keeps a ruling together with the facts it was based on. */
 export interface DecisionRecord {
-  /** The task revision that stored the record. Only in tasks that carry corrections. */
+  /** The task revision that stored the record. Only in tasks whose decisions answer earlier problems. */
   revision?: number;
   /** The revision of the last amendment that applied. */
   conditions_revision?: number;
@@ -208,6 +208,21 @@ export interface DecisionRecord {
   inputs: string;
   reports: Reports;
   judgment: Judgment;
+}
+
+/**
+ * The problems for which the review of a published version has started a repair.
+ * They are kept apart from the decisions, whose last one still accepts that version.
+ */
+export interface PullRepair {
+  /** The number of decisions until then. Only a later one answers these problems. */
+  decisions: number;
+  /** The digest of the published version. */
+  digest: string;
+  /** The revision of the last amendment that applied, or zero. */
+  conditions_revision: number;
+  /** As adopted. The references are left out, because the next review replaces those reports. */
+  corrections: Omit<Correction, 'refs'>[];
 }
 
 /** The order of the remaining work. It never alters the approved brief. */

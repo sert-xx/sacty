@@ -9,6 +9,7 @@ export {
   type FoundOutput,
   isInternal,
   loadArtifact,
+  type Purpose,
   readArtifact,
   recordedTrial,
 } from './outputs/artifact.js';

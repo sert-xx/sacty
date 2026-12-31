@@ -4,6 +4,7 @@ import type { Status } from '@sacty/contracts/job';
 import { ExecutionError } from '@sacty/execution/errors';
 import { checkReply } from '@sacty/execution/http/messages';
 import type { ManagerCall, RuntimeSpec } from '@sacty/execution/http/messages';
+import type { TargetCheck } from '@sacty/integrations/projects/publication';
 
 import { canPublish, canRead } from './access.js';
 import type { ManagerAccess } from './access.js';
@@ -18,6 +19,8 @@ export interface ManagerOptions {
   access: ManagerAccess;
   /** Absent unless the operator allows this manager to publish. */
   publisher?: Publisher | undefined;
+  /** Asks the definitions of the registered projects. Absent if only the settings permit to publish. */
+  defines?: TargetCheck | undefined;
   /** Ends exchanges when the manager stops. */
   signal: AbortSignal;
 }
@@ -25,6 +28,8 @@ export interface ManagerOptions {
 // Both end before the client gives up, so that it receives the actual cause.
 const lifecycleTimeoutMs = 70_000;
 const exchangeTimeoutMs = 135_000;
+/** Part of the exchange. It leaves a publisher the two minutes that it may take. */
+const definitionTimeoutMs = 15_000;
 
 /** Starts, observes and removes environments. It never judges a stage or a result. */
 export class ManagerService {
@@ -109,14 +114,33 @@ export class ManagerService {
   }
 
   #publish(publication: Publication, connected: () => boolean): Promise<ManagerReply> {
-    const { access, publisher } = this.#options;
-    if (publisher === undefined || !canPublish(access, publication.github, publication.branch)) {
+    const { access, defines, publisher } = this.#options;
+    const { branch, github } = publication;
+    const permitted = canPublish(access, github, branch);
+    const definable = defines !== undefined && access.definable?.(github) === true;
+    if (publisher === undefined || !(permitted || definable)) {
       // Nothing has started. A general refusal of access would leave the outcome open.
       throw new PublicationError('unwritten');
     }
     return this.#lock.run(publication.id, async (waited) => {
       if (waited && !connected()) throw new ExecutionError('unavailable');
-      return { head: await publisher(publication, this.#deadline()) };
+      const signal = this.#deadline();
+      if (!permitted) await this.#requireDefined(publication, connected, signal);
+      return { head: await publisher(publication, signal) };
     });
+  }
+
+  /**
+   * Whatever goes wrong here, this call has written nothing and says so. That also
+   * holds for a caller that has left meanwhile and may have decided differently.
+   */
+  async #requireDefined(
+    { branch, github }: Publication,
+    connected: () => boolean,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(definitionTimeoutMs)]);
+    const defined = await this.#options.defines?.({ github, branch }, limit).catch(() => false);
+    if (defined !== true || !connected()) throw new PublicationError('unwritten');
   }
 }

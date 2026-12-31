@@ -4,6 +4,7 @@ import { canWatch } from '@sacty/domain/behavior';
 import { validateHandoff } from '@sacty/domain/job';
 import { amendmentRevision, repairText, validateJudgment } from '@sacty/domain/policy';
 import {
+  answersEarlier,
   checked,
   currentBehavior,
   decisionNotes,
@@ -66,7 +67,7 @@ export async function acceptJudgment(
   };
   const conditions = amendmentRevision(task.amendments);
   if (conditions > 0) entry.conditions_revision = conditions;
-  if (task.carry_corrections === true) entry.revision = task.revision + 1;
+  if (answersEarlier(task)) entry.revision = task.revision + 1;
   const record = evidence(`decision/${entry.id}`, entry);
 
   const next = structuredClone(task);

@@ -396,6 +396,14 @@ test('the preview names the same repository on GitHub as a request, only for wha
   assert.deepEqual(github, { web: 'Example/Warehouse' });
   const { project } = accepted<ResolvedProject>(await resolve(config, { mode: 'plan', target: 'web' }));
   assert.equal(project.github, github?.web);
+
+  // Both also agree on whether an environment has to fetch the code by itself.
+  for (const checkouts of [undefined, { [warehouse]: '/synthetic/warehouse' }]) {
+    const used = settings({ ...listed, checkouts });
+    const { fetched } = accepted<ProjectReading>(await read(used));
+    const { project: code } = accepted<ResolvedProject>(await resolve(used, { mode: 'plan', target: 'web' }));
+    assert.deepEqual([fetched, code.source], checkouts === undefined ? [['web'], 'github'] : [[], 'local']);
+  }
 });
 
 test('a login only goes to what the operator permits', async (t) => {

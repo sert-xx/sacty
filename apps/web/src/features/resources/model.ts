@@ -1,4 +1,5 @@
 import { lookup } from '@/lib/lookup';
+import type { CorrectionPath } from '@/lib/publication';
 import type {
   Artifact,
   Catalog,
@@ -185,10 +186,44 @@ const feedbackNames: Record<FeedbackMode, string> = {
 
 export const feedbackName = (mode: FeedbackMode): string => lookup(feedbackNames, mode) ?? '追記';
 
-/** carries は修正の引き継ぎの有無。別の依頼の記録では分からないため undefined になる。 */
-export function feedbackHelp(mode: FeedbackMode, carries: boolean | undefined): string {
-  const condition = carries === undefined ? '修正の引き継ぎを使う依頼では、' : '';
-  const carried = (text: string) => (carries === false ? '' : condition + text);
+/** 以前に採用した問題を引き継ぐ範囲。pull は、PR の自動修正で採用した問題だけを表す。 */
+export type CarriedScope = boolean | 'pull';
+
+/** PR の自動修正で採用した問題は、修正の引き継ぎが無効な依頼でも引き継ぐ。 */
+export function carriedScope(task: Pick<Task, 'carry_corrections' | 'pr_repairs'>): CarriedScope {
+  if (task.carry_corrections) return true;
+  return task.pr_repairs?.length ? 'pull' : false;
+}
+
+/** 不採用の後に、直してほしいことを書く場所。発行した版では、先に書くよう勧める。 */
+function rejectionAdvice(path: CorrectionPath | undefined): string {
+  const kept = '理由は担当に渡りません。';
+  const order = '踏まえてほしいことは「修正を依頼」に書いてください。';
+  const pull =
+    '発行した版を不採用にすると、再開するまで同じ PR を直せません。直したいときは、不採用にせず「修正を依頼」に書いてください。';
+  switch (path) {
+    case 'task':
+      return kept + order;
+    case 'pull':
+      return kept + pull;
+    case 'none':
+      return `${kept}この依頼では、もう修正を反映できません。踏まえてほしいことは新しい依頼に書いてください。`;
+    case undefined:
+      return `${kept}${order}PR 方式で${pull}`;
+  }
+}
+
+/** carries は引き継ぐ範囲、path は誤りを直せる場所。別の依頼の記録では分からないため undefined になる。 */
+export function feedbackHelp(
+  mode: FeedbackMode,
+  carries: CarriedScope | undefined,
+  path?: CorrectionPath,
+): string {
+  const carried = (text: string) => {
+    if (carries === undefined) return `修正の引き継ぎか PR の自動修正を使った依頼では、${text}`;
+    if (carries === 'pull') return `PR の自動修正で採用した問題では、${text}`;
+    return carries ? text : '';
+  };
   switch (mode) {
     case 'watch':
       return '同じプロジェクトで同じ検証出力が再び出た時に知らせます。理由やログの本文は渡しません。';
@@ -196,12 +231,14 @@ export function feedbackHelp(mode: FeedbackMode, carries: boolean | undefined): 
       return 'この失敗の追跡とログの参考利用を止めます。対応する試作があれば引き継ぎも止め、停止中は同じ差分に戻す修正も止まります。使うときは、追記を解除してから「成果の引き継ぎ」で再開してください。必須の検証と当時の結果は残ります。';
     case 'reject':
       return (
-        '条件と差分が同じ試作すべての引き継ぎと、新たな納品を停止します。今の版なら承認も取り消し、解除しても戻しません。公開済みの PR や当時の判定は変えません。理由は担当に渡りません。踏まえてほしいことは「修正を依頼」に書いてください。' +
+        '条件と差分が同じ試作すべての引き継ぎと、新たな納品を停止します。今の版なら承認も取り消し、解除しても戻しません。公開済みの PR や当時の判定は変えません。' +
+        rejectionAdvice(path) +
         carried('この判断までの撤回も無効になります。')
       );
     case 'clear':
       return (
         '追記の履歴は残ります。不採用や参考利用の停止を解除しても、試作の引き継ぎは停止したままです。使うときは「成果の引き継ぎ」で再開してください。' +
+        (path === 'pull' ? '発行した版の引き継ぎが止まっている間は、同じ PR を直せません。' : '') +
         carried('不採用で無効になった撤回は、その後の判断で答えが出ていなければ有効に戻ります。')
       );
   }

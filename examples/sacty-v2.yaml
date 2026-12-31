@@ -6,11 +6,14 @@ defaults:
   # orchestration: false  # 統括を使わず、観点別レビューだけで判定する場合
   concurrency: 3        # 同時に動かすワーカーの総数
   timeout_seconds: 900
-  max_reworks: 3       # 自動修正の上限。省略時は 1。修正が必要な場合だけ使い、その分の費用と時間が増える
+  max_reworks: 3       # 自動修正の上限。省略時は 1。修正が必要な場合だけ使い、その分の費用と時間が増える。PR を作った後の自動修正も含み、0 なら自動では直さない
 projects:
   app:
     path: ../my-app
     branch: main
+    # 有効にすると、開発の成果を差分の承認前に、自動でドラフト PR として GitHub に書き込む。
+    # その後も CI とコメントを読み、AI のレビューと修正で同じ PR を更新することがある。
+    # 先に docs/settings.md の「PR を作る先と止め方」を参照。無効のままなら、成果はパッチで受け取る
     # github: owner/repository
     checks:
       - [node, --test]

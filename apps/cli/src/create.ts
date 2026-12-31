@@ -27,6 +27,8 @@ export const create: Command = {
     'ただし、接続方式が同じまま base_url、region、認証の参照などを変えても検出せず、受け付けて新しい接続先へ送ります。',
     '受付済みの依頼は、使った接続先の設定が変わると保留になります。',
     'どちらの値も projects NAME で確認できます。断られた依頼は保存されないので、直して送り直せます。',
+    'GitHub のリポジトリを対象にした開発では、検証と内部の判断を通過すると、差分の承認を待たずにドラフト PR を作ります。',
+    '作成先は、送る前に projects（登録したプロジェクトは projects NAME）で確認できます。',
   ].join('\n'),
   run: (args, context) => submit(args, context),
 };

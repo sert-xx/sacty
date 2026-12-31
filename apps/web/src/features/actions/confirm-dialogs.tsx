@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { lookup } from '@/lib/lookup';
-import { previousMerged, updatesPull } from '@/lib/publication';
+import { mergedMeanwhile, previousMerged, updatesPull } from '@/lib/publication';
 import type { Detail } from '@/lib/types';
 import { type ActionDialogProps, ActionForm, sendFrom, useOpened } from './action-form';
 import { actionLabel, publishNote, versionName } from './available';
@@ -54,7 +54,11 @@ export function CancelDialog({ session }: ActionDialogProps) {
     >
       <p>実行中の処理を終了します。取り消した依頼は再開できません。</p>
       {updatesPull(opened.task) && (
-        <p>前に発行した PR は閉じずに残ります。不要なら GitHub で閉じてください。</p>
+        <p>
+          {mergedMeanwhile(opened.task)
+            ? '前に発行した版の PR はマージ済みです。途中の修正は含まれていません。'
+            : '前に発行した PR は閉じずに残ります。不要なら GitHub で閉じてください。'}
+        </p>
       )}
       {previousMerged(opened.task) && (
         <p>{`今回の修正版は、マージ済みの PR に含まれていません。取り消すと「${ACTION_LABELS.download}」を使えなくなるので、必要なら先に保存してください。`}</p>

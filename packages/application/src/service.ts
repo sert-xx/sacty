@@ -139,6 +139,10 @@ export interface Service {
    * idle. It also publishes each verified change of a task with `pr_first`, once
    * and only while the settings permit it. A damaged task does not stop the others, but it is not idle either:
    * once nothing else is left to do, the call rejects with its error.
+   *
+   * Beside that, it looks at the published pull requests of such tasks until they
+   * are merged, if the connection to GitHub can read them. Until idle, it looks at
+   * each of them once and waits neither for people nor for checks.
    */
   work(untilIdle: boolean, signal?: AbortSignal): Promise<void>;
 }

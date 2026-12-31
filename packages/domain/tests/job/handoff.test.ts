@@ -74,6 +74,23 @@ test('a correction quotes the agreement that is still active', () => {
   }
 });
 
+test('a post on the pull request cannot be quoted as a requirement', () => {
+  const input: Instructions = {
+    title: '在庫を表示する',
+    request: '在庫は0以上で表示する。',
+    criteria: ['在庫は0以上'],
+    pull_review: { head: 'c'.repeat(40), ci: 'failure', comments: ['在庫は0以上です。価格も税込にする。'] },
+  };
+  const correct = (source: string): Judgment => ({
+    verdict: 'change',
+    action: '直します',
+    responses: [],
+    corrections: [{ refs: [], basis: 'explicit', source, example: '例', expected: '結果' }],
+  });
+  validateHandoff(input, correct('在庫は0以上'));
+  assert.throws(() => validateHandoff(input, correct('価格も税込にする')), /原文をそのまま引用/);
+});
+
 test('a retraction explains only the defect of its quote', () => {
   const exact = 'あ'.repeat(240);
   const input: Instructions = {

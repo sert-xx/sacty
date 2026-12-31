@@ -9,6 +9,7 @@ import { costLines } from './show/costs.js';
 import { detailLines } from './show/detail.js';
 import { changeLines, guidanceLines } from './show/guidance.js';
 import { methodLines, pullLines } from './show/pull.js';
+import { pullReviewLines } from './show/pull-review.js';
 
 export const show: Command = {
   usage: [
@@ -57,6 +58,7 @@ export const show: Command = {
       ...methodLines(detail.task),
       ...scopeLines(detail, '範囲は JSON の task.source_paths'),
       ...pullLines(detail),
+      ...pullReviewLines(detail),
     ];
     if (notes.length > 0) printLines({ ...context, write: context.remark }, notes);
   },

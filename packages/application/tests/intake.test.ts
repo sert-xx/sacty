@@ -256,34 +256,72 @@ test('an accepted request is fixed with its creator, version, rules and settings
   assert.doesNotMatch(JSON.stringify(task), /SYNTHETIC_KEY|\/synthetic/);
 });
 
-test('only the exact repositories of the operator are fixed to an approval on GitHub', async () => {
+test('a repository that the operator states is enough for an approval on GitHub', async () => {
   const world = createWorld();
   const { config, intake, store } = world;
-  const before = await intake.create(question, 'before', requester);
-  assert.equal('pr_first' in before, false);
+  const { github, ...unconnected } = config.projects.stock;
+  config.projects.stock = unconnected;
+  const input: NewInput = { ...question, mode: 'quick', criteria };
+  const before = await intake.create(input, 'before', requester);
+  assert.deepEqual([before.github, 'pr_first' in before], [undefined, false]);
+  assert.doesNotMatch(store.events.at(-1)?.detail ?? '', /ドラフト PR/);
 
-  config.pr_first = ['example/stock'];
-  const first = await intake.create({ ...question, mode: 'quick', criteria }, 'first', requester);
-  assert.equal(first.pr_first, true);
+  config.projects.stock = { ...unconnected, github };
+  const first = await intake.create(input, 'first', requester);
+  assert.deepEqual([first.github, first.pr_first], ['example/stock', true]);
   assert.match(store.events.at(-1)?.detail ?? '', /example\/stock へドラフト PR.*GitHub でのマージ/);
   await confirmFixed(world, first);
+  const fetched = await intake.create({ ...input, project: 'remote' }, 'fetched', requester);
+  assert.deepEqual([fetched.github, fetched.pr_first], ['example/remote', true]);
 
-  // Another spelling, a project without a repository and work that changes nothing stay as they were.
+  // Neither another connection nor a repetition changes what was accepted.
+  assert.deepEqual(await intake.create(input, 'before', requester), before);
+  config.projects.stock = unconnected;
+  assert.deepEqual(await intake.create(input, 'first', requester), first);
+});
+
+test('work that changes no code and the examples of a demo are never published by themselves', async () => {
+  const drafted = async (input: NewInput, adjust?: (config: Config) => void): Promise<boolean> => {
+    const { config, intake } = createWorld();
+    config.projects.tools.github = 'example/tools';
+    config.projects.papers.github = 'example/papers';
+    adjust?.(config);
+    return 'pr_first' in (await intake.create(input, 'key', requester));
+  };
   const others: NewInput[] = [
-    { ...question, project: 'alias' },
-    { ...question, project: 'remote' },
-    change,
+    { project: 'tools', title: '環境の確認', mode: 'prepare' },
     { ...question, mode: 'inspect' },
+    { ...question, project: 'papers' },
   ];
-  for (const [i, input] of others.entries()) {
-    const task = await intake.create(input, `other-${i}`, requester);
-    assert.equal('pr_first' in task, false, JSON.stringify(input));
+  for (const input of others) {
+    assert.equal(await drafted(input), false, JSON.stringify(input));
   }
 
-  // Neither a later withdrawal nor a repetition changes what was accepted.
-  delete config.pr_first;
-  assert.deepEqual(await intake.create({ ...question, mode: 'quick', criteria }, 'first', requester), first);
-  assert.deepEqual(await intake.create(question, 'before', requester), before);
+  const simulate = (name: string) => (config: Config) => {
+    config.environments = { ...config.environments, [name]: { image: 'sacty-v2-demo:1' } };
+  };
+  assert.equal(await drafted(change), true);
+  // An agent could still choose the simulated one, and nothing changes the method after that.
+  assert.equal(await drafted(change, simulate('light')), false);
+  assert.equal(await drafted({ ...change, environment: 'web' }, simulate('light')), true);
+  assert.equal(await drafted({ ...change, environment: 'web' }, simulate('web')), false);
+
+  // The project qualifies because of the real backend, but the request has selected the other one.
+  const stock: NewInput = { ...change, project: 'stock' };
+  const mixed = (config: Config) => {
+    config.backends = { ...config.backends, trial: { kind: 'docker', image: 'sacty-v2-demo:1' } };
+  };
+  assert.equal(await drafted({ ...stock, backend: 'local' }, mixed), true);
+  assert.equal(await drafted({ ...stock, backend: 'trial' }, mixed), false);
+});
+
+test('a request cannot select how its change is approved', async () => {
+  const world = createWorld();
+  for (const field of [{ pr_first: true }, { github: 'example/other' }]) {
+    const forged: NewInput = Object.assign({}, change, field);
+    await assert.rejects(world.intake.create(forged, 'key', requester), { code: 'invalid' });
+  }
+  assertNothingStored(world);
 });
 
 test('later settings do not change what a repeated request returns', async () => {

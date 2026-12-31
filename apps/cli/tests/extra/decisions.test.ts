@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { DecisionRecord, Judgment, Report, Signal } from '@sacty/contracts/policy';
-import type { BehaviorRun, Detail, Withdrawal } from '@sacty/contracts/task';
+import type { BehaviorRun, Detail, Task, Withdrawal } from '@sacty/contracts/task';
 
 import { detail, id, run, task } from './support.js';
 
@@ -122,6 +122,72 @@ test('earlier problems are located by their decision, not by a file', async () =
   assert.ok(!output.includes('decision-2'));
   assert.ok(!output.includes(':0'));
   assert.ok(!output.includes('未確定'));
+});
+
+test('earlier problems of a published version are located by its review', async () => {
+  const shown = async (file: string, line = 3): Promise<string> => {
+    const reports = { earlier: report('earlier', { 'earlier-1': { ...signal, file, line } }) };
+    const last = record({}, { reports });
+    return show(detail({ task: task({ decisions: [last] }), judgment: last.judgment }));
+  };
+  includes(await shown('pull-1'), ['未判断 · earlier-1 · 公開後レビュー 1 の修正 3　負数になる']);
+  // A damaged reference must not look like a place.
+  for (const file of ['pull-0', 'pull-01', 'pull-1x', 'decision-0', 'src/pull-1']) {
+    includes(await shown(file), ['未判断 · earlier-1　負数になる']);
+  }
+  includes(await shown('pull-1', 0), ['未判断 · earlier-1　負数になる']);
+});
+
+test('a rejection is only advised while the task can still be revised after it', async () => {
+  const withdrawal: Withdrawal = {
+    decision: 2,
+    digest: 'd',
+    item: 1,
+    example: '-1',
+    expected: '0',
+    reason: '対象外',
+  };
+  const advice = (parts: Partial<Task>, rejected?: true): Promise<string> =>
+    show(detail({ task: task(parts), withdrawn: [{ ...withdrawal, rejected }] }));
+  const reject = '合格の判断を feedback で不採用にできます';
+  const open: Partial<Task> = {
+    stage: 'decide',
+    state: 'published',
+    pr_first: true,
+    pr_head: 'f'.repeat(40),
+    pr_status: 'open',
+  };
+
+  includes(await advice({ state: 'ready', stage: 'decide', pr_first: true }), [reject]);
+  includes(await advice({ state: 'ready', stage: 'decide' }, true), ['再開後の判断で改めて確認します。']);
+
+  const revisable = await advice(open);
+  includes(revisable, [`不採用にせず、問題例と必要な結果を revise ${id} -note で`]);
+  assert.ok(!revisable.includes(reject), revisable);
+
+  // The task still offers a revision, because only the detail tells about its sources.
+  const source_warning = '参照元を確認できません';
+  const doubtful = await show(detail({ task: task(open), withdrawn: [withdrawal], source_warning }));
+  includes(doubtful, ['不採用にしないでください', 'revise を使えるようになったら']);
+
+  // Before the first look and after a change, only a reconciliation is possible.
+  for (const status of [undefined, 'changed'] as const) {
+    const waiting = await advice({ ...open, pr_status: status });
+    includes(waiting, ['不採用にしないでください', 'revise を使えるようになったら']);
+    assert.ok(!waiting.includes(reject), waiting);
+  }
+
+  // Lifting the rejection restores the withdrawal, so no later decision asks about it.
+  const outputs = [{ ref: `${id}@4`, kind: 'trial', digest: 'd', title: '試作', withdrawn: true }] as const;
+  const halted = await advice({ ...open, outputs: [...outputs] }, true);
+  includes(halted, ['-mode clear', '-mode resume', `revise ${id} -note`, '撤回は有効に戻ります']);
+  assert.ok(!halted.includes('再開後の判断で改めて確認します'), halted);
+
+  for (const ended of [{ ...open, pr_status: 'merged' }, { state: 'published' }] as const) {
+    const output = await advice(ended);
+    includes(output, ['新しい依頼に書いてください']);
+    assert.ok(!output.includes(reject) && !output.includes('revise'), output);
+  }
 });
 
 test('withdrawals and unconfirmed repairs ask for a check before the delivery', async () => {

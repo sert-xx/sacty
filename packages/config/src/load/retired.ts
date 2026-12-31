@@ -12,6 +12,17 @@ const agentKeys = [
   'max_turns',
 ] as const;
 
+/**
+ * The former list of repositories for drafts before an approval. It is an error
+ * instead of being ignored, because an empty or shorter list used to prevent
+ * drafts that are now the standard. The text never repeats an entry.
+ */
+export const retiredDrafts = {
+  name: 'pr_first',
+  message:
+    'pr_first は廃止しました。この項目を削除してください。GitHub のリポジトリを対象にした新しい開発の依頼では、一覧になかったリポジトリも含めて、検証と判断に合格した変更からドラフト PR を自動で作ります。受付済みの依頼の承認方式は変わりません',
+} as const;
+
 function child(node: Node | undefined, name: string): Node | undefined {
   return node?.kind === 'map' ? node.fields.get(name) : undefined;
 }
@@ -30,6 +41,7 @@ export function rejectRetired(root: Node): void {
       'registration は廃止しました。この項目を削除し、使うプロジェクトを projects に指定してください',
     );
   }
+  if (child(root, retiredDrafts.name) !== undefined) throw new Error(retiredDrafts.message);
   const places: [string, Node | undefined][] = [
     ['', root],
     ['defaults.', child(root, 'defaults')],

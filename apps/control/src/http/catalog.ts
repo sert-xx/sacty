@@ -8,7 +8,7 @@ import type {
   ProjectCheck,
   RegisteredProject,
 } from '@sacty/contracts/task';
-import type { GitRules } from '@sacty/domain/project';
+import { demoImage, type GitRules, resolveEnvironment } from '@sacty/domain/project';
 import { recipientsOf } from '@sacty/domain/recipients';
 
 /** What is known about registered projects besides their URL. */
@@ -30,7 +30,7 @@ export function createCatalog(config: Config, manage: boolean, known: Known = {}
   return {
     projects: mapValues(projects, (project) => describeProject(project, config)),
     ...(names(registered).length > 0 && { registered }),
-    backends: mapValues(backends, describeBackend),
+    backends: mapValues(backends, (backend, name) => describeBackend(name, backend, config)),
     recipients: recipientsOf(config),
     context: defaults.context,
     backend: defaults.backend,
@@ -62,8 +62,8 @@ function describeProject(project: Project, config: Config): CatalogProject {
   const { source = 'local' } = project;
   // Only a shared environment can fetch the source by itself.
   const usable = names(backends).filter((name) => source !== 'github' || backends[name].workspace === 'task');
-  // Documents never lead to a change, so intake does not select the method for them either.
-  const drafts = source !== 'notes' && permitsDrafts({ config }, project.github);
+  // The same rule as for a new request.
+  const drafts = permitsDrafts({ config }, project);
   return {
     environments: project.environments ?? [],
     pages: names(project.pages ?? {}),
@@ -80,9 +80,12 @@ function describeProject(project: Project, config: Config): CatalogProject {
   };
 }
 
-function describeBackend({ kind, image }: Backend): CatalogBackend {
-  // These images answer with fixed examples instead of a model.
-  return { kind, demo: image.includes('sacty-v2-demo') || image.includes('sacty-v2-contract') };
+function describeBackend(name: string, { kind, image }: Backend, config: Config): CatalogBackend {
+  const simulated = names(config.environments ?? {}).filter((environment) => {
+    const resolved = resolveEnvironment(config, environment, name).environment;
+    return resolved !== undefined && demoImage(resolved.image);
+  });
+  return { kind, demo: demoImage(image), ...(simulated.length > 0 && { demo_environments: simulated }) };
 }
 
 function names(table: Readonly<Record<string, unknown>>): string[] {
@@ -91,7 +94,7 @@ function names(table: Readonly<Record<string, unknown>>): string[] {
 
 function mapValues<T, Result>(
   table: Readonly<Record<string, T>>,
-  describe: (value: T) => Result,
+  describe: (value: T, name: string) => Result,
 ): Record<string, Result> {
-  return Object.fromEntries(Object.entries(table).map(([name, value]) => [name, describe(value)]));
+  return Object.fromEntries(Object.entries(table).map(([name, value]) => [name, describe(value, name)]));
 }

@@ -5,6 +5,7 @@ import { digest } from '@sacty/contracts/digest';
 import type { Brief, Correction, DecisionRecord, Judgment, Signal } from '@sacty/contracts/policy';
 import { StoreError } from '@sacty/contracts/store';
 import type { Preparation, Verification, Version } from '@sacty/contracts/task';
+import { repairText } from '@sacty/domain/policy';
 import { failureFingerprint } from '@sacty/domain/verification';
 import { createFile } from '@sacty/domain/worktree';
 
@@ -293,6 +294,59 @@ test('a carried problem reaches the author only with its unaltered decision', as
   // The settings that were fixed at intake have to agree with the task.
   const other = await createWorld({ changes });
   assert.equal((await other.problem()).code, 'snapshot');
+});
+
+test('a problem of a published version reaches the author again after a failed check', async () => {
+  const { basis, source, example, expected } = correction;
+  const problem = { basis, source, example, expected };
+  const name = `pull-repair/${digest(problem)}` as const;
+  const changes = { stage: 'implement', repair: failure } as const;
+  const { store, edit, request, problem: refusal } = await createWorld({ changes });
+  await edit((next) => {
+    next.pr_repairs = [{ decisions: 0, digest: 'd0', conditions_revision: 0, corrections: [problem] }];
+    return [evidence(name, problem)];
+  });
+  const { carry_corrections: carried, input } = await request();
+  assert.equal(carried, true);
+  assert.match(input.repair ?? '', /^検証 1 が失敗しました。\n以前の総合判断で修正対象とし/);
+  assert.match(input.repair ?? '', /以前の公開後レビュー 1 の修正 1\n.+\n問題例\u3000出庫後に負数を表示する\n/);
+  store.contents.set(`task/${name}`, Buffer.from('{}'));
+  assert.equal((await refusal()).code, 'snapshot');
+});
+
+test('a published problem outlasts its first instruction, but not an amendment', async () => {
+  const { basis, source, example, expected } = correction;
+  const problem = { basis, source, example, expected };
+  const order = repairText({ judgment: change(), reports: {} });
+  const changes = { ...passed, stage: 'implement', reports: reported() } as const;
+  const { edit, request } = await createWorld({ changes });
+  await edit((next) => {
+    const accepted = decide(next, { verdict: 'pass', action: '条件を満たす', responses: [] });
+    const record = { decisions: 1, digest: candidate.digest, conditions_revision: 0 };
+    next.pr_repairs = [{ ...record, corrections: [problem] }];
+    next.repair = order;
+    return [accepted, evidence(`pull-repair/${digest(problem)}`, problem)];
+  });
+  assert.equal((await request()).input.repair, order, 'the instruction has it already');
+
+  await edit((next) => void (next.repair = failure));
+  const { repair = '' } = (await request()).input;
+  assert.match(repair, /^検証 1 が失敗しました。\n以前の総合判断で修正対象とし/);
+  assert.match(repair, /以前の公開後レビュー 1 の修正 1\n.+\n問題例\u3000出庫後に負数を表示する\n/);
+
+  // The person orders the implementation together with the amendment. The next decision
+  // still has to answer the problem, but its old wording must not compete with the new criteria.
+  const after = '在庫がなければ空欄にする';
+  const guidance = '訂正後の条件を満たす';
+  await edit((next) => {
+    const amendment = { revision: next.revision + 1, number: 1, before: criterion, after };
+    next.amendments = [amendment];
+    next.guidance = guidance;
+    delete next.repair;
+    return [evidence(`amendment/${amendment.revision}`, amendment)];
+  });
+  const { input } = await request();
+  assert.deepEqual([input.criteria, input.human_direction, input.repair], [[after], guidance, undefined]);
 });
 
 test('a rejected reply is explained once to the same worker', async () => {

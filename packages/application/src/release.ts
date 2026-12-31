@@ -1,13 +1,13 @@
 import { digest } from '@sacty/contracts/digest';
 import type { Pinned, Task, Version } from '@sacty/contracts/task';
 import { coversPlan, currentProject, runningSettings, sourceWithdrawal } from '@sacty/domain/project';
-import { checked, latest, orchestrated } from '@sacty/domain/task';
+import { checked, orchestrated, stopped } from '@sacty/domain/task';
 import { describesChecks } from '@sacty/domain/verification/runs';
 
 import { confirmRuns } from './content.js';
-import { ApplicationError, callPort } from './errors.js';
+import { ApplicationError, callPort, isApplicationError } from './errors.js';
 import { recordedChecks } from './history.js';
-import { checkSources, requireInspections } from './outputs.js';
+import { checkSources, type Purpose, requireInspections } from './outputs.js';
 import { WithdrawnError } from './permission.js';
 import type { Settings } from './ports.js';
 import type { Dependencies } from './service.js';
@@ -25,20 +25,55 @@ type ReleaseDependencies = Pick<Dependencies, 'tasks' | 'settings'>;
  *
  * The caller decides in which states this is allowed.
  */
-export async function confirmedVersion(
+export function confirmedVersion(
   deps: ReleaseDependencies,
   task: Task,
   signal?: AbortSignal,
 ): Promise<Version> {
+  return confirmVersion(deps, task, 'use', signal);
+}
+
+/** The version behind a pull request that exists, and whether a person has stopped it since. */
+export interface PublishedVersion {
+  version: Version;
+  /** Either the version itself or a source of it. */
+  stopped: boolean;
+}
+
+/**
+ * Reads the version that is already published, only to compare it with its pull
+ * request. It rejects like `confirmedVersion`, except that the stop of a person does
+ * not hide what has become of the pull request. Never publish, revise or deliver what
+ * this returns, because it does not permit any of that.
+ */
+export async function publishedVersion(
+  deps: ReleaseDependencies,
+  task: Task,
+  signal?: AbortSignal,
+): Promise<PublishedVersion> {
+  try {
+    return { version: await confirmVersion(deps, task, 'use', signal), stopped: false };
+  } catch (error) {
+    if (!isApplicationError(error, 'sharing')) throw error;
+    // The operator can have caused the same refusal. That one is repeated here.
+    return { version: await confirmVersion(deps, task, 'look', signal), stopped: true };
+  }
+}
+
+async function confirmVersion(
+  deps: ReleaseDependencies,
+  task: Task,
+  purpose: Purpose,
+  signal: AbortSignal | undefined,
+): Promise<Version> {
   if (task.unmet !== undefined || !checked(task)) throw new ApplicationError('not_ready');
-  const output = latest(task);
-  if (output?.kind === 'trial' && output.withdrawn === true) throw new ApplicationError('sharing');
+  if (purpose === 'use' && stopped(task)) throw new ApplicationError('sharing');
 
   // The paths of the original select the checks that the version needs.
   const version = await currentVersion(deps, task);
   const pinned = runningSettings(task, await deps.tasks.pinned(task));
   if (!coversPlan(task, pinned)) throw new ApplicationError('not_ready');
-  await confirmSources(deps, task, pinned, signal);
+  await confirmSources(deps, task, pinned, signal, purpose);
   await confirmChecks(deps, task);
   await confirmMeasurements(deps, task, pinned);
   const decision = task.decisions?.at(-1);
@@ -78,11 +113,12 @@ export async function confirmSources(
   task: Task,
   pinned: Pinned,
   signal: AbortSignal | undefined,
+  purpose: Purpose = 'use',
 ): Promise<void> {
   const { from = [] } = task.input;
   if (from.length === 0) return;
   const current = await callPort(() => settings(signal), signal);
-  const sources = await checkSources({ tasks, settings: async () => current }, task, signal);
+  const sources = await checkSources({ tasks, settings: async () => current }, task, signal, purpose);
   const project = currentProject(task, pinned, current);
   if (project === undefined) throw new ApplicationError('sharing');
   requireInspections(sources, project);

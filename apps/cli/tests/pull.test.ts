@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { Action, Detail, Task } from '@sacty/contracts/task';
+import type { Action, Detail, Output, PullFeed, Task } from '@sacty/contracts/task';
 
 import { row } from '../src/extra/output.js';
 import { detail, id, task, wire } from './extra/support.js';
@@ -148,6 +148,77 @@ test('what the checks leave open is counted before an approval on GitHub', async
   }
 });
 
+/** The published version, whose use a person has stopped. */
+const trial = (parts: Partial<Output> = {}): Output => ({
+  ref: `${id}@4`,
+  kind: 'trial',
+  digest: candidate.digest,
+  title: '試作',
+  withdrawn: true,
+  ...parts,
+});
+
+test('nothing suggests to merge a version that must not be used, and the way back is complete', async () => {
+  const resume = `sharing ${id}@4 の -mode resume で引き継ぎを再開し`;
+  const clear = '不採用などの追記（decision-1）を feedback の -mode clear で解除し';
+  const solve = '参照元の警告を解消し';
+  const warning = '参照元を確認できません';
+  const stopped = [trial()];
+  const rejected = [trial({ holds: ['decision-1'] })];
+  const cases: [Task['outputs'], string | undefined, string[]][] = [
+    [stopped, undefined, [resume]],
+    [rejected, undefined, [clear, resume]],
+    [undefined, warning, [solve]],
+    [rejected, warning, [clear, resume, solve]],
+  ];
+  for (const [outputs, source_warning, steps] of cases) {
+    const stored = published({ pr_status: 'open', outputs, check_notes: ['版が合いません'] });
+    // The service knows nothing about the sources when it offers a revision.
+    const text = await show(detail({ task: stored, actions: ['reconcile', 'revise'], source_warning }));
+    includes(text, [
+      'この PR はマージしません。GitHub でのマージは止まらないので、マージを防ぐには PR を閉じます。',
+      row('この依頼を続ける', `${steps.join('、')}てから、revise で直すか、そのまま使うか`),
+      '同じ PR の修正も、新しい自動レビューと自動修正も行いません',
+      row('この版をやめる', 'GitHub で PR を閉じます。必要な変更は新しい依頼に書きます'),
+      row('次の操作', 'reconcile'),
+      row('照合', `reconcile ${id} -rev 5`),
+    ]);
+    assert.doesNotMatch(text, /承認とマージをします|承認の前に確認|reconcile \/ revise/);
+    assert.ok(!text.includes(`revise ${id}`), text);
+  }
+
+  const { done } = start(['accept', id], { get: async () => published({ outputs: stopped }) });
+  await refused(done, /停止中のため、PR をマージしないでください。続ける条件は show .*pull\/7$/);
+});
+
+test('a stop does not hide what has become of the pull request, and ends with a resumption', async () => {
+  const outputs = [trial()];
+  const cases: [Task['pr_status'], string, string][] = [
+    ['open', 'マージ待ち・引き継ぎ停止中', 'この PR はマージしません'],
+    ['changed', '発行した版と不一致・引き継ぎ停止中', 'GitHub で PR を発行した版に戻し、照合します'],
+    ['closed', 'マージされずに終了・引き継ぎ停止中', 'GitHub で PR を開き直し、照合します'],
+    [
+      'merged',
+      'マージ済み',
+      'マージは取り消されません。直す必要があれば、マージ後の基準ブランチで新しい依頼に',
+    ],
+  ];
+  for (const [pr_status, label, advice] of cases) {
+    const merged = pr_status === 'merged';
+    const stored = published({ pr_status, outputs });
+    const text = await show(detail({ task: stored, actions: merged ? [] : ['reconcile'] }));
+    includes(text, [`published（${label}） / decide`, advice]);
+    assert.equal(text.includes('納品は完了しました'), merged, label);
+    assert.equal(text.includes('この版をやめる'), !merged, label);
+    includes(await output(['list'], { list: async () => [stored] }), [`published（${label}）`]);
+  }
+
+  const resumed = published({ pr_status: 'open', outputs: [trial({ withdrawn: undefined })] });
+  const text = await show(detail({ task: resumed, actions: ['reconcile', 'revise'] }));
+  includes(text, ['published（マージ待ち） / decide', '承認とマージをします', `revise ${id} -rev 5`]);
+  assert.doesNotMatch(text, /停止中|この版をやめる/);
+});
+
 /** A revision that has not reached the pull request yet. */
 const revised = (parts: Partial<Task> = {}): Task =>
   judged({ published_url: url, pr_previous: 'f'.repeat(40), ...parts });
@@ -235,6 +306,36 @@ test('after the merge of the version before, only the patch and a new request ar
   const canceled = await show(detail({ task: revised({ state: 'canceled', problem }) }));
   includes(canceled, ['PR はマージ済みです。今回の修正版は反映されていません']);
   assert.doesNotMatch(canceled, /GitHub で閉じます/);
+});
+
+test('a revision that has stopped tells what became of the version before it', async () => {
+  const actions: Detail['actions'] = ['retry', 'revise', 'cancel'];
+  const problem = { code: 'timeout', message: '時間の上限に達しました' };
+  const stopped = revised({ state: 'blocked', stage: 'implement', problem, pr_watch_failed: true });
+  // Nobody knows whether the version before is still open.
+  includes(await show(detail({ task: stopped, actions })), [kept, row('PR の自動確認', '失敗')]);
+
+  const pr_feed: PullFeed = {
+    head: 'f'.repeat(40),
+    status: 'merged',
+    draft: false,
+    ci: 'success',
+    comments: [],
+    partial: false,
+  };
+  const behind: Task = { ...stopped, pr_feed };
+  const merged = row('前に発行した版', 'f'.repeat(12), 'PR はマージ済みです。途中の修正は含まれず');
+  const text = await show(detail({ task: behind, actions }));
+  includes(text, [merged, row('次の操作', 'retry / revise / cancel')]);
+  assert.ok(!text.includes(kept));
+  assert.doesNotMatch(text, /PR の自動確認|自動で更新|同じドラフト PR を更新/);
+
+  const act = async (): Promise<Task> => ({ ...behind, state: 'queued' });
+  includes(await output(['retry', id, '-rev', '5'], { act }), [merged]);
+  const { done } = start(['accept', id], { get: async () => behind });
+  await refused(done, /前の版でマージ済みで、今回の修正版は含まれません。続きは新しい依頼に/);
+  const canceled = await show(detail({ task: { ...behind, state: 'canceled' } }));
+  includes(canceled, ['PR はマージ済みです。今回の修正版は反映されていません']);
 });
 
 test('a finished update is an ordinary draft again, and a cancellation leaves it open', async () => {

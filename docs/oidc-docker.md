@@ -141,17 +141,29 @@ docker compose logs sacty
 1. **ログイン**　公開先を開き、[ログインを確かめます](oidc.md#ログインを確かめる)。
 2. **Manager**　**新しい依頼 → 種類 → 作業環境を事前に確認** で、作業対象を選んで登録します。AI を呼ばずに、Manager への接続、イメージ、GitHub からの取得、変更前の検証を確かめられます。実行先は `manager` のままにします。
 3. **AI**　種類で「開発 · 提案を先に承認」を選び、小さな変更を依頼します。届いた提案を承認すると、実装、検証、レビューに進みます。
-4. **成果**　差分と検証の記録を読んで承認し、「パッチを保存」で受け取ります。作業対象の複製で `git apply --check` を実行し、適用できることを確かめます。
-5. **記録**　依頼の「履歴」で、作成者と、承認した人が正しいことを確かめます。`docker compose restart` の後も、依頼と記録が残ることを確かめます。
+4. **成果**　差分と検証の記録を読み、「パッチを保存」で受け取ります。ここまでの構成では PR を作れないので、依頼は合格した後に、その理由を示して止まります。作業対象の複製で `git apply --check` を実行し、適用できることを確かめます。
+5. **記録**　依頼の「履歴」で、作成者と、提案を承認した人が正しいことを確かめます。`docker compose restart` の後も、依頼と記録が残ることを確かめます。
 
-ここまでの構成が返す成果はパッチです。ドラフト PR も作るときは、[Manager の公開先](git-project.md#manager-から-pr-を作る)を設定に加え、Manager を `-publish` 付きで起動します。Manager のトークンには Contents と Pull requests の書き込み、統括のトークンには、できた PR を照合するための Pull requests の読み取りを加えます。登録は、手順 4 の `SACTY_TEAM_PROJECTS` のままで構いません。
+### ドラフト PR も作る
+
+[公開先の条件と止め方](git-project.md#manager-から-pr-を作る)を確かめてから、手順 3 のターミナルで Manager を止め、手順 4 と同じ登録と `-publish` を付けて起動し直します。作業対象を運用設定の `projects` に書き足す必要はありません。
+
+```sh
+SACTY_PROJECTS_JSON='{"stock":"https://github.com/example/project-context.git"}' \
+  bin/sacty-manager -config ~/sacty-team/sacty-v2.yaml -backend docker -publish
+```
+
+その後は、開発の依頼が合格すると、[差分の承認を待たずに PR を作ります](guide.md#pr-方式で受け取る)。トークンの権限は次のように変えます。
+
+- **Manager**　作業対象の Contents と Pull requests の書き込みを加えます。公開先を確かめるために登録した Git も読むので、非公開なら、その Contents の読み取りも必要です。
+- **統括**　できた PR とコメントを読むために、Pull requests の読み取りを加えます。統括のアカウントが対象に書き込めないと、[投稿者の権限を確かめられず](settings.md#pr-を作る先と止め方)、コメントを自動レビューに使えないことがあります。
 
 ## 変更と停止
 
 | したいこと | 操作 |
 |---|---|
 | 設定ファイルを変える | `docker compose stop`、Manager の再起動、`docker compose start` の順。[受付済みの依頼への影響](settings.md#変更の効き方)を先に確かめる |
-| 登録、認証、イメージを変える | 手順 4 の値を直し、`docker compose up -d` |
+| 登録、認証、イメージを変える | 手順 4 の値を直し、`docker compose up -d`。[Manager にも登録を渡している](#ドラフト-pr-も作る)なら、登録を変えるときは `docker compose stop` の後に、同じ登録で Manager を先に起動し直す |
 | 新しい版にする | [更新の順序](manager.md#版をそろえて更新する)に沿って、サービス、Manager、作業イメージを一緒に替える |
 | ホストを再起動した後に戻す | Manager を起動してから、手順 4 の値を設定したターミナルで `docker compose up -d` |
 | 止める | `docker compose down` の後に、Manager を Ctrl+C で止める。DB と設定は残る |

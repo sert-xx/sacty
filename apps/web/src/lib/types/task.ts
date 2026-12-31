@@ -39,10 +39,17 @@ export type {
   Input as TaskInput,
   Match as RecordMatch,
   NewInput as NewTaskInput,
+  OtherPost,
   Part,
+  PostReason,
   Preparation,
   PricedUsage,
+  PullComment,
+  PullFeed,
+  PullPosts,
+  PullReview,
   QuoteChange,
+  ReceivedPost,
   RecordedStatus,
   ScheduleRecord,
   SourceChange,
@@ -121,6 +128,9 @@ type TaskFields = Pick<
   | 'pr_head'
   | 'pr_status'
   | 'pr_previous'
+  | 'pr_watch_failed'
+  | 'pr_feed'
+  | 'pr_review'
   | 'demo'
   | 'notes_only'
   | 'inspecting'
@@ -165,6 +175,7 @@ type TaskFields = Pick<
   | 'reports'
   | 'decisions'
   | 'carry_corrections'
+  | 'pr_repairs'
   // 使用量
   | 'reworks'
   | 'max_reworks'

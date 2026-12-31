@@ -7,6 +7,7 @@ import { createService } from '@sacty/application/factory';
 import type { Ports } from '@sacty/application/ports';
 import { loadConfig } from '@sacty/config/load';
 import type { Backend } from '@sacty/contracts/backend';
+import type { Config } from '@sacty/contracts/config';
 import type { Request, Result, Spec, Status } from '@sacty/contracts/job';
 import type { Brief, Stage } from '@sacty/contracts/policy';
 import type { Creator, NewInput, State, Task } from '@sacty/contracts/task';
@@ -25,7 +26,7 @@ providers:
 backends:
   local: {kind: docker, image: 'worker:test'}
 `;
-/** The same project, but its changes can be published. */
+/** The same project, but it names its repository on GitHub, so a verified change becomes a draft. */
 export const connectedSettings = workerSettings.replace('path: ./shop', 'path: ./shop, github: example/shop');
 
 export const stockFile = 'src/stock.txt';
@@ -113,7 +114,7 @@ export function createWorker() {
     inspect: async (spec) => status(spec),
     submit: async (spec, request) => {
       worker.stages.push(spec.stage);
-      results.set(spec.id, reply(spec.stage, worker.stock, request));
+      results.set(spec.id, { ...reply(spec.stage, worker.stock, request), ...worker.answer?.(request) });
       return status(spec);
     },
     remove: async ({ id }) => {
@@ -124,23 +125,53 @@ export function createWorker() {
   const stages: Stage[] = [];
   /**
    * `stock` is what the next implementation writes, and `stages` is all work
-   * that was sent. Work of the stage `held` keeps running.
+   * that was sent. Work of the stage `held` keeps running. `answer` sees every
+   * request, and what it returns replaces that part of the usual reply.
    */
-  const worker: { backend: Backend; stages: Stage[]; stock: string; held?: Stage } = {
-    backend,
-    stages,
-    stock: '',
-  };
+  const worker: {
+    backend: Backend;
+    stages: Stage[];
+    stock: string;
+    held?: Stage;
+    answer?: (request: Request) => Partial<Result> | undefined;
+  } = { backend, stages, stock: '' };
   return worker;
 }
+
+/**
+ * Stores a task again as it was accepted while a person still approved every
+ * change here. Such a record has no `pr_first`, although it names a repository.
+ */
+export async function storeAsBefore({ state }: StartOptions, id: string): Promise<void> {
+  const store = await openStore({ driver: 'sqlite', directory: state });
+  try {
+    const { body, input_hash, key, revision, state: current } = await store.get(id);
+    const earlier: Task = { ...body, pr_first: undefined };
+    const draft = { id, key, input_hash, state: current, revision, body: earlier };
+    await store.save(draft, { kind: 'fixture', detail: '' });
+  } finally {
+    await store.close();
+  }
+}
+
+type Outside = Partial<Pick<Ports, 'github' | 'now'>>;
 
 /** Like `openService`, but with a worker that needs neither Docker nor a login. */
 export async function openWith(
   { config, state }: StartOptions,
   backend: Backend,
-  outside: Partial<Pick<Ports, 'github' | 'now'>> = {},
+  outside: Outside = {},
 ): Promise<OpenedService> {
-  const loaded = await loadConfig(config);
+  return connect(await loadConfig(config), state, backend, outside);
+}
+
+/** The same for settings that are already loaded, for example with registered projects. */
+export async function connect(
+  loaded: Config,
+  state: string,
+  backend: Backend,
+  outside: Outside = {},
+): Promise<OpenedService> {
   const store = await openStore({ driver: 'sqlite', directory: state });
   const ports = createPorts(loaded, store);
   const service = createService({

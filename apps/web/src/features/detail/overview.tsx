@@ -1,5 +1,6 @@
 'use client';
 
+import { isHeld } from '@/features/actions/available';
 import { ArtifactBody, BriefBody, Citations, Origins } from './artifact';
 import { Reconsideration, TestEdits, Withdrawals } from './cautions';
 import { authNotice } from './cost';
@@ -34,6 +35,7 @@ import {
   TextButton,
   useNavigation,
 } from './parts';
+import { PullPanel } from './pull-view';
 import { Outputs, SourceNotice } from './sources';
 import type { BriefView, CitationView, DetailView, TaskView } from './types';
 
@@ -74,8 +76,12 @@ function Notices({ view }: { view: DetailView }) {
       <Reconsideration view={view} />
       <Withdrawals view={view} />
       {!pull && t.published_url && (
-        <Callout tone="good" title="ドラフト PR を作成しました">
-          <Prose>変更の確認とマージは GitHub で行えます。</Prose>
+        <Callout tone={isHeld(view) ? 'hold' : 'good'} title="ドラフト PR を作成しました">
+          <Prose>
+            {isHeld(view)
+              ? '引き継ぎの停止か、参照元の警告があります。解消するまで、PR をマージしないでください。'
+              : '変更の確認とマージは GitHub で行えます。'}
+          </Prose>
           <GitHubLink url={t.published_url} label="PR を開く" />
         </Callout>
       )}
@@ -485,6 +491,7 @@ export function Overview({ view }: { view: DetailView }) {
   return (
     <>
       <Notices view={view} />
+      <PullPanel view={view} />
       <Unmet task={view.task} />
       <SourceNotice view={view} />
       <Origins from={view.task.input.from} />

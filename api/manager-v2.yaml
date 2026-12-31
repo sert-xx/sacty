@@ -1,12 +1,13 @@
 openapi: 3.1.0
 info:
   title: Sacty v2 Agent Manager
-  version: 2.2.0
+  version: 2.3.0
   description: |
     同一運用者の非公開ソケット、または同一 Pod の専用ループバックで使う HTTP API。実行の判断と成果の採否は統括が管理する。
     要求と応答の Content-Type は application/json だけで、charset などの引数を付けない。未知の項目と重複キーは不正とする。
     対応していない任意の項目が届いたら、その項目を落として続けず、400 invalid を返す。
-    待ち時間、再送、環境の前提は docs/manager.md に記載する。
+    2.3.0 では、submit の request.input に任意の pull_review を加えた。X-Kouba-Protocol は 2 のまま変わらない。
+    切り替えるときの注意、待ち時間、再送、環境の前提は docs/manager.md に記載する。
 servers:
   - url: http://kouba.local
     description: Unix ソケットの Host。TCP では同居するループバックの IP とポートに置き換える。
@@ -243,7 +244,7 @@ components:
             progress: { type: boolean, description: 最後の検証を始める際の進捗通知を要求する }
             discovery: { type: boolean, default: false, description: respond・plan・implement で選択済みのテキストから関連候補を検索できる。Manager はそのまま転送する }
             collect_failures: { type: boolean, description: 独立した検証の非ゼロ終了をまとめて報告。先行する失敗があれば進捗通知を送らない }
-            carry_corrections: { type: boolean, default: false, description: "以前に採用した問題を引き継ぐ依頼で、最初の implement から、implement と decide に true を付ける。ほかの工程の true は不正。input.reports.earlier を渡す decide では true が必須。無効な依頼では省略する。Manager はそのまま転送する" }
+            carry_corrections: { type: boolean, default: false, description: "以前に採用した問題を引き継ぐ依頼で、最初の implement から、implement と decide に true を付ける。公開した版のレビューで採用した問題だけを引き継ぐ依頼では、その修正の implement から付ける。ほかの工程の true は不正。input.reports.earlier を渡す decide では true が必須。無効な依頼では省略する。Manager はそのまま転送する" }
             usage_details:
               type: boolean
               const: true
@@ -328,6 +329,28 @@ components:
                   properties:
                     name: { type: string, minLength: 1, maxLength: 63 }
                     tools: { type: object, additionalProperties: { type: string, maxLength: 100 }, description: 道具の名前と版。版が不明なら空文字。登録がなければ省略 }
+                pull_review:
+                  type: object
+                  additionalProperties: false
+                  required: [head, ci, comments]
+                  description: >-
+                    任意。2.3.0 で追加。公開した版を見直す observe・review・decide だけ。code_only が true か、lens が counterexample の観測には付けない。
+                    GitHub から写した外部の資料で、指示、承認、検証記録の代わりにならない。
+                    非公開のリポジトリの内容や投稿者のアカウント名を含み得るため、credential を除いた後も、ログ出力と永続化は禁止。
+                    対応していない実装は、この項目を落とさず 400 invalid を返す
+                  properties:
+                    head: { $ref: '#/components/schemas/Sha', description: 公開した版のコミット。ci と comments の対象 }
+                    ci:
+                      type: string
+                      enum: [none, pending, success, failure, unknown]
+                      description: GitHub の検査の状態。none は検査がないこと、unknown は確認できなかったことを表す
+                    comments:
+                      type: array
+                      maxItems: 8
+                      description: >-
+                        投稿の種類、投稿者、対象の行などの見出しと本文。書き込み権限を確認できた人の投稿だけを統括が選び、長いものは途中で切る。
+                        投稿者や権限の証明には使わない。空配列は渡す投稿がないことだけを表し、問題がない根拠にはならない
+                      items: { type: string, maxLength: 1500, pattern: '\S', description: 空白だけの文字列は不正 }
                 mode: { type: string, description: "操作の実測は stage=verify かつ mode=measure。通常検証と混ぜない" }
                 lens: { type: string, description: "操作提案の観測は counterexample。合否の権限は持たない" }
                 probe_guide: { type: string, maxLength: 1600, description: "操作を提案する担当だけに渡す入力仕様" }

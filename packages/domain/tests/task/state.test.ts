@@ -18,6 +18,7 @@ import {
   latest,
   overruled,
   pendingParts,
+  repairedTrial,
   sameTrials,
   sentBack,
   shorten,
@@ -149,6 +150,31 @@ test('the trials of one change belong together only under the same criteria', ()
   assert.deepEqual(together(amended, trial(4)), ['task@4'], 'the earlier criteria');
   assert.deepEqual(together(amended, trial(13)), ['task@6', 'task@13'], 'the current criteria');
   assert.deepEqual(together({ verifications: [] }, trial(4)), ['task@4'], 'unknown content');
+});
+
+test('an automatic repair goes on from the published version until a person orders a revision', () => {
+  const repair = { decisions: 1, digest: 'd1', conditions_revision: 0, corrections: [] };
+  const task = newTask({
+    verifications: [run(3, 'd1'), run(9, 'd2')],
+    outputs: [trial(4), trial(10)],
+    pr_previous: 'e1',
+    pr_repairs: [repair],
+  });
+  assert.equal(repairedTrial(task)?.ref, 'task@4');
+  const request = { revision: 2, candidate_id: 'id-d0', digest: 'd0' };
+  assert.equal(repairedTrial({ ...task, sent_back: [request] })?.ref, 'task@4', 'an earlier request');
+
+  const others: Record<string, Partial<Task>> = {
+    'a revision of a person': { sent_back: [request, { ...request, revision: 6 }] },
+    'no repair': { pr_repairs: undefined },
+    'published again': { pr_head: 'e2' },
+    'never published': { pr_previous: undefined },
+    'other criteria': { pr_repairs: [{ ...repair, conditions_revision: 2 }] },
+    'unknown content': { verifications: [] },
+  };
+  for (const [name, changes] of Object.entries(others)) {
+    assert.equal(repairedTrial({ ...task, ...changes }), undefined, name);
+  }
 });
 
 test('a rejection overrules every pass of the same change, but no other decision', () => {

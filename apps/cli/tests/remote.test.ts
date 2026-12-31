@@ -189,6 +189,38 @@ test('a change that is decided on GitHub is not approved from afar either', asyn
   ]);
 });
 
+test('the review of a pull request is explained from afar, apart from the unchanged JSON', async (t) => {
+  const pr_head = 'e'.repeat(40);
+  const stored = task({
+    state: 'published',
+    stage: 'decide',
+    github: 'example/app',
+    pr_first: true,
+    pr_head,
+    pr_status: 'open',
+    published_url: 'https://github.com/example/app/pull/7',
+    pr_review: {
+      head: pr_head,
+      round: 1,
+      phase: 'attention',
+      summary: '単位を\u001b[2J決めてください',
+      seen: [],
+      comments: [],
+      ci: 'pending',
+    },
+  });
+  const shown = detail({ task: stored, actions: ['reconcile'] });
+  const { env } = await remote(t, () => ({ body: shown }));
+  const started = start(['show', id], {}, { env });
+  await started.done;
+  assert.deepEqual(parseJson(started.output), shown);
+  includes(started.remarks, [
+    row('PR のレビュー', '人の判断待ち', 'この版で 1 回目'),
+    row('  要点', '単位を\ufffd[2J決めてください'),
+  ]);
+  assert.ok(!started.remarks.includes('\u001b'));
+});
+
 test('a remote request keeps what selects the work, and is repeated unchanged', async (t) => {
   const { calls, env } = await remote(t, () => ({ body: task() }));
   const issue_url = 'https://github.com/example/warehouse/issues/42';

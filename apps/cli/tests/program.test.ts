@@ -47,6 +47,9 @@ test('a command explains its use without opening anything', async () => {
     // A new request follows the changed connection, and an accepted one waits.
     assert.match(text, /接続方式が同じまま base_url、region、認証の参照などを変えても検出せず/);
     assert.match(text, /受付済みの依頼は、使った接続先の設定が変わると保留になります/);
+    // Nobody is asked again before the draft is written.
+    assert.match(text, /GitHub のリポジトリを対象にした.*差分の承認を待たずにドラフト PR を作ります/);
+    assert.doesNotMatch(text, /運用設定の pr_first/);
   }
 });
 

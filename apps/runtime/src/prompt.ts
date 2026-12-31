@@ -8,6 +8,7 @@ import { material } from './prompt/material.js';
 import { role } from './prompt/roles.js';
 import { requestSchema } from './prompt/schema.js';
 import { unmetGuide } from './prompt/unmet.js';
+import { viewpoints } from './prompt/viewpoints.js';
 
 export { guideFiles, skillGuidePath, usesGuide } from './prompt/guide.js';
 export { biomeBinary } from './prompt/implementation.js';
@@ -26,6 +27,7 @@ export function prompt(request: Request, guide: string, inventory: string): stri
     environmentGuide(request),
     handoff(request),
     material(request, guide),
+    viewpoints(request),
     unmetGuide(request),
     inventory,
     suppliedData(request, guide),

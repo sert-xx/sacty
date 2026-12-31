@@ -1,14 +1,15 @@
 import { type EventDraft, isStoreError } from '@sacty/contracts/store';
-import type { Creator, Pinned, PullRequestStatus, Task, Version } from '@sacty/contracts/task';
+import type { Creator, Pinned, PullFeed, PullRequestStatus, Task, Version } from '@sacty/contracts/task';
 import { caption } from '@sacty/domain/behavior';
 import { runningSettings } from '@sacty/domain/project';
 import { versionAuthor } from '@sacty/domain/switching';
 import { currentBehavior, orchestrated, publishesItself, withdrawals } from '@sacty/domain/task';
 
 import { ApplicationError, callPort, isApplicationError } from '../errors.js';
-import { confirmWithoutAgents, requireDrafts } from '../permission.js';
+import type { Purpose } from '../outputs.js';
+import { confirmWithoutAgents } from '../permission.js';
 import { publicationFailure, type GitHub, type PublicationFailure, type Release } from '../ports.js';
-import { confirmedVersion, confirmHandover } from '../release.js';
+import { confirmedVersion, confirmHandover, publishedVersion } from '../release.js';
 import { requireSeparate, reservedRepositories } from '../separation.js';
 import type { Dependencies } from '../service.js';
 import type { StoredTask } from '../tasks.js';
@@ -60,6 +61,12 @@ const findings: Readonly<Record<PullRequestStatus, string>> = {
   changed: 'PR の内容が、検証して発行した版と異なります。この PR のマージは、発行した版の承認に数えません',
   merged: '発行した版のマージを確認し、差分の承認として記録しました。照合した人がマージした人とは限りません',
 };
+const mergedUnattended =
+  '発行した版のマージを自動の照合で確認し、差分の承認として記録しました。マージした人は GitHub で確認してください';
+/** Nobody may be led to a merge that a person has spoken against. */
+const openThoughStopped =
+  'PR は発行した版のままです。この版か参照元の引き継ぎが停止中のため、マージしないでください。不要なら GitHub で PR を閉じてください。使う場合は、停止の理由を確かめ、引き継ぎを再開してから判断してください';
+const mergedThoughStopped = 'この版か参照元の引き継ぎは停止中のままで、マージでは再開しません';
 
 /**
  * Publishes the confirmed version as a draft, or finds out what an interrupted
@@ -175,39 +182,64 @@ export async function publishUnattended(
  * Notes what has become of a published pull request. It writes nothing to GitHub.
  * Only the merge of the published version counts as the approval, and no review
  * does. If GitHub gives no clear answer, the task stays as it is.
+ *
+ * It also goes on after a person has stopped the version or a source of it, because
+ * that does not undo what happens on GitHub. The stop stays, whatever this finds.
+ *
+ * Without `by`, it is the scheduler. Its looks have a kind of their own, because
+ * the history takes `pr_checked` for the operation of a person.
+ *
+ * Such a look can bring the `feed` that it has just read. It decides nothing here. It
+ * is stored in the same change if it shows the same commit in the same state, because
+ * nobody looks again after a merge. Otherwise the reading before it stays.
  */
 export async function followUp(
   deps: PublicationDependencies,
   stored: StoredTask,
-  by: Creator,
+  by: Creator | undefined,
   signal?: AbortSignal,
-): Promise<Task> {
+  feed?: PullFeed,
+): Promise<StoredTask> {
   const { task } = stored;
-  const found = await look(deps, task, signal);
+  const { found, stopped } = await look(deps, task, 'look', signal);
 
   const next = structuredClone(task);
   const status = note(next, found);
   // Looking twice is no news.
-  if (status === task.pr_status && next.pr_head === task.pr_head) return task;
+  if (status === task.pr_status && next.pr_head === task.pr_head) return stored;
   signal?.throwIfAborted();
-  return (await deps.tasks.save(stored, next, { event: describe('pr_checked', status), by })).task;
+  const event = describe(by === undefined ? 'pr_watched' : 'pr_checked', status);
+  if (by === undefined && status === 'merged') event.detail = mergedUnattended;
+  if (stopped && status === 'open') event.detail = openThoughStopped;
+  if (stopped && status === 'merged') event.detail += `。${mergedThoughStopped}`;
+  const agrees = status !== 'changed' && feed?.status === status && feed.head === next.pr_head;
+  if (agrees) {
+    try {
+      return await deps.tasks.save(stored, { ...next, pr_feed: feed }, { event, by });
+    } catch (error) {
+      // Anyone can write long posts. They must not keep a merge from being noted.
+      if (!isStoreError(error, 'too_large')) throw error;
+      signal?.throwIfAborted();
+    }
+  }
+  return deps.tasks.save(stored, next, { event, by });
 }
 
 /**
- * Call it with the settings in force right before a published version is revised.
- * It rejects unless the pull request is an open draft and still ends with the
- * published commit, because GitHub would not get the revision otherwise. The
- * revision is published without another approval, so the repository has to be
- * permitted already. This stores nothing: `followUp` notes what has become of the
- * pull request.
+ * Call it right before a published version is revised, with settings that
+ * `confirmPermission` has returned: the revision is published without another
+ * approval, and a look alone needs less than that. It rejects unless the pull
+ * request is an open draft and still ends with the published commit, because
+ * GitHub would not get the revision otherwise. It also rejects, with `sharing`, if a
+ * person has stopped the version or a source of it. This stores nothing: `followUp`
+ * notes what has become of the pull request.
  */
 export async function confirmRevisable(
   deps: PublicationDependencies,
   task: Task,
   signal?: AbortSignal,
 ): Promise<void> {
-  requireDrafts(await callPort(() => deps.settings(signal), signal), task);
-  const { head, status, draft } = await look(deps, task, signal);
+  const { head, status, draft } = (await look(deps, task, 'use', signal)).found;
   if (status !== 'open' || head !== task.pr_head) throw new ApplicationError('action', unrevisable);
   if (!draft) throw new ApplicationError('action', undrafted);
 }
@@ -215,18 +247,21 @@ export async function confirmRevisable(
 /**
  * Reads the pull request of a published version, once the version itself is
  * confirmed. This runs and writes nothing, so another environment or check does not
- * hide a merge. Whoever goes on from here has to confirm the permission for that.
+ * hide a merge. Whoever goes on from here has to confirm the permission for that, and
+ * reads it for a `use`.
  */
 async function look(
   deps: PublicationDependencies,
   task: Task,
+  purpose: Purpose,
   signal: AbortSignal | undefined,
-): Promise<Found> {
+): Promise<{ found: Found; stopped: boolean }> {
   const { pr_first: first, published_url: url } = task;
   if (first !== true || url === undefined) throw new ApplicationError('action');
   const inspect = inspector(deps.github);
-  const release = await confirmReading(deps, task, signal);
-  return callPort(() => inspect({ ...release, task }, url, deadline(signal)), signal);
+  const { release, stopped } = await confirmReading(deps, task, purpose, signal);
+  const found = await callPort(() => inspect({ ...release, task }, url, deadline(signal)), signal);
+  return { found, stopped };
 }
 
 /** Whether an address fits a task that may already have a pull request. GitHub ignores the case of a name. */
@@ -273,7 +308,8 @@ async function confirmCall(
     const interrupted = task.pr_first === true && task.state === 'publishing';
     const find = github.findPullRequest?.bind(github);
     if (!interrupted || find === undefined || !isApplicationError(error, 'scope')) throw error;
-    const release = await confirmReading(current, task, signal);
+    // Nobody knows whether it is published, and a stopped version must not become so.
+    const { release } = await confirmReading(current, task, 'use', signal);
     return {
       release,
       async send(sent, limit) {
@@ -286,23 +322,32 @@ async function confirmCall(
   }
 }
 
-/** Confirms the source of a version and its evidence. That permits a look at GitHub and no write. */
+/**
+ * Confirms the source of a version and its evidence. That permits a look at GitHub and
+ * no write. Only for a `look`, the version can be one that a person has `stopped`.
+ */
 async function confirmReading(
   deps: PublicationDependencies,
   task: Task,
+  purpose: Purpose,
   signal: AbortSignal | undefined,
-): Promise<Confirmed> {
+): Promise<{ release: Confirmed; stopped: boolean }> {
   const { tasks } = deps;
   const settings = await confirmHandover(deps, task, signal);
-  const version = await confirmedVersion({ tasks, settings: async () => settings }, task, signal);
+  const current = { tasks, settings: async () => settings };
+  const { stopped, version } =
+    purpose === 'look'
+      ? await publishedVersion(current, task, signal)
+      : { stopped: false, version: await confirmedVersion(current, task, signal) };
   const release = compose(task, await tasks.pinned(task), version);
   signal?.throwIfAborted();
-  return release;
+  return { release, stopped };
 }
 
 /**
  * Confirms the permission to publish, the version and its evidence with the settings
- * in force. The method that was fixed at intake does not replace the permission.
+ * in force. The method that was fixed at intake does not replace the permission: the
+ * project still has to be registered with the same repository, and its Git permitted.
  */
 async function confirmRelease(
   deps: PublicationDependencies,
@@ -313,7 +358,6 @@ async function confirmRelease(
   if (task.pr_first === true) inspector(github);
   const pinned = await tasks.pinned(task);
   const settings = await confirmWithoutAgents(deps, task, pinned, signal);
-  requireDrafts(settings, task);
   const version = await confirmedVersion({ tasks, settings: async () => settings }, task, signal);
   // An interrupted call may have left a draft before the repository was registered. Only
   // GitHub knows, so a reconciliation looks there, and the adapter creates nothing new.

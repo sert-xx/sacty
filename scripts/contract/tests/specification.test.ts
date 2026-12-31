@@ -8,11 +8,11 @@ import type { Node } from '@sacty/config/load/yaml';
 import { ManagerOperation, PublicationRejection } from '@sacty/contracts/backend';
 import { maxChecks } from '@sacty/contracts/config';
 import { maxPlaces, ObservedReason, Phase, RepairBase, SampleStatus, version } from '@sacty/contracts/job';
-import type { Spec } from '@sacty/contracts/job';
+import type { PullReviewInput, Spec } from '@sacty/contracts/job';
 import { Stage } from '@sacty/contracts/policy';
 import { maxReportedModels, reportedModel, TokenKind, UsageStatus } from '@sacty/contracts/usage';
 import type { ModelUsage, UsageDetails } from '@sacty/contracts/usage';
-import { validateResult, validateSource, validateSpec } from '@sacty/domain/job';
+import { validateRequest, validateResult, validateSource, validateSpec } from '@sacty/domain/job';
 import { errorStatus, protocolHeader, protocolVersion, rejectionStatus } from '@sacty/execution/http/messages';
 
 // 独自の Manager を作る人は、公開仕様と文書だけを頼りにする。実装とのずれをここで見つける。
@@ -39,6 +39,11 @@ function scalar(node: Node): string | number | boolean | null {
 function sortedItems(node: Node): string[] {
   assert.ok(node.kind === 'list');
   return node.items.map((item) => String(scalar(item))).sort();
+}
+
+function names(node: Node): string[] {
+  assert.ok(node.kind === 'map');
+  return [...node.fields.keys()].sort();
 }
 
 const schema = (...names: string[]): Node => at(specification, 'components', 'schemas', ...names);
@@ -71,6 +76,17 @@ test('公開仕様の操作、版、エラーは実装と一致する', () => {
       const described = groups.some((group) => group.startsWith(`${expected} `) && group.includes(code));
       assert.ok(described, `${name} ${expected} ${code}`);
     }
+  }
+});
+
+// 通信の版は変わらないので、独自の Manager の運用者は、仕様書の版と文書だけで追加に気付く。
+test('今の仕様書の版で加わった項目と、切り替えるときの注意を、文書が示す', () => {
+  const release = String(scalar(at(specification, 'info', 'version')));
+  const [, rest = ''] = read('docs/manager.md').split(`\n### 仕様書 ${release} の変更\n`);
+  const [section = ''] = rest.split(/^#{2,3} /m);
+  const protocol = `X-Kouba-Protocol: ${protocolVersion}`;
+  for (const text of ['`request.input.pull_review`', `\`${protocol}\``, '`400 invalid`', '「未完了」']) {
+    assert.ok(section.includes(text), `${release}: ${text}`);
   }
 });
 
@@ -171,11 +187,69 @@ test('未実施の報告と、選べない時の回答の上限は、公開仕�
   assert.throws(() => choose([`${entry}あ`]));
 });
 
-test('使用量の内訳の項目と上限は、公開仕様と実装で一致する', () => {
-  const names = (node: Node): string[] => {
-    assert.ok(node.kind === 'map');
-    return [...node.fields.keys()].sort();
+test('公開した版の見直しに渡す資料の項目と上限は、公開仕様と実装で一致する', () => {
+  const review = request('input', 'properties', 'pull_review');
+  const states: Record<PullReviewInput['ci'], true> = {
+    none: true,
+    pending: true,
+    success: true,
+    failure: true,
+    unknown: true,
   };
+  const sent: Required<PullReviewInput> = {
+    head: 'c'.repeat(40),
+    ci: 'failure',
+    comments: ['在庫が負の値になります'],
+  };
+  const properties = at(review, 'properties');
+  assert.deepEqual(names(properties), Object.keys(sent).sort());
+  assert.deepEqual(sortedItems(at(review, 'required')), Object.keys(sent).sort());
+  assert.equal(scalar(at(review, 'additionalProperties')), false);
+  assert.equal(scalar(at(properties, 'head', '$ref')), '#/components/schemas/Sha');
+  assert.deepEqual(sortedItems(at(properties, 'ci', 'enum')), Object.keys(states).sort());
+
+  const send = (pull_review: object): void =>
+    validateRequest({
+      version,
+      id: 'a'.repeat(32),
+      stage: 'review',
+      timeout_seconds: 60,
+      files: {},
+      context: { rules: [], skills: {} },
+      agent: { provider: 'claude' },
+      credential: { mode: 'api-key', value: 'synthetic' },
+      input: {
+        title: '在庫の表示',
+        request: '',
+        criteria: ['負数を表示しない'],
+        lens: 'acceptance',
+        patch: '+在庫\n',
+        evidence: [{ command: ['test'], exit: 0, output: '', truncated: false, duration_ms: 0 }],
+        pull_review,
+      },
+    });
+  for (const ci of Object.keys(states)) assert.doesNotThrow(() => send({ ...sent, ci }), ci);
+  assert.throws(() => send({ ...sent, approved: true }));
+
+  // 公開仕様の文字数はコードポイントで数えるので、サロゲートペアで確かめる。
+  const comments = at(properties, 'comments');
+  const longest = '𠮷'.repeat(Number(scalar(at(comments, 'items', 'maxLength'))));
+  const all = Array.from({ length: Number(scalar(at(comments, 'maxItems'))) }, () => longest);
+  for (const accepted of [[], all]) assert.doesNotThrow(() => send({ ...sent, comments: accepted }));
+  for (const refused of [[...all, '確認'], [`${longest}い`]]) {
+    assert.throws(() => send({ ...sent, comments: refused }));
+  }
+  const pattern = new RegExp(String(scalar(at(comments, 'items', 'pattern'))), 'u');
+  assert.match(longest, pattern);
+  for (const blank of ['', ' \n\u3000']) {
+    assert.doesNotMatch(blank, pattern);
+    assert.throws(() => send({ ...sent, comments: [blank] }));
+  }
+
+  assert.ok(read('docs/manager.md').includes('| `request.input.pull_review` |'));
+});
+
+test('使用量の内訳の項目と上限は、公開仕様と実装で一致する', () => {
   assert.equal(scalar(request('usage_details', 'const')), true);
   const model = schema('ModelUsage', 'properties');
   assert.deepEqual(names(at(model, 'tokens', 'properties')), Object.values(TokenKind).sort());

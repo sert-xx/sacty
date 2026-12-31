@@ -4,7 +4,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 
 import { DamagedTaskError, StoreError, type Store, type StoreErrorCode } from '@sacty/contracts/store';
 
-import { work } from '../../src/engine/schedule.js';
+import { type Rounds, work } from '../../src/engine/schedule.js';
 import type { Settings } from '../../src/ports.js';
 import type { StoredTask } from '../../src/tasks.js';
 import { newTask } from '../support.js';
@@ -148,6 +148,67 @@ test('what the workset leaves out is resumed one after the other, beside the res
     ['z', 0],
   ]);
   assert.deepEqual([ended, peak], [left, 1]);
+});
+
+const nothingLeft = async (): Promise<string[]> => [];
+
+/** Looks at each of these tasks once. */
+function createLooks(due: string[], look: Rounds['look']) {
+  const left: string[] = [];
+  const rounds: Rounds = {
+    next: async () => due.shift(),
+    look,
+    leave: (id) => void left.push(id),
+  };
+  return { rounds, left };
+}
+
+test('looks go on one after the other beside the steps and take no slot', { timeout: 30_000 }, async () => {
+  const queue = createQueue(1, ['a'], ['q']);
+  const notes: string[] = [];
+  let current = 0;
+  let peak = 0;
+  const { rounds, left } = createLooks(['x', 'y'], async (id) => {
+    current += 1;
+    peak = Math.max(peak, current);
+    notes.push(`look ${id}`);
+    // The only slot is still used while this look has not ended.
+    while (!notes.includes('step q')) await pause(1);
+    // What it has found can lead to new steps for the same task.
+    if (id === 'y') queue.queued.push('y');
+    current -= 1;
+  });
+  const step = async (id: string): Promise<'stored'> => {
+    notes.push(`step ${id}`);
+    await pause(1);
+    queue.remove(id);
+    return 'stored';
+  };
+  await work(queue, step, true, never(), nothingLeft, () => rounds);
+  assert.equal(peak, 1);
+  assert.deepEqual(notes, ['look x', 'step a', 'step q', 'look y', 'step y']);
+  assert.deepEqual(left, ['a', 'q', 'y']);
+});
+
+test('a look is ended before the lease is given up, and a failure of the store ends the work', async () => {
+  const controller = new AbortController();
+  let ended = false;
+  const waiting = createLooks(['x'], async (_id, signal) => {
+    controller.abort();
+    await pause(20);
+    ended = true;
+    signal.throwIfAborted();
+  });
+  const queue = createQueue(1, [], []);
+  const stopped = work(queue, unused, false, controller.signal, nothingLeft, () => waiting.rounds);
+  await assert.rejects(stopped, { name: 'AbortError' });
+  assert.equal(ended, true);
+
+  const failing = createLooks(['x'], async () => {
+    throw new StoreError('database');
+  });
+  const failed = work(queue, unused, false, never(), nothingLeft, () => failing.rounds);
+  await assert.rejects(failed, { code: 'database' });
 });
 
 test('a conflict with a person is left to the next round', async () => {

@@ -72,16 +72,41 @@ test('the check tells who can receive the code, without the reference to a secre
 test('the check names every repository that receives a draft without an approval', async (t) => {
   const file = await fixture(t);
   const read = async () =>
-    JSON.parse(await output(['-json', '-config', file, 'check'])) as { pr_first?: string[] };
+    JSON.parse(await output(['-json', '-config', file, 'check'])) as { pr_first?: Record<string, string> };
+  // Without a repository on GitHub, the change is received as a patch.
   assert.ok(!('pr_first' in (await read())));
   assert.ok(!(await output(['-config', file, 'check'])).includes('PR 方式'));
 
-  await writeFile(file, `${settings}pr_first: [example/shop, example/web]\n`);
+  // The repository is all that it takes.
+  const connected = settings.replace('{path: ./shop,', '{path: ./shop, github: example/shop,');
+  await writeFile(file, connected);
   includes(await output(['-config', file, 'check']), [
-    row('PR 方式の公開先', 'example/shop、example/web'),
-    '差分の承認を待たずにドラフト PR を作成します',
+    `${row('PR 方式の公開先', '検証後、差分の承認を待たずにドラフト PR を自動で作成')}\n${row('  shop', 'example/shop')}\n`,
   ]);
-  assert.deepEqual((await read()).pr_first, ['example/shop', 'example/web']);
+  assert.deepEqual((await read()).pr_first, { shop: 'example/shop' });
+
+  // A project that only runs the demo is not named, although another one uses a real AI.
+  const trial = '  trial: {path: ./trial, github: example/trial, backends: [demo], checks: [[node, --test]]}\n';
+  const demo = '  demo: {kind: docker, image: sacty-v2-demo:dev}\n';
+  // The backends are the last section of the settings.
+  await writeFile(file, `${connected.replace('contexts:\n', `${trial}contexts:\n`)}${demo}`);
+  assert.deepEqual((await read()).pr_first, { shop: 'example/shop' });
+  assert.ok(!(await output(['-config', file, 'check'])).includes('example/trial'));
+
+  // What the demo answers is never published.
+  await writeFile(file, connected.replace('worker:test', 'sacty-v2-demo:dev'));
+  assert.ok(!('pr_first' in (await read())));
+  assert.ok(!(await output(['-config', file, 'check'])).includes('PR 方式'));
+});
+
+test('the former list of repositories is not ignored in silence, whatever it holds', async (t) => {
+  const file = await fixture(t);
+  for (const list of ['[]', '[example/shop]']) {
+    await writeFile(file, `${settings}pr_first: ${list}\n`);
+    const started = start(['-config', file, 'check']);
+    await refused(started.done, /pr_first は廃止しました。.*削除/, list);
+    assert.equal(started.output, '', list);
+  }
 });
 
 test('registered projects are checked before an AI is connected', async (t) => {
@@ -98,7 +123,10 @@ test('registered projects are checked before an AI is connected', async (t) => {
     '対象 0 / 規約 1 / 実行先 1 / 担当 0\n登録 1（Git の内容は未確認）\n',
     '案内　AI の接続先がない',
   ]);
-  includes(good.output, ['内容の確認　projects 名前']);
+  includes(good.output, [
+    '内容の確認　projects 名前\n',
+    'GitHub の作業対象への開発では、検証後、差分の承認を待たずにドラフト PR を自動で作成します。',
+  ]);
   assert.ok(!good.output.includes('AI の送信先'));
   assert.equal(good.opened.length, 0);
   const guidance = start(['-config', file, 'context', 'sacty'], {}, register({ sacty: url }));

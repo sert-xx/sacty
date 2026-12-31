@@ -181,7 +181,7 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
           ? '最新の状態を読み込んでいます'
           : continuesAnew(detail)
             ? '提案を引き継いで、新しい依頼で開発に進めます'
-            : footerNote(task)}
+            : footerNote(task, Boolean(detail.source_warning))}
       </p>
       {/* 幅が足りないときは、変更・取り消しと、判断を進める操作の間で折り返す。 */}
       <div className="flex flex-wrap items-center justify-end gap-2">

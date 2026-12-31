@@ -96,9 +96,13 @@ export async function prepareTask(
   const { image } = pinned.backend;
   // An inspection only runs commands. No CLI has to keep a prohibition there.
   if (mode !== 'inspect') confirmStart(pinned, stage);
-  // Only the operator selects the method, and only for work that can lead to a change.
-  const changing = source !== 'notes' && mode !== 'inspect' && mode !== 'prepare';
-  const drafted = changing && permitsDrafts(settings, project.github);
+  // The registration selects the method, and only for work that can lead to a change. A question
+  // about a registered project never gets the environment that a change would need.
+  const code = source !== 'notes' && mode !== 'inspect' && mode !== 'prepare';
+  const changing = code && (registered === undefined || start.environments !== undefined);
+  // Nobody can withdraw the method after a choice, so one simulated option is enough against it.
+  const images = [image, ...Object.values(pinned.selection?.profiles ?? {}).map((profile) => profile.image)];
+  const drafted = changing && !images.some(demoImage) && permitsDrafts(settings, project);
 
   const accepted = compact<NewTask>({
     id: newId(),

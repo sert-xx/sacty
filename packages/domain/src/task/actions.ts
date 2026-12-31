@@ -2,7 +2,7 @@ import type { ActionKind, State, Task } from '@sacty/contracts/task';
 
 import { preflight } from '../project.js';
 import type { Withdrawal } from '../project.js';
-import { latest } from './revision.js';
+import { stopped } from './revision.js';
 import { criteria, orchestrated } from './version.js';
 
 /**
@@ -15,9 +15,8 @@ export function actions(task: Task): ActionKind[] {
   if (overtaken(task)) return ['cancel'];
   if (task.unmet !== undefined && waiting.has(task.state)) return actionsWhenUnmet(task);
   if (isRefused(task)) return task.active === undefined ? ['retry', 'cancel'] : ['cleanup'];
-  const output = latest(task);
-  const stopped = output?.kind === 'trial' && output.withdrawn === true;
-  const possible = actionsByState(task).filter((kind) => !stopped || !reliesOnVersion(task, kind));
+  const held = stopped(task);
+  const possible = actionsByState(task).filter((kind) => !held || !reliesOnVersion(task, kind));
   if (canRedirect(task)) possible.push('redirect');
   if (canAmend(task)) possible.push('amend');
   if (canReplan(task)) possible.push('replan');
@@ -41,6 +40,18 @@ export function publishesItself(task: Task): boolean {
  */
 export function overtaken({ pr_first: first, pr_previous: previous, problem, state }: Task): boolean {
   return first === true && previous !== undefined && state === 'ready' && problem?.code === 'previous_merged';
+}
+
+/**
+ * Whether a look has shown that people merged the version before this revision, while
+ * the revision had stopped. That approves and delivers nothing of the revision. Unlike
+ * `overtaken`, it leaves the reason of the stop and every action as they are, and it
+ * stays known if a person goes on or cancels.
+ */
+export function mergedMeanwhile(task: Task): boolean {
+  const { pr_feed: feed, pr_first: first, pr_head: head, pr_previous: previous, state } = task;
+  if (first !== true || state === 'published' || head !== undefined || previous === undefined) return false;
+  return feed?.status === 'merged' && feed.head === previous;
 }
 
 /** The states in which a task waits for a person. */

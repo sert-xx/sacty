@@ -27,6 +27,9 @@ export const SYNC_LABEL = 'マージ状態を確認';
 /** 発行済みの PR に修正を反映するときの publish の名前。別の PR を作るように見せない。 */
 export const UPDATE_LABEL = 'ドラフト PR を更新';
 
+/** 発行した版のレビュー中の pause の名前。止まるのはレビューだけで、依頼と PR はそのまま残る。 */
+export const STOP_REVIEW_LABEL = 'レビューを止める';
+
 const RESULTS: Partial<Record<ActionKind, string>> = {
   accept: '差分を承認しました',
   amend: '新しい条件で確認を再開しました',

@@ -6,7 +6,7 @@ import { startRun, withoutOperation } from '@sacty/domain/behavior';
 import { criteria } from '@sacty/domain/task';
 
 import { evidence } from '../src/evidence.js';
-import { confirmedVersion } from '../src/release.js';
+import { confirmedVersion, publishedVersion } from '../src/release.js';
 import { createWorld, stock, version } from './decisions/support.js';
 
 const comparison = { command: ['node', 'probe.mjs'], input: '出庫数' };
@@ -58,4 +58,16 @@ test('a version that nobody has passed is not released', async () => {
   const deps = { tasks: world.tasks, settings: world.outside.settings };
   const task = await world.judged({}, { verdict: 'unsure', action: '表示の文言を確認してください' });
   await assert.rejects(confirmedVersion(deps, task), { code: 'not_ready' });
+  await assert.rejects(publishedVersion(deps, task), { code: 'not_ready' });
+});
+
+test('a stopped version is only read to compare what is already published', async () => {
+  const outputs = [{ ref: 'task@1', kind: 'trial', digest: 'd', title: '検証済み' }] as const;
+  const world = createWorld();
+  const deps = { tasks: world.tasks, settings: world.outside.settings };
+  const task = await world.judged({ outputs: [...outputs] });
+  assert.deepEqual(await publishedVersion(deps, task), { version, stopped: false });
+  const held = await world.share('task@1', 'stop');
+  await assert.rejects(confirmedVersion(deps, held), { code: 'sharing' });
+  assert.deepEqual(await publishedVersion(deps, held), { version, stopped: true });
 });

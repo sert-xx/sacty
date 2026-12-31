@@ -1,6 +1,7 @@
-import type { Issue } from '@sacty/contracts/task';
+import type { Issue, PullFeed, Task } from '@sacty/contracts/task';
 import type { Entry } from '@sacty/contracts/worktree';
 
+import { readFeed } from './github/feed.js';
 import { callApi, systemGh } from './github/gh.js';
 import type { Gh } from './github/gh.js';
 import { inspectPull } from './github/inspect.js';
@@ -42,6 +43,16 @@ export interface GitHub {
   findPullRequest(release: Release, signal?: AbortSignal): Promise<string | undefined>;
   /** Reads whether a published pull request still has its version, and what has become of it. */
   inspectPullRequest(release: Release, url: string, signal?: AbortSignal): Promise<PullRequest>;
+  /**
+   * Reads the state, the checks and the posts of the pull request in `published_url`.
+   * It needs the commit in `pr_head`, which an inspection confirms first. `pr_feed`
+   * may hold the earlier look, so that only new and edited posts cost a request.
+   *
+   * `partial` means that posts are missing or that the permission of an author is
+   * not known. The posts that are there still count. Checks that cannot be read are
+   * only `unknown`. It rejects if GitHub gives no clear answer, never with an empty feed.
+   */
+  readPullFeed(task: Task, signal?: AbortSignal): Promise<PullFeed>;
 }
 
 export function createGitHub(gh: Gh = systemGh): GitHub {
@@ -57,5 +68,6 @@ export function createGitHub(gh: Gh = systemGh): GitHub {
     publish: (release, signal) => publishDraft(gh, release, signal),
     findPullRequest: (release, signal) => findPublished(gh, release, signal),
     inspectPullRequest: (release, url, signal) => inspectPull(gh, release, url, signal),
+    readPullFeed: (task, signal) => readFeed(gh, task, signal),
   };
 }

@@ -3,6 +3,7 @@ import type { Creator, Feedback, FeedbackMode, Output, Task } from '@sacty/contr
 import { validateFeedback } from '@sacty/domain/input';
 import { latest, sameTrials } from '@sacty/domain/task';
 
+import { holdRepair } from '../decisions/progress.js';
 import { ApplicationError, checkInput } from '../errors.js';
 import { evidence } from '../evidence.js';
 import { original } from '../history.js';
@@ -58,6 +59,7 @@ export async function addFeedback(
       hold(held, ref);
       const current = held.at(-1) === latest(next);
       if (mode === 'reject' && current && endApproval(next)) detail += '。この版の承認を取り消しました';
+      detail += holdRepair(task, next, held);
     }
   }
 

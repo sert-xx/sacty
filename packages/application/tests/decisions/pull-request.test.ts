@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { PullRequestStatus, Task } from '@sacty/contracts/task';
+import type { Config, Environment } from '@sacty/contracts/config';
+import type { Pinned, PullRequestStatus, Task } from '@sacty/contracts/task';
+import type { GitRules } from '@sacty/domain/project';
 import { actions } from '@sacty/domain/task';
 
 import { createDecisions } from '../../src/decisions.js';
 import { publishUnattended } from '../../src/decisions/publication.js';
-import { requester, reviewer } from '../support.js';
-import { createWorld, draftHead, draftUrl, type World } from './support.js';
+import { newTask, requester, reviewer } from '../support.js';
+import { createWorld, draftHead, draftUrl, stock, type World } from './support.js';
 
 const { signal } = new AbortController();
+/** The Git that defines a project, and the code that it names as a target. */
+const context = 'https://github.com/example/context';
+const code = 'https://github.com/example/stock';
 const foreign = 'd'.repeat(40);
 const published: Partial<Task> = {
   pr_first: true,
@@ -20,19 +25,12 @@ const published: Partial<Task> = {
   pr_status: 'open',
 };
 
-/** The settings permit a draft before anyone has approved the change. */
-function permitted(): World {
-  const world = createWorld();
-  world.config.pr_first = ['example/stock'];
-  return world;
-}
-
 async function current({ tasks }: World): Promise<Task> {
   return (await tasks.get('task')).task;
 }
 
 test('a verified change becomes a draft without an approval here', async () => {
-  const world = permitted();
+  const world = createWorld();
   const ready = await world.judged({ pr_first: true });
   await assert.rejects(world.act(ready, { kind: 'accept' }), { code: 'action' });
 
@@ -51,32 +49,119 @@ test('a verified change becomes a draft without an approval here', async () => {
 });
 
 test('a task with an approval here is published without a look at the pull request', async () => {
-  const world = permitted();
+  const world = createWorld();
   world.outside.inspect = async () => assert.fail('この方式では照合しません');
   const task = await world.act(await world.judged({ state: 'approved' }), { kind: 'publish' });
   assert.deepEqual([task.state, 'pr_head' in task, 'pr_status' in task], ['published', false, false]);
   assert.deepEqual(actions(task), []);
 });
 
-test('without a permission for exactly this repository, nothing can create a draft', async () => {
-  for (const list of [undefined, [], ['Example/stock'], ['example/stock-tools', 'example/stoc']]) {
-    for (const [state, kind] of [
-      ['ready', 'publish'],
-      // Without a draft, a reconciliation would create it.
-      ['publishing', 'reconcile'],
-    ] as const) {
+/** Both ways in which a person can cause a draft. Without one, a reconciliation would create it. */
+const writes = [
+  ['ready', 'publish'],
+  ['publishing', 'reconcile'],
+] as const;
+
+test('without the registration of exactly this repository, nothing can create a draft', async () => {
+  const withdrawals: Record<string, (config: Config) => void> = {
+    'no project': (config) => (config.projects = {}),
+    'no repository': (config) => (config.projects = { stock: { ...stock, github: undefined } }),
+    'other repository': (config) => (config.projects = { stock: { ...stock, github: 'example/stock-tools' } }),
+    'another spelling': (config) => (config.projects = { stock: { ...stock, github: 'Example/stock' } }),
+    'a name that also stands for a Git': (config) => (config.registrations = { stock: context }),
+    'no backend': (config) => (config.backends = {}),
+  };
+  for (const [name, withdraw] of Object.entries(withdrawals)) {
+    for (const [state, kind] of writes) {
       const world = createWorld();
-      world.config.pr_first = list;
       const task = await world.judged({ pr_first: true, state, action_at: 0 });
-      await assert.rejects(world.act(task, { kind }), { code: 'scope', message: /pr_first/ });
-      assert.equal(world.releases.length, 0);
-      assert.deepEqual(await current(world), task);
+      withdraw(world.config);
+      const refusal = { code: 'scope', message: /現在の運用設定では許可されていません/ };
+      await assert.rejects(world.act(task, { kind }), refusal, name);
+      assert.equal(world.releases.length, 0, name);
+      assert.deepEqual(await current(world), task, name);
+    }
+  }
+});
+
+/** A verified change for a target that a registered project defines. The settings do not name its code. */
+async function registered(changes: Partial<Task> = {}) {
+  const world = createWorld();
+  const { config, outside, pinned } = world;
+  const web: Environment = { image: 'web', checks: stock.checks };
+  const definition = { url: context, commit: 'c'.repeat(40), digest: 'd'.repeat(64) };
+  const fixed: Partial<Pinned> = {
+    project: { ...stock, source: 'github', path: '' },
+    backend: { ...pinned.backend, image: web.image },
+    environment: web,
+    definition: {
+      ...definition,
+      definition: {
+        name: '在庫管理',
+        context: { format: 'sacty-v1', path: '.' },
+        base_environment: 'sacty-base',
+        targets: { web: { repository: code } },
+      },
+    },
+  };
+  Object.assign(pinned, fixed);
+  const denied = new Set<string>();
+  const git: GitRules = {
+    sameRepository: (a, b) => a === b,
+    permission: (repository) => (denied.has(repository) ? 'denied' : 'granted'),
+    permitsDirectory: () => false,
+    assignsCheckout: () => false,
+  };
+  config.projects = {};
+  config.registrations = { stock: context };
+  config.environments = { web };
+  outside.settings = async () => ({ config, git, revision: 0 });
+  outside.publisher = () => async () => draftHead;
+  const task = await world.judged({
+    pr_first: true,
+    remote_source: true,
+    definition,
+    input: { ...newTask().input, context: 'stock', target: 'web', environment: 'web' },
+    environment: {
+      name: 'web',
+      image: web.image,
+      reason: '',
+      survey: { commit: 'c0ffee', files: 1, bytes: 1, tests: 0 },
+    },
+    ...changes,
+  });
+  return { ...world, denied, task };
+}
+
+test('a target of a registered project gets its draft without another list', async () => {
+  const world = await registered();
+  const task = await world.act(world.task, { kind: 'publish' });
+  assert.deepEqual([task.state, task.published_url, task.pr_head], ['published', draftUrl, draftHead]);
+  assert.deepEqual([world.releases.length, world.releases[0].task.github], [1, 'example/stock']);
+});
+
+test('a registered project gets no draft once its registration or a permission of its Git is gone', async () => {
+  type Registered = Awaited<ReturnType<typeof registered>>;
+  const withdrawals: Record<string, (world: Registered) => void> = {
+    'no registration': ({ config }) => (config.registrations = {}),
+    'another Git': ({ config }) => (config.registrations = { stock: 'https://github.com/example/other' }),
+    'no access to the definition': ({ denied }) => denied.add(context),
+    'no access to the code': ({ denied }) => denied.add(code),
+    'no environment': ({ config }) => (config.environments = {}),
+  };
+  for (const [name, withdraw] of Object.entries(withdrawals)) {
+    for (const [state, kind] of writes) {
+      const world = await registered({ state, action_at: 0 });
+      withdraw(world);
+      await assert.rejects(world.act(world.task, { kind }), { code: 'scope' }, name);
+      assert.equal(world.releases.length, 0, name);
+      assert.deepEqual(await current(world), world.task, name);
     }
   }
 });
 
 test('without a way to look at the pull request, no draft is created', async () => {
-  const world = permitted();
+  const world = createWorld();
   const { id, revision } = await world.judged({ pr_first: true });
   const github = { ...world.deps.github, inspectPullRequest: undefined };
   const decisions = createDecisions({ ...world.deps, github });
@@ -88,7 +173,7 @@ test('without a way to look at the pull request, no draft is created', async () 
 });
 
 test('a refused draft leaves a change that nobody has approved', async () => {
-  const world = permitted();
+  const world = createWorld();
   world.outside.publish = async () => {
     throw Object.assign(new Error('GitHub が拒否しました'), { code: 'refused' });
   };
@@ -107,7 +192,7 @@ test('a refused draft leaves a change that nobody has approved', async () => {
 });
 
 test('a draft whose head nobody could see is completed by a reconciliation', async () => {
-  const world = permitted();
+  const world = createWorld();
   const { inspect } = world.outside;
   world.outside.inspect = async () => {
     throw new Error('connect ECONNREFUSED 192.0.2.1:443');
@@ -168,7 +253,7 @@ test('a look without news or without an answer stores nothing', async () => {
 });
 
 test('a merge that happened while the outcome was unknown is found as well', async () => {
-  const world = permitted();
+  const world = createWorld();
   const task = await world.judged({ pr_first: true, state: 'publishing', action_at: 0 });
   world.outside.inspect = async () => ({ head: draftHead, status: 'merged', draft: false });
   const merged = await world.act(task, { kind: 'reconcile' });
@@ -177,7 +262,7 @@ test('a merge that happened while the outcome was unknown is found as well', asy
 });
 
 test('a person who is faster than the scheduler wins, and nothing is published', async () => {
-  const world = permitted();
+  const world = createWorld();
   const ready = await world.judged({ pr_first: true });
   const settings = async () => {
     await world.act(ready, { kind: 'cancel' });
@@ -189,7 +274,7 @@ test('a person who is faster than the scheduler wins, and nothing is published',
 });
 
 test('unreadable settings do not count as a failed publication', async () => {
-  const world = permitted();
+  const world = createWorld();
   const ready = await world.judged({ pr_first: true });
   world.outside.settings = async () => {
     throw new Error('設定を読めません');

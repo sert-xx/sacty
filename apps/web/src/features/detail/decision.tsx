@@ -11,6 +11,7 @@ import {
   list,
   observations,
   pastDecisions,
+  type ReportGroup,
   reportGroups,
   sampleText,
   short,
@@ -67,12 +68,12 @@ export function JudgmentSummary({ view }: { view: DetailView }) {
   );
 }
 
-function Corrections({ judgment }: { judgment: JudgmentView }) {
+export function Corrections({ judgment, title = '採用した修正' }: { judgment: JudgmentView; title?: string }) {
   const corrections = list(judgment.corrections);
   if (!corrections.length) return null;
   return (
     <>
-      <Subheading>採用した修正</Subheading>
+      <Subheading>{title}</Subheading>
       {corrections.map((correction, index) => (
         <Fold
           key={`${index}:${correction.expected}`}
@@ -96,6 +97,41 @@ function Corrections({ judgment }: { judgment: JudgmentView }) {
       ))}
     </>
   );
+}
+
+export function ReportGroups({ groups }: { groups: readonly ReportGroup[] }) {
+  return groups.map((group) => (
+    <div key={group.lens} className="border-b border-border last:border-b-0">
+      <ProofRow
+        name={group.label}
+        tone={group.received ? 'active' : 'idle'}
+        label={group.received ? '受領' : '未着'}
+      >
+        {group.summary}
+      </ProofRow>
+      {group.rows.length > 0 && (
+        <div className="pb-2 sm:pl-4">
+          {group.rows.map((row) => (
+            <Fold
+              key={row.ref}
+              open={!row.settled}
+              summary={
+                <span className="flex flex-wrap items-start gap-x-3 gap-y-0.5">
+                  <StatusText tone={row.tone}>{row.label}</StatusText>
+                  <span className="min-w-0 flex-1 basis-48">{row.fact}</span>
+                </span>
+              }
+            >
+              <Facts rows={row.details} />
+              <p className="text-muted-foreground">
+                <Code>{[row.place, row.ref].filter(Boolean).join(' · ')}</Code>
+              </p>
+            </Fold>
+          ))}
+        </div>
+      )}
+    </div>
+  ));
 }
 
 function Dispositions({
@@ -125,38 +161,7 @@ function Dispositions({
       )}
       {judgment && <Corrections judgment={judgment} />}
       <Subheading>観点ごとの報告と採否</Subheading>
-      {reportGroups(reports, judgment, current).map((group) => (
-        <div key={group.lens} className="border-b border-border last:border-b-0">
-          <ProofRow
-            name={group.label}
-            tone={group.received ? 'active' : 'idle'}
-            label={group.received ? '受領' : '未着'}
-          >
-            {group.summary}
-          </ProofRow>
-          {group.rows.length > 0 && (
-            <div className="pb-2 sm:pl-4">
-              {group.rows.map((row) => (
-                <Fold
-                  key={row.ref}
-                  open={!row.settled}
-                  summary={
-                    <span className="flex flex-wrap items-start gap-x-3 gap-y-0.5">
-                      <StatusText tone={row.tone}>{row.label}</StatusText>
-                      <span className="min-w-0 flex-1 basis-48">{row.fact}</span>
-                    </span>
-                  }
-                >
-                  <Facts rows={row.details} />
-                  <p className="text-muted-foreground">
-                    <Code>{[row.place, row.ref].filter(Boolean).join(' · ')}</Code>
-                  </p>
-                </Fold>
-              ))}
-            </div>
-          )}
-        </div>
-      ))}
+      <ReportGroups groups={reportGroups(reports, judgment, current)} />
     </>
   );
 }

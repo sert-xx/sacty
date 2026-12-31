@@ -8,5 +8,6 @@ export * from './task/journal.js';
 export * from './task/knowledge.js';
 export * from './task/page.js';
 export * from './task/progress.js';
+export * from './task/pull.js';
 export * from './task/storage.js';
 export * from './task/task.js';

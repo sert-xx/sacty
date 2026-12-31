@@ -1,14 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { Agent, Auth, Backend, Config } from '@sacty/contracts/config';
+import type { Agent, Auth, Backend, Config, Project } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { Attempt, AttemptRecord, Pinned, PinnedProject, Task } from '@sacty/contracts/task';
 import type { GitRules, RepositoryPermission } from '@sacty/domain/project';
 
 import { describeFailure } from '../src/errors.js';
 import { evidence } from '../src/evidence.js';
-import { confirmPermission, confirmWithoutAgents, revoked, WithdrawnError } from '../src/permission.js';
+import {
+  confirmPermission,
+  confirmWithoutAgents,
+  permitsDrafts,
+  permitsRegisteredDrafts,
+  revoked,
+  WithdrawnError,
+} from '../src/permission.js';
 import type { Settings } from '../src/ports.js';
 import { openTasks, type NewTask } from '../src/tasks.js';
 import { memoryStore, newTask, pinnedSettings } from './support.js';
@@ -280,6 +287,53 @@ test('a registered project tells who can restore its permission', async () => {
     code: 'scope',
     message: /providers のうち変えた項目を元の内容に戻し.*新しい依頼を作成/,
   });
+});
+
+test('beside a real agent, a project that only runs the demo leads to no draft', () => {
+  const demo = 'sacty-v2-demo:1';
+  const config = configured((next) => {
+    next.backends = {
+      local: backend,
+      trial: { kind: 'docker', image: demo },
+      shared: { kind: 'docker', image: demo, workspace: 'task' },
+    };
+    next.environments = {
+      node: { image: 'node:1', images: { trial: demo } },
+      sample: { image: demo },
+      elsewhere: { image: '', images: { trial: demo } },
+    };
+  });
+  const github = 'example/stock';
+  const cases: [Partial<Project>, boolean][] = [
+    [{}, true],
+    [{ github: undefined }, false],
+    [{ source: 'notes' }, false],
+    [{ backends: ['local'] }, true],
+    [{ backends: ['trial'] }, false],
+    [{ backends: ['missing'] }, false],
+    // One real choice is enough, because nobody has selected anything yet.
+    [{ backends: ['trial', 'local'] }, true],
+    // An environment replaces the image of its backend, in both directions.
+    [{ environments: ['sample'] }, false],
+    [{ environments: ['sample', 'node'] }, true],
+    [{ environments: ['node'], backends: ['shared'] }, true],
+    [{ environments: ['node'], backends: ['trial'] }, false],
+    // What no backend can run is no choice.
+    [{ environments: ['elsewhere'] }, false],
+    [{ environments: ['missing'] }, false],
+    // The only real backend cannot fetch the source.
+    [{ source: 'github' }, false],
+    [{ source: 'github', environments: ['node'] }, true],
+  ];
+  for (const [changes, expected] of cases) {
+    assert.equal(permitsDrafts({ config }, { github, ...changes }), expected, JSON.stringify(changes));
+  }
+  assert.equal(permitsDrafts({ config: { ...config, providers: {} } }, { github }), false);
+
+  // The definition of a registered project selects from all environments, and a change needs one.
+  assert.equal(permitsRegisteredDrafts({ config }), true);
+  const samples = { ...config, environments: { sample: { image: demo } } };
+  assert.equal(permitsRegisteredDrafts({ config: samples }), false);
 });
 
 test('every call reads the settings again', async () => {

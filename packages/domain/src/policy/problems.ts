@@ -1,20 +1,23 @@
-import type { Correction, DecisionRecord } from '@sacty/contracts/policy';
+import type { Correction, DecisionRecord, PullRepair } from '@sacty/contracts/policy';
 import { ControllerReport, maxEarlier } from '@sacty/contracts/policy';
 
 import { lookup } from './shape.js';
 
 /**
  * What became of a problem that a task once chose to fix. It is derived from
- * the stored decisions alone. The decision and the correction that adopted it
- * are its identity, so no second list can drift from the authorized wording.
- * Decisions and corrections are numbered from one. Zero means none.
+ * the stored decisions and repairs alone. Whatever adopted it and the number of
+ * the correction are its identity, so no second list can drift from the
+ * authorized wording. All of them are numbered from one. Zero means none.
  */
 export interface AdoptedProblem {
+  /** The decision that adopted it, or the last one before the repair in `pull`. */
   decision: number;
+  /** The repair of a published version that adopted it instead of a decision. */
+  pull?: number;
   number: number;
   /** The version in which it was found. */
   digest: string;
-  fix: Correction;
+  fix: Omit<Correction, 'refs'>;
   /** The latest decision with a correction that cites this problem. */
   rewrite_in: number;
   /** The number of that correction. */
@@ -40,18 +43,60 @@ export function decisionRef(decision: number): string {
   return `decision-${decision}`;
 }
 
+/** The name by which a signal cites what has adopted a problem. */
+export function problemRef({ decision, pull }: Pick<AdoptedProblem, 'decision' | 'pull'>): string {
+  return pull === undefined ? decisionRef(decision) : `pull-${pull}`;
+}
+
+/** A problem that nobody has answered yet. */
+function adopted(
+  origin: Pick<AdoptedProblem, 'decision' | 'number' | 'pull'>,
+  { digest, conditions_revision: conditions = 0 }: Pick<DecisionRecord, 'digest' | 'conditions_revision'>,
+  fix: AdoptedProblem['fix'],
+): AdoptedProblem {
+  return {
+    ...origin,
+    digest,
+    fix,
+    rewrite_in: 0,
+    rewrite: 0,
+    judged: origin.decision,
+    judged_revision: conditions,
+    revision: conditions,
+    withdrawn: 0,
+    reason: '',
+    rejected: 0,
+    waiting: '',
+  };
+}
+
+/** The problems of the repairs that were started right after the numbered decision. */
+function pullProblems(repairs: readonly PullRepair[], decision: number): AdoptedProblem[] {
+  return repairs.flatMap((repair, i) => {
+    if (repair.decisions !== decision) return [];
+    return repair.corrections.map((fix, n) => adopted({ decision, number: n + 1, pull: i + 1 }, repair, fix));
+  });
+}
+
 /**
  * Lists every problem in the order it was adopted. `rejected` is the number of
  * the latest pass that a person rejected, or zero. An approval presents all
  * withdrawals made so far, so the rejection voids every one up to that pass.
+ * Of the `repairs`, only those up to the end of `records` count. What a published
+ * version was judged on therefore never changes with a repair that follows it.
  *
  * Rejecting one way to fix a problem says nothing about the problem itself.
  * Only an explicit answer changes its state. A correction that cites it is a
  * proposal of its own and never replaces the original evidence.
  */
-export function adoptedProblems(records: readonly DecisionRecord[], rejected: number): AdoptedProblem[] {
+export function adoptedProblems(
+  records: readonly DecisionRecord[],
+  rejected: number,
+  repairs: readonly PullRepair[] = [],
+): AdoptedProblem[] {
   const all: AdoptedProblem[] = [];
   for (const [i, record] of records.entries()) {
+    all.push(...pullProblems(repairs, i));
     const decision = i + 1;
     const conditions = record.conditions_revision ?? 0;
     const { verdict, responses, corrections = [] } = record.judgment;
@@ -59,7 +104,7 @@ export function adoptedProblems(records: readonly DecisionRecord[], rejected: nu
     const cited = new Map<string, AdoptedProblem>();
     for (const { ref, use, reason } of responses) {
       const signal = lookup(signals, ref);
-      const problem = all.find((p) => signal?.file === decisionRef(p.decision) && signal.line === p.number);
+      const problem = all.find((p) => signal?.file === problemRef(p) && signal.line === p.number);
       if (problem === undefined) continue;
       cited.set(ref, problem);
       problem.judged = decision;
@@ -89,24 +134,10 @@ export function adoptedProblems(records: readonly DecisionRecord[], rejected: nu
         problem.rewrite_in = decision;
         problem.rewrite = n + 1;
       }
-      all.push({
-        decision,
-        number: n + 1,
-        digest: record.digest,
-        fix,
-        rewrite_in: 0,
-        rewrite: 0,
-        judged: decision,
-        judged_revision: conditions,
-        revision: conditions,
-        withdrawn: 0,
-        reason: '',
-        rejected: 0,
-        waiting: '',
-      });
+      all.push(adopted({ decision, number: n + 1 }, record, fix));
     }
   }
-  return all;
+  return [...all, ...pullProblems(repairs, records.length)];
 }
 
 /**
@@ -123,12 +154,17 @@ export function openProblems(problems: readonly AdoptedProblem[], revision: numb
 }
 
 /**
- * Picks the open problems for the next decision. Those left open by the last
- * answer, or whose withdrawal a person rejected, come first, then the least
- * recently judged. The others, counted in `left`, come up in a later decision.
+ * Picks the open problems for the next decision. Those of a published version
+ * come first. No repair starts for more of them than one decision takes, so
+ * each decision answers all of them. Then follow those left open by the last
+ * answer, or whose withdrawal a person rejected, and then the least recently
+ * judged. The others, counted in `left`, come up in a later decision.
  */
 export function problemsToAsk(open: readonly AdoptedProblem[]): { asked: AdoptedProblem[]; left: number } {
-  const order = (problem: AdoptedProblem): number => (problem.waiting !== '' || problem.rejected > 0 ? 0 : 1);
+  const order = ({ pull, rejected, waiting }: AdoptedProblem): number => {
+    if (pull !== undefined) return 0;
+    return waiting !== '' || rejected > 0 ? 1 : 2;
+  };
   const asked = [...open].sort((a, b) => order(a) - order(b) || a.judged - b.judged).slice(0, maxEarlier);
   return { asked, left: open.length - asked.length };
 }
@@ -137,17 +173,18 @@ export function problemsToAsk(open: readonly AdoptedProblem[]): { asked: Adopted
  * Picks the open problems that an author must keep fixed. Those not yet judged
  * under the current conditions, or dismissed without a conclusion, stay with
  * the decision maker. `included` is the decision whose own corrections the
- * author already receives, or zero.
+ * author already receives, or zero. A problem of a published version only names
+ * the decision before its repair, so it is never one of those corrections.
  */
 export function problemsToHandOver(
   open: readonly AdoptedProblem[],
   revision: number,
   included: number,
 ): AdoptedProblem[] {
-  return open.filter(
-    (problem) =>
-      problem.waiting !== 'dismiss' && problem.judged_revision === revision && problem.decision !== included,
-  );
+  return open.filter(({ decision, judged_revision: judged, pull, waiting }) => {
+    const received = pull === undefined && decision === included;
+    return waiting !== 'dismiss' && judged === revision && !received;
+  });
 }
 
 /** The withdrawals that nobody has answered since, newest first. */

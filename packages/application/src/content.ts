@@ -18,6 +18,7 @@ import { describe } from '@sacty/domain/job';
 import { completeReports } from '@sacty/domain/policy';
 import { lookup } from '@sacty/domain/policy/shape';
 import {
+  answersEarlier,
   criteria,
   currentBehavior,
   currentHistory,
@@ -225,13 +226,17 @@ export async function confirmRuns(
 }
 
 /**
- * Confirms every decision whose problems are handed on, with what people noted
- * about it. A release follows the chain back from its last decision instead.
+ * Confirms every decision and repair whose problems are handed on, with what
+ * people noted about the decisions. A release follows the chain back from its
+ * last decision instead.
  */
 export async function confirmDecisions({ tasks }: ContentDependencies, task: Task): Promise<void> {
-  if (task.carry_corrections !== true) return;
-  const { decisions = [], feedback = [] } = task;
+  if (!answersEarlier(task)) return;
+  const { decisions = [], feedback = [], pr_repairs: repairs = [] } = task;
   for (const record of decisions) await tasks.confirm(task, `decision/${record.id}`, digest(record));
+  for (const problem of repairs.flatMap(({ corrections }) => corrections)) {
+    await tasks.confirm(task, `pull-repair/${digest(problem)}`, digest(problem));
+  }
   for (const note of feedback) {
     if (note.ref.startsWith('decision-')) {
       await tasks.confirm(task, `feedback/${note.revision}`, digest(note));

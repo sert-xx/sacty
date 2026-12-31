@@ -5,42 +5,60 @@ import { validateNewInput } from '@sacty/domain/input';
 
 import { readDefinition } from '../../src/definition.js';
 import { standardConfig } from '../../src/load.js';
-import { parse, rejects, sample, withDefaults, withProject } from './support.js';
+import { example, parse, rejects, sample, withDefaults, withProject } from './support.js';
 
-const permit = (value: string): string => `${sample}pr_first:${value}\n`;
+const listed = (value: string): string => `${sample}pr_first:${value}\n`;
 
-test('nothing is published before an approval unless the operator lists the repository', () => {
-  assert.equal('pr_first' in parse(sample), false);
-  assert.equal('pr_first' in standardConfig(), false);
-  // A project on GitHub or a permission to read it does not imply this one.
-  const related = `${withProject('github: example/shop')}git_access:\n  repositories: [https://github.com/example/]\n  proposals: [https://github.com/example/shop]\n`;
-  assert.equal('pr_first' in parse(related), false);
-});
-
-test('the listed repositories are kept as they were written', () => {
-  assert.deepEqual(parse(permit(' [example/shop, Example/web.app]')).pr_first, [
-    'example/shop',
-    'Example/web.app',
-  ]);
-  // Somebody has withdrawn every permission on purpose.
-  assert.deepEqual(parse(permit(' []')).pr_first, []);
-});
-
-test('a blank or differently typed list is an error', () => {
-  for (const blank of ['', ' null', ' ~', " ''"]) {
-    rejects(permit(blank), /^Error: pr_first の値がありません/);
-  }
-  for (const value of [' true', ' example/shop', ' {example/shop: true}']) {
-    rejects(permit(value), /pr_first には一覧/);
-  }
-  for (const entry of ['null', '[example/shop]', '{repo: example/shop}']) {
-    rejects(permit(` [example/web, ${entry}]`), /pr_first\[2\] には文字列/);
-  }
-});
-
-test('an entry names exactly one repository', () => {
-  for (const entry of [
+test('the retired list stops the start whatever it says', () => {
+  const retired = /^Error: pr_first は廃止しました。この項目を削除してください。.*ドラフト PR/;
+  for (const value of [
+    // Ignoring one of these would publish where the operator had not permitted it.
+    ' []',
+    ' [example/other]',
+    ' [example/shop]',
     '',
+    ' null',
+    ' ~',
+    " ''",
+    ' true',
+    ' example/shop',
+    ' {example/shop: true}',
+    ' [example/*]',
+  ]) {
+    rejects(listed(value), retired);
+    rejects(`${withProject('github: example/shop')}pr_first:${value}\n`, retired);
+  }
+  rejects(`${sample}<<: {pr_first: null}\n`, retired);
+});
+
+test('an error never repeats an entry that could hold a token', () => {
+  const token = '"https://synthetic@github.com/example/shop"';
+  for (const text of [listed(` [${token}]`), withProject(`github: ${token}`)]) {
+    assert.throws(
+      () => parse(text),
+      (error) => error instanceof Error && !`${error.stack} ${String(error.cause)}`.includes('synthetic'),
+    );
+  }
+});
+
+test('only a written repository gives a project a destination on GitHub', () => {
+  const text = withProject('github: example/shop');
+  assert.equal(example(text).github, 'example/shop');
+  assert.equal(example(withProject('github: Example/web.app')).github, 'Example/web.app');
+  // The settings have no second place that permits or prevents the draft.
+  for (const config of [parse(sample), parse(text), standardConfig()]) {
+    assert.equal('pr_first' in config, false);
+  }
+  for (const blank of ['', ' null', ' ~', " ''"]) {
+    assert.equal('github' in example(withProject(`github:${blank}`)), false);
+  }
+  // Neither reading a repository nor changing its definition makes it a destination.
+  const related = `${sample}git_access:\n  repositories: [https://github.com/example/]\n  proposals: [https://github.com/example/shop]\n`;
+  assert.equal('github' in example(related), false);
+});
+
+test('a destination names exactly one repository', () => {
+  for (const entry of [
     'example',
     'example/',
     '/shop',
@@ -51,33 +69,19 @@ test('an entry names exactly one repository', () => {
     'example/shop/tree',
     'example/..',
     'example/.',
-    'example/shop.git',
-    'example/shop.GIT',
     ' example/shop',
     'example/shop\\n',
     'github.com/example/shop',
     'https://github.com/example/shop',
     'git@github.com:example/shop',
   ]) {
-    rejects(permit(` [example/web, "${entry}"]`), /pr_first の 2 件目: .*owner\/repo/);
+    rejects(withProject(`github: "${entry}"`), /projects\.example: github は owner\/repo/);
   }
+  rejects(withProject('github: [example/shop, example/web]'), /projects\.example\.github には文字列/);
 });
 
-test('two spellings of one repository are not both accepted', () => {
-  for (const entry of ['example/shop', 'Example/Shop']) {
-    rejects(permit(` [example/shop, example/web, ${entry}]`), /pr_first の 3 件目: 同じリポジトリ/);
-  }
-});
-
-test('an error never repeats an entry that could hold a token', () => {
-  assert.throws(
-    () => parse(permit(' ["https://synthetic@github.com/example/shop"]')),
-    (error) => error instanceof Error && !`${error.stack} ${String(error.cause)}`.includes('synthetic'),
-  );
-});
-
-test('neither a project, its definition in Git nor a request can state the permission', () => {
-  for (const value of ['true', '[example/shop]']) {
+test('neither a project, its definition in Git nor a request can state the method', () => {
+  for (const value of ['true', 'false', '[example/shop]']) {
     rejects(withProject(`pr_first: ${value}`), /projects\.example\.pr_first は未定義の項目/);
     rejects(withDefaults(`pr_first: ${value}`), /defaults\.pr_first は未定義の項目/);
     rejects(`${sample}git_access: {pr_first: ${value}}\n`, /git_access\.pr_first は未定義の項目/);

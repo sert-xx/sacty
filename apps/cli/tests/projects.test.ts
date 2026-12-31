@@ -126,6 +126,39 @@ test('the list names every project and the reason of each fault', async () => {
   assert.ok(!nothing.includes('AI の送信先'));
 });
 
+test('the list names the repository that receives a draft from a project of the settings', async () => {
+  const github = 'example/shop';
+  const config = {
+    projects: {
+      shop: { path: '/srv/private/shop', github },
+      tool: { path: '/srv/private/tool' },
+      // It only runs the demo, whose answers are never published.
+      trial: { path: '/srv/private/trial', github: 'example/trial', backends: ['demo'] },
+    },
+    providers: { codex: { auth: { mode: 'api-key', secret: 'env:PRIVATE_KEY' } } },
+    agents: { lead: { provider: 'codex' } },
+    backends: {
+      local: { kind: 'docker', image: 'worker:test' },
+      demo: { kind: 'docker', image: 'sacty-v2-demo:dev' },
+    },
+  } as unknown as Config;
+  const methods = { current: async () => ({ config, revision: 0 }) };
+  const [shop, tool, trial] = (await output(['projects'], methods)).split('\n');
+  assert.deepEqual(
+    [shop, tool, trial],
+    [
+      `shop   ${row('運用設定で定義', '検証後にドラフト PR を自動で作成', github)}`,
+      'tool   運用設定で定義',
+      'trial  運用設定で定義',
+    ],
+  );
+  assert.deepEqual(JSON.parse(await output(['-json', 'projects'], methods)), [
+    { name: 'shop', registered: false, github, pr_first: true },
+    { name: 'tool', registered: false },
+    { name: 'trial', registered: false },
+  ]);
+});
+
 test('whoever can receive the code is named beside the suggested request', async () => {
   const codex = { provider: 'codex', auth: 'subscription' } as const;
   // Only the preview knows what its digest covers, so nothing else is asked.

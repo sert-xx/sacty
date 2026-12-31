@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
 
 import { PublicationError } from '@sacty/contracts/backend';
+import type { Project } from '@sacty/contracts/config';
 import type { Status } from '@sacty/contracts/job';
 import type { ManagerCall } from '@sacty/execution/http/messages';
 
@@ -122,6 +123,105 @@ test('a revision reaches the publisher unchanged and needs the same permission',
   assert.deepEqual(await permitted.execute(call, connected), { head });
   await assert.rejects(service({ publisher }).execute(call, connected), { code: 'unwritten' });
   assert.deepEqual(received, [revision]);
+});
+
+test('a definition is only asked where no project of the settings speaks for the repository', () => {
+  const git_access = { repositories: ['https://github.com/example/'] };
+  const projects: Record<string, Project> = {
+    a: project,
+    b: { ...project, github: 'example/second', backends: ['second'] },
+    c: { ...project, github: 'example/local', source: 'local', path: '/synthetic' },
+  };
+  const { definable } = managerAccess(config({ projects, git_access }), 'manager');
+  assert.equal(definable?.('example/warehouse'), true);
+  for (const github of [
+    'example/project',
+    'Example/Project',
+    'example/project.git',
+    'example/second',
+    'example/local',
+    'other/warehouse',
+  ]) {
+    assert.equal(definable?.(github), false, github);
+  }
+  // A registered project runs on the default backend, and nothing follows without the list.
+  assert.equal(managerAccess(config({ projects, git_access }), 'second').definable, undefined);
+  assert.equal(managerAccess(config({ projects }), 'manager').definable, undefined);
+});
+
+test('a definition decides right before the publication, but never against the settings', async () => {
+  const git_access = { repositories: ['https://github.com/example/'] };
+  const access = managerAccess(config({ projects: { a: project }, git_access }), 'manager');
+  const head = 'e'.repeat(40);
+  const events: string[] = [];
+  let answer = async (): Promise<boolean> => true;
+  const options = {
+    access,
+    defines: ({ github, branch }: { github: string; branch: string }): Promise<boolean> => {
+      events.push(`asked ${github}@${branch}`);
+      return answer();
+    },
+  };
+  const manager = service({
+    ...options,
+    publisher: async ({ github }) => {
+      events.push(`published ${github}`);
+      return head;
+    },
+  });
+  const send = (change: object, used = manager) =>
+    used.execute({ operation: 'publish', body: { publication: { ...publication, ...change } } }, connected);
+  const defined = { github: 'example/warehouse' };
+
+  assert.deepEqual(await send(defined), { head });
+  assert.deepEqual(await send({}), { head });
+  assert.deepEqual(events.splice(0), [
+    'asked example/warehouse@main',
+    'published example/warehouse',
+    'published example/project',
+  ]);
+
+  // The settings name another branch, the list lacks the repository, or publishing is not allowed at all.
+  await assert.rejects(send({ branch: 'other' }), { code: 'unwritten' });
+  await assert.rejects(send({ github: 'other/warehouse' }), { code: 'unwritten' });
+  await assert.rejects(send(defined, service(options)), { code: 'unwritten' });
+  assert.deepEqual(events, []);
+
+  for (const refusal of [async () => false, async () => Promise.reject(new Error('synthetic'))]) {
+    answer = refusal;
+    await assert.rejects(send(defined), (error) => {
+      return error instanceof PublicationError && error.code === 'unwritten';
+    });
+  }
+  assert.deepEqual(events, ['asked example/warehouse@main', 'asked example/warehouse@main']);
+});
+
+test('nothing is published once the caller or the manager has gone while a definition is read', async () => {
+  const git_access = { repositories: ['https://github.com/example/'] };
+  const access = managerAccess(config({ git_access }), 'manager');
+  const stop = new AbortController();
+  let waiting = true;
+  let leave = (): void => void (waiting = false);
+  const manager = service({
+    access,
+    signal: stop.signal,
+    publisher: async () => assert.fail('unexpected publication'),
+    defines: async (_target, signal) => {
+      assert.equal(signal.aborted, false);
+      leave();
+      return !signal.aborted;
+    },
+  });
+  await assert.rejects(
+    manager.execute(publish, () => waiting),
+    { code: 'unwritten' },
+  );
+  waiting = true;
+  leave = () => stop.abort();
+  await assert.rejects(
+    manager.execute(publish, () => waiting),
+    { code: 'unwritten' },
+  );
 });
 
 test('a removal waits for a creation whose caller is gone', async () => {

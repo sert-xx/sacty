@@ -27,13 +27,16 @@ export function judgeTargets({
   config,
   definition,
   policy,
-}: OpenedProject): Required<Pick<ProjectReading, 'faults' | 'read_only' | 'environments' | 'github'>> {
+}: OpenedProject): Required<
+  Pick<ProjectReading, 'faults' | 'read_only' | 'environments' | 'github' | 'fetched'>
+> {
   const faults = { ...definition.faults };
   const read_only: Record<string, ProjectFault> = {};
   const environments: Record<string, string[]> = {};
   const github: Record<string, string> = {};
+  const fetched: string[] = [];
   for (const [name, target] of Object.entries(definition.targets)) {
-    const { fault } = permitTarget(target, policy);
+    const { checkout, fault } = permitTarget(target, policy);
     const matched = matchEnvironments(target, config.environments);
     if (fault !== undefined) faults[name] = fault;
     else if (matched.fault !== undefined) read_only[name] = matched.fault;
@@ -42,9 +45,10 @@ export function judgeTargets({
       // The same name as in `resolveTarget`, because the permission compares it exactly.
       const repository = parseGitUrl(target.repository).github;
       if (repository !== undefined) github[name] = repository;
+      if (checkout === undefined) fetched.push(name);
     }
   }
-  return { faults, read_only, environments, github };
+  return { faults, read_only, environments, github, fetched };
 }
 
 /** Decides what a request works on, in the form of a project in the settings. */

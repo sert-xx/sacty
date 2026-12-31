@@ -104,6 +104,8 @@ function release(task: Task, after: State): Task {
   next.state = after;
   delete next.after;
   delete next.deferred_problem;
+  // Why a review has stopped is part of the review. The published version has no problem.
+  if (after === 'published') delete next.problem;
   if (unmet !== undefined && after !== 'canceled') {
     // Even after a pause, only a decision about the missing work leads on.
     next.state = 'blocked';

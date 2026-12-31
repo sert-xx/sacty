@@ -2,14 +2,25 @@ import type { Agent, Auth, Config } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { DecisionRecord, Judgment } from '@sacty/contracts/policy';
 import type { Object as StoredObject } from '@sacty/contracts/store';
-import type { Action, Attempt, Creator, Pinned, PinnedProject, Task, Version } from '@sacty/contracts/task';
+import type {
+  Action,
+  Attempt,
+  Creator,
+  Pinned,
+  PinnedProject,
+  SharingMode,
+  Task,
+  Version,
+} from '@sacty/contracts/task';
 import { bindObservation, observerLenses } from '@sacty/domain/policy';
 import { judgmentBasis, target } from '@sacty/domain/task';
 import { recordVerification } from '@sacty/domain/verification';
 
 import { createDecisions } from '../../src/decisions.js';
 import { evidence } from '../../src/evidence.js';
+import { addResponse } from '../../src/outputs.js';
 import type { Execution, GitHub, ReadSettings, Release } from '../../src/ports.js';
+import { changeSharing } from '../../src/records/sharing.js';
 import { openTasks } from '../../src/tasks.js';
 import { memoryStore, newTask, pinnedSettings, requester } from '../support.js';
 
@@ -190,6 +201,21 @@ export function createWorld(project: PinnedProject = stock) {
         evidence('checks/verify', { digest: content, checks }),
         evidence('decision/decide', decision),
       ]);
+    },
+
+    /** Delivers "origin@1", an answer that the accepted task can name in `input.from`. */
+    async origin(): Promise<void> {
+      const next = { ...draft({ id: 'origin', state: 'delivered' }), created_by: requester };
+      const answer = { reason: '', answer: '表示の調査', evidence: [], assumptions: [], unknowns: [] };
+      const objects = [evidence('pin', pinned), addResponse(next, answer, {}, false)];
+      const event = { kind: 'created', detail: '' };
+      await tasks.create({ key: 'origin', input_hash: 'origin' }, next, { event, objects });
+    },
+
+    /** Stops or resumes the use of a result by its reference. */
+    async share(ref: string, mode: SharingMode): Promise<Task> {
+      const { revision } = (await tasks.get(ref.split('@', 1)[0])).task;
+      return changeSharing(deps, ref, revision, mode, requester);
     },
 
     /** The person who made the request acts, unless a test names another one. */

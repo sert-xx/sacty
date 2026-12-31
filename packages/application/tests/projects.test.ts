@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { Config } from '@sacty/contracts/config';
+import type { Backend, Config } from '@sacty/contracts/config';
 import type { FixedDefinition, ProjectFault } from '@sacty/contracts/project';
 import type { ContextSnapshot } from '@sacty/contracts/task';
 
 import { isApplicationError, type ApplicationErrorCode } from '../src/errors.js';
 import type { ProjectReading, ProjectRequest, Projects, ResolvedProject } from '../src/ports.js';
 import { isRegistered, openProject, previewProject } from '../src/projects.js';
+import { pack, packed } from './pack-support.js';
 
 const invalid: ProjectFault = { code: 'invalid', message: '定義に不備があります' };
 const unreachable: ProjectFault = { code: 'unreachable', message: '取得元に接続できません' };
@@ -117,17 +118,61 @@ test('a preview names the environments to select from, which the confirmed conte
   assert.equal(some.preview, none.preview);
 });
 
-test('a preview names its targets that become drafts by themselves, and no other permission', async () => {
+test('a preview names every usable target on GitHub, whose changes become drafts by themselves', async () => {
+  const connected = settings({
+    providers: { codex: { auth: { mode: 'subscription' } } },
+    agents: { lead: { provider: 'codex' } },
+    backends: { local: { kind: 'docker', image: 'worker:1' } },
+  });
+  const look = async (config: Config, github?: Record<string, string>) =>
+    (await previewProject(projects({ reading: { github } }), config, 'stock')).preview;
   const github = { web: 'example/web', api: 'example/api' };
-  const look = async (pr_first?: string[]) =>
-    (await previewProject(projects({ reading: { github } }), settings({ pr_first }), 'stock')).preview;
-  const some = await look(['example/web', 'example/unrelated']);
-  assert.deepEqual(some.pr_first, { web: 'example/web' });
-  assert.ok(!JSON.stringify(some).includes('unrelated'));
-  // Only exactly the same name is permitted, as for the request itself.
-  for (const list of [undefined, [], ['example/we', 'Example/web', 'example/unrelated']]) {
-    assert.ok(!('pr_first' in (await look(list))), String(list));
-  }
+  assert.deepEqual((await look(connected, github)).pr_first, github);
+  // A target elsewhere is not in this list, and its changes stay patches.
+  for (const none of [undefined, {}]) assert.ok(!('pr_first' in (await look(connected, none))));
+
+  // The examples of a demo are never published by themselves.
+  const demo = { ...connected, backends: { local: { kind: 'docker', image: 'sacty-v2-demo:1' } as const } };
+  assert.ok(!('pr_first' in (await look(demo, github))));
+});
+
+test('beside a real target, one whose environments only run the demo is not named for a draft', async () => {
+  const config = settings({
+    providers: { codex: { auth: { mode: 'subscription' } } },
+    agents: { lead: { provider: 'codex' } },
+    backends: { local: { kind: 'docker', image: 'worker:1' } },
+    environments: { node: { image: 'node:1' }, sample: { image: 'sacty-v2-demo:1' } },
+  });
+  const reading = {
+    github: { web: 'example/web', api: 'example/api' },
+    environments: { web: ['sample', 'node'], api: ['sample'] },
+  };
+  const { preview } = await previewProject(projects({ reading }), config, 'stock');
+  assert.deepEqual(preview.pr_first, { web: 'example/web' });
+});
+
+test('a target that no backend accepts is not named for a draft', async () => {
+  const separate: Backend = { kind: 'docker', image: 'worker:1' };
+  const shared: Backend = { ...separate, workspace: 'task' };
+  const look = async (reading: Partial<ProjectReading>, backends: Record<string, Backend>) => {
+    const config = settings({
+      providers: { codex: { auth: { mode: 'subscription' } } },
+      agents: { lead: { provider: 'codex' } },
+      backends,
+    });
+    return (await previewProject(projects({ reading }), config, 'stock')).preview.pr_first;
+  };
+  const github = { web: 'example/web', api: 'example/api' };
+  // Only a shared environment can fetch the code. A local copy reaches every backend.
+  const reading = { github, fetched: ['web'] };
+  assert.deepEqual(await look(reading, { local: separate }), { api: 'example/api' });
+  assert.deepEqual(await look(reading, { local: separate, shared }), github);
+
+  // The files of a skill also need a shared one, wherever the code is.
+  const snapshot = { ...guidance(), stages: { implement: packed(pack).material } };
+  const skilled = { github, guidance: { snapshot } };
+  assert.equal(await look(skilled, { local: separate }), undefined);
+  assert.deepEqual(await look(skilled, { local: separate, shared }), github);
 });
 
 test('a preview repeats a warning about a whole layer, but not those about its files', async () => {

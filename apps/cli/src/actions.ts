@@ -4,12 +4,12 @@ import { parseJson } from '@sacty/contracts/json';
 import type { Brief } from '@sacty/contracts/policy';
 import { type Action, ActionKind, TaskMode } from '@sacty/contracts/task';
 import { validateBrief } from '@sacty/domain/policy';
-import { overtaken } from '@sacty/domain/task';
+import { mergedMeanwhile, overtaken } from '@sacty/domain/task';
 
 import type { Command, CommandContext } from './command.js';
 import { selectMode } from './create.js';
 import { invalid, splitTask } from './extra/arguments.js';
-import { printTask } from './extra/output.js';
+import { printTask, stoppedTrial } from './extra/output.js';
 import { CommandOptions } from './options.js';
 import { keptLines, updatesPull } from './show/pull.js';
 
@@ -113,10 +113,12 @@ async function confirmApproval(id: string, { remote, service, signal }: CommandC
   if (task.published_url) {
     // Until the update, the pull request only shows the version that is being replaced.
     let advice = 'GitHub の PR で確認してください。';
-    if (updatesPull(task)) {
-      advice = 'GitHub の PR には前の版が残っています。修正した版で更新された後に確認してください。';
-    } else if (overtaken(task)) {
+    if (overtaken(task) || mergedMeanwhile(task)) {
       advice = 'PR は前の版でマージ済みで、今回の修正版は含まれません。続きは新しい依頼にしてください。';
+    } else if (updatesPull(task)) {
+      advice = 'GitHub の PR には前の版が残っています。修正した版で更新された後に確認してください。';
+    } else if (task.pr_status !== 'merged' && stoppedTrial(task) !== undefined) {
+      advice = `この版の引き継ぎは停止中のため、PR をマージしないでください。続ける条件は show ${id} で確かめられます。`;
     }
     place = `${advice}${task.published_url}`;
   }

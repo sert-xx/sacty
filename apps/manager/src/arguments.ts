@@ -17,7 +17,10 @@ export const usage = `sacty-manager [-config sacty-v2.yaml] -backend NAME [-as m
   -config       設定ファイル
   -backend      管理する Docker または Kubernetes の実行先
   -as           統括から見た Manager の名前
-  -publish      この Manager で承認済み GitHub 差分の公開を許可
+  -publish      この Manager からのドラフト PR の作成と更新を許可
+                （PR 方式は合格後に自動、以前の方式は差分の承認後）
+                SACTY_CONFIG か SACTY_PROJECTS_JSON で登録した Git があれば、
+                その repositories.yaml に branch まで書いた対象も公開先に加える
   -health-port  Kubernetes Manager の起動確認だけを返す別ポート（1024〜65535）
 
 コンテナ実行 API は sacty-manager [-config sacty-v2.yaml] bridge で起動します。

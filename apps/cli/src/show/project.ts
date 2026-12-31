@@ -1,13 +1,17 @@
 import type { ProjectFault, TargetDefinition } from '@sacty/contracts/project';
-import type { ProjectPreview, RegisteredProject } from '@sacty/contracts/task';
+import type { CatalogProject, ProjectPreview, RegisteredProject } from '@sacty/contracts/task';
 
 import { row, shortDigest } from '../extra/output.js';
 import { table } from '../table.js';
+import { draftLines } from './drafts.js';
 import { type GuidanceSummary, overviewLines, summarize } from './guidance.js';
 import { brief, localTime } from './labels.js';
 
+/** Where the changes of a project of the settings become drafts by themselves. Empty if they do not. */
+export type Drafting = Partial<Pick<CatalogProject, 'github' | 'pr_first'>>;
+
 /** A project in the list. Neither Git nor a login is needed to show it. */
-export interface ProjectRow extends RegisteredProject {
+export interface ProjectRow extends RegisteredProject, Drafting {
   name: string;
   /** Whether Git defines it. The settings of the operator define the others. */
   registered: boolean;
@@ -36,7 +40,9 @@ export function listLines(projects: readonly ProjectRow[]): string[] {
   const usable = projects.filter(({ fault }) => fault === undefined);
   const broken = projects.length - usable.length;
   if (broken > 0) lines.push(`使えない登録が ${broken} 件あります。ほかのプロジェクトには影響しません。`);
-  if (usable.some(({ registered }) => registered)) lines.push(row('内容の確認', 'projects 名前'));
+  if (usable.some(({ registered }) => registered)) {
+    lines.push(row('内容の確認', 'projects 名前', 'ドラフト PR を自動で作る作業対象も表示'));
+  }
   return lines;
 }
 
@@ -60,7 +66,7 @@ export function previewLines(name: string, preview: ProjectPreview): string[] {
     '',
     ...targetLines(targets),
     ...(shortened ? [row('範囲の全件', `-json projects ${name} の definition.targets`)] : []),
-    ...draftLines(preview),
+    ...draftLines('PR 方式の作業対象', Object.entries(preview.pr_first ?? {})),
     row('コードを変えない依頼の作業環境', definition.base_environment),
     '',
     ...guidance,
@@ -69,13 +75,6 @@ export function previewLines(name: string, preview: ProjectPreview): string[] {
     ...stopLines(preview),
     ...requestLines(name, preview, targets),
   ];
-}
-
-/** Named before the request, because nobody is asked again before the draft is written. */
-function draftLines({ pr_first: drafts = {} }: ProjectPreview): string[] {
-  const places = Object.entries(drafts).map(([name, github]) => row(`  ${name}`, github));
-  if (places.length === 0) return [];
-  return [row('PR 方式の作業対象', '検証後、差分の承認を待たずにドラフト PR を自動で作成'), ...places];
 }
 
 /** Beside the request, because the end of a long output is what a person sees first. */
@@ -90,8 +89,11 @@ export function summarizePreview({ context, ...rest }: ProjectPreview): PreviewS
   return context === undefined ? rest : { ...rest, context: summarize(context) };
 }
 
-function describeProject({ checked, fault, registered, url }: ProjectRow): string {
-  if (!registered) return '運用設定で定義';
+function describeProject({ checked, fault, github = '', pr_first, registered, url }: ProjectRow): string {
+  if (!registered) {
+    const defined = '運用設定で定義';
+    return pr_first ? row(defined, '検証後にドラフト PR を自動で作成', github) : defined;
+  }
   const place = url === undefined ? [] : [url];
   if (fault !== undefined) return row(...place, '使えません', fault.message);
   if (checked === undefined) return row(...place);

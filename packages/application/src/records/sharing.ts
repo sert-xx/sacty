@@ -1,6 +1,7 @@
 import type { Creator, SharingMode, Task } from '@sacty/contracts/task';
 import { sameTrials } from '@sacty/domain/task';
 
+import { holdRepair } from '../decisions/progress.js';
 import { ApplicationError } from '../errors.js';
 import { confirmTransfer, findOutput } from '../outputs.js';
 import type { Dependencies } from '../service.js';
@@ -8,7 +9,8 @@ import type { Dependencies } from '../service.js';
 /**
  * Stops or resumes the use of a result by later tasks. For a trial, this always
  * concerns every trial of the same change. The result itself stays readable. A
- * stop needs no settings, so that it is possible at any time.
+ * stop needs no settings, so that it is possible at any time. It also holds an
+ * automatic repair of the result, which only a person lets go on.
  */
 export async function changeSharing(
   deps: Pick<Dependencies, 'tasks' | 'settings'>,
@@ -37,12 +39,14 @@ export async function changeSharing(
   }
 
   const next = structuredClone(task);
-  for (const result of sameTrials(next, output)) {
+  const results = sameTrials(next, output);
+  for (const result of results) {
     if (mode === 'stop') result.withdrawn = true;
     // A withdrawn log can still stop the one trial that ended with it.
     else if ((result.holds ?? []).length === 0) delete result.withdrawn;
   }
   signal?.throwIfAborted();
-  const detail = `成果 ${ref} の引き継ぎを${mode === 'stop' ? '停止' : '再開'}しました`;
+  let detail = `成果 ${ref} の引き継ぎを${mode === 'stop' ? '停止' : '再開'}しました`;
+  if (mode === 'stop') detail += holdRepair(task, next, results);
   return (await deps.tasks.save(stored, next, { event: { kind: 'sharing', detail }, by })).task;
 }

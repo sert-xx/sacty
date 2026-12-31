@@ -94,15 +94,18 @@ queued ──試行を予約──▶ running ──結果を採用──▶ cle
 | `proposal` | 提案どおりに始めるか | `approve`、`revise` |
 | `blocked` | 質問への回答、検証の追加、[失敗への対応](guide.md#停止したとき) | 理由に応じて `answer`、`recheck`、`retry`、`revise`、`cleanup` |
 | `ready` | 検証済みの版を受け入れるか | `accept`、`revise` |
-| `approved` | 外部に公開するか | GitHub の対象なら `publish` |
+| `approved` | パッチをどう使うか。[以前の方式の依頼](guide.md#以前の方式で受け付けた依頼)なら、GitHub に公開するか | 以前の方式なら `publish` |
 | `publishing` | 公開できたか不明なときの照合 | `reconcile` |
+| `published`（PR 方式） | 発行した版を GitHub でマージするか、直すか | `reconcile`、`revise` |
 
 - 操作には、人が見たタスクの更新番号（`revision`）を添えます。タスクが先に変わっていれば競合になり、何も変更しません。
 - 人の操作と結果の採用が重なった場合は、先に保存した方が有効です。採用が後なら保存せず、新しい状態を読み直します。
 - 実行環境が残っているときの `pause` と `cancel` は、停止の要求だけを保存します。環境は進行役が片付けます。
 - 停止と片付け以外の操作では、現在の設定でも許可されているかを確かめます。
 - `accept` と `publish` の直前に、検証、判断、差分を保存済みの原本と照合します。
-- [PR 方式](guide.md#pr-方式で受け取る)の依頼に `accept` と `approved` はありません。`ready` になると進行役が公開し、`published` での `reconcile` が、発行した版のマージを確かめます。
+- GitHub の宛先がある開発は、[PR 方式](guide.md#pr-方式で受け取る)で受け付けます。この方式の依頼に `accept` と `approved` はありません。`ready` になると進行役が公開し、`published` の間は PR を読みます。発行した版のマージは、進行役か人の `reconcile` が確かめます。修正が止まっている間は、前に発行した版がマージされたかだけを読み、修正版の承認には数えません。
+- 進行役は、PR が下書きの間、発行した版を、上と同じ 3 観点と総合判断で[もう一度レビュー](guide.md#pr-を作った後の自動レビュー)します。このときの観点は 1 つずつ順に調べます。結果は公開の根拠と分けて保存し、公開前の検証、報告、判断、人の回答は書き換えません。採用した問題は別に残し、修正後の総合判断が[すべてに答える](corrections.md#pr-の自動修正で採用した問題)まで合格にしません。
+- GitHub を読めなければ、前の記録を残して失敗と印を付け、間隔を空けて読み直します。読めなかったことを、投稿がないことや CI の成功とは扱いません。
 
 ## 保存と同時実行
 
@@ -169,6 +172,7 @@ queued ──試行を予約──▶ running ──結果を採用──▶ cle
 | 合否、できる操作、入力の規則 | `packages/domain/src` |
 | 工程の順序、再試行、結果の採用 | `packages/application/src/engine` |
 | 人の操作と公開 | `packages/application/src/decisions` |
+| 公開した PR の確認と自動レビューの開始 | `packages/application/src/pulls` |
 | DB の対応 | [`contracts/src/store.ts`](../packages/contracts/src/store.ts) と `packages/storage` |
 | 実行先の対応 | [`contracts/src/backend.ts`](../packages/contracts/src/backend.ts) と `packages/execution` |
 | HTTP API と認証 | `apps/control/src/http` と `apps/control/src/identity` |

@@ -10,6 +10,7 @@ import { KubernetesBackend } from '@sacty/execution/kubernetes';
 
 import { managerAccess } from './access.js';
 import type { ManagerArguments } from './arguments.js';
+import { openDefinitions } from './definitions.js';
 import { close, listen, listenForProbes } from './listener.js';
 import { createManagerServer, createProbeServer } from './server.js';
 import { ManagerService } from './service.js';
@@ -28,6 +29,7 @@ export async function runManager(
   options: ManagerArguments,
   signal: AbortSignal,
   output: Output,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   const { target, endpoint } = selectBackends(config, options);
   const address = managerAddress(endpoint);
@@ -38,12 +40,16 @@ export async function runManager(
     }
   }
   const backend = openWorkspace(target);
+  const access = managerAccess(config, options.as);
+  // The registrations have no other use here, so nothing else opens them.
+  const definable = options.publish && access.definable !== undefined;
   const service = new ManagerService({
     image: target.image,
     target: backend,
     open: (image) => openWorkspace({ ...target, image }),
-    access: managerAccess(config, options.as),
+    access,
     publisher: options.publish ? openPublisher(target, systemSecret) : undefined,
+    defines: definable ? await openDefinitions(config, env, output.warn) : undefined,
     signal,
   });
   const server = createManagerServer(service, address.host);

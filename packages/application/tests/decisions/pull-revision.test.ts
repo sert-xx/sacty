@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { PullRequestStatus, Task } from '@sacty/contracts/task';
+import type { Config } from '@sacty/contracts/config';
+import type { PullRequestStatus, PullReview, Task } from '@sacty/contracts/task';
 import { actions, publishesItself } from '@sacty/domain/task';
 
 import { publishUnattended } from '../../src/decisions/publication.js';
 import { reviewer } from '../support.js';
-import { createWorld, draftHead, draftUrl, type World } from './support.js';
+import { createWorld, draftHead, draftUrl, stock, type World } from './support.js';
 
 const { signal } = new AbortController();
 const updatedHead = 'e'.repeat(40);
@@ -28,18 +29,12 @@ const revised: Partial<Task> = {
   pr_previous: draftHead,
 };
 
-function permitted(): World {
-  const world = createWorld();
-  world.config.pr_first = ['example/stock'];
-  return world;
-}
-
 async function current({ tasks }: World): Promise<Task> {
   return (await tasks.get('task')).task;
 }
 
 test('a revision goes on from the published commit, which is looked at right before', async () => {
-  const world = permitted();
+  const world = createWorld();
   const task = await world.judged(published);
   const looks: [string | undefined, string][] = [];
   world.outside.inspect = async (release, url) => {
@@ -56,6 +51,32 @@ test('a revision goes on from the published commit, which is looked at right bef
   assert.equal(world.releases.length, 0);
 });
 
+test('a revision withdraws the proposed repair and the failure of the last look', async () => {
+  const review: PullReview = {
+    head: draftHead,
+    round: 1,
+    phase: 'fix',
+    summary: '負の在庫が表示されます',
+    seen: ['key'],
+    comments: [],
+    ci: 'unknown',
+  };
+  const proposed: PullReview = { ...review, repair: '負の在庫も 0 と表示する' };
+  const world = createWorld();
+  const task = await world.judged({ ...published, pr_review: proposed, pr_watch_failed: true });
+  const next = await world.act(task, revise);
+  const summary = `人が修正を依頼したため、それより前の自動修正の案は使いません。${review.summary}`;
+  assert.deepEqual(next.pr_review, { ...review, phase: 'attention', summary });
+  assert.equal('pr_watch_failed' in next, false);
+
+  // Without a proposal, the last review stays as it has ended.
+  for (const phase of ['clear', 'attention', 'incomplete', 'applied'] as const) {
+    const other = createWorld();
+    const ended = await other.judged({ ...published, pr_review: { ...review, phase } });
+    assert.deepEqual((await other.act(ended, revise)).pr_review, { ...review, phase }, phase);
+  }
+});
+
 test('nothing is revised unless the pull request still is the published one', async () => {
   const cases: [head: string, status: PullRequestStatus][] = [
     [draftHead, 'closed'],
@@ -66,7 +87,7 @@ test('nothing is revised unless the pull request still is the published one', as
     [updatedHead, 'open'],
   ];
   for (const [head, status] of cases) {
-    const world = permitted();
+    const world = createWorld();
     const task = await world.judged(published);
     for (const draft of [true, false]) {
       world.outside.inspect = async () => ({ head, status, draft });
@@ -77,7 +98,7 @@ test('nothing is revised unless the pull request still is the published one', as
     }
   }
 
-  const world = permitted();
+  const world = createWorld();
   const task = await world.judged(published);
   world.outside.inspect = async () => {
     throw new Error('GitHub の操作を確認できません');
@@ -87,7 +108,7 @@ test('nothing is revised unless the pull request still is the published one', as
 });
 
 test('a pull request that is marked as ready takes no revision until it is a draft again', async () => {
-  const world = permitted();
+  const world = createWorld();
   const task = await world.judged(published);
   const stored = world.memory.events.length;
   world.outside.inspect = async () => ({ head: draftHead, status: 'open', draft: false });
@@ -103,16 +124,21 @@ test('a pull request that is marked as ready takes no revision until it is a dra
 });
 
 test('a revision gets around neither a withdrawn permission nor a stopped version', async () => {
-  const world = permitted();
+  const world = createWorld();
   const task = await world.judged(published);
   world.outside.inspect = async () => assert.fail('照合の前に拒否します');
-  for (const list of [undefined, [], ['example/stoc']]) {
-    world.config.pr_first = list;
-    await assert.rejects(world.act(task, revise), { code: 'scope', message: /pr_first/ });
+  const others: Config['projects'][] = [
+    {},
+    { stock: { ...stock, github: undefined } },
+    { stock: { ...stock, github: 'example/stoc' } },
+  ];
+  for (const projects of others) {
+    world.config.projects = projects;
+    await assert.rejects(world.act(task, revise), { code: 'scope', message: /許可されていません/ });
   }
   assert.deepEqual(await current(world), task);
 
-  const other = permitted();
+  const other = createWorld();
   const outputs = [{ ref: 'task@1', kind: 'trial', digest: 'd', title: '検証済み', withdrawn: true }] as const;
   const stopped = await other.judged({ ...published, outputs: [...outputs] });
   await assert.rejects(other.act(stopped, revise), { code: 'action' });
@@ -120,7 +146,7 @@ test('a revision gets around neither a withdrawn permission nor a stopped versio
 });
 
 test('a revised version updates the same pull request and can be revised again', async () => {
-  const world = permitted();
+  const world = createWorld();
   const ready = await world.judged(revised);
   world.outside.inspect = async () => ({ head: updatedHead, status: 'open', draft: true });
   const task = await world.act(ready, { kind: 'publish' });
@@ -136,7 +162,7 @@ test('a revised version updates the same pull request and can be revised again',
 });
 
 test('a revision that GitHub does not take keeps its pull request, also for the next one', async () => {
-  const world = permitted();
+  const world = createWorld();
   const ready = await world.judged(revised);
   // Somebody has closed it or has added a commit in the meantime. Either can still be undone.
   world.outside.publish = async () => {
@@ -161,7 +187,7 @@ test('after the merge of the version before, a revision is neither published nor
   // The merge is final, so nobody has to wait for an earlier call that may still be running.
   const found: Partial<Task>[] = [{}, { state: 'publishing', problem: lost, action_at: 999_999 }];
   for (const changes of found) {
-    const world = permitted();
+    const world = createWorld();
     const task = await world.judged({ ...revised, ...changes });
     world.outside.publish = async () => {
       throw Object.assign(new Error(message), { code: 'previous_merged' });
@@ -192,7 +218,7 @@ test('after the merge of the version before, a revision is neither published nor
 });
 
 test('an unknown outcome of a revision is only settled with the same pull request', async () => {
-  const world = permitted();
+  const world = createWorld();
   const ready = await world.judged(revised);
   world.outside.publish = async () => 'https://github.com/example/stock/pull/2';
   await assert.rejects(world.act(ready, { kind: 'publish' }), { code: 'external', message: /照合/ });
@@ -215,7 +241,7 @@ test('an unknown outcome of a revision is only settled with the same pull reques
 });
 
 test('a canceled revision leaves the pull request as it is and says so', async () => {
-  const world = permitted();
+  const world = createWorld();
   const revising = await world.act(await world.judged(published), revise);
   const canceled = await world.act(revising, { kind: 'cancel' });
   assert.deepEqual([canceled.state, canceled.published_url], ['canceled', draftUrl]);

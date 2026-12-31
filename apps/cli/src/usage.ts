@@ -16,12 +16,12 @@ export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を
   -json は機械向けの JSON で表示します。共通の引数はコマンド名の前に置きます。
 
 準備と運用
-  check                     設定、登録、規約を検査し、AI の送信先を表示（秘密は取得しない）
+  check                     設定、登録、規約を検査し、AI の送信先とドラフト PR の自動作成先を表示（秘密は取得しない）
   check -outstanding        serve と work を止めた後に、片付いていない依頼と結果の分からない公開を全件から探す
                             （依頼は変えず、履歴がなければ作らない。AI、GitHub、公開先、実行先には接続しない。
                               正常に終わっても、PR やコンテナが残っていないことの確認にはならない）
   projects                  選べるプロジェクトと、使えない登録の理由、AI の送信先
-  projects NAME [-context]  今の定義、作業対象、規約と確認値を Git から読む（-context は規約の内訳）
+  projects NAME [-context]  今の定義、作業対象、ドラフト PR の自動作成先、規約と確認値を Git から読む（-context は規約の内訳）
   project-edit NAME         登録した Git の今の設定、変更の履歴、提案済みの PR（変更は次の順）
     project-edit NAME -draft [-restore コミット] > 控え.yaml    編集するか、前の版に戻す控えを書き出す
     project-edit NAME -check < 控え.yaml                 差分、影響、確認値を表示（Git には書かない）
@@ -33,10 +33,11 @@ export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を
   context-edit -name NAME -layer ID -commit SHA -file PATH [-preview HASH]   標準入力で変更を確認・保存
   serve [-listen HOST:PORT] ブラウザーと API、タスクの進行を起動
     [-public-origin https://HOST -token-ref env:NAME]  共有 DB と HTTPS 入口を使う場合だけ指定
-  work [-drain]             画面なしで処理（-drain で判断待ちまで）
+  work [-drain]             画面なしで処理（-drain で判断待ちまで）。PR 方式の依頼は、ドラフト PR の作成まで進める
   bridge -backend NAME -token-ref env:NAME  コンテナ実行 API を起動
   manager -backend NAME [-as manager] [-publish] [-health-port N]  同居する Agent Manager を起動
   catalog                   遠隔サービスで選べる対象と AI の送信先を表示（-server を指定した場合だけ）
+                            （pr_first が true の対象は、検証後に github のリポジトリへドラフト PR を自動で作る）
   version                   版を表示
 
 依頼
@@ -90,7 +91,9 @@ export const usage = `Sacty v2  調査・企画・開発を依頼し、成果を
   accept ID                 検証済みの差分を承認（PR 方式の依頼は GitHub の PR で承認）
   publish ID [-docker-gh IMAGE]    承認済みの差分からドラフト PR を作成
   reconcile ID [-docker-gh IMAGE]  中断した公開を照合（PR 方式の依頼では PR のマージも確認）
-    PR 方式は、運用設定の pr_first にあるリポジトリへの新しい実装の依頼です。差分の承認を待たずにドラフト PR を作ります。
+    PR 方式は、GitHub のリポジトリを対象にした新しい開発の依頼です。検証と内部の判断を通過すると、差分の承認を待たずにドラフト PR を作ります。
+    GitHub の宛先がない開発は、差分を承認してパッチで受け取ります。調査、点検、環境の準備、デモでは PR を作りません。
+    方式は受付時に決まり、受付済みの依頼では変わりません。依頼ごとの方式は show ID で確認できます。
     PR を直すときは、マージや下書きの解除の前に revise を使います。同じ PR を更新し、終わるまで前の版をマージしません。
     -docker-gh は、この端末の gh の認証を渡してよいローカル Docker のイメージです。Git 操作だけをそのコンテナで行います。
 

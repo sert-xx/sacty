@@ -9,7 +9,14 @@ import type {
   ToolNeed,
   WorkPlace,
 } from '@sacty/contracts/job';
-import { maxNoteLength, maxPlaceNotes, maxPlaces, RepairBase } from '@sacty/contracts/job';
+import {
+  maxNoteLength,
+  maxPlaceNotes,
+  maxPlaces,
+  maxPullCommentLength,
+  maxPullComments,
+  RepairBase,
+} from '@sacty/contracts/job';
 import type { Stage } from '@sacty/contracts/policy';
 import { ControllerReport, counterexample } from '@sacty/contracts/policy';
 
@@ -25,6 +32,7 @@ import {
   validLens,
   validOrder,
 } from '../policy.js';
+import { codePoints } from '../policy/text.js';
 import { comparisonCommand, validateChecks, validCheck } from './commands.js';
 import { validateAgent, validateCredential } from './credential.js';
 import {
@@ -39,7 +47,7 @@ import {
   safeSource,
   validateSourcePaths,
 } from './files.js';
-import { validDigest } from './source.js';
+import { validCommit, validDigest } from './source.js';
 import { validId } from './spec.js';
 import { isRequest } from './wire.js';
 
@@ -70,6 +78,7 @@ export function validateRequest(value: unknown): asserts value is Request {
   checkOptions(value);
   checkBase(value);
   checkAudience(value);
+  checkPullReview(value);
   if (value.stage === 'verify') {
     checkVerification(value);
     return;
@@ -180,6 +189,25 @@ function checkAudience({ stage, input }: Request): void {
   const { prior_decisions: prior = [], author_note: note = '' } = input;
   if (stage !== 'decide' && (input.reports !== undefined || note !== '' || prior.length > 0)) {
     throw new Error('ほかの担当の観測・実装者の申告・過去の採否は総合判断だけに渡せます');
+  }
+}
+
+/**
+ * Text from GitHub only reaches a worker that judges a verified version. It never
+ * reaches an author, nor the observer whose answer becomes a measured operation.
+ */
+function checkPullReview({ stage, input }: Request): void {
+  const { pull_review: review, code_only: independent = false, lens } = input;
+  if (review === undefined) return;
+  const judging = stage === 'observe' || stage === 'review' || stage === 'decide';
+  if (!judging || independent || lens === counterexample) {
+    throw new Error('プルリクエストの情報は、検証済みの版の観測・レビュー・総合判断だけに渡せます');
+  }
+  const { head, comments } = review;
+  const valid = (comment: string): boolean =>
+    comment.trim() !== '' && codePoints(comment) <= maxPullCommentLength;
+  if (!validCommit(head) || comments.length > maxPullComments || !comments.every(valid)) {
+    throw new Error('プルリクエストの対象の版かコメントが不正です');
   }
 }
 

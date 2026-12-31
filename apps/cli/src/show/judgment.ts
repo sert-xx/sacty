@@ -9,7 +9,7 @@ import { reviewLabel } from './labels.js';
 /** The decisions command has all of them. */
 const recentWithdrawals = 3;
 
-const verdictNames: Readonly<Record<Verdict, string>> = {
+export const verdictNames: Readonly<Record<Verdict, string>> = {
   pass: '合格',
   change: '要修正',
   unsure: '回答待ち',

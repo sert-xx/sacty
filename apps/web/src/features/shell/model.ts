@@ -1,6 +1,6 @@
 import { PULL_STATES } from '@/features/detail/labels';
 import { lookup } from '@/lib/lookup';
-import { approvesOnPull, type PullPhase, pullPhase } from '@/lib/publication';
+import { approvesOnPull, type PullPhase, pullPhase, reviewsListed } from '@/lib/publication';
 import type { Creator, Detail, Stage, TaskRow, TaskState } from '@/lib/types';
 
 export type Tone = 'action' | 'active' | 'done' | 'published' | 'quiet';
@@ -57,10 +57,12 @@ const pullTones: Record<PullPhase, Tone> = {
   unknown: 'action',
 };
 
-function isHeld({ outputs, state }: TaskRow): boolean {
+function isStopped({ outputs }: TaskRow): boolean {
   const latest = outputs?.at(-1);
-  return ['ready', 'approved'].includes(state) && latest?.kind === 'trial' && Boolean(latest.withdrawn);
+  return latest?.kind === 'trial' && Boolean(latest.withdrawn);
 }
+
+const isHeld = (row: TaskRow): boolean => ['ready', 'approved'].includes(row.state) && isStopped(row);
 
 /** 納品を止めている間は PR を作らないので、作成を待つ段階とは扱わない。 */
 const phaseOf = (row: TaskRow): PullPhase | null => (isHeld(row) ? null : pullPhase(row));
@@ -87,7 +89,11 @@ export function showsPullMethod(row: TaskRow): boolean {
 export function rowStatus(row: TaskRow): Status {
   if (isHeld(row)) return { label: '納品停止中', tone: 'action' };
   const phase = phaseOf(row);
+  // 開いたままの PR は GitHub でマージできるので、確認待ちとだけ示して、止めた版のマージを促さない。
+  if (phase === 'open' && isStopped(row)) return { label: '引き継ぎ停止中', tone: 'action' };
   if (phase) return { label: PULL_STATES[phase].label, tone: pullTones[phase] };
+  // 工程の値は発行前と同じなので、差分を作り直しているように見せない。
+  if (reviewsListed(row)) return { label: 'PR をレビュー中', tone: 'active' };
   const stage = lookup(stages, row.stage);
   if (row.state === 'running' && stage) return { label: `${stage}中`, tone: 'active' };
   return lookup(states, row.state) ?? { label: row.state, tone: 'quiet' };

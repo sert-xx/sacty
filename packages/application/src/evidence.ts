@@ -1,7 +1,7 @@
 import type { Manifest, Result } from '@sacty/contracts/job';
 import { digest } from '@sacty/contracts/digest';
 import { canonicalJson } from '@sacty/contracts/json';
-import type { Amendment, Assessment, Brief, DecisionRecord, Report } from '@sacty/contracts/policy';
+import type { Amendment, Assessment, Brief, Correction, DecisionRecord, Report } from '@sacty/contracts/policy';
 import type { PriceBasis } from '@sacty/contracts/pricing';
 import type { Object as StoredObject } from '@sacty/contracts/store';
 import type {
@@ -12,6 +12,7 @@ import type {
   Feedback,
   KnowledgePR,
   Pinned,
+  PullReview,
   ScheduleRecord,
   Task,
   Version,
@@ -45,6 +46,8 @@ export interface Evidence {
   [observation: `observe/${string}`]: Report;
   [behavior: `behavior/${string}`]: BehaviorRun;
   [decision: `decision/${string}`]: DecisionRecord;
+  /** A ruling after the publication, with all that it answers. The task only keeps the last one. */
+  [pull: `pull-review/${string}`]: PullReview;
   [schedule: `schedule/${string}`]: ScheduleRecord;
   /** What came with a report of unmet work. Nobody has verified any of it. */
   [unmet: `unmet/${string}`]: Omit<Result, 'changes' | 'originals'>;
@@ -59,6 +62,8 @@ export interface Evidence {
   [artifact: `artifact/${string}`]: Artifact;
   /** By the digest of the confirmed preview. */
   [knowledge: `knowledge/${string}`]: KnowledgePR;
+  /** By its own digest. A problem for which a review after the publication has led to a repair. */
+  [repair: `pull-repair/${string}`]: Omit<Correction, 'refs'>;
 
   /** By the person, their key and the request that led to this task. The digest of the request. */
   [request: `request/${string}`]: string;

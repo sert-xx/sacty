@@ -15,6 +15,7 @@ import { step } from '../../src/engine/step.js';
 import type { EngineDependencies } from '../../src/engine/turn.js';
 import { evidence } from '../../src/evidence.js';
 import { resolveReferences, type Sources } from '../../src/outputs.js';
+import { considerPull } from '../../src/pulls/cycle.js';
 import { addFeedback } from '../../src/records/feedback.js';
 import { changeSharing } from '../../src/records/sharing.js';
 import { createWorld, stock } from '../decisions/support.js';
@@ -178,6 +179,10 @@ export function createHandover(
     current,
     /** One event for each revision of the task, in this order. */
     events: world.memory.events,
+    /** Reads the evidence that the task has stored under a name. */
+    async evidenceOf(name: string): Promise<unknown> {
+      return JSON.parse(Buffer.from(await world.memory.object('task', name)).toString());
+    },
     observe,
     reply,
     secrets,
@@ -200,6 +205,22 @@ export function createHandover(
 
     async act(action: Omit<Action, 'revision'>): Promise<Request[]> {
       await world.act(await current(), action);
+      return settle();
+    },
+
+    /** Stores what another part of the program does to the task, and goes on from there. */
+    async store(change: (next: Task) => void): Promise<Request[]> {
+      const stored = await tasks.get('task');
+      const next = structuredClone(stored.task);
+      change(next);
+      await tasks.save(stored, next, { event: { kind: 'stored', detail: '' } });
+      return settle();
+    },
+
+    /** Goes on from the stored look at the pull request, like the watcher does. */
+    async consider(): Promise<Request[]> {
+      const { signal } = new AbortController();
+      await considerPull({ ...deps, github: world.deps.github }, await tasks.get('task'), signal);
       return settle();
     },
 

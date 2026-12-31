@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { ContextVersion, DefaultsInput, Environment, Project } from '../src/config.js';
-import type { Choice, Manifest, Source } from '../src/job.js';
+import type { Config, ContextVersion, DefaultsInput, Environment, Project } from '../src/config.js';
+import type { Choice, Manifest, PullReviewInput, Source } from '../src/job.js';
 import { parseJson } from '../src/json.js';
 import type { ProjectDefinition, TargetDefinition } from '../src/project.js';
 import {
@@ -24,7 +24,10 @@ import {
   type Preparation,
   type ProjectPreview,
   type PublicLayer,
+  type PullComment,
+  type PullFeed,
   type PullRequestStatus,
+  type PullReview,
   type RegisteredProject,
   type Task,
 } from '../src/task.js';
@@ -152,9 +155,11 @@ test('stored settings and responses exclude the private fields', () => {
 // The type check rejects these values if a status is renamed or a field becomes required.
 test('a task can state what has become of its pull request', () => {
   const statuses: PullRequestStatus[] = ['open', 'closed', 'changed', 'merged'];
-  const records: Pick<Task, 'pr_first' | 'pr_head' | 'pr_previous' | 'pr_status'>[] = [
+  const records: Pick<Task, 'pr_first' | 'pr_head' | 'pr_previous' | 'pr_status' | 'pr_watch_failed'>[] = [
     {},
     { pr_first: true },
+    // The status is still the one of the last look that has succeeded.
+    { pr_first: true, pr_head: 'c'.repeat(40), pr_status: 'open', pr_watch_failed: true },
     // A revision has a commit to continue, but none of its own yet.
     { pr_first: true, pr_previous: 'b'.repeat(40) },
     ...statuses.map((pr_status) => ({ pr_first: true as const, pr_head: 'c'.repeat(40), pr_status })),
@@ -162,9 +167,82 @@ test('a task can state what has become of its pull request', () => {
   assert.deepEqual(parseJson(JSON.stringify(records)), records);
 });
 
-// Only the settings of the operator permit it. The type check rejects a second place.
-test('nothing that a project or a person supplies can permit a pull request before an approval', () => {
+// The type check rejects these values if one is renamed or an optional field becomes required.
+test('a task can hold what was read on its pull request, also if a part is missing', () => {
+  const head = 'c'.repeat(40);
+  const post = {
+    author: 'reviewer',
+    body: '在庫が負の値になります',
+    url: 'https://github.com/example/app/pull/7',
+    updated_at: '2026-01-02T03:04:05Z',
+  };
+  const comments: PullComment[] = [
+    { ...post, id: 'comment-1', kind: 'comment', trusted: false, truncated: true },
+    { ...post, id: 'review-1', kind: 'review', trusted: true, head, request_changes: true },
+    { ...post, id: 'line-1', kind: 'line', trusted: true, head, path: 'src/stock.ts', line: 12 },
+    // GitHub no longer names a line once the place has changed.
+    { ...post, id: 'line-2', kind: 'line', trusted: true, path: 'src/stock.ts', outdated: true },
+  ];
+  const results: PullFeed['ci'][] = ['none', 'pending', 'success', 'failure', 'unknown'];
+  const feed: PullFeed = { head, status: 'open', draft: true, ci: 'none', comments, partial: false };
+  const records: Pick<Task, 'pr_feed'>[] = [
+    {},
+    ...results.map((ci) => ({ pr_feed: { ...feed, ci } })),
+    { pr_feed: { ...feed, ci: 'unknown', comments: [], partial: true } },
+  ];
+  assert.deepEqual(parseJson(JSON.stringify(records)), records);
+});
+
+type Same<A, B> = [A, B] extends [B, A] ? true : false;
+
+// The type check rejects these values if one is renamed or an optional field becomes required.
+test('a task keeps the review of its pull request apart from the published evidence', () => {
+  const phases: PullReview['phase'][] = [
+    'observing',
+    'deciding',
+    'clear',
+    'attention',
+    'fix',
+    'incomplete',
+    'applied',
+  ];
+  const review: PullReview = {
+    head: 'c'.repeat(40),
+    round: 1,
+    phase: 'observing',
+    summary: '',
+    seen: [],
+    comments: [],
+    ci: 'pending',
+  };
+  const opinion = { verdict: 'pass' as const, summary: '確認済み', findings: [] };
+  const problem = { basis: 'explicit', source: '条件', example: '問題例', expected: '必要な結果' } as const;
+  const repair = { decisions: 1, digest: 'd1', conditions_revision: 0, corrections: [problem] };
+  const records: Pick<Task, 'pr_repairs' | 'pr_review'>[] = [
+    {},
+    { pr_repairs: [repair] },
+    ...phases.map((phase) => ({ pr_review: { ...review, phase } })),
+    { pr_review: { ...review, opinions: { scope: { lens: 'scope', digest: 'd1', opinion } } } },
+    {
+      pr_review: {
+        ...review,
+        phase: 'fix',
+        reports: { scope: { lens: 'scope', digest: 'd1', summary: '確認済み', signals: {} } },
+        judgment: { verdict: 'change', action: '直します', responses: [] },
+        repair: '在庫の下限を直す',
+      },
+    },
+  ];
+  assert.deepEqual(parseJson(JSON.stringify(records)), records);
+  // The contract of a worker spells out the results of the checks on its own.
+  const same: Same<PullReviewInput['ci'], PullFeed['ci']> = true;
+  assert.ok(same);
+});
+
+// It follows from the registered repository. The type check rejects a field that states it.
+test('neither the settings, a project nor a person can state a pull request before an approval', () => {
   const stated: [
+    Has<Config, 'pr_first'>,
     Has<Project, 'pr_first'>,
     Has<DefaultsInput, 'pr_first'>,
     Has<ProjectDefinition, 'pr_first'>,
@@ -172,7 +250,7 @@ test('nothing that a project or a person supplies can permit a pull request befo
     Has<NewInput, 'pr_first'>,
     Has<Action, 'pr_first'>,
     Has<Pinned, 'pr_first'>,
-  ] = [false, false, false, false, false, false, false];
+  ] = [false, false, false, false, false, false, false, false];
   assert.ok(stated.every((field) => !field));
 });
 

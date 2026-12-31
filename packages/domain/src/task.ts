@@ -5,11 +5,12 @@
  * `behavior`. The former uses `feedback`, `text` and `version` from here, so
  * these three must never import it.
  */
-export { actions, overtaken, publishesItself } from './task/actions.js';
+export { actions, mergedMeanwhile, overtaken, publishesItself } from './task/actions.js';
 export { attribute } from './task/acts.js';
 export { canEscalate, earlyObserver, pendingParts, validAssignment, validParts } from './task/attempts.js';
 export { currentBehavior, currentHistory, exploring } from './task/behavior.js';
 export {
+  answersEarlier,
   decisionNotes,
   earlierPosition,
   earlierReport,
@@ -27,7 +28,16 @@ export {
   judgmentBasis,
   readyToJudge,
 } from './task/judgment.js';
-export { awaited, halted, lacksCheck, latest, sameTrials, sentBack } from './task/revision.js';
+export {
+  awaited,
+  halted,
+  lacksCheck,
+  latest,
+  repairedTrial,
+  sameTrials,
+  sentBack,
+  stopped,
+} from './task/revision.js';
 export { shorten } from './task/text.js';
 export { unmetProblem, unmetQuestion } from './task/unmet.js';
 export {

@@ -198,7 +198,7 @@ const basisLabels: Readonly<Record<CorrectionBasis, string>> = {
 };
 
 /** Keeps the adopted wording when the same problem is handed over again. */
-export function correctionText({ basis, source, example, expected }: Correction): string {
+export function correctionText({ basis, source, example, expected }: Omit<Correction, 'refs'>): string {
   const lines = [
     [basisLabels[basis], source],
     ['問題例', example],

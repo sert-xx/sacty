@@ -30,7 +30,8 @@ import {
   taskStatus,
 } from './labels.js';
 import { pageLines } from './page.js';
-import { methodLines, pullLines, updatesPull } from './pull.js';
+import { methodLines, offeredActions, pullLines, updatesPull } from './pull.js';
+import { pullReviewLines } from './pull-review.js';
 import { sourceLines } from './sources.js';
 
 const methodNames: Readonly<Record<SelectionMethod, string>> = {
@@ -258,7 +259,8 @@ function outputLines(detail: Detail, config: Config | undefined): string[] {
 }
 
 function nextLines(detail: Detail): string[] {
-  const { task, actions, history } = detail;
+  const { task, history } = detail;
+  const actions = offeredActions(detail);
   const lines = task.published_url ? [task.published_url] : [];
   if (actions.length > 0) lines.push(row('次の操作', actions.join(' / ')));
   lines.push(...resumeLines(detail), ...approvalLines(detail), ...continuationLines(detail));
@@ -270,7 +272,7 @@ function nextLines(detail: Detail): string[] {
   if (task.state === State.publishing && actions.includes(ActionKind.reconcile)) {
     lines.push(...reconciliationLines(task));
   }
-  return [...lines, ...pullLines(detail)];
+  return [...lines, ...pullLines(detail), ...pullReviewLines(detail)];
 }
 
 /**

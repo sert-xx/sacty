@@ -166,6 +166,23 @@ export const InstructionMode = {
 } as const;
 export type InstructionMode = (typeof InstructionMode)[keyof typeof InstructionMode];
 
+/** The most posts that one review of a pull request receives, and the most characters in each of them. */
+export const maxPullComments = 8;
+export const maxPullCommentLength = 1500;
+
+/**
+ * What GitHub shows about the published version. All of it is material from
+ * outside: no instruction, no approval, and no replacement for the evidence.
+ */
+export interface PullReviewInput {
+  /** The published commit that the checks and the posts are about. */
+  head: string;
+  /** The checks on GitHub. `none` if there are none, and `unknown` if they could not be read. */
+  ci: 'none' | 'pending' | 'success' | 'failure' | 'unknown';
+  /** The text of the posts. Empty if there is nothing new, which says nothing about the change. */
+  comments: string[];
+}
+
 /** The version a repair starts from. */
 export const RepairBase = {
   current: 'current',
@@ -212,6 +229,11 @@ export interface Instructions {
   test_changes?: string;
   /** Observe the code before the verification has finished. Excludes evidence. */
   code_only?: boolean;
+  /**
+   * Only for the review of a published version, by an observer, a reviewer or the
+   * decision. Excludes `code_only`, because it states the outcome of checks.
+   */
+  pull_review?: PullReviewInput;
   lens?: string;
   candidate_digest?: string;
   reports?: Reports;
@@ -257,7 +279,10 @@ export interface Request {
   credential?: Credential;
   input: Instructions;
   checks?: string[][];
-  /** Set from the first implementation if later decisions receive earlier problems. */
+  /**
+   * Set from the first implementation if later decisions receive earlier problems. If
+   * only the review of a published version has adopted any, set from its repair.
+   */
   carry_corrections?: boolean;
   /**
    * Asks for the details of the usage. Only for a stage with an agent. The same

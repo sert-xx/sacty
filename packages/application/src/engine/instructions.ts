@@ -8,11 +8,13 @@ import { workerEvidence } from '@sacty/domain/verification';
 import { confirmRuns } from '../content.js';
 import { ApplicationError } from '../errors.js';
 import type { Dependencies } from '../service.js';
+import { openReview } from '../transitions.js';
 import { authorInput } from './author-input.js';
 import { consultationInput } from './consultation.js';
 import { decisionInput } from './decision-input.js';
 import { agreement, changedTests, checkEnvironment, confirmedReferences, statement } from './input.js';
 import { placeNeeds } from './places.js';
+import { nextRole, pullDecisionInput, pullInput } from './pull-input.js';
 import { activeAttempt, type Turn } from './turn.js';
 
 type InstructionDependencies = Pick<Dependencies, 'tasks' | 'settings'>;
@@ -34,7 +36,8 @@ export async function workerInput(
   const input = await stageInput(deps, turn, stage, version, signal);
   const { problem, retries } = turn.task;
   // During an early observation, the retry belongs to the verification beside it.
-  if (retries === 0 || problem === undefined || stage === 'observe') return input;
+  const separate = stage === 'observe' && openReview(turn.task) === undefined;
+  if (retries === 0 || problem === undefined || separate) return input;
   const rejected = `前の応答を受理できませんでした。${problem.message}`;
   return { ...input, repair: input.repair === undefined ? rejected : `${input.repair}\n${rejected}` };
 }
@@ -128,6 +131,11 @@ async function observerInput(
     candidate_digest: candidate.digest,
     size_notice: candidate.size_notice,
   };
+  const review = openReview(task);
+  if (review !== undefined) {
+    if (nextRole(task, review).lens !== lens) throw new ApplicationError('snapshot');
+    return { ...input, evidence: workerEvidence(task), pull_review: pullInput(review) };
+  }
   // An observation that can start before the checks have ended must never depend on them.
   if (orchestrated(task) && overlapping === true) input.code_only = true;
   else input.evidence = workerEvidence(task);
@@ -148,8 +156,10 @@ async function judgeInput(
 ): Promise<Instructions> {
   if (version === undefined || !readyToJudge(task, pinned)) throw new ApplicationError('snapshot');
   await confirmRuns(deps, task, pinned);
+  const review = openReview(task);
+  if (review !== undefined && nextRole(task, review).lens !== undefined) throw new ApplicationError('snapshot');
   return {
-    ...decisionInput(task),
+    ...(review === undefined ? decisionInput(task) : pullDecisionInput(task, review)),
     // Not part of what a ruling may quote, because nobody has agreed on it.
     environment: checkEnvironment(task, pinned),
     patch: version.patch,

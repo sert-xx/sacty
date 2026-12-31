@@ -1,6 +1,15 @@
+import type { Config, Project } from '@sacty/contracts/config';
 import type { Problem } from '@sacty/contracts/job';
 import type { Pinned, Task } from '@sacty/contracts/task';
-import { releaseWithdrawal, withdrawal, type Withdrawal } from '@sacty/domain/project';
+import { lookup } from '@sacty/domain/policy/shape';
+import {
+  demoImage,
+  releaseWithdrawal,
+  resolveEnvironment,
+  withdrawal,
+  type Withdrawal,
+} from '@sacty/domain/project';
+import { recipientsOf } from '@sacty/domain/recipients';
 import { reliedProviders } from '@sacty/domain/switching';
 
 import { ApplicationError, callPort } from './errors.js';
@@ -88,24 +97,55 @@ export function confirmWithoutAgents(
   return confirm(deps, (current) => releaseWithdrawal(task, pinned, current), signal);
 }
 
+/** What a request can select for a project. An empty list of backends permits all of them. */
+type Selectable = Pick<Project, 'backends' | 'environments' | 'source'>;
+
 /**
- * Whether the operator permits a draft on this repository before a person has
- * approved the change. Each entry is one repository, exactly as written.
+ * Whether a new change of this project can become a draft before a person has
+ * approved it. Ask only about a project that the operator has registered,
+ * because the registration is what selects this method. Without a real agent, a
+ * change is only an example and never leaves by itself. A project that only
+ * runs such examples does not qualify, whatever the other ones use.
+ *
+ * Before a request, one real choice is enough. Intake knows what the request has
+ * selected, so it also has to leave out every request that can run an example.
+ *
+ * It is no permission to write. Before every publication, `confirmWithoutAgents`
+ * compares the registration and the access to Git with the settings in force.
  */
-export function permitsDrafts({ config }: Pick<Settings, 'config'>, github: string | undefined): boolean {
-  return github !== undefined && config.pr_first?.includes(github) === true;
+export function permitsDrafts(
+  { config }: Pick<Settings, 'config'>,
+  project: Selectable & Pick<Project, 'github'>,
+): boolean {
+  // Documents never lead to a change.
+  return Boolean(project.github) && project.source !== 'notes' && reachesAgent(config, project);
 }
 
 /**
- * Call it with the settings in force before a step that can create the draft. The
- * method of a task is fixed at intake, but its permission is not.
+ * The same for the targets of all registered projects, as far as it is known
+ * without Git. A definition can only select from the environments of the operator.
  */
-export function requireDrafts(settings: Pick<Settings, 'config'>, { github, pr_first: first }: Task): void {
-  if (first !== true || permitsDrafts(settings, github)) return;
-  throw new ApplicationError(
-    'scope',
-    'この公開先への PR の自動作成は、現在の運用設定では許可されていません。運用者が pr_first に公開先を戻してから、もう一度操作してください。戻さない場合は、検証済みの差分をパッチとして受け取れます',
-  );
+export function permitsRegisteredDrafts({ config }: Pick<Settings, 'config'>): boolean {
+  return reachesAgent(config, { environments: Object.keys(config.environments ?? {}) });
+}
+
+/** Whether any selection runs a real agent. An environment replaces the image of its backend. */
+function reachesAgent(
+  config: Config,
+  { backends: permitted = [], environments = [], source }: Selectable,
+): boolean {
+  if (recipientsOf(config).length === 0) return false;
+  const { backends = {} } = config;
+  return (permitted.length > 0 ? permitted : Object.keys(backends)).some((name) => {
+    const backend = lookup(backends, name);
+    // Only a shared environment can fetch the source by itself.
+    if (backend === undefined || (source === 'github' && backend.workspace !== 'task')) return false;
+    if (environments.length === 0) return !demoImage(backend.image);
+    return environments.some((environment) => {
+      const resolved = resolveEnvironment(config, environment, name).environment;
+      return resolved !== undefined && !demoImage(resolved.image);
+    });
+  });
 }
 
 async function confirm(

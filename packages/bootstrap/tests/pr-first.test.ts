@@ -15,13 +15,14 @@ import {
   createWorker,
   input,
   openWith,
+  storeAsBefore,
   visitor,
+  workerSettings,
 } from './worker-support.js';
 
 type GitHub = Ports['github'];
 type Look = Awaited<ReturnType<NonNullable<GitHub['inspectPullRequest']>>>;
 
-const permitted = `${connectedSettings}pr_first: [example/shop]\n`;
 /** The head of a pull request after so many commits of its task. */
 const headOf = (commits: number): string => String(commits).repeat(40);
 const issued = headOf(1);
@@ -111,7 +112,7 @@ const revise = ({ service }: OpenedService, { id, revision }: Task, note: string
 
 /** A request whose first version is on GitHub, as a person sees it before the first direction. */
 async function openDraft(t: TestContext) {
-  const { paths } = await createPlace(t, permitted);
+  const { paths } = await createPlace(t, connectedSettings);
   const worker = createWorker();
   worker.stock = '0\n';
   const remote = createRemote();
@@ -126,8 +127,8 @@ async function openDraft(t: TestContext) {
   return { worker, remote, open, opened, task, url };
 }
 
-test('a permitted repository gets one draft, and its change is never approved here', limit, async (t) => {
-  const { paths } = await createPlace(t, permitted);
+test('a repository on GitHub gets one draft, and its change is never approved here', limit, async (t) => {
+  const { paths } = await createPlace(t, connectedSettings);
   const worker = createWorker();
   worker.stock = '0\n';
   const remote = createRemote();
@@ -161,29 +162,28 @@ test('a permitted repository gets one draft, and its change is never approved he
   assert.equal(remote.sent.length, 1);
 });
 
-test('without a permission for exactly this repository, a person approves as before', limit, async (t) => {
-  for (const list of ['', 'pr_first: []\n', 'pr_first: [example/shop-tools, example/sho]\n']) {
-    const { paths } = await createPlace(t, connectedSettings + list);
-    const worker = createWorker();
-    worker.stock = '0\n';
-    const remote = createRemote();
-    const { service, close } = await openWith(paths, worker.backend, { github: remote.github });
-    t.after(close);
-    const { id } = await service.create(input, 'first', visitor);
-    await service.work(true, t.signal);
-    const ready = await service.get(id);
-    assert.deepEqual([ready.state, 'pr_first' in ready, remote.sent.length], ['ready', false, 0], list);
+test('without a repository on GitHub, a person approves the change and gets a patch', limit, async (t) => {
+  const { paths } = await createPlace(t, workerSettings);
+  const worker = createWorker();
+  worker.stock = '0\n';
+  const remote = createRemote();
+  const { service, close } = await openWith(paths, worker.backend, { github: remote.github });
+  t.after(close);
+  const { id } = await service.create(input, 'first', visitor);
+  await service.work(true, t.signal);
+  const { task: ready, actions } = await service.detail(id);
+  assert.deepEqual([ready.state, 'pr_first' in ready], ['ready', false], ready.problem?.message);
+  assert.deepEqual([actions.includes('accept'), actions.includes('publish')], [true, false]);
 
-    const approved = await service.act(id, { kind: 'accept', revision: ready.revision }, visitor);
-    await service.work(true, t.signal);
-    assert.deepEqual([approved.state, remote.sent.length], ['approved', 0], list);
-    const published = await service.act(id, { kind: 'publish', revision: approved.revision }, visitor);
-    assert.deepEqual([published.state, remote.sent.length], ['published', 1], list);
-    assert.deepEqual((await service.detail(id)).actions, [], list);
-  }
+  const { state, revision } = await service.act(id, { kind: 'accept', revision: ready.revision }, visitor);
+  assert.equal(state, 'approved');
+  await assert.rejects(service.act(id, { kind: 'publish', revision }, visitor), { code: 'action' });
+  await service.work(true, t.signal);
+  assert.equal(remote.sent.length, 0);
+  assert.match(await service.patch(id, true), /^\+0$/m);
 });
 
-test('a permission that is added later leaves an accepted request as it was', limit, async (t) => {
+test('a request that was stored before the drafts still gets its approval here', limit, async (t) => {
   const { paths } = await createPlace(t, connectedSettings);
   const worker = createWorker();
   worker.stock = '0\n';
@@ -193,18 +193,27 @@ test('a permission that is added later leaves an accepted request as it was', li
   t.after(before.close);
   const { id } = await before.service.create(input, 'first', visitor);
   await before.close();
+  await storeAsBefore(paths, id);
 
-  await writeFile(paths.config, permitted);
   const { service, close } = await open();
   t.after(close);
   await service.work(true, t.signal);
-  const { task, actions } = await service.detail(id);
-  assert.deepEqual([task.state, 'pr_first' in task, remote.sent.length], ['ready', false, 0]);
-  assert.ok(actions.includes('accept'));
+  const { task: ready, actions } = await service.detail(id);
+  assert.deepEqual([ready.state, 'pr_first' in ready], ['ready', false], ready.problem?.message);
+  assert.deepEqual([actions.includes('accept'), actions.includes('publish')], [true, false]);
+
+  const approved = await service.act(id, { kind: 'accept', revision: ready.revision }, visitor);
+  await service.work(true, t.signal);
+  assert.deepEqual([approved.state, remote.sent.length], ['approved', 0]);
+  // Only a person publishes it, and its merge is not followed.
+  const published = await service.act(id, { kind: 'publish', revision: approved.revision }, visitor);
+  assert.deepEqual([published.state, 'pr_first' in published], ['published', false]);
+  assert.equal(remote.sent.length, 1);
+  assert.deepEqual((await service.detail(id)).actions, []);
 });
 
-test('a permission that is withdrawn before the publication prevents it', limit, async (t) => {
-  const { paths } = await createPlace(t, permitted);
+test('a repository that is named later never turns an accepted request into a draft', limit, async (t) => {
+  const { paths } = await createPlace(t, workerSettings);
   const worker = createWorker();
   worker.stock = '0\n';
   const remote = createRemote();
@@ -212,21 +221,48 @@ test('a permission that is withdrawn before the publication prevents it', limit,
   const before = await open();
   t.after(before.close);
   const { id } = await before.service.create(input, 'first', visitor);
-  assert.equal((await advance(open, id)).state, 'ready');
   await before.close();
 
   await writeFile(paths.config, connectedSettings);
-  const again = await open();
-  t.after(again.close);
-  await again.service.work(true, t.signal);
-  const { state, pr_first: fixed, published_url: url } = await again.service.get(id);
-  assert.deepEqual([remote.sent.length, fixed, url], [0, true, undefined]);
-  assert.ok(state !== 'publishing' && state !== 'published', state);
-  await assertNoApproval(again, id);
+  const { service, close } = await open();
+  t.after(close);
+  await service.work(true, t.signal);
+  // It was accepted for another place, so it does not go on there either.
+  const task = await service.get(id);
+  assert.deepEqual([task.state, task.problem?.code, 'pr_first' in task], ['blocked', 'revoked', false]);
+  assert.equal((await service.create(input, 'second', visitor)).pr_first, true);
+  assert.equal(remote.sent.length, 0);
+});
+
+test('a repository that the settings no longer name gets no draft', limit, async (t) => {
+  const moved = connectedSettings.replace('example/shop', 'example/other');
+  for (const settings of [workerSettings, moved]) {
+    const { paths } = await createPlace(t, connectedSettings);
+    const worker = createWorker();
+    worker.stock = '0\n';
+    const remote = createRemote();
+    const open = (): Promise<OpenedService> => openWith(paths, worker.backend, { github: remote.github });
+    const before = await open();
+    t.after(before.close);
+    const { id } = await before.service.create(input, 'first', visitor);
+    assert.equal((await advance(open, id)).state, 'ready');
+    await before.close();
+
+    await writeFile(paths.config, settings);
+    const again = await open();
+    t.after(again.close);
+    await again.service.work(true, t.signal);
+    const { pr_first: fixed, problem, published_url: url, revision, state } = await again.service.get(id);
+    assert.deepEqual([state, problem?.code, fixed, url], ['ready', 'publish', true, undefined]);
+    const publish = { kind: 'publish', revision } as const;
+    await assert.rejects(again.service.act(id, publish, visitor), { code: 'scope' });
+    assert.equal(remote.sent.length, 0);
+    await assertNoApproval(again, id);
+  }
 });
 
 test('a certain refusal is not repeated and does not keep the others from their draft', limit, async (t) => {
-  const { paths } = await createPlace(t, permitted);
+  const { paths } = await createPlace(t, connectedSettings);
   const worker = createWorker();
   worker.stock = '0\n';
   const remote = createRemote();
@@ -249,7 +285,7 @@ test('a certain refusal is not repeated and does not keep the others from their 
 
 test('an outcome that got lost is reconciled with the same draft', limit, async (t) => {
   for (const lost of ['publish', 'look'] as const) {
-    const { paths } = await createPlace(t, permitted);
+    const { paths } = await createPlace(t, connectedSettings);
     const worker = createWorker();
     worker.stock = '0\n';
     const remote = createRemote();
@@ -279,7 +315,7 @@ test('an outcome that got lost is reconciled with the same draft', limit, async 
 });
 
 test('a publication that a restart has interrupted waits for its deadline', limit, async (t) => {
-  const { paths } = await createPlace(t, permitted);
+  const { paths } = await createPlace(t, connectedSettings);
   const worker = createWorker();
   worker.stock = '0\n';
   const remote = createRemote();
@@ -310,7 +346,7 @@ test('a publication that a restart has interrupted waits for its deadline', limi
 });
 
 test('a published request follows its pull request, and only its own merge counts', limit, async (t) => {
-  const { paths } = await createPlace(t, permitted);
+  const { paths } = await createPlace(t, connectedSettings);
   const worker = createWorker();
   worker.stock = '0\n';
   const remote = createRemote();
@@ -343,7 +379,7 @@ test('a published request follows its pull request, and only its own merge count
 });
 
 test('a look that fails changes nothing about the last known status', limit, async (t) => {
-  const { paths } = await createPlace(t, permitted);
+  const { paths } = await createPlace(t, connectedSettings);
   const worker = createWorker();
   worker.stock = '0\n';
   const remote = createRemote();

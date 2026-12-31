@@ -316,6 +316,7 @@ test('the application learns from the code what a failure proves', () => {
     unavailable: 'unknown',
     truncated: 'unknown',
     issue: 'unknown',
+    unrecorded: 'unknown',
     not_ready: 'blocked',
     target: 'blocked',
     publisher: 'blocked',

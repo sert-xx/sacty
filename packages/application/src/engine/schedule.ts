@@ -24,6 +24,19 @@ type Step = (id: string, slots: number, signal: AbortSignal) => Promise<Progress
 /** Finds the tasks that need a step although the workset leaves them out, once per lease. */
 type FindLeft = (signal: AbortSignal) => Promise<readonly string[]>;
 
+/**
+ * What is looked at beside the steps, one after the other. A look occupies no
+ * attempt, so it neither takes a slot nor waits for one.
+ */
+export interface Rounds {
+  /** The task to look at now. Undefined if none is due. `idle` tells that no step is left to do. */
+  next(idle: boolean, signal: AbortSignal): Promise<string | undefined>;
+  /** Rejects only if the whole work cannot go on. */
+  look(id: string, signal: AbortSignal): Promise<void>;
+  /** The steps go on with this task. What it is afterwards has not been looked at yet. */
+  leave(id: string): void;
+}
+
 interface Running {
   /** The attempts that the step may add. */
   slots: number;
@@ -48,6 +61,7 @@ type Damaged = Map<string, DamagedTaskError>;
  * Runs the scheduler while this process holds the lease of the store. Several
  * hosts can share a store. There, it waits until the lease is free and claims
  * it again after an outage, unless it only has to finish the current tasks.
+ * Every lease starts its own rounds, because another host may have worked since.
  */
 export async function work(
   deps: ScheduleDependencies,
@@ -55,11 +69,14 @@ export async function work(
   untilIdle: boolean,
   signal: AbortSignal,
   findLeft: FindLeft = async () => [],
+  startRounds?: () => Rounds,
 ): Promise<void> {
   const { store } = deps;
   for (;;) {
     try {
-      return await store.withLease(signal, (active) => schedule(deps, step, untilIdle, active, findLeft));
+      return await store.withLease(signal, (active) =>
+        schedule(deps, step, untilIdle, active, findLeft, startRounds?.()),
+      );
     } catch (error) {
       signal.throwIfAborted();
       const passing = isStoreError(error, 'lease') || isStoreError(error, 'database');
@@ -70,9 +87,9 @@ export async function work(
 }
 
 /**
- * Returns only when the store has nothing left to do. Then it rejects instead
- * if a damaged task remains, so that nobody takes that one for finished. Every
- * step has ended before it returns or rejects.
+ * Returns only when the store has nothing left to do and no look is due. Then it
+ * rejects instead if a damaged task remains, so that nobody takes that one for
+ * finished. Every step and every look has ended before it returns or rejects.
  */
 async function schedule(
   { settings, store, tasks }: ScheduleDependencies,
@@ -80,6 +97,7 @@ async function schedule(
   untilIdle: boolean,
   signal: AbortSignal,
   findLeft: FindLeft,
+  rounds: Rounds | undefined,
 ): Promise<void> {
   const stop = new AbortController();
   const active = AbortSignal.any([signal, stop.signal]);
@@ -87,10 +105,25 @@ async function schedule(
   /** The tasks that could use free slots for early observations. */
   const eager = new Set<string>();
   const damaged: Damaged = new Map();
+  let looking = false;
 
-  const launch = (id: string, slots: number): void => {
-    const ended = Promise.allSettled([step(id, slots, active)]).then(([result]) => ({ id, result }));
+  const run = (id: string, slots: number, job: Step): void => {
+    const ended = Promise.allSettled([job(id, slots, active)]).then(([result]) => ({ id, result }));
     running.set(id, { slots, ended });
+  };
+  const launch = (id: string, slots: number): void => {
+    rounds?.leave(id);
+    run(id, slots, step);
+  };
+  /** Runs like a step, so that no step of the same task starts before it has ended. */
+  const look: Step = async (id, _slots, current) => {
+    looking = true;
+    try {
+      await rounds?.look(id, current);
+      return 'stored';
+    } finally {
+      looking = false;
+    }
   };
   /** Undefined if the task is damaged. */
   const read = async (id: string): Promise<Task | undefined> => {
@@ -116,7 +149,12 @@ async function schedule(
       }
       const limit = concurrency(await callPort(() => settings(active), active));
       const { active: started, queued, used } = await store.workset(limit, [...damaged.keys()]);
-      if (untilIdle && started.length + queued.length + running.size === 0) {
+      const idle = started.length + queued.length + running.size === 0;
+      if (rounds !== undefined && !looking) {
+        const next = await rounds.next(idle, active);
+        if (next !== undefined && !running.has(next)) run(next, 0, look);
+      }
+      if (untilIdle && idle && running.size === 0) {
         const [first] = [...damaged.values()];
         if (first !== undefined) throw first;
         return;

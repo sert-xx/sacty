@@ -1,8 +1,24 @@
 import { lookup } from '@/lib/lookup';
-import { approvesOnPull, publishUnconfirmed, type PullPhase, pullPhase, updatesPull } from '@/lib/publication';
+import {
+  approvesOnPull,
+  publishUnconfirmed,
+  type PullPhase,
+  pullPhase,
+  reviewsPull,
+  updatesPull,
+  watchFailed,
+} from '@/lib/publication';
 import type { ActionKind, Detail, Task } from '@/lib/types';
 import type { ActionName, DirectionKind } from './contract';
-import { ACTION_LABELS, type Intent, INTENTS, STAGES, SYNC_LABEL, UPDATE_LABEL } from './labels';
+import {
+  ACTION_LABELS,
+  type Intent,
+  INTENTS,
+  STAGES,
+  STOP_REVIEW_LABEL,
+  SYNC_LABEL,
+  UPDATE_LABEL,
+} from './labels';
 
 const intents = Object.keys(INTENTS) as Intent[];
 
@@ -12,6 +28,13 @@ export const trialWithdrawn = (task: Task): boolean => {
   const latest = latestOutput(task);
   return latest?.kind === 'trial' && Boolean(latest.withdrawn);
 };
+
+/**
+ * 今の版を使えない間か。人が引き継ぎを止めたか、参照元を使えることを確かめられない。
+ * GitHub でのマージは止まらないので、この間はどの画面でもマージを勧めない。
+ */
+export const isHeld = ({ source_warning, task }: Pick<Detail, 'source_warning' | 'task'>): boolean =>
+  trialWithdrawn(task) || Boolean(source_warning);
 
 export const isManaged = (task: Task): boolean => Boolean(task.agent_names?.decide);
 
@@ -29,9 +52,14 @@ export const continuesAnew = ({ actions, task }: Pick<Detail, 'actions' | 'task'
 // この画面が知らない操作は、確認の内容を示せないので出さない。
 export function availableActions(detail: Detail, orchestrator: boolean): ActionName[] {
   const { task } = detail;
+  // 発行した版のレビュー中は、取り消しも一時停止と同じくレビューだけを止める。依頼を取り消せるように見せない。
+  const stopsOnlyReview = reviewsPull(task) && detail.actions.includes('pause');
   // PR で承認する依頼では、同じ差分をこの画面でも承認できるように見せない。
   const names: ActionName[] = detail.actions.filter(
-    (name) => Object.hasOwn(ACTION_LABELS, name) && !(name === 'accept' && approvesOnPull(task)),
+    (name) =>
+      Object.hasOwn(ACTION_LABELS, name) &&
+      !(name === 'accept' && approvesOnPull(task)) &&
+      !(name === 'cancel' && stopsOnlyReview),
   );
   if (task.candidate && ['ready', 'approved', 'publishing', 'published'].includes(task.state))
     names.push('download');
@@ -40,8 +68,11 @@ export function availableActions(detail: Detail, orchestrator: boolean): ActionN
   const finished = task.state === 'delivered' || continuesAnew(detail) || pullPhase(task) === 'overtaken';
   if (finished && latest && !latest.withdrawn && orchestrator && !detail.source_warning)
     names.unshift('follow');
-  if (!detail.source_warning && !trialWithdrawn(task)) return names;
-  return names.filter((name) => !['accept', 'approve', 'publish', 'download'].includes(name));
+  if (!isHeld(detail)) return names;
+  const refused = ['accept', 'approve', 'publish', 'download'];
+  // 発行した版への修正は、その版を引き継いで始まる。サーバーは、参照元の警告を操作の一覧に反映しない。
+  if (approvesOnPull(task) && task.state === 'published') refused.push('revise');
+  return names.filter((name) => !refused.includes(name));
 }
 
 export interface ActionLayout {
@@ -65,6 +96,7 @@ export const syncsPull = (name: ActionName, task: Task): boolean =>
 export function actionLabel(name: ActionName, task: Task): string {
   if (syncsPull(name, task)) return SYNC_LABEL;
   if (name === 'publish' && updatesPull(task)) return UPDATE_LABEL;
+  if (name === 'pause' && reviewsPull(task)) return STOP_REVIEW_LABEL;
   return ACTION_LABELS[name === 'revise' && isPlanningQuestion(task) ? 'answer' : name];
 }
 
@@ -85,15 +117,24 @@ const UPDATE_NOTES: typeof PULL_NOTES = {
   failed: 'ドラフト PR を更新できていません。前に発行した PR は残っています',
 };
 
-export function footerNote(task: Task): string {
+/** warned は参照元の警告があるか。依頼の記録だけでは分からない。 */
+export function footerNote(task: Task, warned = false): string {
   if (task.page_pending) return '反映後の照合が必要です';
   if (['ready', 'approved'].includes(task.state) && trialWithdrawn(task))
     return '納品停止中です。引き継ぎの設定を確認してください';
   if (awaitsUnmet(task)) return '未実施の作業への回答が必要です';
-  const pull = lookup(updatesPull(task) ? UPDATE_NOTES : PULL_NOTES, pullPhase(task) ?? undefined);
+  const issued = task.state === 'published' || reviewsPull(task);
+  const stopped = issued && trialWithdrawn(task);
+  const reason = stopped ? '。引き継ぎは停止中です' : '';
+  if (reviewsPull(task) && ['queued', 'running'].includes(task.state))
+    return `発行した版をレビューしています。PR と差分は変わりません${reason}`;
+  const phase = pullPhase(task);
+  const pull = lookup(updatesPull(task) ? UPDATE_NOTES : PULL_NOTES, phase ?? undefined);
   if (pull) {
-    const stopped = task.state === 'published' && latestOutput(task)?.withdrawn;
-    return stopped ? `${pull}。引き継ぎは停止中です` : pull;
+    const failing = watchFailed(task) ? '。PR の自動確認に失敗しています' : '';
+    if (phase === 'open' && (stopped || warned))
+      return `この PR はマージしないでください${reason || '。参照元の確認が必要です'}${failing}`;
+    return `${pull}${reason}${failing}`;
   }
   switch (task.state) {
     case 'delivered':

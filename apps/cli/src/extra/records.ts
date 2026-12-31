@@ -1,6 +1,7 @@
 import { ApplicationError } from '@sacty/application/errors';
-import type { Journal, Lookup, Recollection, SharingMode } from '@sacty/contracts/task';
-import { FeedbackMode } from '@sacty/contracts/task';
+import type { Journal, Lookup, Recollection, SharingMode, Task } from '@sacty/contracts/task';
+import { FeedbackMode, State } from '@sacty/contracts/task';
+import { actions as possibleActions, answersEarlier } from '@sacty/domain/task';
 
 import { invalid, Options, splitArtifact, splitTask } from './arguments.js';
 import type { Command } from './command.js';
@@ -53,16 +54,31 @@ export const feedback: Command = {
       context.creator,
       context.signal,
     );
-    // The reason stays in this record. Say so while the person still has it in mind.
-    const hint =
-      mode === FeedbackMode.reject && task.carry_corrections === true
-        ? [
-            `この判断までの撤回も無効です。理由は担当に渡りません。踏まえてほしいことは revise ${id} -note で伝えてください。`,
-          ]
-        : [];
-    await printTask(context, task, hint);
+    await printTask(context, task, mode === FeedbackMode.reject ? rejectionNotes(task) : []);
   },
 };
+
+/**
+ * What a rejection does to the withdrawals. Without the setting, only problems from
+ * the repair of a published version can have one, so the note speaks of no others.
+ * The reason stays in this record. Say so while the person still has it in mind.
+ */
+function rejectionNotes(task: Task): string[] {
+  if (!answersEarlier(task)) return [];
+  const concerned = task.carry_corrections === true ? '' : 'PR の自動修正で採用した問題では、';
+  return [`${concerned}この判断までの撤回も無効です。理由は担当に渡りません。${revisionNote(task)}`];
+}
+
+/** Once a version is in a pull request, its rejection also stops the revision of it. */
+function revisionNote(task: Task): string {
+  const { id, pr_status: status, state } = task;
+  const order = `revise ${id} -note で伝えてください。`;
+  if (state !== State.published || possibleActions(task).includes('revise')) {
+    return `踏まえてほしいことは ${order}`;
+  }
+  if (status !== 'open') return '';
+  return `同じ PR を直すには、-mode clear で不採用を解除し、sharing の -mode resume で引き継ぎを再開してから、${order}`;
+}
 
 export const sharing: Command = {
   usage: 'sharing ID@版 -rev N -mode stop|resume',

@@ -6,27 +6,28 @@ import { currentJudgment } from './judgment.js';
 import { shorten } from './text.js';
 
 /**
- * The problems that decisions behind the current judgment chose to fix and
+ * The problems that were adopted before the current judgment and that decisions
  * later withdrew, newest first. Such a problem is not asked about again, so the
  * last decision alone would hide a withdrawal made before another repair.
  *
  * The texts can quote private material. Never publish them.
  */
 export function withdrawals(task: Task): Withdrawal[] {
-  const { decisions = [] } = task;
+  const { decisions = [], pr_repairs: repairs = [] } = task;
   const last = decisions.at(-1);
   if (last === undefined || currentJudgment(task) === undefined) return [];
   // The judgment can be older than a rejection. What it relied on stays visible
   // and is marked, because nobody has checked that problem again.
   const rejected = rejectedThrough(task);
-  const problems = adoptedProblems(decisions, rejectedThrough(asOf(task, last)));
-  return withdrawnProblems(problems).map(({ decision, number, withdrawn, fix, reason }) => {
-    const [adopting, retracting] = [decisions[decision - 1], decisions[withdrawn - 1]];
+  const problems = adoptedProblems(decisions, rejectedThrough(asOf(task, last)), repairs);
+  return withdrawnProblems(problems).map(({ decision, number, pull, withdrawn, fix, reason }) => {
+    const adopting = pull === undefined ? decisions[decision - 1] : repairs[pull - 1];
+    const retracting = decisions[withdrawn - 1];
     const amended = (adopting.conditions_revision ?? 0) !== (retracting.conditions_revision ?? 0);
     return {
       decision: withdrawn,
       digest: retracting.digest,
-      from: decision,
+      ...(pull === undefined && { from: decision }),
       item: number,
       example: quotation(fix.example),
       expected: quotation(fix.expected),

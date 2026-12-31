@@ -6,6 +6,7 @@ import { TaskResources } from '../src/features/resources/index';
 import {
   canProposeStudy,
   canReuse,
+  carriedScope,
   citationRef,
   decisionSource,
   draftKey,
@@ -389,6 +390,87 @@ describe('記録の検索と追記', () => {
       feedbackHelp('reject', false),
       /条件と差分が同じ試作すべて.*今の版なら承認も取り消し、解除しても戻しません/,
     );
+  });
+
+  it('修正の引き継ぎが無効なら、PR の自動修正で採用した問題に限って撤回の扱いを説明する', () => {
+    const correction = { basis: 'explicit', source: '負にしない', example: '-1', expected: '0' } as const;
+    const repair = { decisions: 1, digest: 'd', conditions_revision: 0, corrections: [correction] };
+    assert.equal(carriedScope({}), false);
+    assert.equal(carriedScope({ pr_repairs: [] }), false);
+    assert.equal(carriedScope({ pr_repairs: [repair] }), 'pull');
+    assert.equal(carriedScope({ carry_corrections: true, pr_repairs: [repair] }), true);
+
+    const limit = 'PR の自動修正で採用した問題では、';
+    assert.ok(feedbackHelp('reject', 'pull').endsWith(`${limit}この判断までの撤回も無効になります。`));
+    assert.ok(feedbackHelp('clear', 'pull').includes(`${limit}不採用で無効になった撤回は、`));
+    for (const mode of ['reject', 'clear'] as const) {
+      for (const scope of [true, false]) assert.ok(!feedbackHelp(mode, scope).includes(limit), mode);
+    }
+  });
+
+  it('不採用の説明では、発行した版の修正が止まることと、直せる場所を段階に合わせて示す', () => {
+    const order = '踏まえてほしいことは「修正を依頼」に書いてください。';
+    const before = feedbackHelp('reject', false, 'task');
+    assert.ok(before.endsWith(order));
+    assert.ok(!before.includes('同じ PR'));
+
+    const pull = feedbackHelp('reject', false, 'pull');
+    assert.match(pull, /再開するまで同じ PR を直せません。.*不採用にせず「修正を依頼」に書いてください/);
+    assert.ok(!pull.includes(order));
+    assert.match(feedbackHelp('clear', false, 'pull'), /止まっている間は、同じ PR を直せません/);
+    assert.ok(!feedbackHelp('clear', false, 'task').includes('同じ PR'));
+
+    const ended = feedbackHelp('reject', false, 'none');
+    assert.match(ended, /新しい依頼に書いてください/);
+    assert.ok(!ended.includes('「修正を依頼」'));
+
+    // 別の依頼の記録では段階が分からないため、どちらの場合も示す。
+    const unknown = feedbackHelp('reject', false);
+    assert.ok(unknown.includes(order) && unknown.includes('PR 方式で発行した版を不採用にすると、'));
+  });
+
+  it('開いた記録の追記には、その依頼の段階に合う説明を付ける', () => {
+    const entry: Recollection = {
+      ref: 'decision-1',
+      kind: 'decision',
+      title: '総合判断 1',
+      text: '',
+      actions: ['reject'],
+    };
+    const idle = () => Promise.resolve();
+    const form = (owner: string) => {
+      const records: Records = {
+        query: '',
+        setQuery: () => undefined,
+        results: null,
+        record: journal({ id: owner, entries: [entry] }),
+        busy: false,
+        error: '',
+        search: idle,
+        open: idle,
+        reload: idle,
+        back: () => undefined,
+        studyKey: () => 'key-1',
+      };
+      return renderToStaticMarkup(
+        createElement(RecordsSection, {
+          api: fakeApi(() => ({})).api,
+          records,
+          recipients: [],
+          task: detail({ pr_first: true, state: 'published', pr_head: 'feed', pr_status: 'open' }).task,
+          anchor: { current: null },
+          manage: false,
+          notify: () => undefined,
+          refresh: () => undefined,
+          select: () => undefined,
+          onPropose: () => undefined,
+        }),
+      );
+    };
+    const order = '踏まえてほしいことは「修正を依頼」に書いてください。';
+    assert.match(form('task-a'), /再開するまで同じ PR を直せません/);
+    assert.ok(!form('task-a').includes(order));
+    assert.ok(form('task-b').includes(order));
   });
 
   it('解除だけでは使えず、再開が要ることを、止める前と解除する前に示す', () => {

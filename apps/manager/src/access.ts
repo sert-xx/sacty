@@ -11,6 +11,11 @@ export interface ManagerAccess {
    * registered project names. Absent without a list, which a manager requires.
    */
   listed?: (github: string) => boolean;
+  /**
+   * Whether the definition of a registered project may decide on publishing to a
+   * repository. That alone permits nothing. Absent if this manager never asks one.
+   */
+  definable?: (github: string) => boolean;
 }
 
 /** The name is the one that the controller uses for this manager. */
@@ -24,7 +29,13 @@ export function managerAccess(config: Config, name: string): ManagerAccess {
   // A manager serves whoever holds its token, so nothing follows from a registration.
   const rules = createGitRules(git, true);
   const listed = (github: string): boolean => rules.permission(`https://github.com/${github}`) === 'granted';
-  return { projects, images, listed };
+  // A definition names no backend, so its targets only run on the default one.
+  if (defaults.backend !== name) return { projects, images, listed };
+  // Every project of the settings counts, also one of another manager or with a local source.
+  const stated = Object.values(config.projects);
+  const definable = (github: string): boolean =>
+    listed(github) && !stated.some((project) => sameName(project.github, github));
+  return { projects, images, listed, definable };
 }
 
 /**
@@ -46,8 +57,8 @@ export function canRead(access: ManagerAccess, github = '', paths: readonly stri
 }
 
 /**
- * Publishing requires a project of the settings with this branch. The list also
- * covers guidance that is only read, so it does not permit writing.
+ * Whether a project of the settings with this branch permits publishing. The list
+ * also covers guidance that is only read, so it does not permit writing.
  */
 export function canPublish(access: ManagerAccess, github: string, branch: string): boolean {
   return branch !== '' && repositories(access, github).some((project) => project.branch === branch);

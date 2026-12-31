@@ -19,7 +19,7 @@ import {
   TextButton,
   useNavigation,
 } from './parts';
-import type { CheckView, ComparisonView, DetailView, TaskView } from './types';
+import type { CheckView, ComparisonView, DetailView, FindingView, List, TaskView } from './types';
 
 function ExampleTable({ comparison, full }: { comparison: ComparisonView; full: boolean }) {
   const rows = list(comparison.rows);
@@ -106,6 +106,27 @@ export function CheckLog({ check }: { check: CheckView }) {
   );
 }
 
+export function Findings({ items }: { items: List<FindingView> }) {
+  return list(items).map((finding, index) => (
+    <div
+      key={`${index}:${finding.file}:${finding.line}`}
+      className="space-y-1.5 border-b border-border py-3 sm:pl-4"
+    >
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm">
+        <StatusText tone={finding.severity === 'must' ? 'attention' : 'idle'}>
+          {finding.severity === 'must' ? '要修正' : '助言'}
+        </StatusText>
+        <span>条件 {finding.criterion}</span>
+        <Code>
+          {finding.file}:{finding.line}
+        </Code>
+      </p>
+      <Prose>{finding.detail}</Prose>
+      <Facts rows={[['根拠', finding.evidence]]} />
+    </div>
+  ));
+}
+
 function Reviews({ task, full }: { task: TaskView; full: boolean }) {
   return list(task.input.lenses).map((lens) => {
     const opinion = task.reviews?.[lens]?.opinion;
@@ -119,25 +140,7 @@ function Reviews({ task, full }: { task: TaskView; full: boolean }) {
         >
           {opinion?.summary ?? '判定を待っています'}
         </ProofRow>
-        {full &&
-          list(opinion?.findings).map((finding, index) => (
-            <div
-              key={`${index}:${finding.file}:${finding.line}`}
-              className="space-y-1.5 border-b border-border py-3 sm:pl-4"
-            >
-              <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm">
-                <StatusText tone={finding.severity === 'must' ? 'attention' : 'idle'}>
-                  {finding.severity === 'must' ? '要修正' : '助言'}
-                </StatusText>
-                <span>条件 {finding.criterion}</span>
-                <Code>
-                  {finding.file}:{finding.line}
-                </Code>
-              </p>
-              <Prose>{finding.detail}</Prose>
-              <Facts rows={[['根拠', finding.evidence]]} />
-            </div>
-          ))}
+        {full && <Findings items={opinion?.findings} />}
       </div>
     );
   });

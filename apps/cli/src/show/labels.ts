@@ -104,6 +104,7 @@ export function localTime(at: number): string {
   return `${day} ${[date.getHours(), date.getMinutes(), date.getSeconds()].map(two).join(':')}`;
 }
 
-function oneLine(text: string): string {
+/** Also removes the wide spaces between the cells of a row, so that no text can imitate a line or a cell. */
+export function oneLine(text: string): string {
   return text.trim().replace(/\s+/g, ' ');
 }

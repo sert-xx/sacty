@@ -11,9 +11,11 @@ import type {
 } from '@sacty/contracts/task';
 import { compact } from '@sacty/domain/input/fields';
 import { chooseMode } from '@sacty/domain/intake';
+import { lookup } from '@sacty/domain/policy/shape';
 import { recipientsOf } from '@sacty/domain/recipients';
 
 import { ApplicationError, callPort } from './errors.js';
+import { packBackends } from './pack.js';
 import { permitsDrafts } from './permission.js';
 import type { Projects, ResolvedProject } from './ports.js';
 
@@ -47,8 +49,24 @@ export async function previewProject(
   const reading = await callPort(() => projects.read(config, name, signal), signal);
   if (reading.fault !== undefined) throw refusal(reading.fault);
   const { definition, environments = {}, faults, github = {}, guidance, read_only = {}, warnings } = reading;
-  const drafts = Object.entries(github).filter(([, repository]) => permitsDrafts({ config }, repository));
   const snapshot = guidance.fault === undefined ? guidance.snapshot : undefined;
+  // The other backends refuse every request with this guidance.
+  const backends = snapshot && packBackends(config, snapshot.stages);
+  const drafts = Object.entries(github).filter(([target, repository]) => {
+    // Without a backend that accepts a request, nothing can become a draft. For the
+    // permission, an empty list would mean all of them.
+    if (backends?.length === 0) return false;
+    return permitsDrafts(
+      { config },
+      {
+        github: repository,
+        // The same as in the project that a request gets.
+        source: reading.fetched?.includes(target) ? 'github' : 'local',
+        backends,
+        environments: lookup(environments, target),
+      },
+    );
+  });
   const recipients = recipientsOf(config);
   const preview = compact<ProjectPreview>({
     ...definition,

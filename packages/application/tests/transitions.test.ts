@@ -5,7 +5,7 @@ import { digest, sha256 } from '@sacty/contracts/digest';
 import type { Problem } from '@sacty/contracts/job';
 import { counterexample, type Brief } from '@sacty/contracts/policy';
 import { StoreError } from '@sacty/contracts/store';
-import type { BehaviorRun, Pinned, Space, Task, UnmetRecord } from '@sacty/contracts/task';
+import type { BehaviorRun, Pinned, PullReview, Space, Task, UnmetRecord } from '@sacty/contracts/task';
 import type { Delta } from '@sacty/contracts/worktree';
 import { unmetProblem } from '@sacty/domain/task';
 
@@ -233,6 +233,38 @@ test('without its fixed inputs, a task keeps the environment that has to be remo
   const idle = revoke(running({ workspace, active: undefined })).next;
   assert.deepEqual([idle.state, idle.after, idle.problem?.code], ['cleaning', 'blocked', 'revoked']);
   assert.deepEqual(idle.active?.spec, workspace.spec);
+});
+
+test('a review after the publication ends without its fixed inputs, and the version stays published', () => {
+  const pr_review: PullReview = {
+    head: 'c'.repeat(40),
+    round: 1,
+    phase: 'observing',
+    summary: '',
+    seen: [],
+    comments: [],
+    ci: 'none',
+  };
+  const reviewing: Partial<Task> = { stage: 'observe', pr_review };
+  const cases: { changes: Partial<Task>; settings?: Pinned; expected: [string, string | undefined] }[] = [
+    { changes: { workspace }, settings: pinned, expected: ['cleaning', 'published'] },
+    { changes: { active: undefined, workspace }, settings: pinned, expected: ['cleaning', 'published'] },
+    // Nobody knows where the environment is, so a person has to start the removal.
+    { changes: {}, expected: ['blocked', 'published'] },
+    { changes: { active: undefined }, expected: ['published', undefined] },
+  ];
+  for (const { changes, settings, expected } of cases) {
+    const { next } = hold(running({ ...reviewing, ...changes }), settings);
+    assert.deepEqual([next.state, next.after], expected);
+    assert.deepEqual([next.pr_review?.phase, next.stage], ['incomplete', 'decide']);
+    // Only an attempt whose record is still open needs the reason.
+    assert.equal(next.problem?.code, next.active === undefined ? undefined : 'snapshot');
+  }
+
+  // Once a repair has started, a failure concerns the task again.
+  const applied = running({ pr_review: { ...pr_review, phase: 'applied' } });
+  const { next } = failed(applied, earlier);
+  assert.deepEqual([next.after, next.problem, next.pr_review?.phase], ['blocked', earlier, 'applied']);
 });
 
 test('the first problem that waits for the verification is the one that is reported', () => {

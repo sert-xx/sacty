@@ -338,8 +338,27 @@ describe('使える操作', () => {
     assert.match(note('merged'), /マージを確認しました/);
     assert.match(note('draft' as Task['pr_status']), /GitHub で確認してください/);
     const outputs = [output({ kind: 'trial', withdrawn: true })];
-    assert.match(note('open', { outputs }), /マージ待ちです。引き継ぎは停止中です$/);
+    // 止めた後に確かめた事実は、停止中と並べて残す。
+    assert.match(note('closed', { outputs }), /閉じられました。引き継ぎは停止中です$/);
+    assert.match(note('merged', { outputs }), /マージを確認しました。引き継ぎは停止中です$/);
     assert.equal(footerNote(task({ state: 'published' })), 'ドラフト PR を作成済みです');
+  });
+
+  it('使えない版の PR では、マージを待つと伝えず、修正の依頼も出さない', () => {
+    const open: Partial<Task> = { pr_first: true, state: 'published', pr_head: 'commit-a', pr_status: 'open' };
+    const outputs = [output({ kind: 'trial', withdrawn: true })];
+    const actions: ActionKind[] = ['reconcile', 'revise'];
+    const note = ({ source_warning, task: shown }: Detail) => footerNote(shown, Boolean(source_warning));
+    const stopped = detail({ ...open, outputs }, { actions });
+    // サーバーは、参照元の警告があっても修正の依頼を示す。
+    const warned = detail(open, { actions, source_warning: '参照元を確認できません' });
+    for (const held of [stopped, warned]) assert.deepEqual(availableActions(held, true), ['reconcile']);
+    assert.equal(note(stopped), 'この PR はマージしないでください。引き継ぎは停止中です');
+    assert.equal(note(warned), 'この PR はマージしないでください。参照元の確認が必要です');
+
+    const resumed = detail({ ...open, outputs: [output({ kind: 'trial' })] }, { actions });
+    assert.deepEqual(availableActions(resumed, true), ['reconcile', 'revise', 'download']);
+    assert.match(note(resumed), /マージ待ちです$/);
   });
 
   it('提案の承認では、差分の承認先が別にあることを、PR で承認する依頼だけに伝える', () => {

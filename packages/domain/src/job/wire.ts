@@ -25,6 +25,7 @@ import type {
   Option,
   PlaceNote,
   Problem,
+  PullReviewInput,
   Reference,
   Request,
   Result,
@@ -234,6 +235,10 @@ const workPlace = exact<WorkPlace>(
   { needs: list(toolNeed), definitions: texts, notes: list(placeNote) },
 );
 const reference = exact<Reference>({ ref: text, text }, { withheld: flag, ancestor: flag });
+const pullReview = exact<PullReviewInput>(
+  { head: text, ci: oneOf('none', 'pending', 'success', 'failure', 'unknown'), comments: texts },
+  {},
+);
 
 const instructions = exact<Instructions>(
   { title: text, request: text, criteria: texts },
@@ -265,6 +270,7 @@ const instructions = exact<Instructions>(
     evidence: list(check),
     test_changes: text,
     code_only: flag,
+    pull_review: pullReview,
     lens: text,
     candidate_digest: text,
     reports,

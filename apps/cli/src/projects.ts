@@ -7,12 +7,13 @@ import type { Command, CommandContext } from './command.js';
 import { invalid } from './extra/arguments.js';
 import { printJson, printLines } from './extra/output.js';
 import { CommandOptions } from './options.js';
+import { draftTargets } from './show/drafts.js';
 import { guidanceLines } from './show/guidance.js';
-import { listLines, previewLines, type ProjectRow, summarizePreview } from './show/project.js';
+import { type Drafting, listLines, previewLines, type ProjectRow, summarizePreview } from './show/project.js';
 import { recipientLines } from './show/recipients.js';
 
 /** What a list needs, from the settings of this machine or from a service. */
-type Known = Pick<Catalog, 'recipients' | 'registered'> & { projects: Readonly<Record<string, unknown>> };
+type Known = Pick<Catalog, 'recipients' | 'registered'> & { projects: Readonly<Record<string, Drafting>> };
 
 const forbidden =
   '登録した Git の利用が許可されていません。運用者が運用設定の git_access.repositories に URL を追加し、再起動してください';
@@ -69,17 +70,27 @@ async function readKnown({ catalog, service, signal }: CommandContext): Promise<
 function listProjects({ projects: others, registered = {} }: Known): ProjectRow[] {
   const rows: ProjectRow[] = [
     ...Object.entries(registered).map(([name, project]) => ({ name, registered: true, ...project })),
-    ...Object.keys(others).map((name) => ({ name, registered: false })),
+    ...Object.entries(others).map(([name, { github, pr_first }]) => ({
+      name,
+      registered: false,
+      ...(pr_first && { github, pr_first }),
+    })),
   ];
   return rows.sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
 /**
- * Takes over the names, the URLs and the kinds of the AI connections only, because
- * the settings also hold paths and references to secrets.
+ * Takes over the names, the URLs, the repositories that receive drafts and the kinds
+ * of the AI connections only, because the settings also hold paths and references to
+ * secrets.
  */
 function describeSettings({ config, git }: Settings): Known {
-  const { projects: others, registration_faults: faults = {}, registrations = {} } = config;
+  const { projects, registration_faults: faults = {}, registrations = {} } = config;
+  const drafts = draftTargets(config);
+  const others = Object.keys(projects).map((name): [string, Drafting] => {
+    const github = drafts.get(name);
+    return [name, github === undefined ? {} : { github, pr_first: true }];
+  });
   const registered: [string, RegisteredProject][] = [
     ...Object.entries(registrations).map(([name, url]): [string, RegisteredProject] => {
       const denied = git?.permission(url, url) === 'denied';
@@ -88,7 +99,7 @@ function describeSettings({ config, git }: Settings): Known {
     ...Object.entries(faults).map(([name, fault]): [string, RegisteredProject] => [name, { fault }]),
   ];
   return {
-    projects: others,
+    projects: Object.fromEntries(others),
     registered: Object.fromEntries(registered),
     recipients: recipientsOf(config),
   };

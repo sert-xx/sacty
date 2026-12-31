@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { bundle } from '../bundle.js';
+import { readReferences } from '../../../apps/runtime/src/prompt/viewpoints.js';
+import { bundle, root } from '../bundle.js';
 
 async function temporary(t: TestContext): Promise<string> {
   const directory = await mkdtemp(path.join(tmpdir(), 'sacty-bundle-test-'));
@@ -49,6 +50,36 @@ test('依存の著作権表示を配布物に残す', async (t) => {
   await writeFile(entry, "import { value } from 'licensed';\nconsole.log(value);");
 
   assert.match(await bundle(entry), /Copyright \(c\) Example Authors/);
+});
+
+test('観点の資料を含めて、リポジトリの外で 1 ファイルだけで動く', async (t) => {
+  const directory = await temporary(t);
+  const entry = path.join(directory, 'main.ts');
+  await writeFile(
+    entry,
+    [
+      `import { viewpoints } from ${JSON.stringify(path.join(root, 'apps/runtime/src/prompt/viewpoints.ts'))};`,
+      "const pull_review = { head: 'c'.repeat(40), ci: 'none', comments: [] };",
+      "const patches = ['', 'diff --git a/a.md b/a.md'];",
+      "const lenses = ['acceptance', 'scope', 'maintenance'];",
+      'const inputs = patches.flatMap((patch) => lenses.map((lens) => ({ lens, patch, pull_review })));',
+      "console.log(inputs.map((input) => viewpoints({ input })).join(''));",
+    ].join('\n'),
+  );
+  const target = path.join(directory, 'program');
+  await writeFile(target, await bundle(entry));
+
+  const shown = execFileSync(process.execPath, [target], { encoding: 'utf8' });
+  const originals = Object.entries(readReferences());
+  assert.equal(originals.length, 12);
+  for (const [id, text] of originals) assert.ok(shown.includes(text), id);
+});
+
+test('観点の資料を使わないプログラムには、それを含めない', async (t) => {
+  const entry = path.join(await temporary(t), 'main.ts');
+  await writeFile(entry, "console.log('ok');");
+
+  assert.ok((await bundle(entry)).length < 1000);
 });
 
 test('見つからない依存を残したまま配布物を作らない', async (t) => {

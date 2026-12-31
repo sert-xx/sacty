@@ -2,7 +2,7 @@ import type { Publisher } from '@sacty/contracts/backend';
 import type { ProviderName } from '@sacty/contracts/config';
 import type { DecisionRecord } from '@sacty/contracts/policy';
 import { StoreError } from '@sacty/contracts/store';
-import type { Issue, PinnedProject, PullRequestStatus, Task, Version } from '@sacty/contracts/task';
+import type { Issue, PinnedProject, PullFeed, PullRequestStatus, Task, Version } from '@sacty/contracts/task';
 
 import { ApplicationError } from '../errors.js';
 
@@ -81,6 +81,17 @@ export interface GitHub {
     url: string,
     signal?: AbortSignal,
   ): Promise<{ head: string; status: PullRequestStatus; draft: boolean }>;
+  /**
+   * Reads the posts and the checks of the pull request that the task has published.
+   * It writes nothing to GitHub or to the task. An earlier connection lacks it,
+   * which is not the same as a pull request without posts.
+   *
+   * It returns every post it can read, also those of an earlier reading, and
+   * leaves it to the caller to recognize them. If posts or checks are missing, the
+   * feed says so. It rejects if GitHub does not clearly tell the head and the
+   * status, which says nothing about either.
+   */
+  readPullFeed?(task: Task, signal?: AbortSignal): Promise<PullFeed>;
 }
 
 /**

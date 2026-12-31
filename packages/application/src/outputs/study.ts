@@ -6,7 +6,14 @@ import { shorten, withdrawn } from '@sacty/domain/task';
 import { ApplicationError } from '../errors.js';
 import { original } from '../history.js';
 import { ifIntact } from '../versions.js';
-import { findOutput, isInternal, readArtifact, recordedTrial, type OutputDependencies } from './artifact.js';
+import {
+  findOutput,
+  isInternal,
+  readArtifact,
+  recordedTrial,
+  type OutputDependencies,
+  type Purpose,
+} from './artifact.js';
 
 /** What a new task needs to derive a lesson from one record. */
 export interface StudySource {
@@ -26,13 +33,15 @@ export async function findStudy(
   task: Task,
   entry: Recollection,
   signal?: AbortSignal,
+  purpose: Purpose = 'use',
 ): Promise<StudySource | undefined> {
   const quote = quotation(entry);
   // Source code is often indented with tabs.
-  if (!short(quote.replaceAll('\t', ' '), 320) || withdrawn(task, entry.ref)) return undefined;
+  if (!short(quote.replaceAll('\t', ' '), 320)) return undefined;
+  if (purpose === 'use' && withdrawn(task, entry.ref)) return undefined;
   const trial = (await recordedTrial(deps, task, entry, signal)) ?? laterTrial(task, entry);
   // A stopped trial is never skipped in favor of a later one.
-  if (trial === undefined || trial.withdrawn === true) return undefined;
+  if (trial === undefined || (purpose === 'use' && trial.withdrawn === true)) return undefined;
   if (isInternal(await readArtifact(deps, task, trial))) return undefined;
   return { trial: trial.ref, quote };
 }
@@ -64,19 +73,20 @@ export async function confirmStudy(
   deps: OutputDependencies,
   { study, input }: Task,
   signal?: AbortSignal,
+  purpose: Purpose = 'use',
 ): Promise<void> {
   if (study === undefined) return;
   const { project, from = [] } = input;
   if (from.length !== 1) throw new ApplicationError('snapshot');
   const [ref] = from;
   const { task } = (await findOutput(deps, project, ref, 'snapshot')).stored;
-  if (withdrawn(task, study.ref)) throw new ApplicationError('sharing');
+  if (purpose === 'use' && withdrawn(task, study.ref)) throw new ApplicationError('sharing');
 
   const entry = await ifIntact(() => original(deps, task, study.ref, signal));
   if (entry === undefined || createStudy(entry).fingerprint !== study.fingerprint) {
     throw new ApplicationError('snapshot');
   }
-  const source = await findStudy(deps, task, entry, signal);
+  const source = await findStudy(deps, task, entry, signal, purpose);
   if (source?.trial !== ref) throw new ApplicationError('sharing');
 }
 

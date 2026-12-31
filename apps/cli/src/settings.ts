@@ -1,4 +1,5 @@
 import { callPort } from '@sacty/application/errors';
+import { permitsRegisteredDrafts } from '@sacty/application/permission';
 import { isRegistered } from '@sacty/application/projects';
 import { loadSettings } from '@sacty/bootstrap/settings';
 import type { StartOptions } from '@sacty/bootstrap/start';
@@ -8,6 +9,7 @@ import { createContexts } from '@sacty/integrations/contextgit';
 import { formatJson, type OutputContext } from './command.js';
 import { invalid } from './extra/arguments.js';
 import { row, terminalText } from './extra/output.js';
+import { draftLines, draftTargets } from './show/drafts.js';
 import { recipientLines } from './show/recipients.js';
 
 /** Where the settings and the registered projects come from. */
@@ -34,26 +36,28 @@ export async function checkSettings(
     config.agents,
   ].map((entries) => Object.keys(entries).length);
   const recipients = recipientsOf(config);
+  const drafts = draftTargets(config);
   if (json) {
     const contexts = Object.fromEntries(Object.entries(loaded).map(([name, { digest }]) => [name, digest]));
     const counts = { projects, registrations, contexts, backends, agents };
-    // Absent as in the settings, so that the output stays the same without the permission.
-    write(formatJson({ ...counts, recipients, pr_first: config.pr_first, problems, notices }));
+    // The repository by its project, like that of a preview by its target. Absent without any.
+    const pr_first = drafts.size === 0 ? undefined : Object.fromEntries(drafts);
+    write(formatJson({ ...counts, recipients, pr_first, problems, notices }));
   } else {
     const counts = `対象 ${projects} / 規約 ${names.length} / 実行先 ${backends} / 担当 ${agents}`;
     const lines = [`設定を確認しました。${counts}`, ...recipientLines(recipients)];
-    if (agents > 0 && recipients.length === 0) {
-      lines.push(row('AI の送信先', 'なし', 'デモ応答だけを使う設定です'));
-    }
-    if (config.pr_first?.length) {
-      lines.push(
-        row('PR 方式の公開先', config.pr_first.join('、')),
-        '  新しい実装の依頼は、検証と内部の判断を通過すると、差分の承認を待たずにドラフト PR を作成します。',
-      );
-    }
+    const simulated = agents > 0 && recipients.length === 0;
+    if (simulated) lines.push(row('AI の送信先', 'なし', 'デモ応答だけを使う設定です'));
+    lines.push(...draftLines('PR 方式の公開先', drafts));
     // Nothing here has read the repositories, so it must not look as if they were fine.
     if (registrations > 0) {
-      lines.push(`登録 ${registrations}（Git の内容は未確認）`, '内容の確認　projects 名前');
+      lines.push(`登録 ${registrations}（Git の内容は未確認）`, row('内容の確認', 'projects 名前'));
+      // Before an AI is connected, it tells what to expect afterwards.
+      if (agents === 0 || permitsRegisteredDrafts({ config })) {
+        lines.push(
+          '  GitHub の作業対象への開発では、検証後、差分の承認を待たずにドラフト PR を自動で作成します。公開先も上のコマンドで確認できます。',
+        );
+      }
     }
     lines.push(...problems.map((text) => row('不備', text)), ...notices.map((text) => row('案内', text)));
     write(terminalText(`${lines.join('\n')}\n`));

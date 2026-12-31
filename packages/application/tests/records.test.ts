@@ -298,6 +298,28 @@ test('a stopped source blocks the delivery, but not the view of the change', asy
   assert.equal(await world.records.patch('a', false), '+0\n');
 });
 
+test('a published change tells about a stop, and is not handed over meanwhile', async () => {
+  const world = createWorld();
+  await world.deliver('origin', { ...nothing, answer: quote });
+  await world.ready('a', { from: ['origin@1'] });
+  const publish = (next: Task): undefined =>
+    void Object.assign(next, { state: 'published', pr_status: 'open' });
+  await world.change('a', publish);
+  assert.equal((await world.records.detail('a')).source_warning, undefined);
+  await world.stop('origin@1');
+  assert.match((await world.records.detail('a')).source_warning ?? '', /引き継ぎが停止中/);
+  await assert.rejects(world.records.patch('a', true), { code: 'sharing' });
+
+  // Nor does a merge lift the stop.
+  await world.ready('b');
+  await world.change('b', publish);
+  await world.stop('b@1');
+  await world.change('b', (next) => void (next.pr_status = 'merged'));
+  const { source_warning, task } = await world.records.detail('b');
+  assert.deepEqual([source_warning, task.outputs?.at(-1)?.withdrawn], [undefined, true]);
+  await assert.rejects(world.records.patch('b', true), { code: 'sharing' });
+});
+
 test('a withdrawn permission blocks the delivery until it is restored, but not the view', async () => {
   const world = createWorld();
   const { config, records } = world;
@@ -526,6 +548,7 @@ test('the detail shows one state of the task with its creator and evidence', asy
     'source_changes',
     'source_warning',
     'exchange',
+    'pull_posts',
     'revised',
     'withdrawn',
     'comparisons',

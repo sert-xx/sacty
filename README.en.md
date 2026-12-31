@@ -48,7 +48,7 @@ In this example you decide halfway through what happens to stock that is already
 
 1. The work stops with a question: should 0 also be the minimum when the stock was already negative? Press **修正を依頼** (request changes) and send `いいえ。負の在庫は元の計算を残してください。` (No. Keep the original calculation for negative stock.)
 2. The diff changes, and the tests and reviews run again. **修正の確認** (check the correction) shows your comment next to the changed file.
-3. Press **差分を承認** and **パッチを保存**. If you request changes after an approval, the approval is withdrawn. A draft pull request then needs a new one.
+3. Press **差分を承認** and **パッチを保存**. If you request changes after an approval, the approval is withdrawn and you have to approve again.
 
 The simulated AI only tells answers starting with "はい" (yes) from those starting with "いいえ" (no). Any other comment leaves the diff as it is.
 
@@ -86,11 +86,11 @@ The demo keeps its own repository and history in `.local/demo` below the directo
 | Check a project with `projects NAME` | The registered Git repository and those of its rules | Read access if private | None |
 | Request research or development | **Sends the request, the rules and the code to your AI provider.** Also reads the code from GitHub | An AI subscription or API key, and read access to the code | **Depends on your AI contract** |
 | Approve a diff, save a patch | None | A connection to the console or CLI | None |
-| Create a draft pull request | Writes to GitHub | Write access to that repository | For example the CI that it starts |
+| Develop on a GitHub repository | In addition, **writes each result that passes to GitHub as a draft pull request.** Afterwards it reads the CI and the comments, and reviews the pull request with AI | Write access to that repository | The CI that it starts, and the AI that reviews and corrects it |
 
 - **List only providers that may receive your code under `providers`.** If you list both Codex CLI and Claude Code, the second one can receive it too.
 - **担当と費用** (agents and cost) in the **履歴** (history) tab shows which AI ran and an estimate at standard API prices. It is not your bill.
-- Start with a small research request and take results as patches. By default, no result is written to GitHub until you choose **ドラフト PR を作成** (create a draft pull request). The only exception is a repository that the operator lists under [`pr_first`](#approve-on-github-instead).
+- Start with a small research request. Research, planning and inspections write nothing to GitHub. **Development on a GitHub repository creates a [draft pull request](#approve-on-github) without waiting for you to approve the diff.** If you do not want that, read [how to stop it](docs/settings.md#書き込みを止める) (Japanese) first. Nothing is merged automatically.
 - Anyone who can connect to the console can approve every request. A login identifies people, but does not separate their permissions.
 - Use it for repositories that a trusted operator manages. The AI container receives the code and short-lived credentials. See the [trust boundaries](SECURITY.md) (Japanese).
 
@@ -152,7 +152,7 @@ git_access:
 
 - Push the two files of the registered repository to its default branch.
 - `subscription` uses the ChatGPT login of Codex CLI. For [other credentials](docs/configuration.md#認証を選ぶ) (Japanese) you write a reference, never the value.
-- The code is read with your `gh auth login`. Private rules need [separate read access](docs/git-project.md#非公開の-git-を読む) (Japanese).
+- The code is read with your `gh auth login`. The same login creates the pull requests, so it also needs write access to the code. Private rules need [separate read access](docs/git-project.md#非公開の-git-を読む) (Japanese).
 - **Git repositories missing from `git_access` are not used.** The registered repository cannot extend this list.
 
 ### 3. Check and request
@@ -165,26 +165,30 @@ bin/sacty-v2 serve
 
 1. In the output of `projects stock`, fix everything listed under "要対応" (action needed). Make sure that "AI の送信先" (AI recipients) names only providers that may receive your code. No AI has been called so far.
 2. Open the URL that `serve` prints and send a request of the kind **調査のみ** (research only). From its answer, **この成果から依頼** (continue from this result) leads on to planning or development.
-3. For development, choose **開発 · 提案を先に承認** (approve a proposal first). After you edit and approve the proposal, the work goes on to implementation, checks and review.
-4. As in the demo, read the diff, request changes if needed, approve it and save the patch.
+3. For development, choose **開発 · 提案を先に承認** (approve a proposal first). After you edit and approve the proposal, the work goes on to implementation, checks and review. If it passes, you get a draft pull request.
+4. Read the diff and the CI results on GitHub. Send changes back with **修正を依頼** in Sacty v2 or with a comment on GitHub. When you are satisfied, mark the pull request as ready and merge it. While `serve` is running, it finds the merge and completes the request.
 
 The default kind is **依頼文から自動で選ぶ** (choose from the text). For a project registered by URL, a proposal that comes from it cannot be approved, and development needs a new request.
 
-### Approve on GitHub instead
+### Approve on GitHub
 
-By default you approve the diff in Sacty v2 before a draft pull request is created. To approve it only once, on GitHub, the operator can list repositories in `sacty-v2.yaml`:
+If the code is on GitHub, as in the example above, the result of development arrives as a draft pull request. The registered repository is also where the pull request goes, so you do not list it a second time.
 
-```yaml
-pr_first:
-  - example/warehouse   # owner/repo, one by one, in the same upper and lower case
-```
+| Development on | Result |
+|---|---|
+| A github.com repository in `repositories.yaml` | Draft pull request, automatically |
+| A repository with `github` under `projects` in `sacty-v2.yaml` | Draft pull request, automatically |
+| A repository without a destination on GitHub, and the demo | Patch |
 
-- New development requests for these repositories get a draft pull request as soon as the checks and the review pass. **CI can run on the change before anyone has read it.** You still approve proposals in Sacty v2, but a direct implementation has none.
-- Only the merge of the published version counts as the approval. An approving review does not. After the merge, press **マージ状態を確認** (check the merge status) or run `reconcile ID -rev N`, because nothing checks it for you.
+- The draft pull request is created as soon as the checks and the review pass. **CI can run on the change before anyone has read it.** You still approve proposals in Sacty v2, but a direct implementation has none.
+- **As long as the pull request is a draft, `serve` or `work` also reads its CI and comments while running, and reviews it.** Only corrections that prove necessary are made. They are checked again and added to the same pull request. This costs AI usage and starts the CI again. Both `show ID` and the **概要** (overview) tab show what was read, what was found and what is left to you. See [what is reviewed and corrected](docs/guide.md#pr-を作った後の自動レビュー) (Japanese).
+- Only comments on the current version by people who can write to the repository are used, and only as information. If something has to change, write it in **修正を依頼**.
+- Only the merge of the published version counts as the approval. An approving review does not. The merge is found automatically. To check at once, or if nothing was running, press **マージ状態を確認** (check the merge status) or run `reconcile ID -rev N`.
 - **修正を依頼** (request changes) updates the same pull request while it is an open draft that nobody else has changed. Otherwise nothing is written, and the request stops with the reason.
-- To withdraw the permission, first reconcile requests in the state `publishing`. Then remove the entry, stop every `serve` and `work`, and only then start them again. Existing pull requests stay on GitHub.
+- **To stop writing to GitHub**, remove the write access of your `gh` account to that repository. No pull request is created then, and you take the result as a patch. To stop using the repository altogether, remove it from `git_access`. Read [the steps and what happens to accepted requests](docs/settings.md#書き込みを止める) (Japanese) first.
+- **If your settings still have `pr_first`**, remove it. The setting is retired, and Sacty v2 does not start while it is there. Accepted requests keep the way in which they are approved. See [how to migrate](docs/settings.md#pr_first-を使っていた場合) (Japanese).
 
-Read the [conditions and limits](docs/settings.md#pr-方式を許可する) (Japanese) before you add a repository.
+Read [where pull requests go and what to consider](docs/settings.md#pr-を作る先と止め方) (Japanese) before your first development request.
 
 More in Japanese: [Git projects and rules](docs/git-project.md) · [a repository on your machine](docs/local-project.md) · [operation and recovery](docs/guide.md) · [settings](docs/configuration.md) · [login with OIDC](docs/oidc.md)
 

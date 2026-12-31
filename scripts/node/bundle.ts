@@ -1,6 +1,7 @@
 import { isBuiltin } from 'node:module';
 import path from 'node:path';
 import { build } from 'esbuild';
+import { readReferences } from '../../apps/runtime/src/prompt/viewpoints.js';
 import { packageNotices, productNotices, renderNotices, toComment } from './licenses.js';
 
 export const root = path.resolve(import.meta.dirname, '../..');
@@ -51,6 +52,8 @@ async function compile(entry: string): Promise<{ code: string; files: string[] }
     format: 'esm',
     target: 'node24',
     external: unused,
+    // 観点の資料は 1 ファイルの中に持たせる。この名前を使わないプログラムには入らない。
+    define: { SACTY_VIEWPOINTS: JSON.stringify(JSON.stringify(readReferences())) },
     legalComments: 'eof',
     logLevel: 'warning',
   });

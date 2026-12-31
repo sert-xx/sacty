@@ -12,7 +12,7 @@ import { parseArguments, usage } from '../src/arguments.js';
 import { close, listen } from '../src/listener.js';
 import { runManager } from '../src/run.js';
 import { createManagerServer } from '../src/server.js';
-import { config, directory, failure, image, service, spec, target } from './support.js';
+import { config, directory, failure, image, publication, service, spec, target } from './support.js';
 
 const docker: Backend = { kind: 'docker', workspace: 'task', image };
 const cluster: Backend = {
@@ -60,6 +60,7 @@ test('the arguments are those of the manager command', () => {
   // The bridge is found from the help, also after a misplaced option.
   assert.throws(() => parseArguments(['-backend', 'local', 'bridge']), /-help/);
   assert.match(usage, /sacty-manager bridge -help/);
+  assert.match(usage, /PR 方式は合格後に自動、以前の方式は差分の承認後/);
 });
 
 test('the managed backend and the endpoint must belong together', async (t) => {
@@ -129,6 +130,47 @@ test('a cluster manager that may publish collects abandoned publishers', async (
 
   stop.abort();
   await running;
+});
+
+test('a definition is only read for a manager that may publish and was given the registrations', async (t) => {
+  const base = await directory(t);
+  const calls = join(base, 'calls');
+  // Neither reaches anything. A publication would start with Docker.
+  for (const name of ['docker', 'git']) {
+    const script = `#!/bin/sh\necho '${name}' >> '${calls}'\nexit 1\n`;
+    await writeFile(join(base, name), script, { mode: 0o755 });
+  }
+  const path = process.env['PATH'] ?? '';
+  process.env['PATH'] = `${base}:${path}`;
+  t.after(() => {
+    process.env['PATH'] = path;
+  });
+
+  const manager: Backend = { kind: 'manager', workspace: 'task', image, socket: join(base, 'api.sock') };
+  const settings = config({
+    backends: { local: docker, manager },
+    git_access: { repositories: ['https://github.com/example/'] },
+  });
+  const given = { SACTY_PROJECTS_JSON: '{"stock": "https://github.com/example/stock.git"}' };
+  const publish = async (args: string, env: NodeJS.ProcessEnv): Promise<string[]> => {
+    await writeFile(calls, '');
+    const stop = new AbortController();
+    const ready = Promise.withResolvers<string>();
+    const output = { info: ready.resolve, warn: (line: string) => assert.fail(line) };
+    const running = runManager(settings, parseArguments(args.split(' ')), stop.signal, output, env);
+    await Promise.race([ready.promise, running]);
+    try {
+      const client = new HttpBackend(manager, async () => assert.fail());
+      await assert.rejects(client.publish(publication), { code: 'unwritten' });
+    } finally {
+      stop.abort();
+      await running;
+    }
+    return (await readFile(calls, 'utf8')).split('\n').filter((line) => line !== '');
+  };
+  assert.deepEqual(await publish('-backend local', given), []);
+  assert.deepEqual(await publish('-backend local -publish', { HOME: base }), []);
+  assert.deepEqual(await publish('-backend local -publish', given), ['git']);
 });
 
 test('a cluster manager can listen on loopback only', async () => {

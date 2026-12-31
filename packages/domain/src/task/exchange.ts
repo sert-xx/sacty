@@ -15,6 +15,18 @@ const endings: ReadonlySet<string> = new Set(['ready', 'approve']);
 const beginnings: ReadonlySet<string> = new Set(['amend', 'replan']);
 
 /**
+ * Whether the work has gone on to something that the request did not ask for. An
+ * automatic repair usually continues the revision. Only after a publication does
+ * it come from the review of the pull request, which no person has ordered.
+ */
+function isOver(since: readonly HistoryEvent[]): boolean {
+  const finished = since.findIndex(({ kind }) => endings.has(kind));
+  if (finished !== -1 && since.slice(finished).some(({ kind }) => beginnings.has(kind))) return true;
+  const published = since.findIndex(({ kind }) => kind === 'published');
+  return published !== -1 && since.slice(published).some(({ kind }) => kind === 'rework');
+}
+
+/**
  * Selects from the history what a person compares before accepting a version.
  * It only goes by the kind and the order of the events, never by their words.
  * For display only. Undefined if the last request has nothing to do with the
@@ -29,8 +41,7 @@ export function lastExchange(
   const asked = history.findLast(({ kind }, i) => kind === 'revise' && i > made);
   if (asked === undefined) return undefined;
   const since = history.slice(history.indexOf(asked) + 1);
-  const finished = since.findIndex(({ kind }) => endings.has(kind));
-  if (finished !== -1 && since.slice(finished).some(({ kind }) => beginnings.has(kind))) return undefined;
+  if (isOver(since)) return undefined;
 
   const exchange: Exchange = { asked };
   const earlier = history.slice(made, history.indexOf(asked));

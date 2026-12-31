@@ -12,17 +12,8 @@ import { agreement } from './input.js';
  * offered. Confirm the originals of the task first.
  */
 export function decisionInput(task: Task): Instructions {
-  const { candidate, decisions = [] } = task;
-  if (candidate === undefined) throw new ApplicationError('snapshot');
-  const input: Instructions = {
-    ...agreement(task),
-    candidate_digest: candidate.digest,
-    size_notice: candidate.size_notice,
-    author_note: authorNote(candidate),
-    // The same reports become part of the record of the decision.
-    reports: judgmentBasis(task).reports,
-    prior_decisions: decisions.filter((record) => !overruled(task, record)),
-  };
+  // The same reports become part of the record of the decision.
+  const input: Instructions = { ...versionInput(task), reports: judgmentBasis(task).reports };
   const history = currentHistory(task);
   if (history === undefined) return input;
   return {
@@ -30,6 +21,19 @@ export function decisionInput(task: Task): Instructions {
     comparison: comparisonText(history),
     repair_bases: repairBases(task, history),
     repeated_sample: unresolvedOperation(history) !== undefined,
+  };
+}
+
+/** The agreement and the current version, with the earlier decisions that still stand. */
+export function versionInput(task: Task): Instructions {
+  const { candidate, decisions = [] } = task;
+  if (candidate === undefined) throw new ApplicationError('snapshot');
+  return {
+    ...agreement(task),
+    candidate_digest: candidate.digest,
+    size_notice: candidate.size_notice,
+    author_note: authorNote(candidate),
+    prior_decisions: decisions.filter((record) => !overruled(task, record)),
   };
 }
 

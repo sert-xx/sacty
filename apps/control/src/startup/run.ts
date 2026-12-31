@@ -1,11 +1,13 @@
 import type { RequestListener } from 'node:http';
 
 import { ApplicationError, callPort, describeFailure } from '@sacty/application/errors';
+import { permitsRegisteredDrafts } from '@sacty/application/permission';
 import type { Service } from '@sacty/application/service';
 import type { OpenedService, StartOptions } from '@sacty/bootstrap/start';
 import type { Secrets } from '@sacty/config/secrets';
 
 import type { HandlerOptions } from '../http.js';
+import { createCatalog } from '../http/catalog.js';
 import { type Access, type AccessOptions, checkLoopback, resolveAccess } from './access.js';
 import { trackCalls } from './calls.js';
 import { createListener } from './listener.js';
@@ -66,13 +68,14 @@ async function serve(
   const listener = createListener(handler);
   let working: Promise<void> = Promise.resolve();
   try {
+    const drafts = await describeDrafts(service, signal);
     signal.throwIfAborted();
     // Before any work, so that a second start on the same port changes nothing.
     const bound = await listener.listen(access.address);
     // A name such as localhost can lead to another address.
     if (access.mode !== 'service') checkLoopback(bound.host);
     info(`Sacty v2 ${access.url(bound)}`);
-    for (const notice of notices) info(notice);
+    for (const notice of [...notices, ...drafts]) info(notice);
     working = work(service, stop);
     await Promise.race([working, listener.failed, aborted(stop)]);
   } finally {
@@ -82,6 +85,25 @@ async function serve(
     await Promise.allSettled([working, replies]);
   }
   await working;
+}
+
+/**
+ * Nobody is asked before such a draft, so the log of every start tells where one
+ * can appear. The targets of registered projects are only known from Git.
+ */
+async function describeDrafts(service: Service, signal: AbortSignal): Promise<string[]> {
+  const { config } = await service.current(signal);
+  const { projects, registered } = createCatalog(config, false);
+  const places = Object.entries(projects).flatMap(([name, { github, pr_first: drafts }]) =>
+    drafts === true ? [`${name} → ${github}`] : [],
+  );
+  if (registered !== undefined && permitsRegisteredDrafts({ config })) {
+    places.push('登録したプロジェクトの GitHub の作業対象');
+  }
+  if (places.length === 0) return [];
+  return [
+    `新しい開発の依頼では、検証と内部の判断を通過すると、差分の承認を待たずにドラフト PR を自動で作成します。公開先は ${places.join('、')} です`,
+  ];
 }
 
 async function work(service: Service, signal: AbortSignal): Promise<void> {

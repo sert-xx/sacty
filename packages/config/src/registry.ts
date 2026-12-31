@@ -10,6 +10,7 @@ import { parseGitUrl } from './git-url.js';
 import type { GitUrl } from './git-url.js';
 import { entries } from './load/decode.js';
 import { resolvePath, sameTarget } from './load/location.js';
+import { retiredDrafts } from './load/retired.js';
 import type { Settings } from './load/settings.js';
 import { parseYaml } from './load/yaml.js';
 
@@ -41,19 +42,19 @@ const maxFile = 512 * 1024;
 /** Stands for every invalid name. No request can select it. */
 const unnamed = '（不正な名前）';
 /** The type requires every setting, so that none is taken for one of another program. */
-const settingsNames: ReadonlySet<string> = new Set(
-  Object.keys({
+const settingsNames: ReadonlySet<string> = new Set([
+  ...Object.keys({
     version: true,
     database: true,
     defaults: true,
     git_access: true,
-    pr_first: true,
     contexts: true,
     environments: true,
     providers: true,
     backends: true,
   } satisfies Record<Exclude<keyof Settings, 'projects'>, true>),
-);
+  retiredDrafts.name,
+]);
 
 /**
  * Reads the names and URLs that the operator registered. It opens at most one
@@ -212,8 +213,12 @@ function readYaml(text: string): Found {
   ]);
 }
 
-/** The file can belong to another program, so the advice is never to edit it. */
+/**
+ * The file can belong to another program, so the advice is not to edit it. Only
+ * the retired setting is known to be from here, and moving it would not help.
+ */
 function misplaced(name: string): Error {
+  if (name === retiredDrafts.name) return new Error(retiredDrafts.message);
   const shown = namePattern.test(name) ? name : '不明な項目';
   const [reason, advice] = settingsNames.has(name)
     ? ['運用設定の項目なので、', '運用設定は -config で指定し']

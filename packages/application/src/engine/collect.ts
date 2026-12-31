@@ -4,8 +4,8 @@ import type { UsageRecord } from '@sacty/contracts/task';
 import { addUsage, validateResult } from '@sacty/domain/job';
 import { earlyObserver } from '@sacty/domain/task';
 
-import { checkInput } from '../errors.js';
-import { postpone, problem, settle, type Transition } from '../transitions.js';
+import { ApplicationError, checkInput } from '../errors.js';
+import { openReview, postpone, problem, settle, type Transition } from '../transitions.js';
 import { acceptChoice } from './choice.js';
 import { handOver } from './handover.js';
 import { acceptImplementation } from './implementation.js';
@@ -13,6 +13,7 @@ import { acceptJudgment } from './judgment.js';
 import { record, usageOf } from './ledger.js';
 import { acceptObservation } from './observation.js';
 import { acceptPlan, acceptSchedule } from './plan.js';
+import { acceptPullJudgment, acceptPullOpinion, acceptPullReport, stopUnmetReview } from './pull-review.js';
 import { acceptResponse } from './response.js';
 import { acceptReview } from './review.js';
 import { payloadSize } from './traffic.js';
@@ -37,6 +38,13 @@ const accept: Readonly<Record<Stage, Accept>> = {
   review: acceptReview,
   observe: acceptObservation,
   decide: acceptJudgment,
+};
+
+/** The stages of a review after the publication. Their results never reach the evidence before it. */
+const acceptPull: Readonly<Partial<Record<Stage, Accept>>> = {
+  review: acceptPullOpinion,
+  observe: acceptPullReport,
+  decide: acceptPullJudgment,
 };
 
 /** The worker could not use its provider at all, so another one may do the same work. */
@@ -104,11 +112,15 @@ async function receive(
     const early = earlyObserver(task) && toolFailures.has(result.problem.code);
     return early ? postpone(task, result.problem) : problem(task, result.problem);
   }
+  const reviewing = openReview(task) !== undefined;
   try {
     if (result.unmet !== undefined) {
+      if (reviewing) return stopUnmetReview(task, result, result.unmet);
       return await acceptUnmet(deps, { ...turn, task }, result, result.unmet, signal);
     }
-    return await accept[stage](deps, { ...turn, task }, result, signal);
+    const adopt = reviewing ? acceptPull[stage] : accept[stage];
+    if (adopt === undefined) throw new ApplicationError('snapshot');
+    return await adopt(deps, { ...turn, task }, result, signal);
   } catch (error) {
     return settle(task, error);
   }

@@ -152,6 +152,81 @@ test('an operation on a finished change repeats the withdrawals', async () => {
   assert.ok(unread.output.includes('確認できませんでした'));
 });
 
+/** Without the setting. The review of the published version `d` has adopted one problem. */
+const repairedPull: Partial<Task> = {
+  stage: 'decide',
+  pr_first: true,
+  pr_repairs: [
+    {
+      decisions: 1,
+      digest: 'd',
+      conditions_revision: 0,
+      corrections: [{ basis: 'explicit', source: '負にしない', example: '-1', expected: '0' }],
+    },
+  ],
+};
+const pullWithdrawal = { decision: 2, digest: 'e', item: 1, example: '-1', expected: '0', reason: '対象外' };
+
+test('without the setting, a rejection only speaks of the problems of a published version', async () => {
+  const args = ['feedback', id, '-rev', '5', '-ref', 'decision-2', '-mode', 'reject', '-reason', '対象内'];
+  const reject = async (parts: Partial<Task>): Promise<string> => {
+    const rejected = task({ ...repairedPull, ...parts });
+    const withdrawn = [{ ...pullWithdrawal, rejected: true }];
+    const { output } = await run(
+      {
+        annotate: () => Promise.resolve(rejected),
+        detail: () => Promise.resolve(detail({ task: rejected, withdrawn })),
+      },
+      args,
+    );
+    return output;
+  };
+  const voided = 'PR の自動修正で採用した問題では、この判断までの撤回も無効です。理由は担当に渡りません。';
+  const outputs = [{ ref: `${id}@4`, kind: 'trial', digest: 'e', title: '試作', withdrawn: true }] as const;
+
+  const ready = await reject({ state: 'ready', outputs: [...outputs] });
+  assert.ok(ready.includes(`${voided}踏まえてほしいことは revise ${id} -note`), ready);
+
+  // The published version takes no revision until its use is allowed again.
+  const published: Partial<Task> = { state: 'published', pr_head: 'f'.repeat(40), outputs: [...outputs] };
+  const open = await reject({ ...published, pr_status: 'open' });
+  assert.ok(open.includes(`${voided}同じ PR を直すには、-mode clear で不採用を解除し、`), open);
+  assert.ok(!open.includes('踏まえてほしいことは'), open);
+  const merged = await reject({ ...published, pr_status: 'merged' });
+  assert.ok(merged.includes(voided), merged);
+  assert.ok(!merged.includes('revise'), merged);
+
+  const all = await reject({ state: 'ready', carry_corrections: true });
+  assert.ok(all.includes('この判断までの撤回も無効です。'), all);
+  assert.ok(!all.includes('PR の自動修正'), all);
+});
+
+test('without the setting, only a repaired pull request leads to a look for withdrawals', async () => {
+  const args = ['sharing', `${id}@4`, '-rev', '5', '-mode', 'stop'];
+  let looks = 0;
+  const stop = async (parts: Partial<Task>): Promise<string> => {
+    const stopped = task({ state: 'published', ...parts });
+    const { output } = await run(
+      {
+        sharing: () => Promise.resolve(stopped),
+        detail: () => {
+          looks++;
+          return Promise.resolve(detail({ task: stopped, withdrawn: [pullWithdrawal] }));
+        },
+      },
+      args,
+    );
+    return output;
+  };
+  const found = await stop(repairedPull);
+  assert.ok(found.includes(`撤回 1 件\u3000decisions ${id}`), found);
+  assert.equal(looks, 1);
+
+  const plain = await stop({ stage: 'decide', pr_first: true });
+  assert.ok(!plain.includes('撤回'), plain);
+  assert.equal(looks, 1);
+});
+
 test('an artifact shows the text that its citations count', async () => {
   const requests: unknown[] = [];
   const read = (project: string, ref: string) => {

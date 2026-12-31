@@ -2,12 +2,13 @@
 import type { Instructions, Reference } from '@sacty/contracts/job';
 import type { Pinned, PinnedProject, Task } from '@sacty/contracts/task';
 import { currentProject as projectInForce } from '@sacty/domain/project';
-import { criteria, originalCriteria } from '@sacty/domain/task';
+import { criteria, originalCriteria, stopped } from '@sacty/domain/task';
 import { testChanges } from '@sacty/domain/verification';
 
 import { ApplicationError } from '../errors.js';
 import { checkSources, requireInspections, visibleReferences } from '../outputs.js';
 import type { Dependencies } from '../service.js';
+import { openReview } from '../transitions.js';
 import type { Turn } from './turn.js';
 
 /** What people have stated in their own words, with every later answer. */
@@ -48,6 +49,9 @@ export function changedTests(task: Task): string | undefined {
  * The earlier results that the task builds on, if all of them may still be
  * used. A change also has to be verifiable with the inspections that it
  * answers, both under the fixed settings and under those in force.
+ *
+ * People can also stop a published version while its review goes on. The attempt that
+ * is already running may end, but no other one receives the version or the posts.
  */
 export async function confirmedReferences(
   deps: Pick<Dependencies, 'tasks' | 'settings'>,
@@ -55,6 +59,7 @@ export async function confirmedReferences(
   signal?: AbortSignal,
 ): Promise<Reference[]> {
   const { task, pinned } = turn;
+  if (openReview(task) !== undefined && stopped(task)) throw new ApplicationError('sharing');
   const sources = await checkSources(deps, task, signal);
   if (task.inspecting !== true && task.stage !== 'plan' && task.stage !== 'choose') {
     for (const project of [pinned.project, currentProject(turn)]) requireInspections(sources, project);

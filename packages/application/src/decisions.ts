@@ -30,9 +30,8 @@ export function createDecisions(deps: DecisionDependencies): Decisions {
       if (action.revision !== task.revision) throw new ApplicationError('conflict');
       if (!actions(task).includes(action.kind)) throw new ApplicationError('action');
       if (action.kind === 'publish' || action.kind === 'reconcile') {
-        return task.state === 'published'
-          ? followUp(deps, stored, by, signal)
-          : publish(deps, stored, by, signal);
+        if (task.state !== 'published') return publish(deps, stored, by, signal);
+        return (await followUp(deps, stored, by, signal)).task;
       }
 
       const next = structuredClone(task);

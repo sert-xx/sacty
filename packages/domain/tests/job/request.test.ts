@@ -3,8 +3,21 @@ import { test } from 'node:test';
 
 import type { Denial, Material, ProviderName, Skill } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
-import type { Check, Credential, Instructions, Request, WorkPlace } from '@sacty/contracts/job';
-import { maxNoteLength, maxPlaceNotes, maxPlaces } from '@sacty/contracts/job';
+import type {
+  Check,
+  Credential,
+  Instructions,
+  PullReviewInput,
+  Request,
+  WorkPlace,
+} from '@sacty/contracts/job';
+import {
+  maxNoteLength,
+  maxPlaceNotes,
+  maxPlaces,
+  maxPullCommentLength,
+  maxPullComments,
+} from '@sacty/contracts/job';
 import type { Brief, Reports } from '@sacty/contracts/policy';
 import { Stage } from '@sacty/contracts/policy';
 
@@ -164,6 +177,60 @@ test('a decision needs every report on the same version', () => {
   rejects(draft('decide', { reports: undefined }));
   rejects(draft('decide', { reports: reports(digest('older')) }));
   rejects(draft('decide', { lens: 'scope' }));
+});
+
+const pull: PullReviewInput = { head: 'c'.repeat(40), ci: 'failure', comments: ['在庫が負の値\nになります'] };
+
+test('only a worker that judges a verified version is told about its pull request', () => {
+  for (const stage of stages) {
+    const request = draft(stage, { pull_review: pull });
+    if (stage === 'observe' || stage === 'review' || stage === 'decide') validateRequest(request);
+    else rejects(request, stage);
+    // Nothing changes for a request without it.
+    assert.equal(JSON.stringify(draft(stage)).includes('pull_review'), false);
+  }
+  // The outcome of the checks would no longer be unknown to this observer.
+  rejects(draft('observe', { pull_review: pull, evidence: [], code_only: true }));
+  // Its answer becomes the input of a command.
+  rejects(draft('observe', { pull_review: pull, lens: 'counterexample', probe_guide: '注文の件数' }));
+});
+
+test('the checks on GitHub never replace the evidence', () => {
+  const passed: PullReviewInput = { ...pull, ci: 'success' };
+  for (const stage of ['observe', 'review', 'decide'] as const) {
+    rejects(draft(stage, { pull_review: passed, evidence: [] }), stage);
+    rejects(draft(stage, { pull_review: passed, evidence: [{ ...check, exit: 1 }] }), stage);
+  }
+  rejects(draft('decide', { pull_review: passed, reports: undefined }));
+});
+
+test('the information about a pull request names one version and stays small', () => {
+  const longest = '𠮷'.repeat(maxPullCommentLength);
+  const accepted: PullReviewInput[] = [
+    ...(['none', 'pending', 'success', 'failure', 'unknown'] as const).map((ci) => ({ ...pull, ci })),
+    { ...pull, comments: [] },
+    { ...pull, comments: Array.from({ length: maxPullComments }, () => longest) },
+  ];
+  for (const review of accepted) validateRequest(draft('decide', { pull_review: review }));
+  const { input, ...rest } = draft('decide');
+  for (const bad of [
+    null,
+    {},
+    { ...pull, head: '' },
+    { ...pull, head: 'c'.repeat(39) },
+    { ...pull, head: 'main' },
+    { ...pull, ci: 'passed' },
+    { ...pull, ci: undefined },
+    { ...pull, comments: undefined },
+    { ...pull, comments: [' \n'] },
+    { ...pull, comments: [`${longest}い`] },
+    { ...pull, comments: Array.from({ length: maxPullComments + 1 }, () => '確認') },
+    // A text alone cannot carry a permission of its author.
+    { ...pull, comments: [{ body: '承認します', trusted: true }] },
+    { ...pull, approved: true },
+  ]) {
+    rejects({ ...rest, input: { ...input, pull_review: bad } });
+  }
 });
 
 test('earlier problems need an explicit request', () => {

@@ -1,13 +1,22 @@
-import { availableActions, continuesAnew, trialWithdrawn, versionName } from '@/features/actions/available';
+import {
+  availableActions,
+  continuesAnew,
+  isHeld,
+  trialWithdrawn,
+  versionName,
+} from '@/features/actions/available';
 import { ACTION_LABELS, SYNC_LABEL, UPDATE_LABEL } from '@/features/actions/labels';
 import { lookup } from '@/lib/lookup';
 import {
   approvesOnPull,
+  mergedMeanwhile,
   previousMerged,
   publishUnconfirmed,
   type PullPhase,
   pullPhase,
+  reviewsPull,
   updatesPull,
+  watchFailed,
 } from '@/lib/publication';
 import type { Report } from '@/lib/types';
 import {
@@ -80,7 +89,9 @@ export const refLabel = (ref: string): string => `${short(ref)} · r${editionOf(
 
 // サーバーが返す URL でも、開いてよい形だけをリンクにする。
 export function githubLink(url: string | undefined): string | null {
-  const allowed = /^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/(?:issues|pull)\/[0-9]+$/i;
+  // 末尾は、PR の中の投稿の場所だけを認める。
+  const allowed =
+    /^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/(?:(?:issues|pull)\/[0-9]+|pull\/[0-9]+#(?:issuecomment-|pullrequestreview-|discussion_r)[0-9]+)$/i;
   return url && allowed.test(url) ? url : null;
 }
 
@@ -130,11 +141,14 @@ export function issueAuthorLabel({
 }
 
 export function taskStatus(t: TaskView): Status {
-  const latest = list(t.outputs).at(-1);
-  if (['ready', 'approved'].includes(t.state) && latest?.kind === 'trial' && latest.withdrawn)
+  if (['ready', 'approved'].includes(t.state) && trialWithdrawn(t))
     return { label: '納品停止中', tone: 'hold' };
   const phase = pullPhase(t);
+  // 確認待ちのままだと、止めた版のマージを促して見える。クローズやマージは、起きた事実を優先して示す。
+  if (phase === 'open' && trialWithdrawn(t)) return { label: '引き継ぎ停止中', tone: 'hold' };
   if (phase) return PULL_STATES[phase];
+  if (reviewsPull(t) && ['queued', 'running'].includes(t.state))
+    return { label: 'PR をレビュー中', tone: 'active' };
   if (publishUnconfirmed(t)) return { label: '公開の結果が未確認', tone: 'attention' };
   return lookup(STATES, t.state) ?? { label: t.state, tone: 'idle' };
 }
@@ -200,7 +214,8 @@ export function pipeline(t: TaskView): Step[] {
   if (stage === 'replan' || stage === 'baseline') order.unshift(stage);
   if (t.brief || stage === 'plan') order.unshift('plan');
   if (stage === 'choose') order.unshift('choose');
-  const receiving = ['ready', 'approved', 'publishing', 'published'].includes(t.state);
+  // 発行した後のレビューも工程の値は発行前と同じなので、検証や判断をやり直しているように見せない。
+  const receiving = ['ready', 'approved', 'publishing', 'published'].includes(t.state) || reviewsPull(t);
   const pull = approvesOnPull(t);
   // PR で承認する依頼は、PR を作っただけでは終わらない。
   const finished = pull ? pullPhase(t) === 'merged' : ['approved', 'published'].includes(t.state);
@@ -249,7 +264,7 @@ export function pullNotice(view: DetailView): PullNotice | null {
   const phase = pullPhase(t);
   if (t.state === 'canceled' && t.published_url)
     return {
-      ...(previousMerged(t)
+      ...(previousMerged(t) || mergedMeanwhile(t)
         ? {
             title: '前に発行した版の PR はマージ済みです',
             body: 'この依頼は取り消しました。今回の修正版は PR に反映されていません。',
@@ -261,22 +276,51 @@ export function pullNotice(view: DetailView): PullNotice | null {
       tone: 'hold',
       facts: written([['前に発行した版', short(t.pr_previous)]]),
     };
+  if (reviewsPull(t))
+    return {
+      // 結果は、最後の実行環境を片付ける前に記録される。
+      title: ['queued', 'running'].includes(t.state)
+        ? '発行した版をレビューしています'
+        : running(t)
+          ? '発行した版のレビューの後片付けをしています'
+          : '発行した版のレビューが止まっています',
+      body: isHeld(view)
+        ? `PR と差分は変わりません。この PR はマージしないでください。${haltedText(view, 'open').body}`
+        : 'PR と差分は変わりません。レビューの結果は承認ではなく、マージは人が GitHub で行います。',
+      tone: running(t) && !isHeld(view) ? 'active' : 'hold',
+      facts: written([
+        ['対象リポジトリ', t.github ?? ''],
+        ['差分の承認先', 'GitHub の PR（この画面では承認しません）'],
+        ['マージ先', t.branch],
+        ['発行した版', short(t.pr_head)],
+      ]),
+    };
   if (!phase && !headsForPull(view)) return null;
   const updating = updatesPull(t);
   // 納品を止めている間は、自動でも手動でも PR を作れない。
-  const held = phase === 'waiting' && (trialWithdrawn(t) || Boolean(view.source_warning));
+  const held = phase === 'waiting' && isHeld(view);
+  // 発行した後に止めた版。マージを確かめた後は、止めていても事実を示す。
+  const halted = t.state === 'published' && phase !== 'merged' && isHeld(view);
   const work = updating ? '更新' : '作成';
-  const text = held
-    ? {
-        title: `PR の${work}を止めています`,
-        body: `引き継ぎの停止か、参照元の警告があります。解消するまで PR は${work}しません。`,
-      }
-    : updating
-      ? updateText(view, phase)
-      : pullText(view, phase);
+  const behind = updating && mergedMeanwhile(t);
+  const text = behind
+    ? behindText(view, phase)
+    : held
+      ? {
+          title: `PR の${work}を止めています`,
+          body: `引き継ぎの停止か、参照元の警告があります。解消するまで PR は${work}しません。`,
+        }
+      : halted
+        ? haltedText(view, phase)
+        : updating
+          ? updateText(view, phase)
+          : pullText(view, phase);
+  const failing = watchFailed(t);
+  const tone = behind ? 'attention' : phase ? PULL_STATES[phase].tone : 'idle';
   return {
-    ...text,
-    tone: held ? 'hold' : phase ? PULL_STATES[phase].tone : 'idle',
+    title: text.title,
+    body: failing ? `${WATCH_FAILED}${text.body}` : text.body,
+    tone: held || ((failing || halted) && tone !== 'attention') ? 'hold' : tone,
     facts: written([
       ['対象リポジトリ', t.github ?? ''],
       ['差分の承認先', 'GitHub の PR（この画面では承認しません）'],
@@ -284,6 +328,85 @@ export function pullNotice(view: DetailView): PullNotice | null {
       ['前に発行した版', updating || phase === 'overtaken' ? short(t.pr_previous) : ''],
       ['発行した版', short(t.pr_head)],
     ]),
+  };
+}
+
+const WATCH_FAILED =
+  'PR の自動確認に失敗しています。PR の状態、投稿、CI、レビューは最後に確認できた時点のものです。今の状態は GitHub で確かめてください。理由は履歴にあります。';
+
+const syncNote = (view: DetailView): string =>
+  availableActions(view, false).includes('reconcile')
+    ? `GitHub で操作した後に「${SYNC_LABEL}」を選ぶと、この画面に反映します。`
+    : '';
+
+/** 発行した版を使えない間の説明。マージも修正も勧めず、続けるための条件と、やめるときの操作を分けて示す。 */
+function haltedText(view: DetailView, phase: PullPhase | null): Notice {
+  const { source_warning: warning, task: t } = view;
+  const stopped = trialWithdrawn(t);
+  const noted = list(list(t.outputs).at(-1)?.holds).length > 0;
+  const reason = [
+    stopped ? 'この版の引き継ぎを停止しています。' : '',
+    warning ? '参照元を使えることを確認できていません。' : '',
+  ].join('');
+  const steps = [
+    stopped && noted ? '「関連情報」で不採用などの追記を解除し' : '',
+    stopped ? '「関連情報」の「成果の引き継ぎ」で再開し' : '',
+    warning ? '「参照元を要確認」に示した問題を解消し' : '',
+  ].filter(Boolean);
+  const resume = `続けるときは、${steps.join('、')}てから、`;
+  const danger = 'GitHub でのマージは止まらないので、マージを防ぐには PR を閉じてください。';
+  const another = '必要な変更を新しい依頼に書いてください。この成果は参照元にできません。';
+  const end = `この版をやめるときは、GitHub で PR を閉じ、${another}`;
+  switch (phase) {
+    case 'open':
+      return {
+        title: 'この PR はマージしないでください',
+        body: [
+          reason,
+          danger,
+          `${resume}「${ACTION_LABELS.revise}」で直すか、そのまま使うかを決めてください。`,
+          'それまでは、同じ PR の修正も、新しい自動レビューと自動修正も行いません。その後は、下書きのままの PR なら自動の処理も再開します。',
+          end,
+          syncNote(view),
+        ].join(''),
+      };
+    case 'closed':
+      return {
+        title: 'PR はマージされずに閉じられました',
+        body: [
+          `この依頼は完了していません。${reason}`,
+          `${resume}GitHub で PR を開き直します。`,
+          `この版をやめるときは、PR の操作は要りません。${another}`,
+          syncNote(view),
+        ].join(''),
+      };
+    default:
+      return {
+        title: phase === 'changed' ? 'PR が、発行した版と違います' : 'PR の状態を確認してください',
+        body: [
+          `この PR はマージしないでください。マージされても、この依頼の完了とは扱いません。${reason}`,
+          danger,
+          `${resume}GitHub で PR を発行した版に戻します。`,
+          end,
+          syncNote(view),
+        ].join(''),
+      };
+  }
+}
+
+/** 修正の途中で、前の版のマージを確かめた後の説明。使える操作は変わらないが、この PR には反映できない。 */
+function behindText(view: DetailView, phase: PullPhase | null): Notice {
+  const { problem } = view.task;
+  return {
+    title: '修正の途中で、前の版がマージされました',
+    body: [
+      phase === 'failed' && problem ? `${problem.message.replace(/。$/, '')}。` : '',
+      '途中の修正は、マージされた PR に含まれず、承認も納品もされていません。再開しても、この PR には反映できません。',
+      availableActions(view, false).includes('reconcile')
+        ? `公開の結果は「${ACTION_LABELS.reconcile}」で確かめられます。`
+        : '',
+      '続きは、マージ後の基準ブランチで新しい依頼にしてください。',
+    ].join(''),
   };
 }
 
@@ -346,9 +469,7 @@ function headsForPull(view: DetailView): boolean {
 function pullText(view: DetailView, phase: PullPhase | null): Notice {
   const { task: t } = view;
   const offered = availableActions(view, false);
-  const sync = offered.includes('reconcile')
-    ? `GitHub で操作した後に「${SYNC_LABEL}」を選ぶと、この画面に反映します。`
-    : '';
+  const sync = syncNote(view);
   // 下書きを解除した PR でも依頼は受け付けられ、更新で失敗する。先に伝える。
   const fix = offered.includes('revise')
     ? `直したいときは「${ACTION_LABELS.revise}」を選ぶと、同じドラフト PR を更新します。終わるまで今の版をマージしないでください。下書きを解除した PR は更新できません。`
@@ -416,7 +537,12 @@ function pullText(view: DetailView, phase: PullPhase | null): Notice {
     case 'merged':
       return {
         title: '対象の PR がマージされました',
-        body: '発行した版のマージを確認しました。この依頼は完了です。',
+        body: [
+          '発行した版のマージを確認しました。この依頼は完了です。',
+          trialWithdrawn(t)
+            ? 'この版の引き継ぎは停止中ですが、マージは取り消されません。直す必要があれば、マージ後の基準ブランチで新しい依頼にしてください。'
+            : '',
+        ].join(''),
       };
     case 'unknown':
       return {
@@ -751,7 +877,7 @@ export function reportGroups(
       const reply = replies.get(ref);
       const dismissed = reply?.use === 'dismiss';
       const place = earlier
-        ? `${signal.file.replace(/^decision-/, '判断 ')} の修正 ${signal.line}`
+        ? `${signal.file.replace(/^decision-/, '判断 ').replace(/^pull-/, '公開後レビュー ')} の修正 ${signal.line}`
         : signal.file
           ? `${signal.file}:${signal.line}`
           : '';

@@ -9,6 +9,13 @@ import type { StoredTask } from '../tasks.js';
 
 export type OutputDependencies = Pick<Dependencies, 'tasks'>;
 
+/**
+ * Why somebody relies on an output. A person can stop every further `use` of it. That
+ * does not undo what is already published, so a `look` at that goes on. Both need the
+ * permission of the operator and the unchanged originals.
+ */
+export type Purpose = 'use' | 'look';
+
 /** An output together with the task that delivered it. */
 export interface FoundOutput {
   stored: StoredTask;

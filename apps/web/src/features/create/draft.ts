@@ -64,10 +64,13 @@ export interface Plan {
   notes: boolean;
   preparing: boolean;
   issue: boolean;
-  demo: boolean;
+  demo: Demo;
   /** Git で登録したプロジェクトのときだけある。 */
   registered?: RegisteredPlan;
 }
+
+/** この依頼で動き得るイメージが、デモ応答だけを返すか。some は、作業環境が決まるまで分からない。 */
+export type Demo = 'none' | 'some' | 'all';
 
 export interface RegisteredPlan extends Targets {
   /** 実際に使う対象。空なら、コードを取得しない。 */
@@ -82,7 +85,7 @@ export interface RegisteredPlan extends Targets {
   scope: string[];
   /** Issue を読み込める GitHub のリポジトリ。対象の名前で引く。 */
   repositories: Record<string, string>;
-  /** 差分を承認する前にドラフト PR を自動で作る対象と、その作成先。運用者の許可はサーバーが照らす。 */
+  /** 差分を承認する前にドラフト PR を自動で作る対象と、その作成先。今の実行先ではデモ応答だけになる対象を除く。 */
   drafts: Record<string, string>;
   /** 確認した内容の識別値。空なら、まだ確認できていない。 */
   preview: string;
@@ -212,6 +215,19 @@ export function projectOf(catalog: Catalog, draft: Draft, fixed?: string): strin
   return projectNames(catalog).includes(wanted) ? wanted : '';
 }
 
+/**
+ * 作業環境を使う依頼では、そのイメージが実行先のものに代わる。候補が 1 つでなければ、基本のイメージも動き得る。
+ * base は登録したプロジェクトの基本の作業環境で、デモ用と分からなければ実行先に従う。
+ */
+function demoOf({ backends }: Catalog, name: string, environments: string[], base = ''): Demo {
+  const backend = lookup(backends, name);
+  const simulated = (environment: string) => Boolean(backend?.demo_environments?.includes(environment));
+  const images = environments.map(simulated);
+  if (images.length !== 1) images.push(simulated(base) || Boolean(backend?.demo));
+  if (images.every(Boolean)) return 'all';
+  return images.some(Boolean) ? 'some' : 'none';
+}
+
 /** 入力を現在の設定に照らす。preview は、Git で登録したプロジェクトを確認できたときだけ渡す。 */
 export function settle(catalog: Catalog, draft: Draft, fixed?: string, preview?: ProjectPreview): Plan {
   const projects = projectNames(catalog);
@@ -234,6 +250,7 @@ export function settle(catalog: Catalog, draft: Draft, fixed?: string, preview?:
   const preparing = mode === 'prepare';
   const automatic = environments.length > 0 && !contexts.includes(draft.context);
   const backend = (p && draft.backend) || choose('', backends, catalog.backend);
+  const environment = p ? draft.environment : '';
   return {
     projects,
     project,
@@ -244,12 +261,12 @@ export function settle(catalog: Catalog, draft: Draft, fixed?: string, preview?:
     backends,
     backend,
     environments,
-    environment: p ? draft.environment : '',
+    environment,
     github,
     notes,
     preparing,
     issue: draft.source === 'issue' && github !== '' && !preparing,
-    demo: Boolean(catalog.backends[backend]?.demo),
+    demo: demoOf(catalog, backend, environment ? [environment] : environments),
   };
 }
 
@@ -301,10 +318,18 @@ function settleRegistered(
   // コードを変えない依頼は、対象があっても基本の環境で動く。
   const selecting = defined !== undefined && needsCode(mode);
   // 許可された名前はサーバーが決める。定義で環境を省いた対象でも、ここから指定できる。
-  const permitted = lookup(preview?.environments ?? {}, target) ?? defined?.environments ?? [];
-  const environments = selecting ? permitted : [];
+  const permitted = (name: string): string[] =>
+    lookup(preview?.environments ?? {}, name) ?? preview?.definition.targets[name]?.environments ?? [];
+  const environments = selecting ? permitted(target) : [];
+  const environment = selecting ? draft.environment : '';
   const backends = Object.keys(catalog.backends).sort();
   const backend = draft.backend || choose('', backends, catalog.backend);
+  // 対象が決まらない間は、選べる対象の作業環境をすべて候補に数える。
+  const open = needsCode(mode) && !target ? [...new Set(targets.usable.flatMap(permitted))] : environments;
+  const base = preview?.definition.base_environment;
+  const drafts = Object.entries(preview?.pr_first ?? {}).filter(
+    ([name]) => demoOf(catalog, backend, permitted(name), base) !== 'all',
+  );
   return {
     ...chosen,
     modes,
@@ -314,12 +339,12 @@ function settleRegistered(
     backends,
     backend,
     environments,
-    environment: selecting ? draft.environment : '',
+    environment,
     github,
     notes: !issue && !wanted && !needsCode(mode),
     preparing,
     issue,
-    demo: Boolean(catalog.backends[backend]?.demo),
+    demo: demoOf(catalog, backend, environment ? [environment] : open, base),
     registered: {
       ...targets,
       target,
@@ -328,7 +353,7 @@ function settleRegistered(
       sources: defined?.source_paths ?? [],
       scope: defined?.allowed_paths ?? defined?.source_paths ?? [],
       repositories,
-      drafts: preview?.pr_first ?? {},
+      drafts: Object.fromEntries(drafts),
       preview: preview?.preview ?? '',
       recipients: preview?.recipients,
       unready: preview?.context_fault?.message ?? '',
@@ -351,6 +376,16 @@ export function lostChoice(plan: Plan): LostChoice | null {
 export function keepLost(value: string, options: Option[]): Option[] {
   if (!value || options.some(([name]) => name === value)) return options;
   return [[value, `${value}（今は使えません）`], ...options];
+}
+
+/** 作業環境の選択肢。デモ応答を使うものを、選ぶ前に見分けられるようにする。 */
+export function environmentOptions(catalog: Catalog, plan: Plan): Option[] {
+  const { backend, environment, environments } = plan;
+  const names = environments.map((name): Option => {
+    const simulated = demoOf(catalog, backend, [name]) === 'all';
+    return [name, simulated ? `${name}（デモ応答）` : name];
+  });
+  return keepLost(environment, [['', names.length ? '自動選択' : '指定しない'], ...names]);
 }
 
 /** 作業対象の選択欄。決まらないうちは、次にすることが分かる空の項目を選んだ状態にする。 */
@@ -414,34 +449,48 @@ const callsAgent = (plan: Plan): boolean => !plan.preparing && plan.mode !== 'in
 export function sendNote({ recipients }: Pick<Catalog, 'recipients'>, plan: Plan): string {
   if (!plan.project || !callsAgent(plan)) return '';
   const note = recipientNote(plan.registered ? plan.registered.recipients : recipients);
-  if (!note || !plan.demo) return note;
-  // 作業環境のイメージは実行先のものに代わる。デモ用でなければ、実際の AI に送る。
-  return plan.registered || plan.environments.length ? `デモ用でない作業環境では、${note}` : '';
+  if (!note || plan.demo === 'none') return note;
+  // 登録したプロジェクトの基本の作業環境は、実際の AI を使うことがある。指定した作業環境だけで動くなら使わない。
+  if (plan.demo === 'all' && (!plan.registered || plan.environment)) return '';
+  return `デモ応答で動く場合を除き、${note}`;
 }
 
 /** 受付後にコードを変え得る種類か。登録したプロジェクトの相談は提案までで終わるので、含めない。 */
 const changesCode = (plan: Plan): boolean =>
   development.includes(plan.mode) || (plan.mode === 'ask' && !plan.registered && !plan.notes);
 
+/** デモ応答だけで動く依頼の説明。GitHub につながる開発でも、PR が自動でできるとは思わせない。 */
+export function demoNote(plan: Plan): string {
+  if (plan.demo !== 'all') return '';
+  const publishing = plan.github && changesCode(plan) ? 'ドラフト PR は自動では作成しません。' : '';
+  return `実行先か作業環境がデモ応答を使います。在庫表示のサンプルだけを対象にします。${publishing}`;
+}
+
 /**
  * 差分を承認する前に GitHub へ書き込む依頼なら、送る前に作成先と承認の場所を示す。
- * 作業対象が決まらない間も、許可された対象があれば条件を付けて知らせる。
+ * 作業対象が決まらない間も、書き込む対象が候補にあれば、その名前を挙げて知らせる。
  */
 export function draftNote(catalog: Pick<Catalog, 'projects'>, plan: Plan): string {
-  if (!changesCode(plan)) return '';
+  if (!changesCode(plan) || plan.demo === 'all') return '';
+  // 受付時に作業環境が決まらず、選ぶ担当か候補の 1 つでもデモ用なら、サーバーは自動で作らない。
+  const except =
+    plan.demo === 'some'
+      ? 'ただし、作業環境の候補か選択にデモ応答を使うものがあり、自動では作成しないことがあります。作業環境を指定すると、ここで確かめられます。'
+      : '';
   const steps = (place: string) =>
-    `検証と内部の判断に合格すると、差分の承認を待たずに${place}ドラフト PR を自動で作成します。差分の承認は、GitHub でその PR をマージして行います。`;
+    `検証と内部の判断に合格すると、差分の承認を待たずに${place}ドラフト PR を自動で作成します。差分の承認は、GitHub でその PR をマージして行います。${except}`;
   if (!plan.registered) {
     const p: CatalogProject | undefined = catalog.projects[plan.project];
     return p?.pr_first ? `コードを変更した場合は、${steps(` ${p.github} に`)}` : '';
   }
-  const { drafts, target } = plan.registered;
+  const { drafts, target, usable } = plan.registered;
   if (target) {
     const repository = lookup(drafts, target);
     return repository ? steps(` ${repository} に`) : '';
   }
-  if (!Object.keys(drafts).length) return '';
-  return `作業対象が決まっていません。運用者が PR の自動作成を許可したリポジトリに決まった場合に限り、${steps('')}`;
+  const names = usable.filter((name) => lookup(drafts, name));
+  if (!names.length) return '';
+  return `作業対象が決まっていません。GitHub の作業対象（${names.join('、')}）に決まると、${steps('')}`;
 }
 
 export function backendLabel(catalog: Catalog, name: string): string {
@@ -644,11 +693,11 @@ export function toInput(catalog: Catalog, draft: Draft, plan: Plan): NewTaskInpu
   };
 }
 
-/** デモ応答の実行先を使えるプロジェクトがあるときだけ、在庫表示の見本を返す。 */
+/** デモ応答だけで動かせるプロジェクトがあるときだけ、在庫表示の見本を返す。 */
 export function sample(catalog: Catalog): Draft | null {
   for (const project of Object.keys(catalog.projects).sort()) {
-    const { source, backends } = catalog.projects[project];
-    const backend = backends?.find((name) => catalog.backends[name]?.demo);
+    const { source, backends, environments } = catalog.projects[project];
+    const backend = backends?.find((name) => demoOf(catalog, name, environments) === 'all');
     if (source === 'notes' || !backend) continue;
     return {
       ...blank(),

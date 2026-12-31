@@ -6,7 +6,7 @@ import { coversInspections, registeredUrl, settingsProject, sourceWithdrawal } f
 import { ApplicationError, callPort, checkInput } from '../errors.js';
 import type { Settings } from '../ports.js';
 import type { Dependencies } from '../service.js';
-import { findOutput, isInternal, readArtifact, type OutputDependencies } from './artifact.js';
+import { findOutput, isInternal, readArtifact, type OutputDependencies, type Purpose } from './artifact.js';
 import { confirmStudy } from './study.js';
 import { inspectionText } from './text.js';
 
@@ -51,7 +51,8 @@ export async function resolveReferences(
   if (new Set(refs).size !== refs.length) {
     throw new ApplicationError('invalid', '同じ成果の版が複数回指定されています');
   }
-  return collect(deps, project, await currentSettings(deps, project, signal), refs, 'reference', signal);
+  const current = await currentSettings(deps, project, signal);
+  return collect(deps, project, current, { refs, missing: 'reference', purpose: 'use' }, signal);
 }
 
 /**
@@ -59,12 +60,14 @@ export async function resolveReferences(
  * right before an execution, an acceptance or a publication, because a person
  * can stop a source at any time. It rejects like `resolveReferences`, but a
  * missing output is a `snapshot`. It reads the settings once. To use the same
- * ones for the whole step, pass a `settings` that returns them.
+ * ones for the whole step, pass a `settings` that returns them. Only the stop of a
+ * person does not matter for a `look`, whose result must lead to nothing new.
  */
 export async function checkSources(
   deps: SourceDependencies,
   task: Task,
   signal?: AbortSignal,
+  purpose: Purpose = 'use',
 ): Promise<Sources> {
   const { project: name, context, backend, from = [] } = task.input;
   const current = await currentSettings(deps, name, signal);
@@ -73,10 +76,10 @@ export async function checkSources(
   if (!permits(project?.contexts, context) || !permits(project?.backends, backend)) {
     throw new ApplicationError('sharing');
   }
-  await confirmStudy(deps, task, signal);
+  await confirmStudy(deps, task, signal, purpose);
   // The workspace of the task can be wider than the sources that it cites.
   await confirmScope(deps, current, task);
-  return collect(deps, name, current, from, 'snapshot', signal);
+  return collect(deps, name, current, { refs: from, missing: 'snapshot', purpose }, signal);
 }
 
 /** Rejects with `sharing` unless the project may still read what the task was based on. */
@@ -158,12 +161,18 @@ function permits(names: readonly string[] = [], name: string): boolean {
   return names.length === 0 || names.includes(name);
 }
 
+interface Selection {
+  refs: readonly string[];
+  /** The code for a selected output that does not exist. */
+  missing: 'reference' | 'snapshot';
+  purpose: Purpose;
+}
+
 async function collect(
   deps: SourceDependencies,
   name: string,
   current: Settings,
-  selected: readonly string[],
-  missing: 'reference' | 'snapshot',
+  { refs: selected, missing, purpose }: Selection,
   signal: AbortSignal | undefined,
 ): Promise<Sources> {
   const found = new Map<string, Source>();
@@ -175,8 +184,8 @@ async function collect(
     const ancestor = !selected.includes(ref);
     const { stored, output } = await findOutput(deps, name, ref, ancestor ? 'snapshot' : missing);
     const { task } = stored;
-    if (output.withdrawn === true) throw new ApplicationError('sharing');
-    await confirmStudy(deps, task, signal);
+    if (purpose === 'use' && output.withdrawn === true) throw new ApplicationError('sharing');
+    await confirmStudy(deps, task, signal, purpose);
     await confirmScope(deps, current, task);
 
     const source = describe(task, output, await readArtifact(deps, task, output), ancestor);

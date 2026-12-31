@@ -3,9 +3,25 @@ import { test } from 'node:test';
 
 import type { Unmet } from '@sacty/contracts/job';
 import type { Stage } from '@sacty/contracts/policy';
-import type { ActionKind, Attempt, Output, Preparation, State, Task, UnmetRecord } from '@sacty/contracts/task';
+import type {
+  ActionKind,
+  Attempt,
+  Output,
+  Preparation,
+  PullFeed,
+  State,
+  Task,
+  UnmetRecord,
+} from '@sacty/contracts/task';
 
-import { actions, overtaken, publishesItself, unmetProblem, unmetQuestion } from '../../src/task.js';
+import {
+  actions,
+  mergedMeanwhile,
+  overtaken,
+  publishesItself,
+  unmetProblem,
+  unmetQuestion,
+} from '../../src/task.js';
 import { newTask } from './support.js';
 
 const attempt: Attempt = {
@@ -221,7 +237,10 @@ test('a published version is only revised while its pull request is known to be 
   check('merged', { ...published, pr_status: 'merged' }, []);
   check('unknown status', { ...published, pr_status: undefined }, ['reconcile']);
   check('unknown commit', { ...published, pr_head: undefined }, ['reconcile']);
-  check('stopped', { ...published, outputs: [{ ...trial, withdrawn: true }] }, ['reconcile']);
+  const stopped: Partial<Task> = { outputs: [{ ...trial, withdrawn: true }] };
+  check('stopped', { ...published, ...stopped }, ['reconcile']);
+  check('stopped and closed', { ...published, ...stopped, pr_status: 'closed' }, ['reconcile']);
+  check('stopped and merged', { ...published, ...stopped, pr_status: 'merged' }, []);
   check('approved here', { ...published, pr_first: undefined }, []);
 });
 
@@ -243,6 +262,32 @@ test('after the merge of the version before, a revision can only be given up', (
   ];
   for (const changes of others) {
     assert.equal(overtaken({ ...held, ...changes }), false, JSON.stringify(changes));
+  }
+});
+
+test('a merge that is noted while a revision has stopped takes no action away', () => {
+  const head = 'e'.repeat(40);
+  const feed: PullFeed = { head, status: 'merged', draft: false, ci: 'success', comments: [], partial: false };
+  const problem = { code: 'rework_limit', message: '自動修正の上限に達しました' };
+  const first: Partial<Task> = { pr_first: true, github: 'owner/stock', state: 'blocked', stage: 'decide' };
+  const held = newTask({ ...first, pr_previous: head, problem });
+  const noted: Task = { ...held, pr_feed: feed };
+  assert.deepEqual([mergedMeanwhile(held), mergedMeanwhile(noted), overtaken(noted)], [false, true, false]);
+  assert.deepEqual(actions(noted), actions(held));
+  // It stays known, whatever a person makes of the revision.
+  for (const state of ['queued', 'canceled'] as const) assert.equal(mergedMeanwhile({ ...noted, state }), true);
+
+  // Neither the merge of another commit nor a published version says that about a revision.
+  const others: Partial<Task>[] = [
+    { pr_feed: { ...feed, head: 'f'.repeat(40) } },
+    { pr_feed: { ...feed, status: 'closed' } },
+    { pr_first: undefined },
+    { pr_previous: undefined },
+    { pr_head: head },
+    { state: 'published' },
+  ];
+  for (const changes of others) {
+    assert.equal(mergedMeanwhile({ ...noted, ...changes }), false, JSON.stringify(changes));
   }
 });
 

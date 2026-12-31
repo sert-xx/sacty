@@ -30,6 +30,62 @@ export interface Exchange {
   latest?: HistoryEvent;
 }
 
+/** A post that has reached the workers of the last review. */
+export interface ReceivedPost {
+  /** Refers to an entry of `pr_review`. */
+  id: string;
+  /** They did not get the whole text. */
+  cut?: true;
+  /** The last reading has another text for it, or does not have it any more. */
+  since?: 'edited' | 'gone';
+}
+
+/**
+ * Why a post is no part of what the last review of the published version has received:
+ *
+ * - `asked`: requests changes, but not surely of this version, so a person was asked
+ * - `seen`: a review or a person has got it before, which does not tell whether it is settled
+ * - `edited`: the review has received an earlier text of it
+ * - `late`: it came, or its author was confirmed, after the review had started
+ * - `crowded`: like `late`, or left out because the review was full
+ * - `unreviewed`: there is no review of this version yet
+ * - `empty`: it has no text
+ * - `elsewhere`, `outdated`: about another version, or about a place that has changed
+ * - `refused`, `failed`, `unasked`: nobody has confirmed that its author may write here
+ */
+export type PostReason =
+  | 'asked'
+  | 'seen'
+  | 'edited'
+  | 'late'
+  | 'crowded'
+  | 'unreviewed'
+  | 'empty'
+  | 'elsewhere'
+  | 'outdated'
+  | 'refused'
+  | 'failed'
+  | 'unasked';
+
+export interface OtherPost {
+  /** Refers to an entry of `pr_feed`. */
+  id: string;
+  reason: PostReason;
+}
+
+/**
+ * How the reviews have treated the posts on the pull request, the latest first. No
+ * record tells which single post was adopted, so nothing here does either.
+ */
+export interface PullPosts {
+  /** By the last review, whose `head` can be the one of an earlier version. */
+  received: ReceivedPost[];
+  /** They can still matter for the published version. */
+  pending: OtherPost[];
+  /** They say nothing about the published version, or nobody may rely on them. */
+  excluded: OtherPost[];
+}
+
 export interface Example {
   input: string;
   before: string;
@@ -105,7 +161,10 @@ export interface Revised {
 export interface Withdrawal {
   decision: number;
   digest: string;
-  /** The decision and the correction that adopted the problem. */
+  /**
+   * The decision and the correction that adopted the problem. Without a decision, it
+   * was the review of a published version.
+   */
   from?: number;
   item?: number;
   example: string;
@@ -142,6 +201,8 @@ export interface Detail {
   reconsideration?: Reconsideration;
   /** Absent if nobody has asked to revise a version, or if other work has begun after that revision. */
   exchange?: Exchange;
+  /** Absent without a reading or a review of a pull request, and from an earlier service. */
+  pull_posts?: PullPosts;
   revised?: Revised;
   withdrawn?: Withdrawal[];
   /** Absent if the task has no records of its attempts. Then nothing is known about its cost. */

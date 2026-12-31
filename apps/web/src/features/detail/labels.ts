@@ -10,6 +10,9 @@ import type {
   Lens,
   OutputKind,
   Preparation,
+  PullComment,
+  PullFeed,
+  PullReview,
   Sample,
   Stage,
   TaskState,
@@ -60,6 +63,32 @@ export const PULL_STATES: Labels<PullPhase> = {
   unknown: { label: 'PR の状態を確認', tone: 'attention' },
 };
 
+/** GitHub の CI。成功しても承認にはならず、報告がないことと確認できないことを成功に見せない。 */
+export const CI_STATES: Labels<PullFeed['ci']> = {
+  none: { label: '報告なし', tone: 'idle' },
+  pending: { label: '実行中', tone: 'active' },
+  success: { label: '成功', tone: 'good' },
+  failure: { label: '失敗', tone: 'attention' },
+  unknown: { label: '確認できず', tone: 'hold' },
+};
+
+/** 発行した版のレビューの段階。どれも承認ではない。 */
+export const PULL_REVIEWS: Labels<PullReview['phase']> = {
+  observing: { label: '観点ごとに確認中', tone: 'active' },
+  deciding: { label: '総合判断中', tone: 'active' },
+  clear: { label: '要対応の指摘なし', tone: 'good' },
+  attention: { label: '人の判断待ち', tone: 'attention' },
+  fix: { label: '修正候補・未反映', tone: 'attention' },
+  incomplete: { label: '未完了', tone: 'hold' },
+  applied: { label: '修正を開始', tone: 'active' },
+};
+
+export const POST_KINDS: Names<PullComment['kind']> = {
+  comment: 'コメント',
+  review: 'レビュー',
+  line: '行へのコメント',
+};
+
 /**
  * 工程ではないが、進行状況に並べる段階を含む。baseline は、実装の前に元の版で行う検証。
  * receive は、差分ができた後に人が受け取る段階。
@@ -105,6 +134,15 @@ export const OBSERVERS: Names<Lens> = {
 export const VERDICTS: Names<Verdict> = {
   pass: '合格',
   change: '要修正',
+  unsure: '保留・要判断',
+  needs_check: '保留・検証の追加待ち',
+  pending: '未判定',
+};
+
+/** 総合判断の担当がいないときの、観点ごとの助言。採否を決めないので、合格とは書かない。 */
+export const ADVICE: Names<Verdict> = {
+  pass: '指摘なし',
+  change: '修正の提案',
   unsure: '保留・要判断',
   needs_check: '保留・検証の追加待ち',
   pending: '未判定',
@@ -265,6 +303,14 @@ export const EVENTS: Names = {
   publish_failed: '公開を保留',
   publish_unconfirmed: '公開の結果が未確認',
   pr_checked: 'PR の状態を照合',
+  // 次の 4 つは自動の確認で残る。操作した人はいない。
+  pr_watched: 'PR の状態を自動で確認',
+  pr_watch_failed: 'PR の自動確認に失敗',
+  pr_watch_recovered: 'PR の自動確認が回復',
+  pr_feed: 'PR の投稿と CI を取得',
+  pr_review: 'PR のレビューを開始',
+  pull_review: 'PR のレビュー結果',
+  pr_attention: 'PR の確認を人に引き継ぎ',
   merged: 'PR のマージを確認',
   page_pending: 'ページの反映を開始',
   page_unconfirmed: 'ページの反映結果が未確認',

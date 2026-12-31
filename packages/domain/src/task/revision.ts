@@ -7,6 +7,12 @@ export function latest({ outputs }: Task): Output | undefined {
   return outputs?.at(-1);
 }
 
+/** Whether a person has stopped or rejected the trial of the current version. */
+export function stopped(task: Task): boolean {
+  const output = latest(task);
+  return output?.kind === 'trial' && output.withdrawn === true;
+}
+
 /**
  * Whether the author still owes a reply to the last request of a person, on the
  * version it names and under the criteria it was made. Another version and an
@@ -73,6 +79,25 @@ export function halted(task: Task, digest: string): Output | undefined {
     if (content === digest) return undefined;
   }
   return undefined;
+}
+
+/**
+ * The trial of the published version that an automatic repair goes on from, until the
+ * repair is in the same pull request. Undefined once a person has ordered a revision
+ * since that trial, because they have then decided themselves how to go on.
+ */
+export function repairedTrial(task: Task): Output | undefined {
+  const { outputs = [], pr_head: head, pr_previous: previous, pr_repairs: repairs, sent_back: requests } = task;
+  const repair = repairs?.at(-1);
+  if (repair === undefined || previous === undefined || head !== undefined) return undefined;
+  const trial = outputs.findLast(
+    (output) =>
+      output.kind === 'trial' &&
+      contentOf(task, output) === repair.digest &&
+      conditionsOf(task, output) === repair.conditions_revision,
+  );
+  if (trial === undefined) return undefined;
+  return (requests?.at(-1)?.revision ?? 0) > deliveredAt(trial) ? undefined : trial;
 }
 
 /**

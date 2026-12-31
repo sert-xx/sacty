@@ -63,6 +63,7 @@ const config: Config = {
   },
   providers: { codex: { auth: { mode: 'api-key', secret: 'env:PRIVATE_KEY' } } },
   agents: { 'private-author': { provider: 'codex' } },
+  environments: { node: { image: `private-registry/node@sha256:${'a'.repeat(64)}` } },
   backends: {
     local: { kind: 'docker', image: 'sacty-v2-demo:dev', network: 'private-network' },
     shared: { kind: 'manager', image: 'private-image', workspace: 'task', base_url: 'https://private.test' },
@@ -106,6 +107,7 @@ test('a project on GitHub offers only the backends that can fetch it', () => {
     source: 'github',
     branch: 'main',
     github: 'example/remote',
+    pr_first: true,
     contexts: ['team'],
     backends: ['shared'],
     source_paths: ['src'],
@@ -115,21 +117,47 @@ test('a project on GitHub offers only the backends that can fetch it', () => {
   });
 });
 
-test('a project tells whether its changes become drafts by themselves, but not what else is permitted', () => {
+test('a change becomes a draft by itself wherever the project names a repository on GitHub', () => {
   const { projects } = config;
-  const notes = { ...projects.notes, github: 'example/remote' };
-  const permitted: Config = {
+  const connected: Config = {
     ...config,
-    projects: { ...projects, notes },
-    pr_first: ['example/remote', 'example/unrelated'],
+    projects: {
+      ...projects,
+      linked: { ...projects.app, github: 'example/linked' },
+      // Documents never lead to a change, whatever else is written there.
+      notes: { ...projects.notes, github: 'example/remote' },
+    },
   };
-  const catalog = createCatalog(permitted, true);
-  const drafting = Object.keys(catalog.projects).filter((name) => catalog.projects[name].pr_first);
-  assert.deepEqual(drafting, ['remote']);
-  assert.doesNotMatch(JSON.stringify(catalog), /unrelated/);
-  // Only exactly the same name is permitted, as for the request itself.
-  const other = createCatalog({ ...config, pr_first: ['example/remote-tools', 'Example/remote'] }, true);
-  assert.deepEqual(other, createCatalog(config, true));
+  const drafting = (settings: Config) =>
+    Object.entries(createCatalog(settings, true).projects)
+      .filter(([, { pr_first }]) => pr_first)
+      .map(([name, { github }]) => [name, github]);
+  assert.deepEqual(drafting(connected), [
+    ['remote', 'example/remote'],
+    ['linked', 'example/linked'],
+  ]);
+  // What is left of the former list neither permits nor prevents anything.
+  for (const list of [[], ['example/unrelated']]) {
+    assert.deepEqual(drafting({ ...connected, pr_first: list } as Config), drafting(connected));
+  }
+  // The answers of the demo are never published, whatever the other projects use.
+  const trial = { ...projects.app, github: 'example/trial', backends: ['local'] };
+  const mixed: Config = { ...connected, projects: { ...connected.projects, trial } };
+  assert.deepEqual(drafting(mixed), drafting(connected));
+  const demo: Config = { ...connected, backends: { local: { kind: 'docker', image: 'sacty-v2-demo:dev' } } };
+  assert.deepEqual(drafting(demo), []);
+});
+
+test('each backend names the environments that only run the demo there', () => {
+  const remote = `registry.test/sacty-v2-demo@sha256:${'a'.repeat(64)}`;
+  const environments = {
+    node: { image: 'node:1', images: { shared: remote } },
+    sample: { image: 'sacty-v2-demo:dev' },
+  };
+  const { backends } = createCatalog({ ...config, environments }, true);
+  assert.deepEqual(backends.local, { kind: 'docker', demo: true, demo_environments: ['sample'] });
+  // A remote backend cannot run the image of the other one, so that is no choice there.
+  assert.deepEqual(backends.shared, { kind: 'manager', demo: false, demo_environments: ['node'] });
 });
 
 test('nothing private is part of the catalog', () => {

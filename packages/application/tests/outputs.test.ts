@@ -612,6 +612,25 @@ test('withdrawing the record stops the lesson and everything derived from it', a
   await checkSources(deps, derived);
 });
 
+test('a look passes over the stop of a person, but over no lost record and no other trial', async () => {
+  const { deps, config, store, study, lesson, research, annotate, share } = await learned();
+  const derived = await research('derived', '応用', { from: ['lesson@1'] });
+  const moved = await research('moved', '', { from: ['work@1'], changes: { study } });
+  await annotate('work', 'check-2-1', 'withdraw');
+  await share('work', false);
+  for (const task of [lesson, derived]) {
+    await assert.rejects(checkSources(deps, task), { code: 'sharing' });
+    assert.ok((await checkSources(deps, task, undefined, 'look')).entries.length > 0);
+  }
+  await assert.rejects(checkSources(deps, moved, undefined, 'look'), { code: 'sharing' });
+
+  config.projects.stock = { ...stock, source_paths: ['src'] };
+  await assert.rejects(checkSources(deps, derived, undefined, 'look'), { code: 'sharing' });
+  config.projects.stock = stock;
+  store.contents.delete('work/checks/verify-2');
+  await assert.rejects(checkSources(deps, derived, undefined, 'look'), { code: 'snapshot' });
+});
+
 test('a lesson never moves to another trial or another record', async () => {
   const { deps, store, study, work, entry, lesson, research, share } = await learned();
   const forged = await research('forged', '', {

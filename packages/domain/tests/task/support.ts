@@ -4,7 +4,7 @@ import type { Correction, DecisionRecord, Judgment, ResponseUse } from '@sacty/c
 import type { Task } from '@sacty/contracts/task';
 
 import { amendmentRevision, bindObservation, observerLenses } from '../../src/policy.js';
-import { judgmentBasis, target } from '../../src/task.js';
+import { answersEarlier, judgmentBasis, target } from '../../src/task.js';
 
 export function newTask(changes: Partial<Task> = {}): Task {
   return {
@@ -86,7 +86,7 @@ export function decide(task: Task, judgment: Partial<Judgment> = {}): Decided {
     conditions_revision: amendmentRevision(task.amendments),
     ...judgmentBasis(task),
     judgment: { verdict: 'pass', action: '次の行動', responses: [], ...judgment },
-    ...(task.carry_corrections === true && { revision }),
+    ...(answersEarlier(task) && { revision }),
   };
   return { ...task, candidate, checks, reports, revision, decisions: [...decisions, record] };
 }

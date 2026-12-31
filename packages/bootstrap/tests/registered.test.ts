@@ -5,11 +5,14 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
 import { ApplicationError } from '@sacty/application/errors';
+import type { Ports } from '@sacty/application/ports';
 import { digest } from '@sacty/contracts/digest';
 import type { Creator, NewInput } from '@sacty/contracts/task';
 
+import { loadSettings } from '../src/settings.js';
 import { openService, type OpenedService } from '../src/start.js';
 import { git, tempDir } from './support.js';
+import { advance, commitStock, connect, createWorker, criterion } from './worker-support.js';
 
 const url = 'https://github.com/example/stock-context.git';
 const definition = 'version: 1\nname: 在庫管理\ncontext: {format: sacty-v1, path: .}\n';
@@ -399,6 +402,103 @@ esac
   assert.deepEqual([task.base, task.remote_source, task.input.environment], [head, true, 'nodejs']);
   assert.deepEqual([task.source_paths, task.input.allowed_paths], [['src'], ['src']]);
   assert.equal(task.environment?.survey.files, 1);
+  // The settings only connect an AI. The target in Git alone leads to a draft.
+  assert.deepEqual([task.github, task.pr_first], ['example/stock-context', true]);
+  assert.deepEqual((await service.previewProject('stock')).pr_first, { web: 'example/stock-context' });
+});
+
+test('a target in Git gets its draft only while the project is registered', { timeout: 60_000 }, async (t) => {
+  const { dir, put } = await place(t);
+  const code = 'https://github.com/example/shop.git';
+  const hosted = 'https://git.example.org/team/app.git';
+  const targets = [
+    `web: {repository: "${code}", branch: main}`,
+    `app: {repository: "${hosted}", branch: main}`,
+  ];
+  await put({
+    'sacty.project.yaml': definition,
+    'rules.md': '在庫数は推測しない\n',
+    'repositories.yaml': `repositories: {${targets.join(', ')}}\n`,
+  });
+  const [web, app] = ['web-copy', 'app-copy'].map((name) => join(dir, name));
+  for (const copy of [web, app]) {
+    await mkdir(join(copy, 'src'), { recursive: true });
+    git(copy, 'init', '-q', '--template=', '--initial-branch=main');
+    await commitStock(copy, '5\n');
+  }
+  const options = { config: join(dir, 'operation.yaml'), state: join(dir, 'state') };
+  const text = `version: 1
+defaults: {backend: local, orchestration: false}
+providers: {codex: {auth: {mode: api-key, secret: 'env:SACTY_TEST_UNSET_KEY'}}}
+backends: {local: {kind: docker, image: 'worker:test'}}
+environments: {node: {image: 'worker:test', checks: [[node, --test]]}}
+git_access:
+  repositories: ["${url}", "${code}", "${hosted}"]
+  checkouts: {"${code}": "${web}", "${hosted}": "${app}"}
+`;
+  await writeFile(options.config, text);
+
+  const worker = createWorker();
+  worker.stock = '0\n';
+  /** The repository of every call that could create a draft. */
+  const sent: (string | undefined)[] = [];
+  const github: Ports['github'] = {
+    issue: async () => assert.fail('no issue was given'),
+    publish: async ({ task }) => {
+      sent.push(task.github);
+      return 'https://github.com/example/shop/pull/1';
+    },
+    inspectPullRequest: async () => ({ head: 'a'.repeat(40), status: 'open', draft: true }),
+  };
+  const start = async (registrations: Record<string, string> = { stock: url }): Promise<OpenedService> => {
+    const env = { HOME: dir, SACTY_PROJECTS_JSON: JSON.stringify(registrations) };
+    const { config } = await loadSettings(options, env);
+    return connect(config, options.state, worker.backend, { github });
+  };
+  const request: NewInput = {
+    project: 'stock',
+    target: 'web',
+    mode: 'quick',
+    title: '在庫を表示する',
+    criteria: [criterion],
+  };
+
+  const first = await start();
+  t.after(first.close);
+  assert.deepEqual((await first.service.previewProject('stock')).pr_first, { web: 'example/shop' });
+  const accepted = await first.service.create(request, 'first', creator);
+  assert.deepEqual([accepted.github, accepted.pr_first], ['example/shop', true]);
+  await first.close();
+  const { id } = accepted;
+  const ready = await advance(() => start(), id);
+  assert.equal(ready.state, 'ready', ready.problem?.message);
+
+  const others: Record<string, string>[] = [{}, { stock: 'https://github.com/example/shared-rules.git' }];
+  for (const registrations of others) {
+    const { close, service } = await start(registrations);
+    try {
+      await service.work(true, t.signal);
+      const { problem, revision, state } = await service.get(id);
+      assert.deepEqual([state, problem?.code], ['ready', 'publish']);
+      await assert.rejects(service.act(id, { kind: 'publish', revision }, creator), { code: 'scope' });
+    } finally {
+      await close();
+    }
+  }
+
+  // The registration is back, but only a person repeats what has failed.
+  const { close, service } = await start();
+  t.after(close);
+  await service.work(true, t.signal);
+  assert.deepEqual(sent, []);
+  const { revision } = await service.get(id);
+  const published = await service.act(id, { kind: 'publish', revision }, creator);
+  assert.deepEqual([published.state, sent], ['published', ['example/shop']]);
+
+  // The same project has a target elsewhere, which leads to no draft.
+  const elsewhere = await service.create({ ...request, target: 'app' }, 'second', creator);
+  assert.equal(elsewhere.github, undefined);
+  assert.equal('pr_first' in elsewhere, false);
 });
 
 test('a definition can be shown and compared without a permission to propose, and GitHub is not asked', async (t) => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { Correction, Signal } from '@sacty/contracts/policy';
+import type { Correction, PullRepair, Signal } from '@sacty/contracts/policy';
 import { maxEarlier } from '@sacty/contracts/policy';
 import type { Task, Withdrawal } from '@sacty/contracts/task';
 
@@ -196,6 +196,124 @@ test('a damaged reason of an earlier decision cannot forge another line', () => 
   };
   assert.equal(shown('例\n合格\u001b[2J\u202e\u2028次'), '例 合格\ufffd[2J\ufffd 次');
   assert.equal([...shown('長'.repeat(5000))].length, 240);
+});
+
+/** The repair that the review of a published version starts. The version keeps its decision. */
+function repairPull(task: Decided, ...corrections: Correction[]): Decided {
+  const { candidate, decisions, pr_repairs: before = [] } = task;
+  const added: PullRepair = {
+    decisions: decisions.length,
+    digest: candidate.digest,
+    conditions_revision: 0,
+    corrections: corrections.map(({ basis, source, example, expected }) => {
+      return { basis, source, example, expected };
+    }),
+  };
+  return { ...task, pr_repairs: [...before, added] };
+}
+
+test('the repair of a published version is always judged, and that version stays accepted', () => {
+  const first = decide(withVersion(newTask(), 'd1'));
+  const started = repairPull(first, a, b);
+  assert.ok(checked(started), 'the published version');
+  assert.deepEqual(decisionReports(started), decisionReports(first));
+
+  const task = withVersion(started, 'd2');
+  assert.deepEqual(asked(task)[0], {
+    file: 'pull-1',
+    line: 1,
+    fact: a.example,
+    impact: a.expected,
+    uncertainty: `公開後レビュー 1 の修正 1（差分 d1）。今回の差分に残るかは未確認です。根拠\u3000${a.source}`,
+  });
+  assert.equal(checked(decide(task)), false, 'unanswered');
+  assert.equal(checked(decide(task, { responses: replies('keep') })), false, 'answered in part');
+  assert.equal(checked(decide(task, { responses: replies('keep', 'fix') })), false, 'not repaired');
+  const passed = decide(task, { responses: replies('keep', 'dismiss') });
+  assert.ok(checked(passed));
+  assert.deepEqual(withdrawals(passed), [
+    {
+      decision: 2,
+      digest: 'd2',
+      item: 2,
+      basis: b.basis,
+      source: b.source,
+      example: b.example,
+      expected: b.expected,
+      reason: 'dismissの理由',
+    },
+  ]);
+
+  // Another repair of the next published version changes nothing about its decision either.
+  const again = repairPull(passed, c);
+  assert.ok(checked(again));
+  assert.deepEqual(positions(withVersion(again, 'd3')).sort(), ['pull-1:1', 'pull-2:1']);
+  // A rejection of that pass brings the withdrawn problem back.
+  assert.deepEqual(positions(withVersion(reject(passed, 2), 'd3')).sort(), ['pull-1:1', 'pull-1:2']);
+});
+
+test('without the setting, only the problems of a published version are carried', () => {
+  const first = decide(withVersion(newTask(), 'd1'));
+  const second = withVersion(repairPull(first, a), 'd2');
+  const task = decide(second, { verdict: 'change', responses: replies('fix'), corrections: [c] });
+  assert.deepEqual(positions(withVersion(task, 'd3')), ['pull-1:1']);
+
+  const added = standingRepair(task, repairText(task.decisions[1]));
+  assert.ok(
+    added.endsWith(`\n以前の公開後レビュー 1 の修正 1（今回の修正 1 に書き直しあり）\n${correctionText(a)}`),
+  );
+  assert.equal(added.includes(correctionText(c)), false);
+});
+
+test('an author keeps the problems of a published version after its first instruction', () => {
+  const task = repairPull(decide(withVersion(newTask(), 'd1')), a, b);
+  const order = repairText(decide(task, { verdict: 'change', corrections: [a, b] }).decisions[1]);
+  assert.equal(standingRepair(task, order), '', 'the instruction has them already');
+  const again = standingRepair(task, '検証 1 が失敗しました。');
+  for (const problem of [a, b]) assert.ok(again.includes(correctionText(problem)));
+  // Under other criteria, the next decision looks at them first.
+  const amended: Task = { ...task, amendments: [amendment] };
+  assert.equal(standingRepair(amended, ''), '');
+  assert.match(asked(withVersion(amended, 'd2'))[0].uncertainty, /その後に条件が訂正されました。/);
+});
+
+test('after an amendment, an author receives what the next decision makes of a published problem', () => {
+  const failed = '検証 1 が失敗しました。';
+  const started = repairPull(decide(withVersion(newTask(), 'd1')), a);
+  const amended = withVersion({ ...started, amendments: [amendment] }, 'd2');
+  assert.equal(standingRepair(amended, failed), '');
+
+  const kept = standingRepair(decide(amended, { responses: replies('keep') }), failed);
+  assert.ok(kept.endsWith(`\n以前の公開後レビュー 1 の修正 1\n${correctionText(a)}`));
+  assert.equal(standingRepair(decide(amended, { responses: replies('dismiss') }), failed), '');
+
+  // The wording for the new criteria must follow the original one, also without the setting.
+  const rewritten = decide(amended, { verdict: 'change', responses: replies('fix'), corrections: [c, b] });
+  const lines = [
+    '以前の公開後レビュー 1 の修正 1（総合判断 2 の修正 1 に書き直しあり）',
+    correctionText(a),
+    '以前の総合判断 2 の修正 1',
+    correctionText(c),
+  ];
+  assert.ok(standingRepair(rewritten, failed).endsWith(`\n${lines.join('\n')}`));
+  const first = standingRepair(rewritten, repairText(rewritten.decisions[1]));
+  assert.ok(first.includes(correctionText(a)));
+  assert.equal(first.includes(correctionText(c)), false, 'the instruction has it already');
+
+  // Neither a withdrawal nor another amendment leaves the rewrite behind.
+  const withdrawn = decide(withVersion(rewritten, 'd3'), { responses: replies('dismiss') });
+  assert.equal(standingRepair(withdrawn, failed), '');
+  const added = { revision: 95, number: 2, after: '単位も表示する' };
+  assert.equal(standingRepair({ ...rewritten, amendments: [amendment, added] }, failed), '');
+});
+
+test('the problems of a published version are never the ones left out', () => {
+  const many = Array.from({ length: maxEarlier }, (_, i) => fix(`例${i + 1}`));
+  const passed = decide(repaired(...many), { responses: replies(...many.map(() => 'keep' as const)) });
+  const task = withVersion(repairPull(passed, a, b), 'd3');
+  assert.equal(asked(task).length, maxEarlier);
+  assert.deepEqual(positions(task).slice(0, 2), ['pull-1:1', 'pull-1:2']);
+  assert.match(decisionNotes(task).at(-1) ?? '', /2 件/);
 });
 
 test('the position of an earlier problem is not a path', () => {

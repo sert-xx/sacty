@@ -275,6 +275,14 @@ test('PR で承認する依頼は、マージだけを完了とし、人の確�
     [{ state: 'published', pr_status: 'closed' }, 'PR は未マージで終了', 'action'],
     [{ state: 'published', pr_status: future }, 'PR の状態を確認', 'action'],
     [{ state: 'published', pr_status: 'merged' }, 'マージ済み', 'done'],
+    // 止めた版は、マージを促して見える開いた PR だけを言い換え、起きた事実は変えない。
+    [{ state: 'published', pr_status: 'open', outputs: [...trial] }, '引き継ぎ停止中', 'action'],
+    [{ state: 'published', pr_status: 'closed', outputs: [...trial] }, 'PR は未マージで終了', 'action'],
+    [{ state: 'published', pr_status: 'merged', outputs: [...trial] }, 'マージ済み', 'done'],
+    // 発行した版のレビュー中。修正に進むと pr_status がなくなり、今までの工程名に戻る。
+    [{ state: 'queued', stage: 'observe', pr_status: 'open' }, 'PR をレビュー中', 'active'],
+    [{ state: 'running', stage: 'decide', pr_status: 'open' }, 'PR をレビュー中', 'active'],
+    [{ state: 'running', stage: 'implement' }, '実装中', 'active'],
   ];
   for (const [patch, label, tone] of cases) {
     const shown = pull(patch);

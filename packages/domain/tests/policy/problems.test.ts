@@ -9,6 +9,7 @@ import {
   adoptedProblems,
   decisionRef,
   openProblems,
+  problemRef,
   problemsToAsk,
   problemsToHandOver,
   retractedVersion,
@@ -88,6 +89,22 @@ test('a rewrite keeps the original evidence', () => {
     problem(1, 2, { fix: b, judged: 2 }),
     problem(2, 1, { fix: c, digest: 'd2' }),
   ]);
+});
+
+test('a repair of a published version adds its problems between two decisions', () => {
+  const text = { basis: 'regression', source: '以前の結果', example: '例', expected: '必要な結果' } as const;
+  const repairs = [{ decisions: 1, digest: 'd1', conditions_revision: 7, corrections: [text] }];
+  const adopted = problem(1, 1, { pull: 1, fix: text, judged_revision: 7, revision: 7 });
+  const pass = record('d1', 'pass');
+  assert.deepEqual(adoptedProblems([], 0, repairs), [], 'judged before the repair');
+  assert.deepEqual(adoptedProblems([pass], 0, repairs), [adopted]);
+
+  // The name of a decision with the same number does not answer it.
+  assert.equal(problemRef(adopted), 'pull-1');
+  assert.deepEqual(adoptedProblems([pass, answer('pass', [1, 1, 'dismiss'])], 0, repairs), [adopted]);
+  const reply = answer('pass', [1, 1, 'dismiss']);
+  reply.reports.earlier.signals['earlier-1'].file = problemRef(adopted);
+  assert.equal(adoptedProblems([pass, reply], 0, repairs)[0].withdrawn, 2);
 });
 
 test('only a decision to change the code adopts a problem', () => {
@@ -196,6 +213,14 @@ test('an author receives only what the decision maker has settled on', () => {
   ];
   assert.deepEqual(positions(problemsToHandOver(open, 7, 0)), ['1:1', '1:4', '1:5', '3:1']);
   assert.deepEqual(positions(problemsToHandOver(open, 7, 3)), ['1:1', '1:4', '1:5']);
+});
+
+test('a problem of a published version is no correction of the decision before its repair', () => {
+  const open = [problem(0, 1, { pull: 1 }), problem(3, 1, { pull: 2 }), problem(3, 2)];
+  const handedOver = (included: number): string[] =>
+    problemsToHandOver(open, 0, included).map((found) => `${problemRef(found)}:${found.number}`);
+  assert.deepEqual(handedOver(0), ['pull-1:1', 'pull-2:1', 'decision-3:2']);
+  assert.deepEqual(handedOver(3), ['pull-1:1', 'pull-2:1']);
 });
 
 test('a withdrawal follows the position of a problem, not its wording', () => {

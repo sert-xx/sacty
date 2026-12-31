@@ -89,8 +89,7 @@ test('a report can leave the version as it is, and a later wish still changes it
 });
 
 test('a published version that a revision leaves as it is stays in its pull request', async () => {
-  const { act, config, current, observe, present, reply, start } = createHandover();
-  config.pr_first = ['example/stock'];
+  const { act, current, observe, present, reply, start } = createHandover();
   await reply(await present(only(await start({ pr_first: true }), 'implement'), '0\n'), pass());
   await act({ kind: 'publish' });
   const { candidate, ...first } = await current();

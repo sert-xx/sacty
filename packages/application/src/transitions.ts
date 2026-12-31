@@ -7,11 +7,19 @@ import { digest } from '@sacty/contracts/digest';
 import type { Problem } from '@sacty/contracts/job';
 import { counterexample } from '@sacty/contracts/policy';
 import type { EventDraft, Object as StoredObject } from '@sacty/contracts/store';
-import type { BehaviorRun, Pinned, State, Task } from '@sacty/contracts/task';
+import type { BehaviorRun, Pinned, PullReview, State, Task } from '@sacty/contracts/task';
 import type { Delta } from '@sacty/contracts/worktree';
 import { behaviorStage, nextStep, startRun, withoutOperation } from '@sacty/domain/behavior';
 import { unregisteredInspection } from '@sacty/domain/project';
-import { criteria, earlyObserver, exploring, shorten, unmetProblem, validAssignment } from '@sacty/domain/task';
+import {
+  criteria,
+  earlyObserver,
+  exploring,
+  orchestrated,
+  shorten,
+  unmetProblem,
+  validAssignment,
+} from '@sacty/domain/task';
 
 import { ApplicationError, isApplicationError, type ApplicationErrorCode } from './errors.js';
 import { evidence } from './evidence.js';
@@ -59,12 +67,72 @@ export function finish(
 }
 
 /**
+ * The review of the published version that is in progress. Undefined at every
+ * other time, also while a repair that a review has proposed is being made.
+ */
+export function openReview({ pr_review: review }: Pick<Task, 'pr_review'>): PullReview | undefined {
+  return review?.phase === 'observing' || review?.phase === 'deciding' ? review : undefined;
+}
+
+/**
+ * Ends the review of a published version with its outcome. The task returns to
+ * the state and the stage of the publication, whose evidence has not changed.
+ * What follows from the outcome is decided elsewhere, after another look at GitHub.
+ */
+export function endReview(
+  next: Task,
+  review: PullReview,
+  event: EventDraft,
+  objects?: readonly StoredObject[],
+): Transition {
+  next.pr_review = review;
+  next.stage = orchestrated(next) ? 'decide' : 'review';
+  next.retries = 0;
+  delete next.problem;
+  return finish(next, 'published', event, objects);
+}
+
+/**
+ * Ends a review that could not be finished. This is no pass. It is no problem of
+ * the published version either, so the pull request can still be followed.
+ */
+export function stopReview(
+  next: Task,
+  failure: Readonly<Problem>,
+  objects?: readonly StoredObject[],
+): Transition {
+  const { pr_review: review } = next;
+  if (review === undefined) throw new TypeError('進行中の PR のレビューがありません');
+  // The failure can advise a retry, but no action repeats a review, and no result of the checks does.
+  const advice =
+    'この版は、対象に書き込める人の新しい投稿か投稿の編集がない限り、レビューし直しません。CI の変化だけでは再開しないため、PR を直接確認してください。';
+  const summary = `PR のレビューを終えられませんでした。${sentence(failure.message)}${advice}`;
+  const event = { kind: failure.code, detail: summary };
+  const transition = endReview(next, { ...review, phase: 'incomplete', summary }, event, objects);
+  // The record of an unanswered attempt still needs the reason. It ends with the environment.
+  if (next.active !== undefined) next.problem = { ...failure };
+  return transition;
+}
+
+/**
  * Decides what a failure of the active attempt leads to. A reply that cannot be
  * used is requested once more. If it fails again, parallel attempts may still
  * finish before the task stops, because their results do not depend on it.
  */
 export function problem(task: Task, failure: Problem): Transition {
-  return { ...afterFailure(task, failure), rejected: failure.code };
+  const decide = openReview(task) === undefined ? afterFailure : afterReviewFailure;
+  return { ...decide(task, failure), rejected: failure.code };
+}
+
+/** Repeats the same replies as before a publication, but never stops the published version. */
+function afterReviewFailure(task: Task, { code, message }: Problem): Transition {
+  const next = structuredClone(task);
+  const repeatable = code === 'invalid_output' || (code === 'timeout' && next.stage === 'observe');
+  if (!repeatable || next.retries > 0) return stopReview(next, { code, message });
+  next.retries = 1;
+  next.problem = { code, message };
+  const detail = `${message} この結果だけを1回取り直します。`;
+  return finish(next, 'queued', { kind: 'retry_output', detail });
 }
 
 function afterFailure(task: Task, { code, message }: Problem): Transition {
@@ -137,6 +205,12 @@ export function hold(task: Task, pinned?: Pinned): Transition {
   const next = structuredClone(task);
   const message = sentence(new ApplicationError('snapshot').message);
   retainOwner(next);
+  if (next.after === undefined && openReview(next) !== undefined) {
+    const stopped = stopReview(next, { code: 'snapshot', message });
+    // The outcome stays, but only a person can start the removal.
+    if (pinned === undefined && next.active !== undefined) next.state = 'blocked';
+    return stopped;
+  }
   if (next.after === undefined) {
     next.problem = { code: 'snapshot', message };
     if (next.active !== undefined) next.after = 'blocked';

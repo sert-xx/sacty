@@ -10,6 +10,7 @@ import {
   correctionText,
   decisionRef,
   openProblems as unsettled,
+  problemRef,
   problemsToAsk,
   problemsToHandOver,
   repairText,
@@ -20,20 +21,37 @@ import { shorten } from './text.js';
 import { target } from './version.js';
 
 /**
- * The problems that a decision chose to fix and that no valid withdrawal has
- * settled since. Always empty if the task does not carry corrections.
+ * Whether later decisions answer earlier problems. A setting asks for those of
+ * all decisions. Those that led to the repair of a published version always
+ * count, because nothing else tells whether that repair has succeeded.
+ */
+export function answersEarlier({ carry_corrections: carry, pr_repairs: repairs = [] }: Task): boolean {
+  return carry === true || repairs.length > 0;
+}
+
+/**
+ * The problems that a decision or the review of a published version chose to
+ * fix and that no valid withdrawal has settled since. Those of the decisions
+ * are left out if the task does not carry corrections.
  */
 export function openProblems(
   task: Task,
   records: readonly DecisionRecord[] = task.decisions ?? [],
 ): AdoptedProblem[] {
-  if (task.carry_corrections !== true) return [];
-  return unsettled(adoptedProblems(records, rejectedThrough(task)), amendmentRevision(task.amendments));
+  if (!answersEarlier(task)) return [];
+  const all = adoptedProblems(records, rejectedThrough(task), task.pr_repairs);
+  const carried = task.carry_corrections === true ? all : all.filter(({ pull }) => pull !== undefined);
+  return unsettled(carried, amendmentRevision(task.amendments));
+}
+
+/** Names what has adopted a problem, for a reader. */
+function place({ decision, number, pull }: AdoptedProblem): string {
+  return `${pull === undefined ? `総合判断 ${decision}` : `公開後レビュー ${pull}`} の修正 ${number}`;
 }
 
 function origin(problem: AdoptedProblem, revision: number): string {
-  const { decision, number, digest, rewrite_in: rewriteIn, rewrite, rejected, withdrawn } = problem;
-  let text = `総合判断 ${decision} の修正 ${number}（差分 ${digest.slice(0, 12)}）。今回の差分に残るかは未確認です。`;
+  const { digest, rewrite_in: rewriteIn, rewrite, rejected, withdrawn } = problem;
+  let text = `${place(problem)}（差分 ${digest.slice(0, 12)}）。今回の差分に残るかは未確認です。`;
   if (rewriteIn > 0) text += `総合判断 ${rewriteIn} の修正 ${rewrite} に書き直しあり。`;
   if (rejected > 0) text += `総合判断 ${rejected} が不採用のため、取り下げは無効です。`;
   else if (withdrawn > 0) text += `総合判断 ${withdrawn} で取り下げました。`;
@@ -57,7 +75,7 @@ export function earlierReport(
   let summary = `以前の総合判断で修正対象とし、今も有効な取り下げがない問題は ${open.length} 件です。`;
   if (left > 0) summary += `件数の上限のため、残りの ${left} 件は今回の一覧にありません。`;
   const signals = asked.map((problem): Signal => ({
-    file: decisionRef(problem.decision),
+    file: problemRef(problem),
     line: problem.number,
     fact: problem.fix.example,
     impact: problem.fix.expected,
@@ -99,17 +117,35 @@ export function decisionNotes(task: Task, recurrence?: string): string[] {
 }
 
 function heading(problem: AdoptedProblem, included: number): string {
-  const { decision, number, waiting, rejected, rewrite_in: rewriteIn, rewrite } = problem;
-  let text = `以前の総合判断 ${decision} の修正 ${number}`;
+  const { waiting, rejected, rewrite_in: rewriteIn, rewrite } = problem;
+  let text = `以前の${place(problem)}`;
   if (waiting !== '') text += '（確認中だった問題。人の指示を優先）';
   else if (rejected > 0) {
     text += `（総合判断 ${rejected} の不採用で取り下げが無効になった問題。人の指示を優先）`;
   }
   if (rewriteIn > 0) {
-    const place = rewriteIn === included ? '今回の' : `総合判断 ${rewriteIn} の`;
-    text += `（${place}修正 ${rewrite} に書き直しあり）`;
+    const source = rewriteIn === included ? '今回の' : `総合判断 ${rewriteIn} の`;
+    text += `（${source}修正 ${rewrite} に書き直しあり）`;
   }
   return text;
+}
+
+/**
+ * The open problems that an author must keep fixed. If the task does not carry
+ * corrections, a decision can still have rewritten a problem of a published
+ * version, for example to fit an amendment. That wording belongs to the problem,
+ * so the author must not be left with the original alone.
+ */
+function standingProblems(task: Task, included: number): AdoptedProblem[] {
+  const revision = amendmentRevision(task.amendments);
+  const standing = problemsToHandOver(openProblems(task), revision, included);
+  if (task.carry_corrections === true) return standing;
+  const all = adoptedProblems(task.decisions ?? [], rejectedThrough(task), task.pr_repairs);
+  const rewrites = all.filter(
+    ({ decision, number, pull }) =>
+      pull === undefined && standing.some((p) => p.rewrite_in === decision && p.rewrite === number),
+  );
+  return [...standing, ...problemsToHandOver(rewrites, revision, included)];
 }
 
 /**
@@ -122,8 +158,10 @@ export function standingRepair(task: Task, repair: string): string {
   const last = records.at(-1);
   const repeated = last?.judgment.verdict === 'change' && repair.includes(repairText(last));
   const included = repeated ? records.length : 0;
-  const revision = amendmentRevision(task.amendments);
-  const problems = problemsToHandOver(openProblems(task), revision, included);
+  const problems = standingProblems(task, included).filter(
+    // The first instruction after a review already has the wording of its problems.
+    ({ fix, pull }) => pull === undefined || !repair.includes(correctionText(fix)),
+  );
   if (problems.length === 0) return '';
   let guide =
     '以前の総合判断で修正対象とし、今も有効な取り下げがない問題です。以前の差分での記録なので、今の作業領域に残っているか、今回の修正で戻らないかを確かめ、必要な結果を満たしてください。以前と同じ直し方にする必要はありません。書き直しがあれば、元の問題例が解消する範囲で新しい文面に合わせます。新しい依頼、人の指示、今回の修正を優先し、両立できなければ理由を summary に書いてください。';
@@ -135,6 +173,6 @@ export function standingRepair(task: Task, repair: string): string {
 /** Whether every problem found in a version has been withdrawn, so that it may return. */
 export function retracted(task: Task, digest: string): boolean {
   if (task.carry_corrections !== true) return false;
-  const problems = adoptedProblems(task.decisions ?? [], rejectedThrough(task));
+  const problems = adoptedProblems(task.decisions ?? [], rejectedThrough(task), task.pr_repairs);
   return retractedVersion(problems, digest, amendmentRevision(task.amendments));
 }

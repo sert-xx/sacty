@@ -20,15 +20,73 @@ export const approvesOnPull = ({ pr_first }: Pick<Task, 'pr_first'>): boolean =>
 export const previousMerged = ({ pr_first, problem }: Pick<Published, 'pr_first' | 'problem'>): boolean =>
   pr_first === true && problem?.code === 'previous_merged';
 
+type Reviewed = Pick<Task, 'pr_first' | 'pr_head' | 'pr_review' | 'state'>;
+
+/**
+ * 発行した版のまま、PR の内容をレビューする工程の途中か。差分も PR も変わらない。
+ * レビューから修正に進むと applied になるので、更新の途中とは重ならない。
+ */
+export const reviewsPull = (task: Reviewed): boolean =>
+  approvesOnPull(task) &&
+  task.pr_head !== undefined &&
+  task.pr_review?.head === task.pr_head &&
+  task.pr_review.phase !== 'applied' &&
+  !['published', 'canceled'].includes(task.state);
+
 /**
  * 発行済みの PR を、修正した版で更新する途中か。PR には前に発行した版が残っている。
  * 更新を終えた後、取り消した後、前の版がマージされた後は含まない。一覧の行には、見分ける項目がない。
  */
-export const updatesPull = (task: Pick<Task, 'pr_first' | 'pr_previous' | 'problem' | 'state'>): boolean =>
+export const updatesPull = (task: Reviewed & Pick<Task, 'pr_previous' | 'problem'>): boolean =>
   approvesOnPull(task) &&
   task.pr_previous !== undefined &&
   !['published', 'canceled'].includes(task.state) &&
-  !previousMerged(task);
+  !previousMerged(task) &&
+  !reviewsPull(task);
+
+/**
+ * 修正が止まっている間に、前に発行した版がマージされたと確かめたか。記録は再開や取り消しの後も残る。
+ * previousMerged と違い、止まった理由と使える操作は変わらない。
+ */
+export const mergedMeanwhile = (
+  task: Pick<Task, 'pr_feed' | 'pr_first' | 'pr_head' | 'pr_previous' | 'state'>,
+): boolean =>
+  approvesOnPull(task) &&
+  task.state !== 'published' &&
+  task.pr_head === undefined &&
+  task.pr_previous !== undefined &&
+  task.pr_feed?.status === 'merged' &&
+  task.pr_feed.head === task.pr_previous;
+
+/**
+ * 合格した版の誤りを直せる場所。
+ * task では、不採用にした後も修正を依頼できる。pull では発行した版が PR にあり、不採用にすると、
+ * 再開するまで同じ PR を直せない。none では、この依頼の修正を反映する先がない。
+ */
+export type CorrectionPath = 'task' | 'pull' | 'none';
+
+export function correctionPath(task: Task): CorrectionPath {
+  const { pr_status, state } = task;
+  if (state === 'canceled' || previousMerged(task) || mergedMeanwhile(task)) return 'none';
+  if (state === 'published' && (!approvesOnPull(task) || pr_status === 'merged')) return 'none';
+  const issued = state === 'published' || state === 'publishing' || reviewsPull(task);
+  return approvesOnPull(task) && issued ? 'pull' : 'task';
+}
+
+/**
+ * PR の自動確認に失敗したままか。画面にある PR の状態は、成功も含めて、最後に確かめた時点のものになる。
+ * 自動で確かめない段階とマージの後は、残った記録があっても今のことを示さない。
+ */
+export function watchFailed(task: Task): boolean {
+  if (!approvesOnPull(task) || !task.pr_watch_failed) return false;
+  if (task.state === 'published') return task.pr_status !== 'merged';
+  const stopped = ['ready', 'blocked', 'paused', 'publishing'].includes(task.state);
+  return stopped && updatesPull(task) && !mergedMeanwhile(task);
+}
+
+/** 一覧の行で、発行した版のレビュー中か。修正を始めると、次に発行するまで pr_status がなくなる。 */
+export const reviewsListed = ({ pr_first, pr_status, state }: Published): boolean =>
+  approvesOnPull({ pr_first }) && pr_status !== undefined && ['queued', 'running'].includes(state);
 
 export type PullPhase =
   | 'waiting'

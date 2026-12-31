@@ -19,8 +19,9 @@ import {
 
 import { ApplicationError } from '../errors.js';
 import type { Dependencies } from '../service.js';
-import { retainOwner, revoke, type Transition } from '../transitions.js';
+import { openReview, retainOwner, revoke, type Transition } from '../transitions.js';
 import { fixAgent } from './ledger.js';
+import { nextRole } from './pull-input.js';
 import { activeAttempt, type Outcome, type Turn } from './turn.js';
 
 type ReserveDependencies = Pick<Dependencies, 'now'>;
@@ -47,7 +48,8 @@ const lifetimeMargin = 120;
 export function demand(task: Task): number {
   const parts = pendingParts(task).length;
   if (parts > 0) return parts;
-  if (task.stage !== 'observe') return 1;
+  // After a publication, one perspective follows the other.
+  if (task.stage !== 'observe' || openReview(task) !== undefined) return 1;
   // The proposal of an operation to measure follows the last report.
   return Math.max(1, missingReports(task.reports, target(task)).length);
 }
@@ -169,6 +171,8 @@ function plannedRoles(task: Task, pinned: Pinned): Role[] {
   const { active, candidate, inspecting, notes_only: notes, parts = [], peers = [], stage } = task;
   // Another reservation would lose the environment of these attempts.
   if (active !== undefined || peers.length > 0) throw new ApplicationError('snapshot');
+  const review = openReview(task);
+  if (review !== undefined) return [nextRole(task, review)];
   if (inspecting === true && (stage !== 'verify' || candidate !== undefined)) {
     throw new ApplicationError('snapshot');
   }

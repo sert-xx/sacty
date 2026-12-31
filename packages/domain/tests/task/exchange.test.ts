@@ -118,6 +118,43 @@ test('an amendment or another plan in the middle of a revision keeps its request
   assert.deepEqual(selected(...paused, 'amend', 'candidate', 'ready'), { asked: 3, latest: 6 });
 });
 
+test('a repair from the review of a pull request is no reply to the request before it', () => {
+  const published = ['candidate', 'ready', 'revise', 'candidate', 'ready', 'publishing', 'published'];
+  const reviewed = [...published, 'pr_feed', 'pr_review', 'observed', 'pull_review'];
+  // The review alone changes nothing, so the reply still belongs to the version.
+  assert.deepEqual(selected(...published), { asked: 3, latest: 4 });
+  assert.deepEqual(selected(...reviewed), { asked: 3, latest: 4 });
+  for (const later of [
+    ['rework'],
+    ['rework', 'candidate', 'ready', 'publishing', 'published'],
+    ['rework', 'candidate', 'rework', 'candidate', 'rework_limit'],
+  ]) {
+    assert.equal(selected(...reviewed, ...later), undefined, later.join());
+  }
+  // The next request counts again, without the finished one as its origin.
+  assert.deepEqual(selected(...reviewed, 'rework', 'candidate', 'rework_limit', 'revise', 'candidate'), {
+    asked: 15,
+    latest: 16,
+  });
+});
+
+test('an automatic repair before the publication of a revision keeps its request', () => {
+  const repaired = ['revise', 'candidate', 'rework', 'candidate', 'ready', 'publishing', 'published'];
+  assert.deepEqual(selected('candidate', 'ready', ...repaired), { asked: 3, first: 4, latest: 6 });
+  // Neither does an earlier publication make it the repair of a review.
+  assert.deepEqual(selected('candidate', 'ready', 'publishing', 'published', ...repaired), {
+    asked: 5,
+    first: 6,
+    latest: 8,
+  });
+  // The implementation of an approved proposal can need a repair as well.
+  assert.deepEqual(selected('candidate', 'revise', 'approve', 'candidate', 'rework', 'candidate'), {
+    asked: 2,
+    first: 4,
+    latest: 6,
+  });
+});
+
 test('the words of a request do not decide what is selected', () => {
   const by = { id: 'a', name: '依頼者', source: 'oidc' };
   const history = events('candidate', 'revise', 'rework_limit', 'revise');

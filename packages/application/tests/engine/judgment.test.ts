@@ -13,6 +13,7 @@ import {
   type Observation,
   type ObserverName,
   type Opinion,
+  type ResponseUse,
   type Signal,
 } from '@sacty/contracts/policy';
 import type { Object as StoredObject } from '@sacty/contracts/store';
@@ -484,6 +485,43 @@ test('a carried problem needs an answer and its unaltered original', async () =>
   const altered = { ...earlier, judgment: ruling({ verdict: 'change', corrections: [] }) };
   store.contents.set('task/decision/decide-0', evidence('decision/decide-0', altered).data);
   await assert.rejects(judge(answer('dismiss')), { code: 'snapshot' });
+});
+
+test('a problem of a published version needs an answer without any setting', async () => {
+  const { basis, source, example, expected } = correction;
+  const problem = { basis, source, example, expected };
+  const name = `pull-repair/${digest(problem)}` as const;
+  const accepted: DecisionRecord = { ...earlier, judgment: ruling() };
+  const repaired: Setup = {
+    changes: {
+      decisions: [accepted],
+      pr_repairs: [{ decisions: 1, digest: 'd0', conditions_revision: 0, corrections: [problem] }],
+    },
+    objects: [evidence('decision/decide-0', accepted), evidence(name, problem)],
+  };
+  const answer = (use: ResponseUse, changes: Partial<Judgment> = {}): Judgment =>
+    ruling({ responses: [{ ref: 'earlier-1', use, reason: '今回の版で確認した' }], ...changes });
+
+  const { observed, judge } = await createWorld(repaired);
+  await observed();
+  await assert.rejects(judge(ruling()), { code: 'invalid' });
+  await assert.rejects(judge(answer('fix')), { code: 'invalid' });
+  const passed = await judge(answer('keep'));
+  assert.equal(passed.after, 'ready');
+  assert.ok(checked(passed));
+  assert.equal(passed.decisions?.at(-1)?.revision, passed.revision);
+
+  // If the problem is still there, the version goes back to the author instead.
+  const failing = await createWorld(repaired);
+  await failing.observed();
+  const corrections = [{ ...correction, refs: ['earlier-1'] }];
+  const again = await failing.judge(answer('fix', { verdict: 'change', corrections }));
+  assert.deepEqual([again.stage, again.after], ['implement', 'queued']);
+
+  const { store, observed: observe, judge: decide } = await createWorld(repaired);
+  await observe();
+  store.contents.set(`task/${name}`, Buffer.from('{}'));
+  await assert.rejects(decide(answer('keep')), { code: 'snapshot' });
 });
 
 test('an early report is kept, but it neither ends the verification nor leads to a decision', async () => {

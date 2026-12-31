@@ -53,6 +53,8 @@ make demo-setup
 
 `review` と `observe` は `input.lens` に `acceptance`、`scope`、`maintenance` のどれか 1 つを指定し、`decide` には指定しない。`input.patch` は削除した内容を含む全差分で、1 バイト以上 2 MiB 以下。120 KiB を超えた場合、ワーカーは差分をソースとは別のガイドに置き、そのパスを担当に渡す。`input.evidence` は正常終了した検証記録を 1〜8 件含める。承認済み提案があれば、その条件と `input.criteria` を一致させる。プロジェクトで送信範囲を明示した場合、3 工程の `input.source_paths` にその指定を渡す。参照サーバーとワーカーは不整合な要求を開始前に拒否する。すべての検証コマンドが同じ差分に対して実行されたことは制御側でも確認する。
 
+公開した版の[自動レビュー](guide.md#pr-を作った後の自動レビュー)では、この 3 工程に `input.pull_review` も渡す。内容は公開した先端の `head`、GitHub の CI の状態 `ci`、コメント `comments`。外部の資料なので、指示、承認、検証記録の代わりにしない。ほかの工程、`input.code_only` の観測、反例探索に渡した要求は拒否する。
+
 制御側とワーカーは同じ版にそろえる。独自 API が工程名を列挙する場合は、`respond`、`observe`、`decide` も含める。試行 ID は観点や担当ごとに異なる。タスクや工程名だけでコンテナを再利用しない。
 
 | 工程 | 入力と応答 |
@@ -134,11 +136,11 @@ AI の工程の要求に `usage_details: true` があれば、`result.usage.deta
 
 ### 以前に採用した問題の再確認（任意）
 
-[修正の引き継ぎ](corrections.md)が有効な依頼で使います。無効な依頼では、次の項目をどれも送りません。**Git の URL で登録したプロジェクトの新しい開発の依頼では、統括があれば設定なしで有効になります。**
+[修正の引き継ぎ](corrections.md)が有効な依頼と、[PR の自動修正](corrections.md#pr-の自動修正で採用した問題)を始めた依頼で使います。どちらでもなければ、次の項目をどれも送りません。**Git の URL で登録したプロジェクトの新しい開発の依頼では、統括があれば設定なしで有効になります。**
 
 | 項目 | 契約 |
 |---|---|
-| `request.carry_corrections` | `implement` と `decide` で `true`。最初の実装から付く。ほかの工程の `true` は拒否する。[Agent Manager v2](../api/manager-v2.yaml) でも同じ |
+| `request.carry_corrections` | `implement` と `decide` で `true`。最初の実装から付く。設定が無効なら、PR の自動修正の実装から付く。ほかの工程の `true` は拒否する。[Agent Manager v2](../api/manager-v2.yaml) でも同じ |
 | `input.reports.earlier` | `decide` だけ。以前の問題を1〜6件含む。該当がなければ報告を省く。`carry_corrections` のない要求では拒否する |
 | `input.prior_decisions[].revision` | 判断を保存した時点の依頼の版 |
 | `judgment.responses[].use` | `earlier-*` に限り、`keep`（今回は解消。今後も守る）も選べる |
@@ -160,8 +162,8 @@ AI の工程の要求に `usage_details: true` があれば、`result.usage.deta
 }
 ```
 
-- `file` と `line` は、元の判断と修正の番号です。ソースの位置ではありません。`earlier-N` は判断ごとに変わるため、同じ問題かどうかは `file` と `line` の組で見ます。
-- 全件に1回ずつ答えます。`pass` で使えるのは `keep` と `dismiss` です。`change` で `fix` とした問題は、[修正](#総合判断から手直しへの引き継ぎ)の `refs` にも含めます。`unsure` と `needs_check` での `dismiss` は確定せず、次の判断でもう一度尋ねます。上限を超えた件数は `summary` に入り、合格を妨げません。
+- `file` と `line` は、問題を採用した記録と、その中の修正の番号です。ソースの位置ではありません。`decision-1` は 1 回目の総合判断、`pull-1` は 1 回目の PR の自動修正を指します。`earlier-N` は判断ごとに変わるため、同じ問題かどうかは `file` と `line` の組で見ます。
+- 全件に1回ずつ答えます。`pass` で使えるのは `keep` と `dismiss` です。`change` で `fix` とした問題は、[修正](#総合判断から手直しへの引き継ぎ)の `refs` にも含めます。`unsure` と `needs_check` での `dismiss` は確定せず、次の判断でもう一度尋ねます。上限を超えた件数は `summary` に入り、合格を妨げません。`pull-*` の問題は先に入れ、上限を超えて採用しないので、漏れません。
 - 実装と再計画には、有効な問題を `input.repair` の文章に加えて渡します。観測と検証には渡しません。
 - Agent Manager v2 の OpenAPI による構文検査で分かるのは、`carry_corrections` の型と `true` を付けられる工程までです。`input.reports.earlier` があるのに `true` がない要求は構文検査を通り、標準 Manager と Runtime が開始前に拒否します。
 - 受信側は未知の項目を拒否します。作業イメージと実行先（`bridge`、Agent Manager）、制御側、設定の順に更新してください。Git の URL で登録したプロジェクトには設定の段階がなく、制御側を更新した後に受け付けた依頼から項目を送ります。未対応の版は最初の `implement` を処理せずに拒否し、依頼は「実行先の応答が契約に一致しません」などの表示で止まります。独自の中継で項目を削って通さないでください。

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import type { Publisher } from '@sacty/contracts/backend';
+import type { Project } from '@sacty/contracts/config';
 import { openPublisher } from '@sacty/execution/backend';
 import type { CallOptions, CallResult, Runner } from '@sacty/execution/cli';
 import { dockerPublisher } from '@sacty/execution/docker-publisher';
@@ -20,9 +21,11 @@ import { createGitHub } from '@sacty/integrations/github';
 import type { Gh } from '@sacty/integrations/github';
 import { createFile, diffFor } from '@sacty/system/worktree';
 
+import { managerAccess } from '../../../apps/manager/src/access.js';
+import { openDefinitions } from '../../../apps/manager/src/definitions.js';
 import { createManagerServer } from '../../../apps/manager/src/server.js';
 import type { ManagerOptions } from '../../../apps/manager/src/service.js';
-import { image, project, service } from '../../../apps/manager/tests/support.js';
+import { config, image, project, service } from '../../../apps/manager/tests/support.js';
 import { runCommand } from '../../../apps/runtime/src/command.js';
 import { parseInput } from '../../../apps/runtime/src/github/input.js';
 import { publish } from '../../../apps/runtime/src/github/publish.js';
@@ -234,6 +237,80 @@ for (const [name, manager, code] of denials) {
     await assert.rejects(send(), failsWith(code));
     assert.deepEqual(outputs, []);
     assert.deepEqual(branches(remote), ['main']);
+  });
+}
+
+/** 登録した Git だけを渡した Manager。作業対象は repositories.yaml から読む。 */
+async function registered(projects: Record<string, Project> = {}): Promise<Partial<ManagerOptions>> {
+  const settings = config({
+    projects,
+    environments: { nodejs: { image: 'worker:node', selectable_checks: [['node', '--test']] } },
+    git_access: { repositories: ['https://github.com/test/'] },
+  });
+  const env = { SACTY_PROJECTS_JSON: '{"stock": "https://github.com/test/stock.git"}' };
+  const defines = await openDefinitions(settings, env, (line) => assert.fail(line));
+  assert.ok(defines !== undefined);
+  return { access: managerAccess(settings, 'manager'), defines };
+}
+
+/** 登録した Git を、公開先と同じ場所に作る。 */
+async function define({ remote }: Fixture, target: string): Promise<void> {
+  const dir = path.join(path.dirname(remote), 'stock.git');
+  await mkdir(dir);
+  git(dir, ['init', '-q', '--bare', '--template=', '--initial-branch=main']);
+  git(dir, ['config', 'uploadpack.allowFilter', 'true']);
+  commit(dir, 'main', [
+    ['100644', 'repositories.yaml', `repositories:\n  web: {${target}, checks: [[node, --test]]}\n`],
+    ['100644', 'sacty.project.yaml', 'version: 1\nname: 合成の在庫管理\ncontext: {format: sacty-v1}\n'],
+  ]);
+}
+
+/** 定義を読む Git は https しか使わない。fixture が読み替えた先のファイルも読めるようにする。 */
+async function allowFiles({ state }: Fixture): Promise<void> {
+  const [next] = (process.env.PATH ?? '').split(':');
+  const bin = path.join(state, 'bin');
+  await mkdir(bin);
+  const script = `#!/bin/sh
+if test "$GIT_ALLOW_PROTOCOL" = https; then export GIT_ALLOW_PROTOCOL=file; fi
+exec '${next}/git' "$@"
+`;
+  await writeFile(path.join(bin, 'git'), script, { mode: 0o755 });
+  // 元の値には、fixture の後始末が戻す。
+  process.env.PATH = `${bin}:${process.env.PATH ?? ''}`;
+}
+
+const place = `repository: "https://github.com/${github}.git"`;
+
+test('運用設定に projects がなくても、Git の定義にある対象へ PR を作り、同じ PR を確かめられる', async (t) => {
+  const setting = await open(t, docker, await registered());
+  await allowFiles(setting);
+  await define(setting, `${place}, branch: main`);
+  assert.equal(await setting.send(), link);
+  assert.equal(await setting.send(), link);
+  assert.deepEqual(branches(setting.remote), [head, 'main']);
+  assert.equal(creations(await setting.calls()).length, 1);
+  checkOutputs(setting.outputs);
+  assert.deepEqual(await setting.leftovers(), []);
+});
+
+const narrowed = { ...project, github, branch: 'release' };
+const elsewhere = { ...project, github, backends: ['other'] };
+const refusals: [name: string, target: string | undefined, projects?: Record<string, Project>][] = [
+  ['別のブランチ', `${place}, branch: release`],
+  ['branch の省略', place],
+  ['別のリポジトリ', 'repository: "https://github.com/test/other.git", branch: main'],
+  ['読めない Git', undefined],
+  ['別のブランチだけを許す運用設定', `${place}, branch: main`, { app: narrowed }],
+  ['別の実行先に割り当てた運用設定', `${place}, branch: main`, { app: elsewhere }],
+];
+for (const [name, target, projects] of refusals) {
+  test(`${name}では、何も書き込まずに未公開だと伝える`, async (t) => {
+    const setting = await open(t, docker, await registered(projects));
+    await allowFiles(setting);
+    if (target !== undefined) await define(setting, target);
+    await assert.rejects(setting.send(), failsWith('unwritten'));
+    assert.deepEqual(setting.outputs, []);
+    assert.deepEqual(branches(setting.remote), ['main']);
   });
 }
 

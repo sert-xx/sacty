@@ -5,9 +5,12 @@ import { type FormEvent, type RefObject, useEffect, useRef, useState } from 'rea
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { Api } from '@/lib/api';
+import { type CorrectionPath, correctionPath } from '@/lib/publication';
 import { recipientNote } from '@/lib/recipients';
 import type { Catalog, FeedbackMode, Journal, RecallQuery, Recollection, Task } from '@/lib/types';
 import {
+  type CarriedScope,
+  carriedScope,
   decisionSource,
   feedbackHelp,
   feedbackName,
@@ -150,10 +153,12 @@ function FeedbackForm({
   entry,
   modes,
   carries,
+  path,
 }: Shared &
   Opened & {
     modes: [FeedbackMode, ...FeedbackMode[]];
-    carries: boolean | undefined;
+    carries: CarriedScope | undefined;
+    path: CorrectionPath | undefined;
   }) {
   const operation = useOperation();
   const [chosen, setChosen] = useState<string>(modes[0]);
@@ -186,7 +191,7 @@ function FeedbackForm({
     <Fold summary="この記録に追記">
       <form autoComplete="off" onSubmit={submit} className="space-y-3">
         <fieldset disabled={operation.busy} className="min-w-0 space-y-3">
-          <Field label="操作" hint={feedbackHelp(mode, carries)}>
+          <Field label="操作" hint={feedbackHelp(mode, carries, path)}>
             {(props) => (
               <select
                 {...props}
@@ -360,7 +365,8 @@ function RecordView({
           journal={journal}
           entry={entry}
           modes={[first, ...rest]}
-          carries={own ? Boolean(task.carry_corrections) : undefined}
+          carries={own ? carriedScope(task) : undefined}
+          path={own ? correctionPath(task) : undefined}
         />
       )}
       {journal.study_trial && <StudyForm {...shared} journal={journal} entry={entry} />}

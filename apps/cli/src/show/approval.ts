@@ -3,7 +3,7 @@ import { ActionKind, type Candidate, type Detail } from '@sacty/contracts/task';
 import { row, shortDigest } from '../extra/output.js';
 import { exchangeName } from './exchange.js';
 import { splitAnswers } from './labels.js';
-import { awaitsMerge } from './pull.js';
+import { awaitsMerge, isHeld } from './pull.js';
 
 /**
  * What an approval decides, next to the command for it. The overview explains
@@ -30,9 +30,10 @@ export function scopeLines(detail: Detail, place: string): string[] {
 }
 
 /** The version that a person can approve now, either here or on GitHub. */
-function approvable({ actions, source_warning: warning, task }: Detail): Candidate | undefined {
+function approvable(detail: Detail): Candidate | undefined {
+  const { actions, task } = detail;
   const open = task.pr_first === true ? awaitsMerge(task) : actions.includes(ActionKind.accept);
-  return open && !warning ? task.candidate : undefined;
+  return open && !isHeld(detail) ? task.candidate : undefined;
 }
 
 function cautions(detail: Detail): string[] {

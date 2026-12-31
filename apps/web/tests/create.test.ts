@@ -9,9 +9,11 @@ import {
   changeProject,
   check,
   continuedMode,
+  demoNote,
   describeRef,
   type Draft,
   draftNote,
+  environmentOptions,
   isOutdated,
   keepLost,
   type LostChoice,
@@ -77,6 +79,16 @@ const catalog: Catalog = {
   manage: false,
   git_profiles: [],
 };
+/** GitHub につながる stock で、どの実行先でも sample だけがデモ応答を返す設定。 */
+const simulating = (environments: string[], change: Partial<Catalog> = {}): Catalog => ({
+  ...catalog,
+  projects: { stock: project({ github: 'example/stock', pr_first: true, environments }) },
+  backends: {
+    docker: { kind: 'docker', demo: false, demo_environments: ['sample'] },
+    trial: { kind: 'docker', demo: true, demo_environments: ['sample'] },
+  },
+  ...change,
+});
 const direct: Catalog = { ...catalog, orchestrator: '' };
 const draft = (change: Partial<Draft> = {}): Draft => ({ ...blank(), project: 'stock', ...change });
 const input = (change: Partial<Draft>, settings = catalog) => {
@@ -237,6 +249,9 @@ test('デモは、開発を依頼できるデモ用の実行先があるとき�
   assert.deepEqual([demo.project, demo.backend, demo.mode], ['stock', 'trial', 'quick']);
   assert.equal(check(demo, settle(catalog, demo)), null);
   assert.equal(sample({ ...catalog, backends: { docker: { kind: 'docker', demo: false } } }), null);
+  // デモ用の実行先でも、作業環境が実際の AI を使うなら、デモとして始めさせない。
+  assert.equal(sample(simulating(['node'])), null);
+  assert.equal(sample(simulating(['sample']))?.backend, 'docker');
 });
 
 const codex = { provider: 'codex', auth: 'subscription' } as const;
@@ -268,9 +283,15 @@ test('AI を呼び出さない種類とデモ応答では、実際の AI に送�
   assert.equal(sending([codex], { mode: 'inspect' }), '');
   assert.equal(sending([codex], { project: 'warehouse', mode: 'prepare' }), '');
   assert.equal(sending([codex], { backend: 'trial' }), '');
-  // 作業環境のイメージに代わると、デモ用の実行先でも実際の AI に送り得る。
+  // 作業環境のイメージに代わると、デモ用の実行先でも実際の AI に送る。
   const replaced = sending([codex], { project: 'warehouse', backend: 'trial' });
-  assert.match(replaced, /^デモ用でない作業環境では、AI の送信先は Codex/);
+  assert.match(replaced, /^AI の送信先は Codex/);
+
+  const mixed = simulating(['node', 'sample'], { recipients: [codex] });
+  const note = (change: Partial<Draft>) => sendNote(mixed, settle(mixed, draft(change)));
+  assert.match(note({}), /^デモ応答で動く場合を除き、AI の送信先は Codex/);
+  assert.match(note({ environment: 'node' }), /^AI の送信先は Codex/);
+  assert.equal(note({ environment: 'sample' }), '');
 });
 
 test('運用設定のプロジェクトへは、見せた送信先を添え、AI を呼び出さない依頼には付けない', () => {
@@ -1167,30 +1188,115 @@ test('範囲が長くて省くときは、加わった指定と残りの件数�
 
 test('承認の前に PR を自動で作る依頼では、作成先と承認の場所を送る前に示す', () => {
   const stock = project({ github: 'example/stock', pr_first: true });
-  const permitted = { ...catalog, projects: { ...catalog.projects, stock } };
-  const note = (change: Partial<Draft>, settings: Catalog = permitted) =>
+  const connected = { ...catalog, projects: { ...catalog.projects, stock } };
+  const note = (change: Partial<Draft>, settings: Catalog = connected) =>
     draftNote(settings, settle(settings, draft(change)));
   for (const mode of ['ask', 'plan', 'quick', 'auto']) {
     assert.match(note({ mode }), /承認を待たずに example\/stock にドラフト PR を自動で作成.*GitHub.*マージ/);
   }
-  // コードを変えない種類と、許可のないプロジェクトでは、書き込むように見せない。
+  // コードを変えない種類と、サーバーが自動の作成を示さないプロジェクトでは、書き込むように見せない。
   assert.equal(note({ mode: 'research' }), '');
   assert.equal(note({ mode: 'inspect' }), '');
   assert.equal(note({ mode: 'plan' }, catalog), '');
   assert.equal(note({ project: 'removed', mode: 'plan' }), '');
 });
 
-test('作業対象が決まらない間は許可された場合に限ると示し、決まればその対象の扱いだけを示す', () => {
+const automatic = /ドラフト PR を自動で作成します/;
+const conditional =
+  /ドラフト PR を自動で作成します.*ただし、.*自動では作成しないことがあります。作業環境を指定すると/;
+const never = /デモ応答を使います.*ドラフト PR は自動では作成しません。$/;
+
+test('デモ応答で動くかは、実行先ではなく実際に使う作業環境で決め、PR を自動で作るかを示す', () => {
+  const notes = (environments: string[], change: Partial<Draft> = {}) => {
+    const settings = simulating(environments);
+    const plan = settle(settings, draft({ mode: 'plan', ...change }));
+    return [demoNote(plan), draftNote(settings, plan)];
+  };
+  const created = (values: string[]) => {
+    assert.equal(values[0], '');
+    assert.match(values[1], automatic);
+    assert.doesNotMatch(values[1], /デモ応答/);
+  };
+  const simulated = (values: string[]) => {
+    assert.match(values[0], never);
+    assert.equal(values[1], '');
+  };
+  created(notes([]));
+  simulated(notes([], { backend: 'trial' }));
+  // 作業環境のイメージは、どちらの向きにも実行先のものに代わる。
+  for (const backend of ['docker', 'trial']) {
+    created(notes(['node'], { backend }));
+    simulated(notes(['sample'], { backend }));
+    // 自動選択では受付後に決まるので条件を添え、指定すればその作業環境の扱いだけを示す。
+    const open = notes(['node', 'sample'], { backend });
+    assert.equal(open[0], '');
+    assert.match(open[1], conditional);
+    created(notes(['node', 'sample'], { backend, environment: 'node' }));
+    simulated(notes(['node', 'sample'], { backend, environment: 'sample' }));
+  }
+  // デモ用の実行先で作業環境を選ぶ間は、候補がどれも実際の AI を使っていても決まらない。
+  assert.match(notes(['node', 'go'], { backend: 'trial' })[1], conditional);
+  created(notes(['node', 'go']));
+  // コードを変えない依頼では、PR に触れない。
+  const asked = notes(['sample'], { mode: 'research' });
+  assert.match(asked[0], /デモ応答を使います/);
+  assert.doesNotMatch(asked.join(''), /PR/);
+});
+
+test('作業環境の選択肢で、今の実行先ではデモ応答を使うものを見分けられる', () => {
+  const settings = simulating(['node', 'sample']);
+  const options = (change: Partial<Draft>) => environmentOptions(settings, settle(settings, draft(change)));
+  assert.deepEqual(options({}), [
+    ['', '自動選択'],
+    ['node', 'node'],
+    ['sample', 'sample（デモ応答）'],
+  ]);
+  assert.deepEqual(options({ environment: 'gone' })[0], ['gone', 'gone（今は使えません）']);
+});
+
+test('登録したプロジェクトでも、今の実行先でデモ応答だけになる対象を、PR を作る対象に挙げない', () => {
+  const { backends } = simulating([]);
+  const settings: Catalog = { ...registered, backends };
+  const preview = shop(['api', 'web'], {
+    environments: { api: ['sample'], web: ['node', 'sample'] },
+    pr_first: { api: 'example/shop-api', web: 'example/shop-web' },
+  });
+  const notes = (change: Partial<Draft>) => {
+    const value = draft({ project: 'shop', request: '直す', mode: 'plan', ...change });
+    const plan = settle(settings, value, undefined, preview);
+    return [demoNote(plan), draftNote(settings, plan)];
+  };
+  const [, open] = notes({});
+  assert.match(open, /GitHub の作業対象（web）に決まると/);
+  assert.match(open, conditional);
+  assert.match(notes({ target: 'web' })[1], conditional);
+  for (const change of [{ target: 'api' }, { target: 'web', environment: 'sample' }]) {
+    const [simulated, drafting] = notes(change);
+    assert.match(simulated, never);
+    assert.equal(drafting, '');
+  }
+  // デモ用の実行先でも、実際の AI を使う作業環境を指定すれば PR ができる。
+  const [simulated, drafting] = notes({ target: 'web', environment: 'node', backend: 'trial' });
+  assert.equal(simulated, '');
+  assert.match(drafting, automatic);
+  assert.doesNotMatch(drafting, /デモ応答/);
+});
+
+test('作業対象が決まらない間は PR を作る対象の名前を示し、決まればその対象の扱いだけを示す', () => {
   const preview = shop(['api', 'web'], { pr_first: { web: 'Example/shop-web' } });
   const note = (change: Partial<Draft>, shown: ProjectPreview | undefined = preview) =>
     draftNote(registered, settleShop({ request: '直す', mode: 'plan', ...change }, shown).plan);
-  assert.match(note({}), /^作業対象が決まっていません。.*リポジトリに決まった場合に限り.*PR を自動で作成/);
+  assert.match(note({}), /^作業対象が決まっていません。GitHub の作業対象（web）に決まると、.*PR を自動で作成/);
   assert.match(note({ target: 'web' }), /承認を待たずに Example\/shop-web にドラフト PR を自動で作成/);
-  assert.doesNotMatch(note({ target: 'web' }), /決まっていません|限り/);
+  assert.doesNotMatch(note({ target: 'web' }), /決まっていません|決まると/);
+  // 運用者の許可が別に要るようには示さない。
+  for (const target of ['', 'web']) assert.doesNotMatch(note({ target }), /運用者|許可|デモ/);
   assert.equal(note({ target: 'api' }), '');
-  // 登録したプロジェクトの相談は提案までで終わる。許可された対象がなければ、何も示さない。
+  // 登録したプロジェクトの相談は提案までで終わる。書き込む対象を選べなければ、何も示さない。
   assert.equal(note({ mode: 'ask', target: 'web' }), '');
   assert.equal(note({}, shop(['api', 'web'])), '');
+  const { pr_first } = preview;
+  assert.equal(note({}, shop(['api', 'web', 'docs'], { pr_first, faults: { web: fault } })), '');
 });
 
 test('最初の画面に入力欄・送信・デモを出し、インラインのスタイルを使わない', () => {
@@ -1228,6 +1334,10 @@ test('最初の画面に入力欄・送信・デモを出し、インライン�
   const warned = render([], { ...catalog, projects: { stock: drafting } });
   const [, warning = ''] = /<p id="([^"]+)"[^>]*>[^<]*example\/stock にドラフト PR/.exec(warned) ?? [];
   assert.ok(warning && warned.includes(`aria-describedby="${warning}"`), warned);
+  // デモでは、PR が自動でできないことを同じ場所で伝える。
+  const tried = render([], simulating(['sample']));
+  const [, trial = ''] = /<p id="([^"]+)"[^>]*>実行先か作業環境がデモ応答を使います/.exec(tried) ?? [];
+  assert.ok(trial && tried.includes(`aria-describedby="${trial}"`), tried);
   const child = render(['a@1']);
   assert.match(child, /この成果から依頼/);
   assert.match(child, /<select[^>]*name="project"[^>]* disabled=""/);

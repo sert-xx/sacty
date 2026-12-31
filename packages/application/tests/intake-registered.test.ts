@@ -243,6 +243,25 @@ test('a registered project is fixed with its definition, guidance and target', a
   });
 });
 
+test('a change of a registered target becomes a draft, but no question about it does', async () => {
+  const { intake, store } = createWorld();
+  const task = await intake.create(change, 'change', requester);
+  assert.deepEqual([task.github, task.pr_first], ['example/shop', true]);
+  assert.match(store.events.at(-1)?.detail ?? '', /example\/shop へドラフト PR/);
+
+  const others: NewInput[] = [
+    question,
+    // It reads the code, but gets no environment for a change.
+    { ...question, target: 'web' },
+    { project: 'sacty', title: '環境の確認', mode: 'prepare' },
+  ];
+  for (const [i, input] of others.entries()) {
+    const other = await intake.create(input, `other-${i}`, requester);
+    assert.equal('pr_first' in other, false, JSON.stringify(input));
+    assert.doesNotMatch(store.events.at(-1)?.detail ?? '', /ドラフト PR/);
+  }
+});
+
 test('a survey is about the selected target and never picks one of several', async () => {
   const { config, deps, intake, projects, reads, store } = createWorld();
   // A survey asks no agent, so it needs no login.

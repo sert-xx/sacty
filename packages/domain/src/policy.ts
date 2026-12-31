@@ -29,6 +29,7 @@ export {
   adoptedProblems,
   decisionRef,
   openProblems,
+  problemRef,
   problemsToAsk,
   problemsToHandOver,
   retractedVersion,

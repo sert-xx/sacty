@@ -89,7 +89,13 @@ export interface CatalogProject {
 
 export interface CatalogBackend {
   kind: Backend['kind'];
+  /** Whether its own image only answers with fixed examples. */
   demo: boolean;
+  /**
+   * The environments that only answer with fixed examples here. The image of an
+   * environment replaces that of the backend. Absent without any.
+   */
+  demo_environments?: string[];
 }
 
 /**
