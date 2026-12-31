@@ -150,9 +150,27 @@ export interface Reconsideration {
   reason: string;
 }
 
+/** What the summary of a revision tells, for a display in another language. */
+export interface RevisedFacts {
+  /** The revision with which a person last sent a version back. */
+  revision: number;
+  /** With `unknown`, a version could not be confirmed, so nothing is known about the changes. */
+  comparison: 'same' | 'different' | 'unknown';
+  /** An earlier request. The current version has the content that this one was about. */
+  restored?: number;
+  /**
+   * The results for the current version: there are none, they were `renewed` after the
+   * request, or `kept` from before it. Absent if the comparison is unknown.
+   */
+  checks?: 'none' | 'renewed' | 'kept';
+}
+
 /** How the current version differs from the one that a person last sent back. */
 export interface Revised {
+  /** In Japanese. The CLI and earlier clients show it as it is. */
   summary: string;
+  /** Absent from an earlier service. */
+  facts?: RevisedFacts;
   changed?: string[];
   /** Files that match the base again. */
   dropped?: string[];

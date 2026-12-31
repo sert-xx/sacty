@@ -200,9 +200,28 @@ test('a revision is related to the version that a person sent back', async () =>
   assert.deepEqual(await describeRevision(deps, task), {
     summary:
       '修正依頼（r5）時の版から変わったファイル 2 件、差分から外れたファイル 1 件。今の版の検証結果はありません。',
+    facts: { revision: 5, comparison: 'different', checks: 'none' },
     changed: ['a', 'e'],
     dropped: ['b'],
   });
+});
+
+test('the facts of a revision tell whether the checks ran after the request', async () => {
+  const { deps, task, altered } = await revisedTask({ a: file('1') }, { a: file('2') });
+  const { candidate } = task;
+  assert.ok(candidate);
+  const cases = [
+    [6, 'renewed', '依頼後に検証を実行しました。'],
+    [5, 'kept', '再検証はせず、依頼前の検証結果を使っています。'],
+  ] as const;
+  for (const [revision, checks, note] of cases) {
+    const passed = [check('ok')];
+    const [verification] = verify('verify', revision, candidate, passed);
+    const verified = altered((next) => Object.assign(next, { checks: passed, verifications: [verification] }));
+    const revised = await describeRevision(deps, verified);
+    assert.deepEqual(revised?.facts, { revision: 5, comparison: 'different', checks });
+    assert.ok(revised?.summary.endsWith(note), note);
+  }
 });
 
 test('an unchanged or restored version is named as such', async () => {
@@ -213,11 +232,14 @@ test('an unchanged or restored version is named as such', async () => {
   const unchanged = await describeRevision(deps, same);
   assert.match(unchanged?.summary ?? '', /と同じ内容です/);
   assert.equal(unchanged?.changed, undefined);
+  assert.deepEqual(unchanged?.facts, { revision: 5, comparison: 'same', checks: 'none' });
 
   const again = altered(({ sent_back }) =>
     sent_back!.unshift({ revision: 3, candidate_id: 'first', digest: candidate.digest }),
   );
-  assert.match((await describeRevision(deps, again))?.summary ?? '', /以前の修正依頼（r3）時の版と同じ内容/);
+  const restored = await describeRevision(deps, again);
+  assert.match(restored?.summary ?? '', /以前の修正依頼（r3）時の版と同じ内容/);
+  assert.deepEqual(restored?.facts, { revision: 5, comparison: 'different', restored: 3, checks: 'none' });
 });
 
 test('a revision without its originals claims no difference', async () => {
@@ -227,6 +249,7 @@ test('a revision without its originals claims no difference', async () => {
   for (const unknown of [paths, task]) {
     const revised = await describeRevision(deps, unknown);
     assert.match(revised?.summary ?? '', /確認できないため/);
+    assert.deepEqual(revised?.facts, { revision: 5, comparison: 'unknown' });
     assert.equal(revised?.changed, undefined);
   }
   await assert.rejects(describeRevision(failing, task), { code: 'database' });
