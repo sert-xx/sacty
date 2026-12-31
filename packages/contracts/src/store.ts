@@ -77,7 +77,7 @@ const messages = {
   directory: '状態の保存先には権限 0700 の専用ディレクトリを使用してください',
   // An empty place says nothing about the tasks that somebody is looking for.
   absent:
-    '指定した保存先に Sacty v2 の履歴がありません。新しい履歴は作っていません。-state、-config、-driver、-dsn-ref と SACTY_V2_ で始まる環境変数が、serve を動かしたときと同じか確認してください',
+    '指定した保存先に Sacty の履歴がありません。新しい履歴は作っていません。-state、-config、-driver、-dsn-ref と SACTY_V2_ で始まる環境変数が、serve を動かしたときと同じか確認してください',
   // Existing data was left alone, not lost.
   storage:
     '保存先に、この版が作成したと確認できないデータがあります。内容は変更していません。新しく始める場合は、ほかと共有しない空のディレクトリまたは DB を指定してください。使用中の保存先の場合は、版の違い、リンク、破損を確認してください',

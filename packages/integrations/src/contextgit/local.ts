@@ -34,9 +34,9 @@ const globalArgs = [
 ];
 
 const identity: NodeJS.ProcessEnv = {
-  GIT_AUTHOR_NAME: 'Sacty v2',
+  GIT_AUTHOR_NAME: 'Sacty',
   GIT_AUTHOR_EMAIL: 'sacty-v2@example.invalid',
-  GIT_COMMITTER_NAME: 'Sacty v2',
+  GIT_COMMITTER_NAME: 'Sacty',
   GIT_COMMITTER_EMAIL: 'sacty-v2@example.invalid',
 };
 

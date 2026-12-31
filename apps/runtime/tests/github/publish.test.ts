@@ -36,6 +36,10 @@ test('an approved change becomes a draft on its own branch', async (t) => {
   assert.equal(git(remote, ['rev-parse', head]), published);
   assert.equal(git(remote, ['rev-parse', `${head}^`]), base);
   assert.equal(git(remote, ['log', '-1', '--format=%B', head]), approved.message);
+  // Only the name is for people. The address is an identifier and keeps its version.
+  const identity = 'Sacty <sacty-v2@example.invalid>';
+  const people = git(remote, ['log', '-1', '--format=%an <%ae>|%cn <%ce>', head]);
+  assert.equal(people, `${identity}|${identity}`);
   const changes = git(remote, ['diff', '--name-status', base, head]);
   assert.equal(changes, 'M\tsrc/a\nA\tsrc/new file');
   assert.equal(git(remote, ['show', `${head}:src/a`]), 'two');

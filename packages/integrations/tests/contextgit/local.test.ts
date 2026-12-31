@@ -167,6 +167,9 @@ test('a change is saved only as previewed and only on the displayed commit', asy
   assert.equal(git(dir, ['rev-parse', 'main']), saved.commit);
   assert.equal(git(dir, ['rev-parse', 'main^']), head);
   assert.equal(git(dir, ['diff', '--name-only', head, 'main']), preview.path);
+  const identity = 'Sacty <sacty-v2@example.invalid>';
+  const people = git(dir, ['log', '-1', '--format=%an <%ae>|%cn <%ce>', 'main']);
+  assert.equal(people, `${identity}|${identity}`);
   await assert.rejects(contexts.edit(current, confirmed), failsWith('conflict'));
 
   const after = await load(fixture);

@@ -44,7 +44,7 @@ const gitConfig = [
   'protocol.https.allow=always',
   // Maintenance could outlive the command and the directory.
   'maintenance.auto=false',
-  'user.name=Sacty v2',
+  'user.name=Sacty',
   'user.email=sacty-v2@example.invalid',
 ].flatMap((setting) => ['-c', setting]);
 
