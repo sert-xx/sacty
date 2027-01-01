@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ExternalReview, PullSnapshot, ReviewAnalysis } from '@sacty/contracts/reviews';
-import { applyAnalysis, changedLines, reviewKey, reviewPass, revisionOf } from '../src/reviews/assessment.js';
+import type { ExternalReview, PullSnapshot, ReviewAnalysis, ReviewFinding } from '@sacty/contracts/reviews';
+import {
+  applyAnalysis,
+  changedLines,
+  reviewInput,
+  reviewKey,
+  reviewPass,
+  revisionOf,
+} from '../src/reviews/assessment.js';
 import { assessChange } from '../src/reviews/risk.js';
+import { isResult } from '../src/job/wire.js';
 
 const review: ExternalReview = { github: 'org/repo', number: 5, rounds: [] };
 const patch = '@@ -1,2 +1,2 @@\n context\n-old\n+wrong\n@@ -18,0 +19,1 @@\n+more';
@@ -145,5 +153,188 @@ test('even a withdrawn or rejected observation keeps its publication record on a
     assert.equal(latest.findings.length, 1);
     assert.equal(latest.findings[0].posted, '42');
     assert.equal(latest.findings[0].state, 'open');
+  }
+});
+
+function partialReview(path = observation.path, quote = 'clamp(round(value))', twice = false) {
+  const before = revisionOf(snapshot, 1);
+  before.summary = 'two symptoms';
+  before.findings = [
+    {
+      ...observation,
+      fact: 'negative and rounded',
+      id: 'old',
+      since: 1,
+      posted: '42',
+      state: 'waiting',
+      why: 'changed',
+    },
+  ];
+  if (twice) before.findings.push({ ...before.findings[0], id: 'other', state: 'open', posted: '43' });
+  const packet = {
+    ...snapshot,
+    head: 'e'.repeat(40),
+    files: [{ path, patch: '@@ -1 +1 @@\n-wrong\n+clamp(round(value))' }],
+  };
+  const round = revisionOf(packet, 2);
+  const thread = { ...review, rounds: [before, round] };
+  const fresh = { path, line: 1, quote, fact: '0.75 becomes 0', impact: 'balance too low' };
+  applyAnalysis(thread, packet, { ...analysis, observations: [fresh] });
+  const { candidates } = JSON.parse(reviewInput(thread, packet).context) as { candidates: ReviewFinding[] };
+  const next = candidates.at(-1);
+  assert.ok(next);
+  const id = next.id;
+  const carry = { id: 'old', state: 'open', why: 'clamping fixed, rounding remains', evidence_id: id } as const;
+  const duplicate = { id, state: 'duplicate', why: 'same remaining issue' } as const;
+  const finish = (...decisions: ReviewAnalysis['decisions']) =>
+    applyAnalysis(thread, packet, { ...analysis, decisions });
+  return { before, round, thread, packet, fresh, carry, duplicate, finish };
+}
+
+test('a partial fix carries only the current evidence under the previously posted id', () => {
+  const { before, round, thread, packet, fresh, carry, duplicate, finish } = partialReview();
+  finish(carry, duplicate);
+  assert.deepEqual(round.findings[0], {
+    ...fresh,
+    id: 'old',
+    state: 'open',
+    why: carry.why,
+    since: 1,
+    posted: '42',
+  });
+  assert.equal(round.findings[1].state, 'duplicate');
+  assert.equal(before.findings[0].fact, 'negative and rounded');
+  const fixed = { ...packet, head: 'f'.repeat(40), files: [] };
+  const last = revisionOf(fixed, 3);
+  thread.rounds.push(last);
+  applyAnalysis(thread, fixed, analysis);
+  applyAnalysis(thread, fixed, {
+    ...analysis,
+    decisions: [{ id: 'old', state: 'fixed', why: 'verified both' }],
+  });
+  assert.deepEqual(
+    last.findings.map((f) => [f.id, f.posted, f.state]),
+    [['old', '42', 'fixed']],
+  );
+});
+
+test('replacing a quote requires one explicit reference and a unique ruling for each side', () => {
+  for (const mode of [
+    'absent',
+    'stale',
+    'unknown',
+    'unrelated',
+    'missing',
+    'ambiguous',
+    'reused',
+    'conflicting',
+    'omitted',
+  ]) {
+    const { before, round, carry, duplicate, finish } = partialReview(
+      mode === 'unrelated' ? 'other.ts' : undefined,
+      mode === 'stale' ? 'not on this line' : undefined,
+      mode === 'reused',
+    );
+    if (mode === 'omitted') before.findings[0].omitted = 'leave it';
+    const reference = mode === 'absent' ? '' : mode === 'unknown' ? 'missing' : carry.evidence_id;
+    finish(
+      { ...carry, evidence_id: reference },
+      ...(mode === 'missing' ? [] : [duplicate]),
+      ...(mode === 'ambiguous' ? [duplicate] : []),
+      ...(mode === 'reused' ? [{ ...carry, id: 'other' }] : []),
+      ...(mode === 'conflicting' ? [carry] : []),
+    );
+    assert.equal(round.findings[0].state, 'waiting', mode);
+    assert.equal(round.findings[0].quote, 'wrong', mode);
+    assert.equal(round.findings[0].posted, '42', mode);
+    assert.equal(round.risk?.level, 'unknown', mode);
+  }
+});
+
+test('conflicting rulings cannot turn a cited finding into another post or hide unrelated findings', () => {
+  for (const path of [observation.path, 'other.ts']) {
+    const { round, carry, duplicate, finish } = partialReview(path);
+    finish(carry, { ...duplicate, state: 'open' });
+    assert.equal(round.findings[0].state, 'waiting');
+    assert.equal(round.findings[1].state, path === observation.path ? 'waiting' : 'open');
+  }
+});
+
+test('review results accept both the earlier format and explicit evidence ids, not unstructured references', () => {
+  const result = (extra: object) =>
+    isResult({
+      usage: { input_tokens: 2, output_tokens: 1 },
+      analysis: { ...analysis, decisions: [{ id: 'a', state: 'open', why: 'still present', ...extra }] },
+    });
+  assert.ok(result({}));
+  assert.ok(result({ evidence_id: '' }));
+  assert.ok(result({ evidence_id: 'current' }));
+  assert.equal(result({ evidence_id: ['current'] }), false);
+});
+
+test('contradictory links cannot clear a previous finding or make the new evidence postable', () => {
+  for (const conflict of ['fixed', 'duplicate', 'repeated', 'omitted']) {
+    const { before, round, carry, duplicate, finish } = partialReview();
+    if (conflict === 'omitted') before.findings[0].omitted = 'skip this thread';
+    if (conflict === 'fixed') finish({ ...carry, state: 'fixed' }, duplicate);
+    else
+      finish(
+        { ...carry, state: conflict === 'duplicate' ? 'duplicate' : 'open' },
+        ...(conflict === 'repeated' ? [carry] : []),
+        { ...duplicate, state: 'open' },
+      );
+    assert.equal(round.findings[0].state, 'waiting', conflict);
+    assert.ok(!round.findings.some((f) => f.state === 'open' && !f.omitted), conflict);
+    assert.equal(round.risk?.level, 'unknown');
+  }
+});
+
+test('an observation held for a conflict can be used only if verified again this round', () => {
+  for (const repeat of [true, false]) {
+    const { thread, packet, fresh, carry, duplicate, finish } = partialReview();
+    finish(carry, { ...duplicate, state: 'open' });
+    const next = revisionOf(packet, 3);
+    thread.rounds.push(next);
+    applyAnalysis(thread, packet, { ...analysis, observations: repeat ? [fresh] : [] });
+    applyAnalysis(thread, packet, { ...analysis, decisions: [carry, duplicate] });
+    assert.equal(next.findings[0].state, repeat ? 'open' : 'waiting');
+    assert.equal(next.findings[0].posted, '42');
+    assert.equal(next.findings[0].quote, repeat ? fresh.quote : 'wrong');
+  }
+});
+
+test('the explicit evidence takes precedence over a different line matching the old quote', () => {
+  const { before, carry, duplicate, fresh } = partialReview();
+  const packet = {
+    ...snapshot,
+    head: 'e'.repeat(40),
+    files: [{ path: observation.path, patch: '@@ -1 +1,2 @@\n-wrong\n+clamp(round(value))\n+wrong' }],
+  };
+  before.findings[0].line = 1;
+  const next = revisionOf(packet, 2);
+  const thread = { ...review, rounds: [before, next] };
+  applyAnalysis(thread, packet, { ...analysis, observations: [fresh] });
+  applyAnalysis(thread, packet, { ...analysis, decisions: [carry, duplicate] });
+  assert.equal(next.findings[0].state, 'open');
+  assert.equal(next.findings[0].quote, fresh.quote);
+  assert.equal(next.findings[0].line, 1);
+});
+
+test('a new contradiction cannot silently inherit a fixed verdict on the same commit', () => {
+  for (const linked of [true, false]) {
+    const { before, packet, fresh, carry, duplicate } = partialReview();
+    const settled = revisionOf(packet, 2);
+    settled.summary = 'believed fixed';
+    settled.findings = [{ ...before.findings[0], state: 'fixed' }];
+    const next = revisionOf(packet, 3);
+    const thread = { ...review, rounds: [settled, next] };
+    applyAnalysis(thread, packet, { ...analysis, observations: [fresh] });
+    applyAnalysis(thread, packet, {
+      ...analysis,
+      decisions: [{ ...carry, evidence_id: linked ? duplicate.id : '' }, duplicate],
+    });
+    assert.equal(next.findings[0].state, 'waiting');
+    assert.equal(next.findings[0].posted, '42');
+    assert.equal(next.risk?.level, 'unknown');
   }
 });

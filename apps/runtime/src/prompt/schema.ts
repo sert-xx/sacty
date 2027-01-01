@@ -155,7 +155,7 @@ const analysis = object({
   summary: text,
   perspectives: list(object({ name: oneOf(...specialties), reason: text })),
   observations: list(object({ path: text, line: integer, quote: text, fact: text, impact: text })),
-  decisions: list(object({ id: text, state: oneOf(...dispositions), why: text })),
+  decisions: list(object({ id: text, state: oneOf(...dispositions), why: text, evidence_id: text })),
   risk: object({ level: oneOf(...riskLevels), impact: text, evidence: text, gaps: texts, check: text }),
 });
 

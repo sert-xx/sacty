@@ -78,12 +78,12 @@ function anchored<T extends CandidateFinding>(item: T, lines: ReturnType<typeof 
   const matches = [...(lines.get(item.path) ?? [])].filter(([, text]) => text.trim() === item.quote.trim());
   return matches.length === 1 ? { ...item, line: matches[0][0] } : item;
 }
-function candidates(review: ExternalReview, packet: PullSnapshot): ReviewFinding[] {
-  const last = lastAssessment(review);
-  const lines = changedLines(packet.files);
+function candidates(review: ExternalReview, lines: ReturnType<typeof changedLines>) {
+  const previous = new Map(lastAssessment(review)?.findings.map((item) => [item.id, item]));
+  const observed = new Set<string>();
   const findings = new Map<string, ReviewFinding>();
   const identity = new Map<string, string>();
-  for (const item of last?.findings ?? []) {
+  for (const item of previous.values()) {
     if (
       !item.posted &&
       !item.omitted &&
@@ -100,11 +100,12 @@ function candidates(review: ExternalReview, packet: PullSnapshot): ReviewFinding
       const key = fingerprint(item);
       const id = identity.get(key) ?? key,
         old = findings.get(id);
+      const valid = checked(item, lines);
+      if (valid) observed.add(id);
       if (old) {
-        if (checked(item, lines) && !checked(old, lines)) findings.set(id, { ...old, ...item });
+        if (valid && !checked(old, lines)) findings.set(id, { ...old, ...item });
         continue;
       }
-      const valid = checked(item, lines);
       findings.set(id, {
         ...item,
         id,
@@ -114,7 +115,17 @@ function candidates(review: ExternalReview, packet: PullSnapshot): ReviewFinding
       });
     }
   }
-  return [...findings.values()];
+  return { items: [...findings.values()], observed, previous };
+}
+
+function decisionContext(review: ExternalReview, packet: PullSnapshot) {
+  const lines = changedLines(packet.files);
+  const { items, observed, previous } = candidates(review, lines);
+  return items.map((item) => ({
+    ...item,
+    observed: observed.has(item.id),
+    current_line: checked(previous.get(item.id) ?? item, lines),
+  }));
 }
 
 export function reviewInput(review: ExternalReview, packet: PullSnapshot): ReviewAssignment {
@@ -129,7 +140,7 @@ export function reviewInput(review: ExternalReview, packet: PullSnapshot): Revie
     previous: previous && { head: previous.head, base: previous.base, findings: previous.findings },
     ...(pass === 'decision'
       ? {
-          candidates: candidates(review, packet),
+          candidates: decisionContext(review, packet),
           reports: round.observations.map(({ summary, risk }) => ({ summary, risk })),
         }
       : {}),
@@ -151,6 +162,51 @@ export function validateAnalysis(result: ReviewAnalysis): void {
     throw new Error('各説明を空にせず、根拠と影響を短い文で記述してください');
 }
 
+/** Only the decision can connect a previous issue with an observation in this round. */
+function decideEvidence(
+  { items, previous, observed }: ReturnType<typeof candidates>,
+  decisions: ReviewAnalysis['decisions'],
+  lines: ReturnType<typeof changedLines>,
+) {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const byFinding = Map.groupBy(decisions, (d) => d.id);
+  const claims = Map.groupBy(decisions, (d) => d.evidence_id);
+  const unique = (id: string) => {
+    const group = byFinding.get(id);
+    return group?.length === 1 ? group[0] : undefined;
+  };
+  const carried = new Map<string, CandidateFinding>();
+  const disputed = new Set<string>();
+  for (const decision of decisions) {
+    if (!decision.evidence_id) continue;
+    const old = previous.get(decision.id);
+    const source = byId.get(decision.evidence_id);
+    if (!old || !source || old.path !== source.path) continue;
+    const ruling = unique(source.id);
+    // A conflicting ruling is not permission to post another comment, even after a human skip.
+    if (ruling?.state === 'open' && !source.posted && !source.omitted) disputed.add(source.id);
+    if (
+      decision.state !== 'open' ||
+      !unique(old.id) ||
+      old.omitted ||
+      (old.state !== 'open' && old.state !== 'waiting') ||
+      checked(old, lines) ||
+      ruling?.state !== 'duplicate' ||
+      ruling.evidence_id ||
+      claims.get(source.id)?.length !== 1 ||
+      !observed.has(source.id) ||
+      source.state !== 'waiting' ||
+      source.omitted ||
+      source.posted
+    )
+      continue;
+    const { path, line, quote, fact, impact } = source;
+    carried.set(old.id, { path, line, quote, fact, impact });
+  }
+  const contested = (id: string) => byFinding.get(id)?.some((d) => d.state === 'open' || !!d.evidence_id);
+  return { carried, disputed, unique, contested };
+}
+
 /** A missing or ambiguous ruling remains visible. Never turn an observation failure into a clean review. */
 export function applyAnalysis(review: ExternalReview, packet: PullSnapshot, analysis: ReviewAnalysis): boolean {
   validateAnalysis(analysis);
@@ -167,11 +223,17 @@ export function applyAnalysis(review: ExternalReview, packet: PullSnapshot, anal
   const unchanged = previous?.head === round.head && previous.base === round.base;
   const gaps = [...round.omissions, ...round.observations.flatMap((r) => r.risk.gaps)];
   if (round.ci !== 'success') gaps.push('CI の成功を確認できません');
-  round.findings = candidates(review, packet).map((item) => {
+  const group = candidates(review, lines);
+  const { carried, disputed, unique, contested } = decideEvidence(group, analysis.decisions, lines);
+  round.findings = group.items.map((item) => {
     if (item.omitted || (item.state === 'unsupported' && !item.posted)) return item;
-    if (item.state === 'fixed' && unchanged) return item;
-    const decisions = analysis.decisions.filter((d) => d.id === item.id);
-    const d = decisions[0];
+    if (item.state === 'fixed' && unchanged) {
+      return contested(item.id)
+        ? { ...item, state: 'waiting', why: '前回の解消判定と今回の判断が一致しません' }
+        : item;
+    }
+    const d = unique(item.id);
+    const evidence = carried.get(item.id) ?? item;
     if (
       d?.state === 'fixed' &&
       (packet.unreadable?.includes(item.path) ||
@@ -181,14 +243,15 @@ export function applyAnalysis(review: ExternalReview, packet: PullSnapshot, anal
       return { ...item, state: 'waiting', why: '対象ファイルの変更を確認できないため解消待ちです' };
     }
     if (
-      decisions.length !== 1 ||
+      disputed.has(item.id) ||
+      (!!d?.evidence_id && !carried.has(item.id)) ||
       !d ||
       (d.state === 'fixed' && ((unchanged && item.state !== 'fixed') || item.since === review.rounds.length)) ||
-      (d.state === 'open' && !checked(item, lines))
+      (d.state === 'open' && !checked(evidence, lines))
     ) {
       return { ...item, state: 'waiting', why: '根拠または判断を一意に確認できません' };
     }
-    return { ...item, ...d };
+    return { ...item, ...evidence, state: d.state, why: d.why };
   });
   if (round.findings.some((f) => f.state === 'waiting' || f.state === 'unsupported'))
     gaps.push('照合できない指摘があります');

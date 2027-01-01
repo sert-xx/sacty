@@ -90,6 +90,7 @@ test('今の仕様書の版で加わった項目と、切り替えるときの�
     '`422 not_dispatched`',
     '`request.input.inspect_pull`',
     '`result.analysis`',
+    '`evidence_id`',
     '`previous.append`',
     '`request.input.pull_review`',
     `\`${protocol}\``,
@@ -98,6 +99,12 @@ test('今の仕様書の版で加わった項目と、切り替えるときの�
   ]) {
     assert.ok(section.includes(text), `${release}: ${text}`);
   }
+});
+
+test('再レビューで現行の根拠を指す ID は任意とし、従来の判断も受け付ける', () => {
+  const decision = observed('result', 'properties', 'analysis', 'properties', 'decisions', 'items');
+  assert.deepEqual(sortedItems(at(decision, 'required')), ['id', 'state', 'why']);
+  assert.equal(scalar(at(decision, 'properties', 'evidence_id', 'type')), 'string');
 });
 
 test('公開していないと証明できた理由は、公開の操作だけが返し、文書で説明する', () => {

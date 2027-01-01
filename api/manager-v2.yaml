@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Sacty v2 Agent Manager
-  version: 2.5.0
+  version: 2.6.0
   description: |
     同一運用者の非公開ソケット、または同一 Pod の専用ループバックで使う HTTP API。実行の判断と成果の採否は統括が管理する。
     要求と応答の Content-Type は application/json だけで、charset などの引数を付けない。未知の項目と重複キーは不正とする。
@@ -727,6 +727,7 @@ components:
                         properties:
                           id: { type: string }
                           state: { type: string, enum: [open, fixed, withdrawn, waiting, duplicate, outside, unsupported] }
+                          evidence_id: { type: string, description: 旧指摘が未解消のときに根拠を引き継ぐ今回の候補 ID。参照なしは省略または空文字 }
                           why: { type: string }
                     risk:
                       type: object

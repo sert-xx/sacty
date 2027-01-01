@@ -115,7 +115,8 @@ export interface ReviewAnalysis {
   summary: string;
   perspectives: Perspective[];
   observations: CandidateFinding[];
-  decisions: Disposition[];
+  /** An old open finding may cite the current observation that now demonstrates it. */
+  decisions: (Disposition & { evidence_id?: string })[];
   risk: ChangeRisk;
 }
 export interface ReviewLine {

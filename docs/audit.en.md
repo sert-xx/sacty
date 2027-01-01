@@ -19,6 +19,8 @@ Open **Delivery audit** on the completed task. For a sorting bug, for example, n
 
 A clean audit means no warning signs were found in the records examined. Sacty does not rerun tests or continuously monitor production or merged PRs. It reports unavailable records, incomplete discussions and unknown merge outcomes separately.
 
+To include comments up to the merge, wait for `serve` or `work` to detect it automatically. If you check the merge state manually or run `reconcile` first, the recorded comments may predate the merge. Check the PR on GitHub if the audit reports missing discussion. Rescanning does not change the delivery record.
+
 Ordinary draft PRs are checked on confirmed merge, patches on acceptance, and appends to another PR after checking the selected findings were fixed. If configured to publish only after approval, the receipt is for publication and may have no merge evidence. Research is checked on delivery. Bundle members are checked together at completion or cancellation after approval. Existing completed history is not backfilled.
 
 ## Analysis and recovery

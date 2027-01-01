@@ -7,7 +7,6 @@ import {
   type ChangeRisk,
   type Perspective,
   type CandidateFinding,
-  type Disposition,
 } from '@sacty/contracts/reviews';
 import type {
   Agent,
@@ -266,7 +265,12 @@ const analysis = exact<ReviewAnalysis>(
     observations: list(
       exact<CandidateFinding>({ path: text, line: integer, quote: text, fact: text, impact: text }, {}),
     ),
-    decisions: list(exact<Disposition>({ id: text, state: oneOf(...dispositions), why: text }, {})),
+    decisions: list(
+      exact<ReviewAnalysis['decisions'][number]>(
+        { id: text, state: oneOf(...dispositions), why: text },
+        { evidence_id: text },
+      ),
+    ),
     risk,
   },
   {},

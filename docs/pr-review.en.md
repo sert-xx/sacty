@@ -8,7 +8,7 @@ Open **Review a PR** in the new request screen. Choose a project, select a repos
 
 1. Request a review. Reopening the same pull request keeps its history. A pull request published by Sacty takes you to the originating request. A fork is reviewed using the diff only. Sacty does not run its code.
 2. Check the base and head, CI, review areas, remaining risk, evidence, gaps and suggested human checks. An incomplete review stays incomplete. A high risk, such as irreversible data loss, can remain even with no findings. The risk does not trigger approval or changes.
-3. Choose findings, explain any you skip and use **Post to GitHub**. This sends a single comment review with the summary and selected line comments. It neither approves nor requests changes. Use **Check updates and review again** after replies and pushes. Replies alone cannot prove that code changed. Posted findings are not sent again.
+3. Choose findings, explain any you skip and use **Post to GitHub**. This sends a single comment review with the summary and selected line comments. It neither approves nor requests changes. Use **Check updates and review again** after replies and pushes. Replies alone cannot prove that code changed. Posted findings are not sent again. After a partial fix, a finding can retain its identity and use evidence from the updated line. The repair covers only the remaining issue. An unclear match stays pending.
 
 ## Continue the work
 
