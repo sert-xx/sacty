@@ -1,0 +1,12 @@
+{
+  "name": "sacty-web-checks",
+  "private": true,
+  "description": "Developer-only checks for the console, the examples and synthetic CLI fixtures",
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/mcp": "0.0.78",
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
+    "prettier": "3.10.3"
+  }
+}

@@ -1,0 +1,55 @@
+# Sacty and the login proxy in one network namespace. Sacty listens on loopback
+# only, so the published port always leads to the proxy. Put an HTTPS entry that
+# keeps the Host header in front of it. See docs/oidc.md for the variables.
+name: sacty-oidc
+
+services:
+  sacty:
+    image: ${SACTY_IMAGE:?set the Sacty service image}
+    # Both services read the same protected file, so they share its owner.
+    user: "${SACTY_UID:-1000}:${SACTY_GID:-1000}"
+    command: [-config, /etc/sacty-v2.yaml, serve]
+    environment:
+      SACTY_V2_LISTEN: 127.0.0.1:8080
+      SACTY_V2_PUBLIC_ORIGIN: ${SACTY_V2_PUBLIC_ORIGIN:?set the public HTTPS origin}
+      SACTY_AUTH_MODE: oidc-proxy
+      SACTY_OIDC_ISSUER: ${SACTY_OIDC_ISSUER:?set the issuer}
+      SACTY_PROXY_TOKEN_FILE: /run/oidc/proof/token
+    # The proxy uses this network namespace, so its port is published here.
+    ports: ["127.0.0.1:${SACTY_OIDC_PORT:-4180}:4180"]
+    configs: [{ source: sacty, target: /etc/sacty-v2.yaml }]
+    secrets: [{ source: proxy-token, target: /run/oidc/proof/token }]
+
+  oidc-proxy:
+    image: ${SACTY_OIDC_PROXY_IMAGE:-quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048}
+    user: "${SACTY_UID:-1000}:${SACTY_GID:-1000}"
+    command: [--config=/etc/oidc/core/oauth2-proxy.cfg, --alpha-config=/etc/oidc/alpha/alpha.yaml]
+    network_mode: service:sacty
+    depends_on:
+      sacty: { condition: service_started, restart: true }
+    # The proxy stops if it cannot reach the issuer at startup.
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    environment:
+      SACTY_OIDC_ISSUER: ${SACTY_OIDC_ISSUER:?set the issuer}
+      SACTY_OIDC_CLIENT_ID: ${SACTY_OIDC_CLIENT_ID:?set the client ID}
+      OAUTH2_PROXY_REDIRECT_URL: ${SACTY_V2_PUBLIC_ORIGIN:?set the public HTTPS origin}/oauth2/callback
+    configs:
+      - { source: proxy-core, target: /etc/oidc/core/oauth2-proxy.cfg }
+      - { source: proxy-alpha, target: /etc/oidc/alpha/alpha.yaml }
+    secrets:
+      - { source: proxy-token, target: /run/oidc/proof/token }
+      - { source: client-secret, target: /run/oidc/client/secret }
+      - { source: cookie-secret, target: /run/oidc/cookie/secret }
+
+configs:
+  sacty: { file: "${SACTY_SETTINGS_FILE:?set the absolute path of the Sacty settings}" }
+  proxy-core: { file: ./oauth2-proxy.cfg }
+  proxy-alpha: { file: ./alpha.yaml }
+
+secrets:
+  proxy-token: { file: "${SACTY_OIDC_SECRETS:?set the absolute path of the secrets}/proxy-token" }
+  client-secret: { file: "${SACTY_OIDC_SECRETS:?set the absolute path of the secrets}/client-secret" }
+  cookie-secret: { file: "${SACTY_OIDC_SECRETS:?set the absolute path of the secrets}/cookie-secret" }

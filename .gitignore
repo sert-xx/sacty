@@ -1,14 +1,21 @@
-node_modules/
-dist/
-.next/
-out/
-coverage/
-*.tsbuildinfo
-.DS_Store
+/docs/pbi/
+/bin/
+/.local/
+.kouba/
+.sacty-v2/
+/kouba.yaml
+/sacty-v2.yaml
+/examples/*.local.yaml
+/dist/
+/coverage.*
+*.out
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
 .env
 .env.*
-# 一時ファイル（PBIはgit管理しない）
-docs/pbi/
-# ローカル実行データ
-.sacty/
-output/
+*.pem
+*.key
+.DS_Store
+node_modules/

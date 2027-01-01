@@ -1,0 +1,11 @@
+#!/bin/sh
+# Start the program of a work image by fixed paths, whatever PATH the caller has.
+# Docker provides an init with --init. Kubernetes has none, so the first process
+# of a Pod puts the one of the image in front to collect ended orphans. An image
+# without an init works as well.
+set -eu
+program=/usr/local/lib/sacty/runtime.mjs
+if [ "$$" = 1 ] && [ -x /usr/bin/tini ]; then
+  exec /usr/bin/tini -- /usr/local/bin/node "$program" "$@"
+fi
+exec /usr/local/bin/node "$program" "$@"

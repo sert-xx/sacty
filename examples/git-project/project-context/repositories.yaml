@@ -1,0 +1,8 @@
+# 作業対象。sacty.project.yaml と同じ場所に置く。使うには、運用者の許可（git_access.repositories）も必要。
+repositories:
+  web:
+    repository: https://github.com/example/warehouse.git
+    branch: main
+    environments: [nodejs]
+    allowed_paths: [src, test]
+    checks: [[node, --test]]

@@ -1,0 +1,4 @@
+#!/bin/sh
+# The Git entry point for an approved change. The credential arrives on the
+# standard input or in a read-only mount, never as an argument.
+exec /usr/local/bin/sacty-runtime github "$@"

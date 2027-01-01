@@ -1,0 +1,17 @@
+# Blocks all traffic of the Pods that only run checks. A backend with
+# "workspace: task" has no such Pods: checks and agents then share one Pod with
+# the stage "workspace", which this policy does not select.
+# Requires a network plugin that enforces NetworkPolicy.
+# Other policies selecting the same pods can grant additional access.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sacty-v2-verify-isolation
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: sacty-v2
+      sacty-v2/stage: verify
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []

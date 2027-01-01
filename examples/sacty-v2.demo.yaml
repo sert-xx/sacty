@@ -1,0 +1,32 @@
+# scripts/demo.sh 専用。外部のモデル、GitHub、クラウドに接続しない。
+version: 1
+defaults:
+  context: stock
+  backend: local
+  concurrency: 3
+  timeout_seconds: 60
+projects:
+  stock:
+    path: ../.local/demo/stock
+    branch: main
+    checks:
+      - [node, --test]
+    source_paths: [src, test]
+    allowed_paths: [src/stock.mjs]
+contexts:
+  stock:
+    layers: [./contexts/shared, ./contexts/stock]
+    stages:
+      review: [./contexts/review]
+  shared:
+    layers: [./contexts/shared]
+providers:
+  claude:
+    auth: { mode: api-key, secret: "env:DEMO_API_KEY" }
+  codex:
+    auth: { mode: api-key, secret: "env:DEMO_API_KEY" }
+backends:
+  local:
+    kind: docker
+    image: sacty-v2-demo:dev
+    network: none

@@ -1,0 +1,14 @@
+# 運用設定。運用者が管理し、登録したすべてのプロジェクトで共有する。秘密の値は書かない。
+version: 1
+providers:
+  codex:
+    auth: { mode: subscription }
+git_access:
+  # 登録した Git、別の Git にある規約、作業対象を 1 回ずつ書く。末尾が / なら、その下のすべて。
+  # 別の Git にある作業対象は、公開されていても、ここに書くまで使えない。
+  repositories:
+    - https://github.com/example/project-context.git
+    - https://github.com/example/warehouse.git
+  # 非公開の Git を HTTPS で読むときだけ、次の 2 行を有効にする。
+  # credentials:
+  #   github.com: env:GIT_READ_TOKEN

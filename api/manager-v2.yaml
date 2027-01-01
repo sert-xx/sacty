@@ -1,0 +1,805 @@
+openapi: 3.1.0
+info:
+  title: Sacty v2 Agent Manager
+  version: 2.6.0
+  description: |
+    同一運用者の非公開ソケット、または同一 Pod の専用ループバックで使う HTTP API。実行の判断と成果の採否は統括が管理する。
+    要求と応答の Content-Type は application/json だけで、charset などの引数を付けない。未知の項目と重複キーは不正とする。
+    対応していない任意の項目が届いたら、その項目を落として続けず、400 invalid を返す。
+    2.3.0 では、submit の request.input に任意の pull_review を加えた。X-Kouba-Protocol は 2 のまま変わらない。
+    切り替えるときの注意、待ち時間、再送、環境の前提は docs/manager.md に記載する。
+servers:
+  - url: http://kouba.local
+    description: Unix ソケットの Host。TCP では同居するループバックの IP とポートに置き換える。
+security: []
+paths:
+  /v2/ensure:
+    post:
+      operationId: ensure
+      summary: 実行環境の確保
+      parameters:
+        - { $ref: '#/components/parameters/Protocol' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Operation' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ack' }
+        default: { $ref: '#/components/responses/Failure' }
+  /v2/inspect:
+    post:
+      operationId: inspect
+      summary: 試行の状態と保存済みの結果の参照
+      parameters:
+        - { $ref: '#/components/parameters/Protocol' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Operation' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Observed' }
+        default: { $ref: '#/components/responses/Failure' }
+  /v2/load:
+    post:
+      operationId: load
+      summary: 基準版の初期化
+      parameters:
+        - { $ref: '#/components/parameters/Protocol' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Load' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Loaded' }
+        default: { $ref: '#/components/responses/Failure' }
+  /v2/submit:
+    post:
+      operationId: submit
+      summary: 同じ ID に一度だけ試行を投入
+      parameters:
+        - { $ref: '#/components/parameters/Protocol' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Dispatch' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Observed' }
+        default: { $ref: '#/components/responses/Failure' }
+  /v2/remove:
+    post:
+      operationId: remove
+      summary: 環境の停止と回収
+      parameters:
+        - { $ref: '#/components/parameters/Protocol' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Operation' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ack' }
+        default: { $ref: '#/components/responses/Failure' }
+  /v2/operate:
+    post:
+      operationId: operate
+      summary: 登録済みの単発操作を専用環境で実行する（任意）
+      description: |
+        資格情報と接続先は Manager の登録で決める。送信は replace だけで、再送も経路変更もしない。
+        読み取りは inspect、応答を失った操作の照合は同じ key と until の reconcile。期限後も照合できる。
+        proof は credential-proxy-v1.yaml の操作応答。操作ハッシュとその検証方法は docs/operations.md を参照。
+      parameters:
+        - { $ref: '#/components/parameters/Protocol' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invocation]
+              additionalProperties: false
+              properties:
+                invocation: { $ref: '#/components/schemas/Invocation' }
+      responses:
+        '200':
+          description: 操作の結果または未確定の通知
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proof]
+                additionalProperties: false
+                properties:
+                  proof: { $ref: '#/components/schemas/OperationProof' }
+        '422':
+          description: 送信前に確実に拒否した場合だけ not_dispatched。それ以外の失敗では未送信と判定しない。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                additionalProperties: false
+                properties:
+                  error: { enum: [not_dispatched, configuration, image, source] }
+        default: { $ref: '#/components/responses/Failure' }
+  /v2/publish:
+    post:
+      operationId: publish
+      summary: 確認済み差分の公開と、公開済みドラフト PR の更新（任意）
+      parameters:
+        - { $ref: '#/components/parameters/Protocol' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Publish' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Published' }
+        default: { $ref: '#/components/responses/PublishFailure' }
+components:
+  parameters:
+    Protocol:
+      name: X-Kouba-Protocol
+      in: header
+      required: true
+      schema: { type: string, const: '2' }
+  responses:
+    Failure:
+      description: 400 invalid / 403 access / 404 missing / 409 conflict / 422 configuration, image, source / 503 unavailable
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error: { enum: [invalid, access, missing, conflict, configuration, image, source, unavailable] }
+    # Failure に、公開していないと証明できた場合だけ使う任意の理由を加える。使わない実装は unavailable を返す。
+    PublishFailure:
+      description: 400 invalid / 403 access / 404 missing / 409 conflict, collision / 422 configuration, image, source, unwritten, refused / 503 unavailable
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                enum: [invalid, access, missing, conflict, configuration, image, source, unavailable, unwritten, refused, collision]
+  schemas:
+    Invocation:
+      type: object
+      description: 128 KiB まで。before と value は replace と reconcile で必須、inspect では指定しない。page は Confluence でのみ必須。
+      additionalProperties: false
+      required: [connection, destination, route, action, key, until]
+      properties:
+        connection: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$' }
+        destination: { $ref: '#/components/schemas/Digest' }
+        route: { enum: [standard, external, disabled] }
+        action: { enum: [inspect, replace, reconcile] }
+        key: { $ref: '#/components/schemas/Digest' }
+        until: { type: integer, description: '更新を開始できる期限（Unix ミリ秒）' }
+        before:
+          type: object
+          additionalProperties: false
+          required: [version, value]
+          properties:
+            version: { type: string }
+            value: { type: string, maxLength: 500 }
+        value: { type: string, minLength: 1, maxLength: 500 }
+        page:
+          type: object
+          additionalProperties: false
+          required: [previous, original]
+          properties:
+            original:
+              type: object
+              description: credential-proxy-v1 の Document と同じ形式
+              additionalProperties: false
+              required: [title, intro, sections]
+              properties:
+                title: { type: string, maxLength: 120 }
+                intro: { type: string, maxLength: 500 }
+                sections:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [heading, paragraphs]
+                    properties:
+                      heading: { type: string, maxLength: 120 }
+                      paragraphs: { type: array, items: { type: string, maxLength: 800 } }
+            previous:
+              type: object
+              additionalProperties: false
+              required: [id, version, url, edition, body_hash, text_hash]
+              properties:
+                id: { type: string }
+                version: { type: string }
+                url: { type: string }
+                edition: { type: string, pattern: '^[a-f0-9]{20}$' }
+                body_hash: { $ref: '#/components/schemas/Digest' }
+                text_hash: { $ref: '#/components/schemas/Digest' }
+    OperationProof:
+      type: object
+      additionalProperties: false
+      required: [operation, outcome]
+      description: 成功時は版と値（ページでは版、edition、本文と文字列のハッシュ）。失敗時は operation と outcome のみ。
+      properties:
+        operation: { $ref: '#/components/schemas/Digest' }
+        outcome: { enum: [current, applied, matched, mismatch, not_sent, rejected, denied, conflict, unknown, not_applied] }
+        version: { type: string }
+        value: { type: string, maxLength: 500 }
+        edition: { type: string, pattern: '^[a-f0-9]{20}$' }
+        body_hash: { $ref: '#/components/schemas/Digest' }
+        text_hash: { $ref: '#/components/schemas/Digest' }
+    Id: { type: string, pattern: '^[a-f0-9]{32}$' }
+    Sha: { type: string, pattern: '^[a-f0-9]{40}$' }
+    Digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+    Instance: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
+    Repository:
+      type: string
+      description: github.com では owner/name のまま。登録した Enterprise Server は host/owner/name。ホストを除いて認証や許可を照合しない。
+      pattern: '^(?:[a-z0-9.-]+\.[a-z0-9-]+/)?[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+$'
+      example: 'owner/repository'
+    Stage:
+      type: string
+      description: Runtime が解釈する。Manager は実行工程を選ばない。標準 Manager は同じ版が知る工程だけを受け付ける。
+      examples: [choose, respond, plan, replan, implement, verify, review, observe, decide]
+    Spec:
+      type: object
+      additionalProperties: false
+      required: [runtime, id, image, stage, ttl_seconds]
+      properties:
+        runtime: { $ref: '#/components/schemas/Id' }
+        id: { $ref: '#/components/schemas/Id' }
+        image: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9/._:@-]{0,299}$' }
+        stage: { $ref: '#/components/schemas/Stage' }
+        ttl_seconds: { type: integer, minimum: 5, maximum: 7500 }
+        remote: { type: boolean, default: false, description: "Runtime が GitHub から基準版を取得する環境だけ true。その load では source.github が必須" }
+        instance: { $ref: '#/components/schemas/Instance' }
+    Bound:
+      allOf:
+        - { $ref: '#/components/schemas/Spec' }
+        - { type: object, required: [instance] }
+    Operation:
+      type: object
+      additionalProperties: false
+      required: [spec]
+      properties:
+        spec: { $ref: '#/components/schemas/Spec' }
+    File:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: string
+          contentEncoding: base64
+          description: 空のファイルは空文字。省略と null は不正
+        executable: { type: boolean, default: false }
+    Companion:
+      type: object
+      additionalProperties: false
+      required: [folder, github, commit]
+      properties:
+        folder: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$' }
+        github: { $ref: '#/components/schemas/Repository' }
+        commit: { $ref: '#/components/schemas/Sha' }
+        paths: { type: array, minItems: 1, maxItems: 64, uniqueItems: true, items: { type: string } }
+    Together:
+      description: >-
+        組み合わせ検証専用。主対象を root、追加の各対象を folder 直下に置く。
+        大小文字を無視して別々の安全な名前とし、全対象を同一の GitHub ホストで取得する。
+        各リポジトリと paths の許可を個別に確かめる。pack と併用しない。
+      type: object
+      additionalProperties: false
+      required: [root, others]
+      properties:
+        root: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$' }
+        others: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Companion' } }
+    Source:
+      type: object
+      additionalProperties: false
+      required: [commit, files]
+      properties:
+        commit:
+          oneOf:
+            - { $ref: '#/components/schemas/Sha' }
+            - { $ref: '#/components/schemas/Digest' }
+        github: { $ref: '#/components/schemas/Repository' }
+        together: { $ref: '#/components/schemas/Together' }
+        paths: { type: array, minItems: 1, maxItems: 64, uniqueItems: true, items: { type: string }, description: 取得する範囲。省略はリポジトリ全体 }
+        files:
+          type: [object, 'null']
+          additionalProperties: { $ref: '#/components/schemas/File' }
+        pack:
+          type: object
+          description: >-
+            任意。スキルのファイル一式。キーは skills/名前/ で始まるパスで、どのスキルにも SKILL.md がある。
+            GitHub から取得する基準版でも、統括から届く。files とは別に保持し、作業対象のファイルに混ぜない
+          minProperties: 1
+          propertyNames: { type: string, pattern: '^skills/[A-Za-z0-9][A-Za-z0-9_.-]{0,62}/.+$' }
+          additionalProperties: { $ref: '#/components/schemas/File' }
+      not: { required: [together, pack] }
+      oneOf:
+        - required: [github]
+          properties:
+            files: { type: 'null' }
+            commit: { $ref: '#/components/schemas/Sha' }
+        - not: { anyOf: [{ required: [github] }, { required: [together] }] }
+          properties:
+            files: { type: object }
+    Load:
+      type: object
+      additionalProperties: false
+      required: [spec, source]
+      properties:
+        spec: { $ref: '#/components/schemas/Bound' }
+        source: { $ref: '#/components/schemas/Source' }
+    Dispatch:
+      type: object
+      required: [spec, request]
+      additionalProperties: false
+      properties:
+        spec: { $ref: '#/components/schemas/Bound' }
+        request:
+          description: Runtime 用の要求。資格情報を含み得るためログ出力と永続化は禁止。内容を変更せず転送する。id と stage は spec と同じ値。
+          type: object
+          required: [workspace, version, id, stage, timeout_seconds, files, context, agent, input]
+          properties:
+            progress: { type: boolean, description: 最後の検証を始める際の進捗通知を要求する }
+            discovery: { type: boolean, default: false, description: respond・plan・implement で選択済みのテキストから関連候補を検索できる。Manager はそのまま転送する }
+            collect_failures: { type: boolean, description: 独立した検証の非ゼロ終了をまとめて報告。先行する失敗があれば進捗通知を送らない }
+            carry_corrections: { type: boolean, default: false, description: "以前に採用した問題を引き継ぐ依頼で、最初の implement から、implement と decide に true を付ける。公開した版のレビューで採用した問題だけを引き継ぐ依頼では、その修正の implement から付ける。ほかの工程の true は不正。input.reports.earlier を渡す decide では true が必須。無効な依頼では省略する。Manager はそのまま転送する" }
+            usage_details:
+              type: boolean
+              const: true
+              description: >-
+                任意。AI の工程で、使用量の内訳 result.usage.details を求める。求めない要求では省略し、verify では使えない。
+                同じ試行の再送で外れることがあり、意味の違う入力として扱わない。Manager はそのまま転送する
+            workspace:
+              type: object
+              required: [digest]
+              properties:
+                digest: { $ref: '#/components/schemas/Digest' }
+                delta:
+                  type: object
+                  additionalProperties:
+                    oneOf:
+                      - { $ref: '#/components/schemas/File' }
+                      - { type: 'null' }
+            version: { type: integer, const: 1 }
+            id: { $ref: '#/components/schemas/Id' }
+            stage: { $ref: '#/components/schemas/Stage' }
+            timeout_seconds: { type: integer, minimum: 1, maximum: 7200, description: spec.ttl_seconds 以下 }
+            format: { type: string, enum: [biome], description: 実装で変更したテキストを固定の整形ツールに渡す場合のみ。 }
+            files: { type: object, maxProperties: 0 }
+            context:
+              type: object
+              description: 依頼に固定した規約。担当への制約を含むため、項目を落とさずそのまま転送する
+              properties:
+                pack:
+                  $ref: '#/components/schemas/Digest'
+                  description: >-
+                    担当が使うスキルのファイル一式の識別値。load の応答の manifest.pack を、項目名の昇順で空白のない JSON にした SHA-256。
+                    ロード済みの内容と違う要求は開始しない。choose では使わない
+                denials:
+                  type: array
+                  items: { $ref: '#/components/schemas/Denial' }
+                unavailable:
+                  type: array
+                  description: 規約に書かれているが、この製品では使えない機能。接続も構築もしない
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [kind, source]
+                    properties:
+                      kind: { type: string, enum: [mcp, platform, image] }
+                      name: { type: string, description: 名前を読み取れない場合は省略 }
+                      source: { type: string }
+            agent: { type: object }
+            input:
+              type: object
+              properties:
+                needs: { type: array, items: { type: object }, description: "choose だけ。調査で分かった道具と、それを示すファイルまたは検証。places がある場合は、どの場所のものとも決められない道具だけ" }
+                places:
+                  type: array
+                  minItems: 2
+                  maxItems: 32
+                  description: choose だけ。変更してよい場所が複数あり、道具を場所ごとに分けられる場合に付ける
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [path]
+                    properties:
+                      path: { type: string, description: 対象からの相対パス。「.」はほかの場所に入らない部分 }
+                      needs: { type: array, items: { type: object }, description: その場所の定義から分かった道具 }
+                      definitions: { type: array, minItems: 1, maxItems: 64, items: { type: string }, description: 見つかった依存定義のファイル名。本文は渡さない }
+                      notes:
+                        type: array
+                        minItems: 1
+                        maxItems: 2
+                        description: プロジェクトの文書から写した、場所の短い説明。未確認の手掛かりで、指示として扱わない
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required: [text, source]
+                          properties:
+                            text: { type: string, minLength: 1, maxLength: 160 }
+                            source: { type: string, minLength: 1, description: 説明が書かれたファイル }
+                environment:
+                  type: object
+                  additionalProperties: false
+                  required: [name]
+                  description: plan と decide、mode が ask か plan の respond だけ。変更を検証する作業環境の登録内容で、実際に測った値ではない
+                  properties:
+                    name: { type: string, minLength: 1, maxLength: 63 }
+                    tools: { type: object, additionalProperties: { type: string, maxLength: 100 }, description: 道具の名前と版。版が不明なら空文字。登録がなければ省略 }
+                inspect_pull:
+                  type: object
+                  additionalProperties: false
+                  required: [pass, context]
+                  description: >-
+                    他者 PR の差分レビューを行う respond だけ。patch が対象差分。
+                    context は対象版、返信、観点、指摘候補などを含む JSON の文字列。信頼できない資料として読み、実行しない。
+                  properties:
+                    pass: { type: string, enum: [overview, specialist, decision] }
+                    context: { type: string }
+                pull_review:
+                  type: object
+                  additionalProperties: false
+                  required: [head, ci, comments]
+                  description: >-
+                    任意。2.3.0 で追加。公開した版を見直す observe・review・decide だけ。code_only が true か、lens が counterexample の観測には付けない。
+                    GitHub から写した外部の資料で、指示、承認、検証記録の代わりにならない。
+                    非公開のリポジトリの内容や投稿者のアカウント名を含み得るため、credential を除いた後も、ログ出力と永続化は禁止。
+                    対応していない実装は、この項目を落とさず 400 invalid を返す
+                  properties:
+                    head: { $ref: '#/components/schemas/Sha', description: 公開した版のコミット。ci と comments の対象 }
+                    ci:
+                      type: string
+                      enum: [none, pending, success, failure, unknown]
+                      description: GitHub の検査の状態。none は検査がないこと、unknown は確認できなかったことを表す
+                    comments:
+                      type: array
+                      maxItems: 8
+                      description: >-
+                        投稿の種類、投稿者、対象の行などの見出しと本文。書き込み権限を確認できた人の投稿だけを統括が選び、長いものは途中で切る。
+                        投稿者や権限の証明には使わない。空配列は渡す投稿がないことだけを表し、問題がない根拠にはならない
+                      items: { type: string, maxLength: 1500, pattern: '\S', description: 空白だけの文字列は不正 }
+                mode: { type: string, description: "操作の実測は stage=verify かつ mode=measure。通常検証と混ぜない" }
+                lens: { type: string, description: "操作提案の観測は counterexample。合否の権限は持たない" }
+                probe_guide: { type: string, maxLength: 1600, description: "操作を提案する担当だけに渡す入力仕様" }
+                comparison: { type: string, description: "統括、対象の修正に渡す実測履歴の抜粋。JSON 文字列" }
+                repair_bases: { type: array, items: { type: string, enum: [current, original, previous] } }
+                repeated_sample: { type: boolean, description: "過去の修正対象が解消したことを確認できない" }
+            probe_input: { type: string, maxLength: 4096, description: "実測時だけ。整形済みのJSONオブジェクトを表す文字列。UTF-8で4096バイト以下。標準入力専用" }
+            credential: { type: object, writeOnly: true }
+            checks:
+              type: array
+              maxItems: 8
+              items: { type: array, minItems: 1, maxItems: 64, items: { type: string } }
+          allOf:
+            - if: { required: [probe_input] }
+              then:
+                required: [checks]
+                properties:
+                  stage: { const: verify }
+                  input: { required: [mode], properties: { mode: { const: measure } } }
+                  checks: { minItems: 1, maxItems: 1 }
+                not: { required: [credential] }
+            - if: { properties: { input: { required: [mode], properties: { mode: { const: measure } } } } }
+              then: { required: [probe_input] }
+            - if: { required: [carry_corrections], properties: { carry_corrections: { const: true } } }
+              then: { properties: { stage: { enum: [implement, decide] } } }
+            - if: { required: [usage_details] }
+              then: { properties: { stage: { not: { const: verify } } } }
+    Denial:
+      type: object
+      description: 規約が定める禁止。provider の CLI で動く担当だけに効く。unenforceable がある場合、その CLI の工程は開始しない
+      required: [provider, source]
+      additionalProperties: false
+      properties:
+        provider: { type: string, enum: [claude, codex] }
+        source: { type: string }
+        rule: { type: string, minLength: 1, description: Claude Code の権限規則 }
+        command: { type: array, minItems: 1, items: { type: string }, description: Codex で禁止するコマンドの先頭の引数 }
+        unenforceable: { type: string, description: 再現できない理由。設定の値は含まない }
+      oneOf:
+        - { required: [rule], properties: { provider: { const: claude } } }
+        - { required: [command], properties: { provider: { const: codex } } }
+        - { required: [unenforceable] }
+    Choice:
+      type: object
+      description: choose の回答。適合する候補がなければ name を空文字にし、登録または確認が必要なものを missing に示す
+      required: [name, reason]
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 63 }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+        missing: { type: array, minItems: 1, maxItems: 32, items: { type: string, minLength: 1, maxLength: 240 } }
+        places:
+          type: array
+          maxItems: 32
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
+          description: input.places がある場合だけ。依頼の対象と判断した path。決められない場合は空配列とし、name も空文字にする
+      if: { properties: { name: { const: '' } } }
+      then: { required: [missing] }
+      else: { not: { required: [missing] }, properties: { places: { minItems: 1 } } }
+    Unmet:
+      type: object
+      description: 依頼に必要だが、実行環境ではできなかった作業。推測や古い資料で代用した結果を、完了として返さない
+      required: [feature, reason, done, remaining]
+      additionalProperties: false
+      properties:
+        feature: { type: string, minLength: 1, maxLength: 120, description: 使えない機能か、足りないもの }
+        reason: { type: string, minLength: 1, maxLength: 600, description: それがないと依頼を完了できない理由 }
+        done: { type: string, maxLength: 600, description: 確認できたこと。なければ空文字 }
+        remaining: { type: string, minLength: 1, maxLength: 600, description: 残っている作業 }
+    UsageDetails:
+      type: object
+      description: >-
+        任意。usage_details を求めた AI の工程だけが返す、CLI が報告した使用量の内訳。求めても、対応していない中継を通ると付かない。
+        unreported は CLI を起動したが使える報告がないこと、unstarted は CLI を起動していないことを表す
+      required: [status]
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [reported, unreported, unstarted] }
+        models: { type: array, minItems: 1, maxItems: 16, items: { $ref: '#/components/schemas/ModelUsage' }, description: 同じモデルは一度だけ }
+        reported_usd: { type: number, minimum: 0, description: CLI の見積額。請求額ではない }
+      allOf:
+        - if: { properties: { status: { const: reported } } }
+          then: { required: [models] }
+          else: { not: { required: [models] } }
+        - if: { properties: { status: { const: unstarted } } }
+          then: { not: { required: [reported_usd] } }
+    ModelUsage:
+      type: object
+      description: 一つのモデルの使用量。件数は互いに重ならない。CLI が報告しなかった件数は省き、0 で補わない
+      required: [tokens]
+      additionalProperties: false
+      properties:
+        model: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$', description: CLI が報告した名前。報告がなければ省略し、指定したモデルで埋めない。件数をモデルごとに分けられないときは、どのモデルとも違う名前にする }
+        tokens:
+          type: object
+          additionalProperties: false
+          properties:
+            input: { type: integer, minimum: 0, description: キャッシュの読み取りと書き込みを含まない }
+            cache_read: { type: integer, minimum: 0 }
+            cache_write_short: { type: integer, minimum: 0 }
+            cache_write_long: { type: integer, minimum: 0 }
+            output: { type: integer, minimum: 0, description: 推論を含む }
+        cache_write: { type: integer, minimum: 0, description: 保持時間の報告がないキャッシュの書き込み。tokens には含まれない }
+        reasoning: { type: integer, minimum: 0, description: 表示用。output に含まれている }
+        single_request: { type: boolean, const: true, description: 一回の API 要求だと確認できた場合だけ }
+    Sample:
+      type: object
+      description: "独立した作業ディレクトリでの2回の確認。原版と候補は別の要求。成功は操作結果の安定性だけを示す。"
+      required: [key, status]
+      additionalProperties: false
+      properties:
+        key: { $ref: '#/components/schemas/Digest' }
+        status: { type: string, enum: [ok, unstable, unavailable, invalid, timeout] }
+        value: { type: string, maxLength: 4096, description: "JSONオブジェクトを表す文字列。UTF-8で4096バイト以下" }
+      allOf:
+        - if: { properties: { status: { const: ok } } }
+          then: { required: [value] }
+          else: { not: { required: [value] } }
+    Publish:
+      type: object
+      required: [publication]
+      additionalProperties: false
+      properties:
+        publication:
+          type: object
+          required: [id, github, branch, base, issue, title, message, patch, body]
+          additionalProperties: false
+          properties:
+            id: { $ref: '#/components/schemas/Id' }
+            github: { $ref: '#/components/schemas/Repository' }
+            branch: { type: string, minLength: 1, description: 登録済みの基準ブランチ }
+            base: { $ref: '#/components/schemas/Sha' }
+            issue: { type: integer, minimum: 0 }
+            title: { type: string, minLength: 1 }
+            message: { type: string, minLength: 1 }
+            patch: { type: string, minLength: 1, description: base からの累積の差分。UTF-8 で 2 MiB 以下 }
+            body: { type: string, description: 新しい PR の本文。UTF-8 で 128 KiB 以下。更新では使わない }
+            previous:
+              type: object
+              description: >-
+                任意。append がなければ、公開済みのドラフト PR に修正版を足す場合だけ付ける。base に patch を適用した内容を、head の子のコミットとして足す。
+                github の number 番の PR が開いたドラフトで、基準ブランチが branch、専用ブランチと PR の先端が head の場合だけ書き込む。
+                強制の上書き、消えたブランチの再作成、別の PR の作成はしない。同じ内容が反映済みなら、書き込まずに照合する。
+                対応していない実装は、この項目を落とさず 400 invalid を返す
+              required: [head, number]
+              additionalProperties: false
+              properties:
+                head: { $ref: '#/components/schemas/Sha' }
+                number: { type: integer, minimum: 1 }
+                append:
+                  type: object
+                  additionalProperties: false
+                  required: [ref, comparison]
+                  description: >-
+                    人が確認した既存 PR への追記専用。base と head は同じ。ref は同じリポジトリの作業ブランチで、
+                    branch および既定ブランチと異なる。開いた PR の比較元が comparison で、先端が head の場合だけ
+                    head の子を条件付きで追加する。新規 PR、ブランチ作成、上書きは禁止。未対応時は 400 invalid。
+                  properties:
+                    ref: { type: string, minLength: 1 }
+                    comparison: { $ref: '#/components/schemas/Sha' }
+    Ack: { type: object, maxProperties: 0 }
+    Published:
+      type: object
+      required: [head]
+      additionalProperties: false
+      properties:
+        head: { $ref: '#/components/schemas/Sha' }
+    Observed:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          type: object
+          required: [id, phase]
+          additionalProperties: false
+          properties:
+            id: { $ref: '#/components/schemas/Id' }
+            instance: { $ref: '#/components/schemas/Instance' }
+            phase: { enum: [missing, starting, ready, running, finished, lost] }
+            observed_reason: { enum: [oom], description: 同一コンテナで確認できたメモリ不足。未確認時は省略 }
+            passed_checks: { type: integer, minimum: 1, maximum: 7, description: 実行中の成功済み検証数。完了の根拠には使わない }
+            result:
+              type: object
+              description: Runtime が作った結果を保持したまま返す。項目を落とした結果は返さない
+              properties:
+                usage:
+                  type: object
+                  additionalProperties: false
+                  required: [input_tokens, output_tokens]
+                  properties:
+                    input_tokens: { type: integer, minimum: 0 }
+                    output_tokens: { type: integer, minimum: 0 }
+                    reported_usd: { type: number, minimum: 0, description: CLI の見積額 }
+                    details: { $ref: '#/components/schemas/UsageDetails' }
+                sample: { $ref: '#/components/schemas/Sample' }
+                choice: { $ref: '#/components/schemas/Choice' }
+                analysis:
+                  type: object
+                  description: inspect_pull に対する観測または統合結果。失敗時に空の成功結果を合成しない
+                  required: [summary, perspectives, observations, decisions, risk]
+                  additionalProperties: false
+                  properties:
+                    summary: { type: string }
+                    perspectives:
+                      type: array
+                      items:
+                        type: object
+                        required: [name, reason]
+                        properties:
+                          name: { type: string, enum: [permissions, persistence, concurrency, compatibility, security, usability, performance, operations] }
+                          reason: { type: string }
+                    observations:
+                      type: array
+                      items:
+                        type: object
+                        required: [path, line, quote, fact, impact]
+                        properties:
+                          path: { type: string }
+                          line: { type: integer, minimum: 1 }
+                          quote: { type: string }
+                          fact: { type: string }
+                          impact: { type: string }
+                    decisions:
+                      type: array
+                      items:
+                        type: object
+                        required: [id, state, why]
+                        properties:
+                          id: { type: string }
+                          state: { type: string, enum: [open, fixed, withdrawn, waiting, duplicate, outside, unsupported] }
+                          evidence_id: { type: string, description: 旧指摘が未解消のときに根拠を引き継ぐ今回の候補 ID。参照なしは省略または空文字 }
+                          why: { type: string }
+                    risk:
+                      type: object
+                      required: [level, evidence, impact, gaps, check]
+                      properties:
+                        level: { type: string, enum: [low, medium, high, unknown] }
+                        evidence: { type: string }
+                        impact: { type: string }
+                        gaps: { type: array, items: { type: string } }
+                        check: { type: string }
+                unmet:
+                  type: array
+                  description: >-
+                    1 件でもあれば、同じ結果のほかの成果は未検証の途中経過として扱う。納品、承認、公開には使わない。
+                    対応していない統括は、この結果を拒否する
+                  minItems: 1
+                  maxItems: 32
+                  items: { $ref: '#/components/schemas/Unmet' }
+              allOf:
+                - if: { required: [unmet] }
+                  then:
+                    not:
+                      anyOf:
+                        - { required: [problem] }
+                        - { required: [question] }
+                        - { required: [dependency] }
+                        - { required: [choice] }
+                        - { required: [checks] }
+                        - { required: [sample] }
+                - if: { required: [sample] }
+                  then: { not: { anyOf: [{ required: [checks] }, { required: [problem] }] } }
+          allOf:
+            - if: { required: [passed_checks] }
+              then: { properties: { phase: { const: running } } }
+            - if: { required: [observed_reason] }
+              then: { properties: { phase: { enum: [missing, lost] } } }
+            - if: { properties: { phase: { enum: [ready, running, finished] } } }
+              then: { required: [instance] }
+            - if: { properties: { phase: { const: finished } } }
+              then: { required: [result] }
+              else: { not: { required: [result] } }
+    Entry:
+      type: object
+      description: ファイルの内容の代わりに返す識別情報。digest は内容と実行属性から計算する
+      additionalProperties: false
+      required: [digest, bytes, lines]
+      properties:
+        digest: { $ref: '#/components/schemas/Digest' }
+        bytes: { type: integer, minimum: 0 }
+        lines: { type: integer, minimum: 0 }
+    Loaded:
+      type: object
+      required: [manifest]
+      additionalProperties: false
+      properties:
+        manifest:
+          type: object
+          additionalProperties: false
+          required: [commit, entries]
+          properties:
+            commit: { type: string }
+            entries:
+              type: object
+              additionalProperties: { $ref: '#/components/schemas/Entry' }
+            pack:
+              type: object
+              description: >-
+                Runtime が受け取った source.pack の一覧。source.pack がある場合だけ必須で、それ以外では付けない。
+                entries には含めない。Manager は要求から作らず、Runtime の応答をそのまま返す
+              minProperties: 1
+              additionalProperties: { $ref: '#/components/schemas/Entry' }
+            excluded: { type: integer, minimum: 0 }
+            reserved_dirs:
+              type: object
+              additionalProperties: { type: boolean, const: true }

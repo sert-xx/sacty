@@ -1,0 +1,65 @@
+# 実 CLI 用。パスはこのファイルが起点。対象、検証方法、認証参照を環境に合わせる。
+version: 1
+defaults:
+  context: team
+  backend: local
+  # orchestration: false  # 統括を使わず、観点別レビューだけで判定する場合
+  concurrency: 3        # 同時に動かすワーカーの総数
+  timeout_seconds: 900
+  max_reworks: 3       # 自動修正の上限。省略時は 1。修正が必要な場合だけ使い、その分の費用と時間が増える。PR を作った後の自動修正も含み、0 なら自動では直さない
+projects:
+  app:
+    path: ../my-app
+    branch: main
+    # 有効にすると、開発の成果を差分の承認前に、自動でドラフト PR として GitHub に書き込む。
+    # その後も CI とコメントを読み、AI のレビューと修正で同じ PR を更新することがある。
+    # 先に docs/settings.md の「PR を作る先と止め方」を参照。無効のままなら、成果はパッチで受け取る
+    # github: owner/repository
+    checks:
+      - [node, --test]
+    # 対象イメージに比較用のプログラムを用意した場合のみ。docs/comparison.md を参照
+    # comparison:
+    #   command: [/opt/sacty/book-probe]
+    #   input: '貸出台帳で {"actions":[{"day":"2027-01-01"}]} の形で日付を照会する。'
+    # source_paths: [src, test, package.json]  # 送信対象を限定するとき
+    allowed_paths: [src]  # 既存テストの変更を許す場合だけ test を追加
+    # max_files: 8      # 明示すると絶対上限になる。運用上必要な場合だけ指定
+    # max_lines: 200
+    contexts: [team, minimal]
+    backends: [local] # 別の実行先を使うときはここにも追加する
+contexts:
+  minimal:
+    layers: [./contexts/shared]
+  team:
+    layers: [./contexts/shared]
+    stages:
+      review: [./contexts/review]
+# 依頼、規約、対象のコードを送ってよい接続先だけを書く。担当とモデルは接続先から決まる。
+# Claude Code だけを使うときは、codex を消して claude のコメントを外す。
+# 両方を書くと、Codex CLI を使えないと確認できた工程などを Claude Code の接続先にも送る。
+# 両方への送信を許可できる場合だけにする。docs/configuration.md の「送る相手を決める」を参照
+providers:
+  codex:
+    auth:
+      mode: subscription
+      # auth_file: ~/.codex/auth.json
+  # claude:
+  #   auth:
+  #     mode: subscription
+  #     secret: env:CLAUDE_CODE_OAUTH_TOKEN
+backends:
+  local:
+    kind: docker
+    workspace: task     # 一つの依頼で実行環境を共有する。検証中の通信は止まらない
+    image: sacty-v2-worker:dev
+  # ローカルの Docker 以外では、タグではなくレジストリのダイジェストで指定する。タグは後で別の実物を指し得る。
+  # cluster:
+  #   kind: kubernetes
+  #   kube_context: my-dedicated-context
+  #   namespace: sacty-workers
+  #   image: registry.example.com/team/sacty-v2-worker@sha256:REPLACE_WITH_64_HEX_DIGEST
+  # private:
+  #   kind: http
+  #   base_url: https://containers.example.com/sacty
+  #   secret: env:SACTY_V2_BRIDGE_TOKEN
+  #   image: registry.example.com/team/sacty-v2-worker@sha256:REPLACE_WITH_64_HEX_DIGEST

@@ -1,0 +1,36 @@
+# 1 台の Linux でログインを使う例（docs/oidc-docker.md）の運用設定。統括と Manager が同じファイルを読む。
+# URL とイメージのダイジェストを環境に合わせる。秘密の値は書かない。
+version: 1
+database: { driver: postgres, dsn: "env:SACTY_DB_DSN" }
+defaults:
+  backend: manager
+  concurrency: 3
+# 依頼、規約、対象のコードを送ってよい接続先だけを書く。Claude Code だけを使うなら codex を claude に変える。
+providers:
+  codex:
+    auth: { mode: api-key, secret: "env:SACTY_AI" }
+git_access:
+  # 登録した Git、別の Git にある規約、作業対象を 1 回ずつ書く。Manager もこの一覧と照合する。
+  repositories:
+    - https://github.com/example/project-context.git
+    - https://github.com/example/warehouse.git
+  credentials:
+    github.com: env:GH_TOKEN
+# Manager を通す構成では、タグではなくレジストリのダイジェストが必要。
+environments:
+  nodejs:
+    image: registry.example.org/team/sacty-nodejs@sha256:REPLACE_WITH_64_HEX_DIGEST
+    tools: { node: "26", make: "" }
+    selectable_checks: [[node, --test], [npm, test]]
+backends:
+  # 統括から見た実行先。socket はこのファイルの隣の manager/ にある。コンテナでは /etc/manager/ になる。
+  manager:
+    kind: manager
+    workspace: task
+    socket: manager/api.sock
+    image: &base registry.example.org/team/sacty-base@sha256:REPLACE_WITH_64_HEX_DIGEST
+  # ホストの Manager だけが使う。統括のコンテナから Docker は操作できない。
+  docker:
+    kind: docker
+    workspace: task
+    image: *base

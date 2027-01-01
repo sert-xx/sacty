@@ -1,175 +1,189 @@
-@import "tailwindcss";
-@import "tw-animate-css";
-@import "./shadcn.css";
+/* 自動検出は .gitignore の影響を受けるため、走査する範囲を明示する。 */
+@import 'tailwindcss' source(none);
+@source '../**/*.{ts,tsx}';
 
-@custom-variant dark (&:is(.dark *));
+@theme {
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic', 'Noto Sans JP', 'Noto Sans CJK JP',
+    sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Code', Consolas, monospace;
 
-/*
- * sactyのデザイントークン（構想ドキュメント「言語とテーマ」）。
- * ヘッダーとサイドメニューは1枚の面（chrome）として扱い、本文とは境界線で区切る。
- * ライトとダークで同じ作りにする。
- */
+  /* 日本語の本文に合わせ、標準より行間を広げる。 */
+  --text-xs--line-height: 1.6;
+  --text-sm--line-height: 1.7;
+  --text-base--line-height: 1.75;
+  --text-lg--line-height: 1.6;
+  --text-xl--line-height: 1.5;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  /* フォントは npm のパッケージ（@fontsource）から読む（PBI-39） */
-  --font-sans: "IBM Plex Sans JP", -apple-system, "Hiragino Sans", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
-  --font-heading: "IBM Plex Sans JP", -apple-system, "Hiragino Sans", sans-serif;
-  --color-chrome: var(--chrome);
-  --color-warn: var(--warn);
-  --color-warn-soft: var(--warn-soft);
-  --color-warn-line: var(--warn-line);
-  --color-back: var(--back);
-  --color-back-soft: var(--back-soft);
-  --color-back-line: var(--back-line);
-  --color-ok: var(--ok);
-  --color-ok-soft: var(--ok-soft);
-  --color-ok-line: var(--ok-line);
-  --color-accent-line: var(--accent-line);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
-  --color-ring: var(--ring);
-  --color-input: var(--input);
-  --color-border: var(--border);
-  --color-destructive: var(--destructive);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-placeholder: var(--placeholder);
   --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
-  --color-primary-foreground: var(--primary-foreground);
+  --color-muted-foreground: var(--muted-foreground);
   --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
   --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
-  --color-card: var(--card);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-overlay: var(--overlay);
+  --color-success: var(--success);
+  --color-success-subtle: var(--success-subtle);
+  --color-info: var(--info);
+  --color-info-subtle: var(--info-subtle);
+  --color-warning: var(--warning);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-destructive: var(--destructive);
+  --color-destructive-subtle: var(--destructive-subtle);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-placeholder: var(--placeholder);
+  --color-ring: var(--ring);
 }
 
+/*
+ * 配色は OS の設定に従い、ここの変数だけで切り替える。画面側は dark: や固定の色を使わず、役割の名前で選ぶ。
+ * 状態の色は、文字・アイコン・線に success などを、面に success-subtle などを使う。
+ * border は区切り線、input は操作できる部品の輪郭に使う。
+ */
 :root {
-  --background: #f3f4f6;
+  color-scheme: light dark;
+
+  --background: #ffffff;
   --foreground: #16181d;
-  --chrome: #ffffff;
-  --card: #ffffff;
-  --card-foreground: #16181d;
-  --popover: #ffffff;
-  --popover-foreground: #16181d;
+  --heading: #16181d;
+  --muted: #f3f4f6;
+  --muted-foreground: #4b5160;
   --primary: #3442c4;
   --primary-foreground: #ffffff;
   --secondary: #f1f2f4;
   --secondary-foreground: #16181d;
-  --muted: #f6f7f9;
-  --muted-foreground: #4b5160;
-  /* 入力欄の例。補足の文字より一段控えめにして、入力済みの値と見分けられるようにする */
-  --placeholder: #6b7180;
   --accent: #eef0fb;
   --accent-foreground: #2e3aa8;
-  --accent-line: #c9cef2;
-  --destructive: #a3261f;
+  --popover: #ffffff;
+  --popover-foreground: #16181d;
+  --overlay: #16181d40;
+  --success: #0e7049;
+  --success-subtle: #eaf6ef;
+  --info: #1f6390;
+  --info-subtle: #edf4f9;
+  --warning: #8a4708;
+  --warning-subtle: #fdf6ec;
+  --destructive: #ab363c;
+  --destructive-subtle: #fbeff0;
   --border: #e6e8ec;
-  --input: #d5d8de;
+  --input: #838998;
+  --placeholder: #6b7180;
   --ring: #3442c4;
-  --warn: #9a3412;
-  --warn-soft: #fff1e8;
-  --warn-line: #f3b48a;
-  --back: #7a4b00;
-  --back-soft: #fdf6e7;
-  --back-line: #e8c77a;
-  --ok: #1b6b3f;
-  --ok-soft: #eaf6ef;
-  --ok-line: #a8d9bb;
-  --chart-1: #3442c4;
-  --chart-2: #c2410c;
-  --chart-3: #b7791f;
-  --chart-4: #1b6b3f;
-  --chart-5: #6b7180;
-  --radius: 0.625rem;
-  --sidebar: #ffffff;
-  --sidebar-foreground: #4b5160;
-  --sidebar-primary: #3442c4;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #eef0fb;
-  --sidebar-accent-foreground: #2e3aa8;
-  --sidebar-border: #e6e8ec;
-  --sidebar-ring: #3442c4;
 }
 
-.dark {
-  color-scheme: dark;
-  --background: #0f1115;
-  --foreground: #e8eaf0;
-  --chrome: #171a21;
-  --card: #171a21;
-  --card-foreground: #e8eaf0;
-  --popover: #171a21;
-  --popover-foreground: #e8eaf0;
-  --primary: #5b6cff;
-  --primary-foreground: #0f1115;
-  --secondary: #232733;
-  --secondary-foreground: #e8eaf0;
-  --muted: #12141a;
-  /* 補足の文字。小さく細い文字でも暗い背景に沈まないよう、明るめにする（カードの背景に対して約 9.7:1） */
-  --muted-foreground: #bcc2ce;
-  --placeholder: #858b9a;
-  --accent: #232a4d;
-  --accent-foreground: #c3caff;
-  --accent-line: #3a4380;
-  --destructive: #ff8a80;
-  --border: #2a2f3a;
-  --input: #343a47;
-  --ring: #5b6cff;
-  --warn: #f5a26b;
-  --warn-soft: #33200f;
-  --warn-line: #7a4320;
-  --back: #e3b75a;
-  --back-soft: #2e2610;
-  --back-line: #6e5a1e;
-  --ok: #7fd3a0;
-  --ok-soft: #12291c;
-  --ok-line: #2f6b46;
-  --chart-1: #5b6cff;
-  --chart-2: #f5a26b;
-  --chart-3: #e3b75a;
-  --chart-4: #7fd3a0;
-  --chart-5: #8e95a3;
-  --sidebar: #171a21;
-  --sidebar-foreground: #bcc2ce;
-  --sidebar-primary: #5b6cff;
-  --sidebar-primary-foreground: #0f1115;
-  --sidebar-accent: #232a4d;
-  --sidebar-accent-foreground: #c3caff;
-  --sidebar-border: #2a2f3a;
-  --sidebar-ring: #5b6cff;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0f1115;
+    --foreground: #e8eaf0;
+    --heading: #e8eaf0;
+    --muted: #1d212a;
+    --muted-foreground: #bcc2ce;
+    /* リンクなどの小さい文字にも使うため、面の上でも読めるよう ring より明るくする。 */
+    --primary: #7c86ff;
+    --primary-foreground: #0f1115;
+    --secondary: #232733;
+    --secondary-foreground: #e8eaf0;
+    --accent: #232a4d;
+    --accent-foreground: #c3caff;
+    --popover: #171a21;
+    --popover-foreground: #e8eaf0;
+    --overlay: #00000099;
+    --success: #7cc9a0;
+    --success-subtle: #16291f;
+    --info: #8fc1e3;
+    --info-subtle: #18262f;
+    --warning: #e3ab6b;
+    --warning-subtle: #2c2418;
+    --destructive: #f19a98;
+    --destructive-subtle: #301d1d;
+    --border: #2a2f3a;
+    --input: #666d7d;
+    --placeholder: #858b9a;
+    --ring: #5b6cff;
+  }
 }
 
 @layer base {
-  * {
-    @apply border-border outline-ring/50;
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
   }
-  body {
-    @apply bg-background text-foreground;
-  }
+
   html {
-    @apply font-sans;
+    scrollbar-color: var(--input) transparent;
+  }
+
+  body {
+    min-height: 100dvh;
+    background: var(--background);
+    color: var(--foreground);
+    font-size: 0.875rem;
+    line-height: 1.7;
+    overflow-wrap: anywhere;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3 {
+    color: var(--heading);
+    font-weight: 600;
+    line-height: 1.5;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  a[href] {
+    color: var(--primary);
+    text-underline-offset: 3px;
+  }
+
+  button:not(:disabled),
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* プログラムから移したフォーカスは、読み上げの起点にだけ使う。 */
+  [tabindex='-1']:focus-visible {
+    outline: none;
+  }
+
+  /* 16px 未満の入力欄は、iOS で選択時に画面が拡大する。 */
+  @media (width < 48rem) {
+    input,
+    select,
+    textarea {
+      font-size: 1rem;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }

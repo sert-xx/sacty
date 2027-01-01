@@ -1,0 +1,58 @@
+# Alpha configuration of oauth2-proxy. Its format can change between minor
+# versions, so run scripts/oidc/check.sh whenever the image changes.
+# The proxy replaces variables in the whole file, including the comments.
+server:
+  BindAddress: 0.0.0.0:4180
+
+upstreamConfig:
+  upstreams:
+    - id: sacty
+      path: /
+      uri: http://127.0.0.1:8080
+      # Sacty compares the host with its public origin.
+      passHostHeader: true
+      proxyWebSockets: false
+
+# Without preserveRequestValue, the proxy removes what the caller sent under the
+# same name, even if it has no value of its own to add.
+injectRequestHeaders:
+  # With "provider: oidc", user is the sub claim. Other provider types can use a
+  # login name or an address, which can later belong to someone else.
+  - name: X-Sacty-Subject
+    preserveRequestValue: false
+    values:
+      - claimSource:
+          claim: user
+  # For display only. Sacty accepts a person without it.
+  - name: X-Sacty-Name
+    preserveRequestValue: false
+    values:
+      - claimSource:
+          claim: preferred_username
+  # Proves to Sacty that the request came through this proxy. The file is used
+  # as it is, so it must not end with a line break.
+  - name: X-Sacty-Proxy-Token
+    preserveRequestValue: false
+    values:
+      - secretSource:
+          fromFile: /run/oidc/proof/token
+  # Sacty uses no cookies. This keeps the login session inside the proxy.
+  - name: Cookie
+    preserveRequestValue: false
+    values: []
+  # Authorization is not removed, so that Sacty can refuse mixed credentials.
+
+providers:
+  - id: sso
+    provider: oidc
+    clientID: "${SACTY_OIDC_CLIENT_ID}"
+    clientSecretFile: /run/oidc/client/secret
+    scope: openid profile
+    code_challenge_method: S256
+    oidcConfig:
+      issuerURL: "${SACTY_OIDC_ISSUER}"
+      audienceClaims: [aud]
+      # The proxy refuses a login without an email. Sacty needs none, so the
+      # subject takes its place and no address is stored.
+      emailClaim: sub
+      insecureSkipNonce: false

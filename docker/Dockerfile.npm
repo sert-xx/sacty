@@ -1,0 +1,26 @@
+# Prepare a work image with npm dependencies before registering it. Tasks never
+# run this file. "inputs" holds only package.json, package-lock.json and the
+# package.json of every workspace, at the same relative paths as the project.
+#
+#   docker build --build-context inputs=<directory> \
+#     --build-arg WORKER_IMAGE=sacty-v2-worker:dev \
+#     -t <image>:<tag> -f docker/Dockerfile.npm docker
+#
+# sacty-npm compares these files with every source it checks. The unprivileged
+# worker has to read them, whatever their mode was in the input directory.
+ARG WORKER_IMAGE=sacty-v2-worker:dev
+
+# --build-context replaces this stage. Without it npm ci stops on empty input
+# instead of looking for a registry image with the same name.
+FROM scratch AS inputs
+
+FROM ${WORKER_IMAGE}
+USER root
+WORKDIR /opt/sacty-npm
+COPY --from=inputs / ./
+RUN npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org --cache=/tmp/sacty-ci-cache \
+    && rm -rf /tmp/sacty-ci-cache \
+    && chmod -R a+rX .
+COPY --chmod=0755 sacty-npm.mjs /usr/local/bin/sacty-npm
+WORKDIR /tmp
+USER 1000:1000

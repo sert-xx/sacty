@@ -1,0 +1,22 @@
+# Client for the loopback demo in docs/runtime.md.
+version: 1
+defaults:
+  backend: gateway
+  concurrency: 3
+  timeout_seconds: 60
+projects:
+  stock:
+    path: ../.local/demo/stock
+    checks: [[node, --test]]
+    allowed_paths: [src/stock.mjs]
+providers:
+  claude:
+    auth: { mode: api-key, secret: "env:DEMO_API_KEY" }
+  codex:
+    auth: { mode: api-key, secret: "env:DEMO_API_KEY" }
+backends:
+  gateway:
+    kind: http
+    base_url: http://127.0.0.1:4781
+    secret: env:DEMO_BRIDGE_TOKEN
+    image: sacty-v2-demo:dev

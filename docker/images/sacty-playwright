@@ -1,0 +1,5 @@
+#!/bin/sh
+# Run a command with the browsers of this image. The worker does not pass the
+# image's ENV values to checks, so the location is set here.
+export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+exec "$@"

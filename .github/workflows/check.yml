@@ -1,0 +1,101 @@
+name: Check Sacty v2
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, v2-candidate]
+  workflow_dispatch:
+
+# No job needs a secret or writes to the repository. A release is made by a
+# person, see RELEASING.md.
+permissions:
+  contents: read
+
+# A newer PR head supersedes the old one. Candidate checks remain independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Every pull request. Only an explicitly selected candidate needs containers.
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # The oldest supported line. The images bring their own Node.js.
+          node-version: ^24.22.0
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            .tools/web/package-lock.json
+      - run: make ci
+      # Use the exact archive just checked. Repack the extracted source in a
+      # long path, without running the full test suite a second time.
+      - if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/v2-candidate'
+        run: |
+          make dist-demo-test
+          folder="$RUNNER_TEMP/ソケットのパスの上限より深い場所に/ソースの配布物だけを展開した利用者の検査"
+          mkdir -p "$folder"
+          tar -xzf dist/sacty-v2-*-source.tar.gz -C "$folder"
+          cd "$folder"/sacty-v2-*-source
+          make dist
+          # This contract opens a Unix socket. Its path must fit even here.
+          node --import tsx --test scripts/contract/tests/manager.test.ts
+
+  # Slow tests, started by a person for a release candidate. Images, databases and
+  # the cluster stay on the runner and end with it. Nothing is pushed.
+  extended:
+    name: extended (${{ matrix.name }})
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/v2-candidate'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Only a disposable machine should run a container out of memory.
+          - name: containers
+            run: SACTY_TEST_OOM=1 make integration
+          - name: handover
+            run: make handover-test
+          # Three credential routes. An isolated network and a private cluster with synthetic endpoints only.
+          - name: connections
+            run: |
+              docker pull --quiet node:24-bookworm-slim
+              make proxy-console-test proxy-kubernetes-test
+          - name: databases
+            run: make storage-test socket-test
+          - name: images
+            run: make images npm-image-test WORKER_IMAGE=sacty-nodejs:dev
+          # The scripts never pull. Take the images from the files they read.
+          - name: login
+            run: |
+              make build
+              sed -n -e 's/^ *image: [$]{SACTY_OIDC_PROXY_IMAGE:-\(.*\)}$/\1/p' \
+                -e 's/^ARG BASE_IMAGE=//p' -e 's/^dex=//p' -e 's/^ *control) .* database=\(.*\) ;;$/\1/p' \
+                examples/oidc/compose.yaml docker/Dockerfile scripts/oidc/login/test.sh >"$RUNNER_TEMP/images"
+              test "$(wc -l <"$RUNNER_TEMP/images")" -eq 4
+              xargs -n 1 docker pull --quiet <"$RUNNER_TEMP/images"
+              sh scripts/oidc/check.sh
+              sh scripts/oidc/login/test.sh
+              sh scripts/oidc/login/test.sh control
+          # Real Pods, the CLIs in them, the Manager and the shared deployment. The
+          # script creates the cluster with its own kubeconfig and loads the images.
+          - name: kubernetes
+            run: |
+              make demo-setup contract-image service-test-image
+              docker pull --quiet postgres:17
+              SACTY_TEST_CLI=1 SACTY_TEST_SERVICE=1 sh scripts/test-kubernetes.sh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ^24.22.0
+      - run: ${{ matrix.run }}
