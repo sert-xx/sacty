@@ -252,25 +252,71 @@ test('a missing image is reported without a download or a leftover', container, 
   assert.equal((await backend.inspect(spec)).phase, 'missing');
 });
 
-// Only this disposable container of 64 MiB is exhausted. Node.js takes the place
-// of the runtime there, because the first process has to be the one that is killed.
-test('exhausted memory is still the reason after the container was removed', memory, async (t) => {
-  const spec: Spec = { id: newId(), runtime: newId(), image, stage: 'verify', ttl_seconds: 90 };
-  const docker = (...args: string[]) => systemRunner('docker', ['container', ...args], { signal: t.signal });
-  const options = [
-    ['--rm', '--pull=never', '--read-only'],
-    ['--memory', '64m', '--memory-swap', '64m', '--pids-limit', '32'],
-    ['--network', 'none', '--user', '1000:1000', '--cap-drop', 'ALL'],
-    ['--security-opt', 'no-new-privileges', '--entrypoint', 'node'],
-    ['--name', name(spec), '--label', `${attemptLabel}=${owner(spec)}`],
-  ].flat();
-  const program = 'process.exit(Buffer.alloc(96 * 1024 * 1024, 1)[0]);';
-  t.after(() => systemRunner('docker', ['container', 'rm', '-f', name(spec)]));
-  const created = await docker('create', ...options, image, '-e', program);
-  assert.equal(created.code, 0, created.stderr);
-  const instance = created.stdout.toString().trim();
-  assert.equal((await docker('start', '--attach', instance)).code, 137);
-  while ((await docker('inspect', instance)).code === 0) await sleep(100, undefined, { signal: t.signal });
-  const status = await new DockerBackend(shared).inspect({ ...spec, instance });
-  assert.deepEqual(status, { id: spec.id, phase: 'missing', observed_reason: 'oom' });
-});
+// Keep the first process alive until Docker has recorded the observation.
+// Otherwise automatic removal can race the OOM notification. Both cases end
+// with the same signal: a kill by itself is not evidence of memory pressure.
+for (const [title, exhaust] of [
+  ['a kill alone does not imply memory exhaustion after removal', false],
+  ['a recorded memory exhaustion is still visible after removal', true],
+] as const) {
+  test(title, exhaust ? memory : container, async (t) => {
+    const spec: Spec = { id: newId(), runtime: newId(), image, stage: 'verify', ttl_seconds: 90 };
+    const docker = (...args: string[]) => systemRunner('docker', ['container', ...args], { signal: t.signal });
+    const label = `${attemptLabel}=${owner(spec)}`;
+    t.after(async () => {
+      const list = ['container', 'ls', '-aq', '--no-trunc', '--filter', `label=${label}`];
+      const result = await systemRunner('docker', list);
+      assert.equal(result.code, 0, result.stderr);
+      const id = result.stdout.toString().trim();
+      if (!id) return;
+      assert.match(id, /^[0-9a-f]{64}$/);
+      await systemRunner('docker', ['container', 'rm', '-f', id]);
+    });
+    const options = [
+      ['--rm', '--pull=never', '--read-only'],
+      ['--memory', '64m', '--memory-swap', '64m', '--pids-limit', '32'],
+      ['--network', 'none', '--user', '1000:1000', '--cap-drop', 'ALL'],
+      ['--security-opt', 'no-new-privileges', '--entrypoint', 'sleep'],
+      ['--name', name(spec), '--label', label],
+    ].flat();
+    const created = await docker('create', ...options, image, '45');
+    assert.equal(created.code, 0, created.stderr);
+    const instance = created.stdout.toString().trim();
+    assert.match(instance, /^[0-9a-f]{64}$/);
+    const started = await docker('start', instance);
+    assert.equal(started.code, 0, started.stderr);
+    if (exhaust) {
+      const program = 'process.exit(Buffer.alloc(96 * 1024 * 1024, 1)[0]);';
+      const child = await docker('exec', instance, 'node', '-e', program);
+      assert.equal(child.code, 137, child.stderr);
+    }
+
+    const state = () => docker('inspect', '--format', '{{.State.OOMKilled}}', instance);
+    let observed = await state();
+    while (exhaust && observed.code === 0 && observed.stdout.toString().trim() === 'false') {
+      await sleep(100, undefined, { signal: t.signal });
+      observed = await state();
+    }
+    assert.equal(observed.code, 0, `Docker did not record the expected state: ${observed.stderr}`);
+    assert.equal(observed.stdout.toString().trim(), String(exhaust));
+
+    const killed = await docker('kill', instance);
+    assert.equal(killed.code, 0, killed.stderr);
+    let removed = await state();
+    while (removed.code === 0) {
+      await sleep(100, undefined, { signal: t.signal });
+      removed = await state();
+    }
+    assert.match(removed.stderr, /No such (container|object):/);
+
+    const queries: number[] = [];
+    const tracked: Runner = async (program, args, options) => {
+      const result = await systemRunner(program, args, options);
+      if (args[0] === 'events') queries.push(result.code);
+      return result;
+    };
+    const status = await new DockerBackend(shared, tracked).inspect({ ...spec, instance });
+    assert.deepEqual(queries, [0], 'Docker must complete the event query');
+    assert.deepEqual(status, { id: spec.id, phase: 'missing', ...(exhaust && { observed_reason: 'oom' }) });
+  });
+}
