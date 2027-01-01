@@ -76,6 +76,8 @@ export async function createPlace(
 function reply(stage: Stage, stock: string, { checks = [], input: { part } }: Request): Result {
   const usage = { input_tokens: 0, output_tokens: 0 };
   switch (stage) {
+    case 'respond':
+      return { usage };
     case 'plan':
       return { brief: divided, usage };
     case 'implement': {
@@ -102,10 +104,14 @@ function reply(stage: Stage, stock: string, { checks = [], input: { part } }: Re
 export function createWorker() {
   const environments = new Set<string>();
   const results = new Map<string, Result>();
-  const status = ({ id, stage }: Spec): Status => {
+  const status = ({ id, stage, runtime }: Spec): Status => {
     const result = results.get(id);
-    if (result === undefined) return { id, phase: environments.has(id) ? 'ready' : 'missing' };
-    return stage === worker.held ? { id, phase: 'running' } : { id, phase: 'finished', result };
+    const instance = runtime ? { instance: runtime } : {};
+    if (result === undefined)
+      return environments.has(id) ? { id, phase: 'ready', ...instance } : { id, phase: 'missing' };
+    return stage === worker.held
+      ? { id, phase: 'running', ...instance }
+      : { id, phase: 'finished', result, ...instance };
   };
   const backend: Backend = {
     ensure: async ({ id }) => {
@@ -154,7 +160,7 @@ export async function storeAsBefore({ state }: StartOptions, id: string): Promis
   }
 }
 
-type Outside = Partial<Pick<Ports, 'github' | 'now'>>;
+type Outside = Partial<Pick<Ports, 'github' | 'now' | 'sources'>>;
 
 /** Like `openService`, but with a worker that needs neither Docker nor a login. */
 export async function openWith(

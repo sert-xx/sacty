@@ -21,7 +21,7 @@ export const create: Command = {
     '  [-mode ask|research|epic|research-epic|page|inspect|plan|quick|auto] [-from ID@版 ...]',
     '  [-context NAME] [-backend NAME] [-environment NAME] [-path PATH ...]',
     '  [-lenses acceptance,scope,maintenance] [-key KEY]',
-    'Git の URL で登録したプロジェクトで開発すると決まっているなら、-mode plan を付けます。ask で届いた提案は承認できません。',
+    'Git 登録の相談（ask）に届いた提案は、develop で作業条件を決めてから同じ ID で承認できます。最初から開発なら -mode plan も選べます。',
     '-target は、プロジェクトの repositories.yaml に書かれた作業対象の名前です。',
     '-preview を付けると、確認した後にプロジェクトの内容か AI の送信先が変わっていた場合は受け付けません。',
     'ただし、接続方式が同じまま base_url、region、認証の参照などを変えても検出せず、受け付けて新しい接続先へ送ります。',

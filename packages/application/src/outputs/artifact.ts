@@ -61,9 +61,10 @@ export async function readArtifact(
   const artifact = await tasks.read(task, `artifact/${output.ref}`, output.digest);
   const { ref, base, trial, from = [] } = artifact;
   const { from: requested = [] } = task.input;
+  const origin = task.development?.origins.find((item) => item.refs.includes(output.ref));
   if (
     ref !== output.ref ||
-    base !== task.base ||
+    base !== (origin?.base ?? task.base) ||
     artifactKind(artifact) !== output.kind ||
     canonicalJson(from) !== canonicalJson(requested)
   ) {

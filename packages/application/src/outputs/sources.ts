@@ -2,6 +2,7 @@ import type { Project } from '@sacty/contracts/config';
 import { maxRequest, type Answer, type InstructionMode, type Reference } from '@sacty/contracts/job';
 import type { Artifact, Output, Task } from '@sacty/contracts/task';
 import { coversInspections, registeredUrl, settingsProject, sourceWithdrawal } from '@sacty/domain/project';
+import { stoppedProposal } from '@sacty/domain/task/development';
 
 import { ApplicationError, callPort, checkInput } from '../errors.js';
 import type { Settings } from '../ports.js';
@@ -78,7 +79,7 @@ export async function checkSources(
   }
   await confirmStudy(deps, task, signal, purpose);
   // The workspace of the task can be wider than the sources that it cites.
-  await confirmScope(deps, current, task);
+  await confirmScope(deps, current, task, purpose);
   return collect(deps, name, current, { refs: from, missing: 'snapshot', purpose }, signal);
 }
 
@@ -87,8 +88,9 @@ export async function confirmTransfer(
   deps: SourceDependencies,
   task: Task,
   signal?: AbortSignal,
+  purpose: Purpose = 'use',
 ): Promise<void> {
-  await confirmScope(deps, await currentSettings(deps, task.input.project, signal), task);
+  await confirmScope(deps, await currentSettings(deps, task.input.project, signal), task, purpose);
 }
 
 /**
@@ -151,9 +153,36 @@ async function currentSettings(
  * of earlier results. A registered project shares them between its targets, as
  * long as the operator permits the one that each result was based on.
  */
-async function confirmScope({ tasks }: OutputDependencies, current: Settings, task: Task): Promise<void> {
-  const withdrawn = sourceWithdrawal(task, await tasks.pinned(task), current);
-  if (withdrawn !== undefined) throw new ApplicationError('sharing');
+async function confirmScope(
+  { tasks }: OutputDependencies,
+  current: Settings,
+  task: Task,
+  purpose: Purpose = 'use',
+  ref?: string,
+): Promise<void> {
+  if (purpose === 'use' && stoppedProposal(task, ref)) throw new ApplicationError('sharing');
+  // Old answers keep the permissions under which their contents were read.
+  // A continuation using that work also needs the original sources to remain readable.
+  const origins = task.development?.origins ?? [];
+  const index = ref === undefined ? -1 : origins.findIndex((item) => item.refs.includes(ref));
+  // A later answer used the earlier proposals, never the other way around.
+  const prior = index < 0 ? origins : origins.slice(0, index + 1);
+  if (index < 0) {
+    if (sourceWithdrawal(task, await tasks.pinned(task), current) !== undefined)
+      throw new ApplicationError('sharing');
+  }
+  for (const origin of prior) {
+    const historical: Task = {
+      ...task,
+      base: origin.base,
+      definition: origin.definition,
+      input: { ...task.input, target: origin.target },
+      pin_digest: origin.pin_digest,
+      pin_revision: origin.pin_revision,
+    };
+    if (sourceWithdrawal(historical, await tasks.pinned(historical), current) !== undefined)
+      throw new ApplicationError('sharing');
+  }
 }
 
 /** Without a list, the project accepts every registered name. */
@@ -186,7 +215,7 @@ async function collect(
     const { task } = stored;
     if (purpose === 'use' && output.withdrawn === true) throw new ApplicationError('sharing');
     await confirmStudy(deps, task, signal, purpose);
-    await confirmScope(deps, current, task);
+    await confirmScope(deps, current, task, purpose, output.ref);
 
     const source = describe(task, output, await readArtifact(deps, task, output), ancestor);
     size += Buffer.byteLength(source.reference.text);

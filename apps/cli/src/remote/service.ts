@@ -21,6 +21,8 @@ export function createRemoteService(client: RemoteClient): Service {
       return client.call(`projects/${segment(project)}/survey${query}`, signal);
     },
 
+    develop: async (id, request, _by, signal) =>
+      client.call(`tasks/${segment(id)}/develop`, signal, { body: request }),
     act: async (id, action, _by, signal) =>
       client.call(`tasks/${segment(id)}/actions`, signal, { body: action }),
 

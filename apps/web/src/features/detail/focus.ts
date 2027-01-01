@@ -163,6 +163,28 @@ export function attention(view: DetailView): Notice | null {
 /** 問題がないときに、人が今決めること。決める操作が示されていなければ、決められるようには書かない。 */
 export function decisionLead(view: DetailView): (Notice & { held?: true }) | null {
   const { task: t } = view;
+  if (view.develop && !t.development && !isHeld(view)) {
+    return view.develop === 'inspect'
+      ? {
+          title: say('点検はまだ実施していません', 'Inspection has not run yet'),
+          body: say(
+            '対象と環境を確認し、この依頼で登録済みの点検を実行できます。',
+            'Choose a repository and environment to run the registered inspection here.',
+          ),
+        }
+      : {
+          title: say('開発の条件を確認してください', 'Review the working conditions'),
+          body: t.input.target
+            ? say(
+                '下の提案と作業条件を確認できます。提案を承認するまで実装は始まりません。',
+                'Check this plan and the working conditions. Implementation starts only after you approve the plan.',
+              )
+            : say(
+                'この案はコードを読む前のものです。作業対象を選ぶと、コードを調べた上で新しい提案が届きます。',
+                'This is a preliminary plan. Choose a repository to get a new plan based on its code.',
+              ),
+        };
+  }
   if (t.state === 'proposal' && !continuesAnew(view)) {
     if (isHeld(view))
       return {

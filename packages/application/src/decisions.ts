@@ -11,10 +11,12 @@ import { redirect } from './decisions/redirect.js';
 import { replan } from './decisions/replan.js';
 import { answer, revise } from './decisions/revision.js';
 import { ApplicationError, checkInput } from './errors.js';
-import { confirmPermission, confirmWithoutAgents } from './permission.js';
+import { confirmPermission, confirmWithoutAgents, WithdrawnError } from './permission.js';
+import type { createDevelopment } from './intake/development.js';
 import type { Decisions, Dependencies } from './service.js';
 
-type DecisionDependencies = Pick<Dependencies, 'tasks' | 'settings' | 'execution' | 'github' | 'now'>;
+type DecisionDependencies = Pick<Dependencies, 'tasks' | 'settings' | 'execution' | 'github' | 'now'> &
+  Partial<Pick<ReturnType<typeof createDevelopment>, 'confirmDevelopment'>>;
 
 /**
  * Carries out what a person decides about a task. Every action is stored at
@@ -72,7 +74,20 @@ async function proceed(
   const pinned = await current.tasks.pinned(task);
   // Only the approval of a verified version does not lead to an agent.
   const confirm = action.kind === 'accept' ? confirmWithoutAgents : confirmPermission;
-  const settings = await confirm(current, task, pinned, signal);
+  const settings = await confirm(current, task, pinned, signal).catch((cause: unknown) => {
+    if (
+      task.development &&
+      task.stage === 'respond' &&
+      (action.kind === 'approve' || action.kind === 'revise') &&
+      cause instanceof WithdrawnError &&
+      cause.problem.code === 'forbidden'
+    )
+      throw new ApplicationError(
+        'scope',
+        '現在の運用設定では以前の作業条件を使えません。概要で「作業条件を再確認」を選び、環境や AI の送信先の変更を確認してください。',
+      );
+    throw cause;
+  });
   // The whole action uses the settings that were confirmed here.
   const deps = { ...current, settings: async () => settings };
   switch (action.kind) {
@@ -88,6 +103,10 @@ async function proceed(
     case 'amend':
       return amend(operation);
     case 'approve':
+      if (task.development) {
+        if (!current.confirmDevelopment) throw new ApplicationError('settings');
+        await current.confirmDevelopment(task, settings, signal);
+      }
       return approve(deps, operation, pinned, signal);
     case 'accept':
       return accept(deps, operation, pinned, settings, signal);

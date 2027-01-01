@@ -49,7 +49,10 @@ test('a command explains its use without opening anything', async () => {
   assert.match(await output(['amend', 'a'.repeat(32), '-help']), /^amend ID -rev N/);
   // Whoever has decided on a change learns this before the request, not from its proposal.
   for (const text of [usage, await output(['create', '-help'])]) {
-    assert.match(text, /開発すると決まっているなら、-mode plan を付けます。ask で届いた提案は承認できません/);
+    assert.match(
+      text,
+      /相談（ask）に届いた提案は、develop で作業条件を決めてから同じ ID で承認できます。最初から開発なら -mode plan/,
+    );
     // A new request follows the changed connection, and an accepted one waits.
     assert.match(text, /接続方式が同じまま base_url、region、認証の参照などを変えても検出せず/);
     assert.match(text, /受付済みの依頼は、使った接続先の設定が変わると保留になります/);

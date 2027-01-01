@@ -149,7 +149,9 @@ With "Development · approve the plan first", a short plan arrives before implem
 - To make small corrections, open **Edit before approving** in the **Approve plan** dialog, then select **Approve with edits**. Your edits are lost if you close the dialog without approving.
 - To have the plan reworked, write what you need in **Request changes** at the bottom of the task. If the plan came from the automatic kind, use **Correct request**.
 
-If the plan cannot be approved and you are told to continue in a new task, select **New task from this result**. Make sure the kind is "Development · approve the plan first", check the **Repository**, and submit it. Then approve the new plan that arrives.
+When **Choose repository and environment** appears, you can continue on this task. Select a repository and click **Preview conditions**. Check which paths can change, what will run and where you will review the result. Choose **Read code and revise plan** if the initial plan was made before the code was available. Otherwise, select **Confirm conditions**. You can answer an open question, edit the plan or request changes. Implementation begins only when you approve the plan.
+
+If the repository, guidance or checks have changed, select **Recheck conditions**. Review the changes and confirm the new conditions. Earlier plans and research remain in the task history.
 
 ## Ask for changes
 

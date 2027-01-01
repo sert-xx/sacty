@@ -47,7 +47,7 @@ export const usage = `Sacty  調査・企画・開発を依頼し、成果を受
     [-mode ask|research|epic|research-epic|page|inspect|plan|quick|auto] [-from ID@版 ...] [-context NAME] [-backend NAME] [-environment NAME]
     [-lenses acceptance,scope,maintenance] [-path PATH ...] [-key KEY]
     -body - で本文を標準入力から読みます。-key は重複送信を防ぐ識別子です。
-    Git の URL で登録したプロジェクトで開発すると決まっているなら、-mode plan を付けます。ask で届いた提案は承認できません。
+    Git 登録の相談（ask）に届いた提案は、develop で作業条件を決めてから同じ ID で承認できます。最初から開発なら -mode plan も選べます。
     -target は、プロジェクトの repositories.yaml に書かれた作業対象の名前です。
     -preview を付けると、確認した後にプロジェクトの内容か AI の送信先が変わっていた場合は受け付けません。
     ただし、接続方式が同じまま base_url、region、認証の参照などを変えても検出せず、受け付けて新しい接続先へ送ります。
@@ -73,6 +73,8 @@ export const usage = `Sacty  調査・企画・開発を依頼し、成果を受
   recall ID [-q 検索語] [-offset N]    依頼の原文・訂正・判断・検証を検索
   recall ID -ref 原典番号 [-diff]     当時の記録や修正前の差分を確認
   feedback ID -rev N -ref 原典番号 -mode watch|withdraw|reject|clear -reason 理由
+  develop ID -rev N [-target NAME] [-environment NAME] [-backend NAME] [-preview 確認値]
+    相談の作業条件を確認します。対象の候補は projects NAME で表示。-preview で条件を確定します。実装には別途 approve が必要です。
   learn ID -rev N -ref 原典番号 [-note 補足] [-key 再送キー]    選んだ記録から知識案を依頼
   knowledge 知識案ID -rev N -layer 層 -name 名前 [-preview 確認値]   Git への提案
   knowledge ID -rev N -ref 原典 -when 場面 -rule 決定 -layer 層 -name 名前 [-preview 確認値]

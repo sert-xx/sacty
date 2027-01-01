@@ -34,8 +34,9 @@ export async function changeSharing(
         'この版に不採用または参考利用の停止があります。原文の記録で解除してから再開してください',
       );
     }
-    // Every use checks the sources of the result again.
-    await confirmTransfer(deps, task, signal);
+    // A personal stop must not block its own removal. Operator permissions still apply.
+    // Every subsequent use independently checks all earlier stops.
+    await confirmTransfer(deps, task, signal, 'look');
   }
 
   const next = structuredClone(task);

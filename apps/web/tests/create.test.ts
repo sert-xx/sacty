@@ -419,9 +419,10 @@ test('コードを読まない依頼では対象が 1 つでも選ばず、開�
 });
 
 test('登録したプロジェクトの自動選択では、開発と決めている人が選ぶ種類を、送る前に示す', () => {
-  const guidance = /「開発 · 提案を先に承認」を選んでください。.*開発には新しい依頼が必要です。$/;
+  const guidance =
+    /「開発 · 提案を先に承認」を選んでください。.*同じ依頼で作業条件を確認して提案を承認できます。$/;
   const ready = shop(['api', 'web']);
-  // 対象の有無、Issue、内容の確認中を問わず、承認できない提案を承認後に始まるとは言わない。
+  // 対象の有無、Issue、内容の確認中を問わず、作業条件の確認よりも前に実装できるとは言わない。
   const asks = [
     settleShop({ request: '直す', target: 'api' }, ready),
     settleShop({ request: '直す' }, ready),
@@ -1349,7 +1350,7 @@ test('作業対象が決まらない間は PR を作る対象の名前を示し�
   // 運用者の許可が別に要るようには示さない。
   for (const target of ['', 'web']) assert.doesNotMatch(note({ target }), /運用者|許可|デモ/);
   assert.equal(note({ target: 'api' }), '');
-  // 登録したプロジェクトの相談は提案までで終わる。書き込む対象を選べなければ、何も示さない。
+  // 登録したプロジェクトの相談は受付時に公開先を確定しない。書き込む対象を選べなければ、何も示さない。
   assert.equal(note({ mode: 'ask', target: 'web' }), '');
   assert.equal(note({}, shop(['api', 'web'])), '');
   const { pr_first } = preview;

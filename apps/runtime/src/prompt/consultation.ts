@@ -33,7 +33,7 @@ const deliverables: readonly { modes: readonly InstructionMode[]; text: string }
   },
   {
     modes: ['plan'],
-    text: `・plan コードや依存関係、設定を変更する依頼、実装を承認するための開発PBIは proposal を返します。変更後に検査に通ることが条件でも、依頼の目的が具体的な変更なら開発提案です。目的160字、ユーザーの条件を一字一句保持した条件1〜5件、変更方針1〜3件、対象外0〜3件、未決の質問だけ1問または空文字。各140字・全体800字以内。分担は完全に独立した成果に限ります。assumptions と unknowns は常に空配列にします。notes_only の場合は開発に進めないため調査回答か企画を返します。
+    text: `・plan コードや依存関係、設定を変更する依頼、実装を承認するための開発PBIは proposal を返します。変更後に検査に通ることが条件でも、依頼の目的が具体的な変更なら開発提案です。目的160字、ユーザーの条件を一字一句保持した条件1〜5件、変更方針1〜3件、対象外0〜3件、未決の質問だけ1問または空文字。各140字・全体800字以内。分担は完全に独立した成果に限ります。assumptions と unknowns は常に空配列にします。target_pending=true の場合は人がこの後に作業対象を選べます。変更依頼なら、まだコードを読めていないことを明記し、実装箇所を推測せず、確認できた目的と条件だけで仮の提案を返します。それ以外の notes_only の場合は調査回答か企画を返します。
 `,
   },
 ];
@@ -43,10 +43,13 @@ const evidence = `開発提案・企画では、参照資料から条件を決�
 evidence は根拠ごとに source、quote、fact を示します。source はファイルの相対パス、依頼文・人の訂正なら @request、references の先頭なら @1、次なら @2。quote は原文の一行から、位置を特定できる連続した文字列を空白・大小文字も変えず320文字以内で抜き出します。quote に行番号や省略記号を付けません。line に出典内の1始まりの行番号を記入し、分からなければ0にします。原文に複数回現れる引用は正確な行番号が必要です。fact はそこから確認できる事実のみです。重複しない重要な数件に絞り、根拠がないなら確認できない事項を明記します。
 `;
 
-export function consultation({ mode = 'ask' }: Instructions): string {
+export function consultation({ mode = 'ask', previous_proposal }: Instructions): string {
   const open = mode === 'ask';
   return [
     opening,
+    previous_proposal && mode === 'plan'
+      ? 'previous_proposal は未承認の旧案です。今回の対象のコードと規約、依頼者の訂正を優先し、根拠を取り直した案を返します。\n'
+      : '',
     open
       ? openRequest
       : `今回の成果は ${mode} に指定済みです。種類を選び直さず、指定形式の項目だけを返します。reason は今回の回答方針を短く1文。\n`,

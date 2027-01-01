@@ -116,9 +116,10 @@ export async function confirmSources(
   purpose: Purpose = 'use',
 ): Promise<void> {
   const { from = [] } = task.input;
-  if (from.length === 0) return;
+  if (from.length === 0 && !task.development) return;
   const current = await callPort(() => settings(signal), signal);
   const sources = await checkSources({ tasks, settings: async () => current }, task, signal, purpose);
+  if (from.length === 0) return;
   const project = currentProject(task, pinned, current);
   if (project === undefined) throw new ApplicationError('sharing');
   requireInspections(sources, project);

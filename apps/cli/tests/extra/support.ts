@@ -94,6 +94,7 @@ const refuse = (): Promise<never> => Promise.reject(new Error('unexpected call o
 const unexpected: Service = {
   create: refuse,
   learn: refuse,
+  develop: refuse,
   survey: refuse,
   act: refuse,
   get: refuse,

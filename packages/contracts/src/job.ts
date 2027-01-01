@@ -207,6 +207,8 @@ export interface Instructions {
   environment?: CheckEnvironment;
   mode?: InstructionMode;
   notes_only?: boolean;
+  /** This consultation has no code yet, but a person can choose a target after the answer. */
+  target_pending?: boolean;
   references?: Reference[];
   title: string;
   request: string;

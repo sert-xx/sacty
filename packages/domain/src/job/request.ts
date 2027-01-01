@@ -222,6 +222,8 @@ function checkVerification({ agent, credential, checks, usage_details: asking, i
 
 function checkConsultation({ stage, files, input }: Request): void {
   const { mode, notes_only: notes = false } = input;
+  if (input.target_pending && (!notes || (mode !== 'ask' && mode !== 'plan')))
+    throw new Error('対象の選択待ちはコードのない相談だけに指定できます');
   if (stage !== 'respond') {
     if (mode !== undefined || notes) throw new Error('相談専用の入力です');
     return;

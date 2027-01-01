@@ -177,7 +177,7 @@ bin/sacty-v2 serve
 
 When you come back, start with the tasks under **Needs attention** in the list. The list first loads the 500 tasks that changed last, and search and filters cover only what is loaded. **Load older tasks** above the list adds more. Text that you have not sent is lost when you reload the page or connect with another token. If the console cannot tell whether a task was registered, look for it in the list first. If it is not there, go back to **New task** and send the same content again with the button below the form. That never creates a second task.
 
-The default type is **Choose automatically from the request**. For a project registered by URL, a plan that comes from it cannot be approved, and development needs a new task.
+The default type is **Choose automatically from the request**. When a Git project returns a development plan, select **Choose repository and environment**. Review the conditions and [approve the plan on the same task](docs/user/README.en.md). If the repository was undecided, Sacty reads the selected code and proposes a new plan first.
 
 ### Approve on GitHub
 

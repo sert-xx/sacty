@@ -266,7 +266,7 @@ describe('使える操作', () => {
     for (const approvable of [task(), task({ definition, environment })])
       assert.match(redirectNote(approvable), /提案の承認後に始まります。$/);
     const consulted = redirectNote(task({ definition }));
-    assert.match(consulted, /提案は承認できません。.*「この成果から依頼」/);
+    assert.match(consulted, /作業対象と環境を確認してから承認/);
     assert.doesNotMatch(consulted, /承認後に始まります/);
     // 開発の提案を選べない依頼では、どちらも伝えない。
     const study = { ref: 'task-a@3', fingerprint: 'study-a' };

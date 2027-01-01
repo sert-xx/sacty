@@ -6,6 +6,7 @@
 //   GET  /api/older-tasks?updated=&id=         OlderTasks（人が求めたときだけ。olderPath で作る）
 //   POST /api/tasks                            NewTaskInput → Task（key を使う）
 //   GET  /api/tasks/{id}                       Detail
+//   POST /api/tasks/{id}/develop               DevelopmentRequest → DevelopmentResult
 //   POST /api/tasks/{id}/actions               ActionInput → Task
 //   GET  /api/tasks/{id}/diff?digest=          text（確認用の差分）
 //   GET  /api/tasks/{id}/patch?digest=         text（検証済みの納品用パッチ）

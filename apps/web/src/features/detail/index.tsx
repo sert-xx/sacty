@@ -7,6 +7,7 @@ import { say, type Text, text } from '@/lib/locale';
 import type { Catalog, Detail } from '@/lib/types';
 import { ArtifactDialog } from './artifact';
 import { ContextDialog } from './context';
+import { DevelopmentPanel } from './development';
 import { DiffPanel } from './diff-view';
 import { EvidencePanel } from './evidence';
 import { Header } from './header';
@@ -98,7 +99,25 @@ export function TaskDetail(props: TaskDetailProps) {
   const panel = (tab: Tab) => {
     switch (tab.id) {
       case 'overview':
-        return <Overview view={view} catalog={catalog} onNew={onNew} />;
+        return (
+          <Overview
+            view={view}
+            catalog={catalog}
+            onNew={onNew}
+            development={
+              detail.develop && (
+                <DevelopmentPanel
+                  key={t.revision}
+                  api={api}
+                  detail={detail}
+                  catalog={catalog}
+                  notify={notify}
+                  refresh={refresh}
+                />
+              )
+            }
+          />
+        );
       case 'diff':
         return <DiffPanel api={api} task={t} refresh={refresh} />;
       case 'evidence':

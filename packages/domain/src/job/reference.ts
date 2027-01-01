@@ -122,7 +122,12 @@ export function locate(
   resolving: boolean,
   pack?: Files,
 ): Deliverable {
-  validateDeliverable(value, input.mode ?? '', input.criteria, input.notes_only === true);
+  validateDeliverable(
+    value,
+    input.mode ?? '',
+    input.criteria,
+    input.notes_only === true && !input.target_pending,
+  );
   if (value.use_inspection !== undefined && !hasWithheld(input)) {
     throw new Error('非表示の点検資料がないため、追加の相談は不要です');
   }

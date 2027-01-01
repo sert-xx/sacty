@@ -1,0 +1,621 @@
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+
+import type { Ports } from '@sacty/application/ports';
+import type { Service } from '@sacty/application/service';
+import type { NewInput, Task } from '@sacty/contracts/task';
+import type { Instructions } from '@sacty/contracts/job';
+
+import { ExecutionFailure } from '@sacty/application/engine/connection';
+import { createSources } from '../src/sources.js';
+import { loadSettings } from '../src/settings.js';
+import { definition, place, url } from './registered-support.js';
+import { git } from './support.js';
+import { commitStock, connect, createWorker, criterion, visitor } from './worker-support.js';
+
+const web = 'https://github.com/example/shop.git';
+const app = 'https://git.example.org/team/app.git';
+const editor = { ...visitor, id: 'editor', name: '確認担当' };
+const input: NewInput = {
+  project: 'stock',
+  mode: 'ask',
+  title: '在庫を表示する',
+  request: '在庫がない商品も表示したい',
+  criteria: [criterion],
+};
+const proposal = {
+  goal: '在庫がない商品も表示する',
+  approach: ['出庫後の残数を表示する'],
+  criteria: [criterion],
+  excludes: [],
+  question: '',
+};
+const empty = { answer: '', evidence: [], assumptions: [], unknowns: [] };
+
+async function fixture(t: TestContext) {
+  const { dir, put } = await place(t);
+  const code = join(dir, 'code');
+  const other = join(dir, 'app');
+  for (const copy of [code, other]) {
+    await mkdir(join(copy, 'src'), { recursive: true });
+    git(copy, 'init', '-q', '--template=', '--initial-branch=main');
+    await commitStock(copy, '5\n');
+  }
+  const repositories = `repositories:
+  web: {repository: "${web}", branch: main, allowed_paths: [src],features: qa}
+  app: {repository: "${app}", branch: main}
+`;
+  await put({
+    'sacty.project.yaml': definition,
+    'rules.md': '在庫数は推測しない',
+    'repositories.yaml': repositories,
+  });
+  const paths = { config: join(dir, 'operation.yaml'), state: join(dir, 'state') };
+  const settings = `version: 1
+defaults: {backend: local}
+providers: {codex: {auth: {mode: api-key, secret: 'env:SACTY_TEST_UNSET_KEY'}}}
+backends: {local: {kind: docker, image: 'worker:test'}}
+environments: {node: {image: 'worker:test', checks: [[node, --test]], selectable_checks: [[inspect-stock]]}}
+git_access:
+  repositories: ["${url}", "${web}", "${app}"]
+  checkouts: {"${web}": "${code}", "${app}": "${other}"}
+  features:
+    stock:
+      url: "${url}"
+      profiles:
+        qa:
+          repository: "${web}"
+          inspections: [{command: [inspect-stock], title: 在庫点検, scope: 出庫数, impact: 残数の誤り}]
+`;
+  const sent: string[] = [];
+  const reads: Instructions[] = [];
+  let issues = 0;
+  const github: Ports['github'] = {
+    issue: async () => {
+      issues++;
+      return {
+        title: issues === 1 ? '在庫の表示' : '依頼後の変更',
+        body: '在庫がない商品も表示したい',
+        url: 'https://github.com/example/shop/issues/1',
+        author: editor,
+      };
+    },
+    publish: async ({ task }) => {
+      sent.push(task.id);
+      return 'https://github.com/example/shop/pull/1';
+    },
+    inspectPullRequest: async () => ({ head: 'a'.repeat(40), status: 'open', draft: true }),
+  };
+  const worker = createWorker();
+  worker.stock = '0\n';
+  worker.answer = ({ stage, input: job }) => {
+    if (stage !== 'respond') return;
+    reads.push(job);
+    if (job.title === '点検') return { response: { ...empty, reason: '点検の依頼', inspect: true } };
+    if (job.title === '調査')
+      return {
+        response: {
+          ...empty,
+          reason: '調査の依頼',
+          answer: '残数は数量です。',
+          unknowns: ['コードは未確認です'],
+        },
+      };
+    return {
+      response: {
+        ...empty,
+        reason: '在庫表示の変更を求めています',
+        proposal: { ...proposal, approach: [job.notes_only ? '対象を決めて調べる' : '残数を0として表示する'] },
+      },
+    };
+  };
+  const start = async (source = settings, remote?: Ports['sources']) => {
+    await writeFile(paths.config, source);
+    const { config } = await loadSettings(paths, {
+      HOME: dir,
+      SACTY_PROJECTS_JSON: JSON.stringify({ stock: url }),
+    });
+    const opened = await connect(config, paths.state, worker.backend, {
+      github,
+      ...(remote && { sources: remote }),
+    });
+    t.after(opened.close);
+    return opened;
+  };
+  return { start, code, worker, reads, sent, put, repositories, settings, issues: () => issues };
+}
+
+async function answer(service: Service, request: NewInput = input, key = 'first') {
+  const { id } = await service.create(request, key, visitor);
+  await service.work(true);
+  const task = await service.get(id);
+  assert.ok(
+    task.state === 'proposal' || task.state === 'delivered',
+    JSON.stringify(task.problem ?? task.state),
+  );
+  return task;
+}
+
+async function preview(service: Service, task: Task, target = 'web') {
+  const result = await service.develop(task.id, { revision: task.revision, target }, editor);
+  assert.equal(result.kind, 'preview');
+  return result;
+}
+
+async function bind(service: Service, task: Task, target = 'web') {
+  const shown = await preview(service, task, target);
+  const result = await service.develop(
+    task.id,
+    { revision: task.revision, target, preview: shown.preview },
+    editor,
+  );
+  assert.equal(result.kind, 'prepared');
+  return result.task;
+}
+
+test('an unassigned consultation obtains a new proposal and a draft on its original id', async (t) => {
+  const { start, worker, reads, sent } = await fixture(t);
+  const { service } = await start();
+  const first = await answer(service);
+  assert.equal(first.state, 'proposal');
+  assert.ok(first.notes_only);
+  assert.equal(reads[0].target_pending, true);
+  const { id, revision } = first;
+  const ref = first.outputs?.[0].ref;
+  assert.ok(ref);
+  const original = await service.artifact('stock', ref);
+  const initial = await service.detail(id);
+  assert.equal(initial.develop, 'plan');
+  assert.ok(!initial.actions.includes('approve'));
+  await assert.rejects(service.act(id, { kind: 'approve', revision }, editor), { code: 'action' });
+  await assert.rejects(service.develop(id, { revision }, editor), { code: 'invalid' });
+  const shown = await preview(service, first);
+  assert.ok(shown.reread);
+  assert.equal(shown.conditions.draft, 'example/shop');
+  assert.deepEqual(shown.conditions.allowed_paths, ['src']);
+  assert.doesNotMatch(JSON.stringify(shown), /inspect-stock|SACTY_TEST_UNSET_KEY|operation.yaml/);
+  assert.equal((await service.get(id)).revision, revision);
+  assert.deepEqual(worker.stages, ['respond']);
+  const pick = { revision, target: 'web', preview: shown.preview };
+  await assert.rejects(service.develop(id, { ...pick, target: 'app' }, editor), { code: 'conflict' });
+  const prepared = await service.develop(id, pick, editor);
+  assert.equal(prepared.kind, 'prepared');
+  assert.equal(prepared.task.state, 'queued');
+  assert.equal(prepared.task.input.target, 'web');
+  assert.equal(prepared.task.acts?.at(-1)?.by.id, editor.id);
+  await assert.rejects(service.develop(id, pick, editor), { code: 'conflict' });
+  assert.deepEqual(await service.artifact('stock', ref), original);
+  await service.work(true);
+  const current = await service.get(id);
+  assert.equal(current.state, 'proposal', current.problem?.message);
+  assert.deepEqual(worker.stages, ['respond', 'respond']);
+  assert.equal(reads[1].mode, 'plan');
+  assert.deepEqual(reads[1].previous_proposal, first.brief);
+  assert.equal(current.created_by?.id, visitor.id);
+  assert.equal(current.attempts?.length, 2);
+  assert.equal(current.outputs?.length, 2);
+  assert.notEqual(current.base, first.base);
+  assert.deepEqual(sent, []);
+  await service.act(
+    id,
+    { kind: 'revise', revision: current.revision, note: '表示のみを変えてください' },
+    editor,
+  );
+  await service.work(true);
+  const revised = await service.get(id);
+  assert.equal(revised.state, 'proposal', revised.problem?.message);
+  assert.equal(reads.at(-1)?.human_direction, '表示のみを変えてください');
+  assert.ok(revised.brief);
+  await service.act(
+    id,
+    { kind: 'approve', revision: revised.revision, brief: { ...revised.brief, goal: '残数0を表示' } },
+    editor,
+  );
+  await service.work(true);
+  const done = await service.get(id);
+  assert.equal(done.state, 'published', JSON.stringify(done.problem ?? done.state));
+  assert.deepEqual(sent, [id]);
+  assert.equal(done.brief?.goal, '残数0を表示');
+  assert.deepEqual(await service.artifact('stock', ref), original);
+  assert.equal((await service.create(input, 'first', visitor)).id, id);
+  assert.equal((await service.list(10)).length, 1);
+});
+
+test('selected target reuses a current proposal, stale code invalidates a preview and an approval', async (t) => {
+  const { start, worker, code, put } = await fixture(t);
+  const { service } = await start();
+  const first = await answer(service, { ...input, target: 'web' });
+  assert.equal((await preview(service, first)).reread, false);
+  await assert.rejects(preview(service, first, 'app'), { code: 'scope' });
+  const prepared = await bind(service, first);
+  assert.equal(prepared.state, 'proposal');
+  assert.deepEqual(worker.stages, ['respond']);
+  await commitStock(code, '6\n');
+  const approval = { kind: 'approve', revision: prepared.revision } as const;
+  await assert.rejects(service.act(prepared.id, approval, editor), {
+    code: 'scope',
+    message: /作業条件の変更点/,
+  });
+  const refreshed = await preview(service, prepared);
+  assert.deepEqual(refreshed.changed, ['base']);
+  assert.ok(refreshed.reread);
+  await put({ 'rules.md': '推測は避ける' });
+  await assert.rejects(
+    service.develop(prepared.id, { revision: prepared.revision, preview: refreshed.preview }, editor),
+    { code: 'conflict' },
+  );
+  assert.deepEqual(await service.get(first.id), prepared);
+  const retry = await bind(service, prepared);
+  assert.equal(retry.state, 'queued');
+  assert.deepEqual(retry.development?.changed, ['base', 'context']);
+  await service.work(true);
+  const current = await service.get(first.id);
+  assert.equal(current.state, 'proposal', current.problem?.message);
+  await assert.rejects(service.act(first.id, approval, editor), { code: 'conflict' });
+  await service.act(first.id, { ...approval, revision: current.revision }, editor);
+  await assert.rejects(service.act(first.id, { ...approval, revision: current.revision }, editor), {
+    code: 'conflict',
+  });
+});
+
+test('an issue retains its accepted wording and author, even if the source changes later', async (t) => {
+  const { start, issues } = await fixture(t);
+  const { service } = await start();
+  const first = await answer(service, {
+    project: 'stock',
+    mode: 'ask',
+    issue_url: 'https://github.com/example/shop/issues/1',
+  });
+  assert.equal(first.input.target, 'web');
+  const prepared = await bind(service, first);
+  assert.equal(issues(), 1);
+  assert.equal(prepared.input.title, first.input.title);
+  assert.equal(prepared.input.issue, 1);
+  assert.equal(prepared.issue_author?.id, editor.id);
+  assert.equal(prepared.created_by?.id, visitor.id);
+  assert.equal(prepared.issue_url, first.issue_url);
+});
+
+test('a research answer ends immediately; an automatic inspection can use the registered checks on the same id', async (t) => {
+  const { start, sent } = await fixture(t);
+  const { service } = await start();
+  const research = await answer(service, { ...input, title: '調査' });
+  assert.equal(research.state, 'delivered');
+  await assert.rejects(preview(service, research), { code: 'action' });
+  const report = await answer(service, { ...input, title: '点検' }, 'inspection');
+  assert.equal(report.state, 'delivered');
+  assert.equal((await service.detail(report.id)).develop, 'inspect');
+  await assert.rejects(preview(service, report, 'app'), { code: 'scope' });
+  const prepared = await bind(service, report);
+  assert.equal(prepared.stage, 'verify');
+  await service.work(true);
+  const current = await service.get(report.id);
+  assert.equal(current.state, 'delivered', current.problem?.message);
+  const { artifact } = await service.detail(report.id);
+  assert.equal(artifact?.inspection?.items[0].status, 'pass');
+  assert.deepEqual(sent, []);
+});
+
+test('a commit outside the read scope requires confirmation but no extra model call, across restarts', async (t) => {
+  const { start, code, put, repositories, worker, sent } = await fixture(t);
+  await put({
+    'repositories.yaml': repositories.replace(
+      'allowed_paths: [src]',
+      'source_paths: [src], allowed_paths: [src]',
+    ),
+  });
+  const first = await start();
+  const prepared = await bind(first.service, await answer(first.service, { ...input, target: 'web' }));
+  assert.equal(prepared.development?.base_revision, 0);
+  const ref = prepared.outputs?.[0].ref;
+  assert.ok(ref);
+  await first.close();
+  await writeFile(join(code, 'readme.md'), 'An unrelated note.');
+  git(code, 'add', 'readme.md');
+  git(code, 'commit', '-qm', 'Change an unrelated note');
+  const { service } = await start();
+  const shown = await preview(service, prepared);
+  assert.equal(shown.reread, false);
+  assert.deepEqual(shown.changed, ['base']);
+  const confirmed = await bind(service, prepared);
+  assert.notEqual(confirmed.base, prepared.base);
+  assert.equal(confirmed.development?.base_revision, 0);
+  assert.equal(confirmed.state, 'proposal');
+  assert.equal((await service.artifact('stock', ref)).base, prepared.base);
+  await service.act(confirmed.id, { kind: 'approve', revision: confirmed.revision }, editor);
+  await service.work(true);
+  const done = await service.get(confirmed.id);
+  assert.equal(done.state, 'published', done.problem?.message);
+  assert.deepEqual(sent, [confirmed.id]);
+  assert.equal(worker.stages.filter((stage) => stage === 'respond').length, 1);
+});
+
+test('a narrower inherited scope is re-read and an explicit personal restriction is never widened', async (t) => {
+  const { start, put, repositories } = await fixture(t);
+  const { service } = await start();
+  const inherited = await answer(service, { ...input, target: 'web' });
+  const limited = await answer(
+    service,
+    { ...input, target: 'web', allowed_paths: ['src/stock.txt'] },
+    'restricted',
+  );
+  await put({
+    'repositories.yaml': repositories.replace('allowed_paths: [src]', 'allowed_paths: [src/stock.txt]'),
+  });
+  const narrowed = await preview(service, inherited);
+  assert.deepEqual(narrowed.conditions.allowed_paths, ['src/stock.txt']);
+  assert.ok(narrowed.reread && narrowed.changed.includes('scope'));
+  const prepared = await bind(service, inherited);
+  await service.work(true);
+  const current = await service.get(prepared.id);
+  assert.equal(current.state, 'proposal', current.problem?.message);
+  await put({ 'repositories.yaml': repositories });
+  const wider = await preview(service, current);
+  assert.deepEqual(wider.conditions.allowed_paths, ['src']);
+  assert.equal(wider.reread, true);
+  const personal = await preview(service, limited);
+  assert.deepEqual(personal.conditions.allowed_paths, ['src/stock.txt']);
+  await put({
+    'repositories.yaml': repositories.replace('allowed_paths: [src]', 'allowed_paths: [src/other]'),
+  });
+  await assert.rejects(preview(service, limited), { code: 'scope' });
+  assert.deepEqual(await service.get(limited.id), limited);
+});
+
+test('two simultaneous confirmations cannot replace evidence or schedule two readings', async (t) => {
+  const { start, worker } = await fixture(t);
+  const { service } = await start();
+  const first = await answer(service);
+  const { revision, preview: token } = await preview(service, first);
+  const decide = () =>
+    service.develop(
+      first.id,
+      { revision, target: 'web', backend: 'local', environment: 'node', preview: token },
+      editor,
+    );
+  const results = await Promise.allSettled([decide(), decide()]);
+  assert.equal(
+    results.filter((result) => result.status === 'fulfilled').length,
+    1,
+    JSON.stringify(results.map((item) => (item.status === 'rejected' ? String(item.reason) : 'ok'))),
+  );
+  const loser = results.find((result) => result.status === 'rejected');
+  assert.equal(loser?.reason.code, 'conflict');
+  await service.work(true);
+  assert.deepEqual(worker.stages, ['respond', 'respond']);
+  assert.equal((await service.get(first.id)).acts?.length, 1);
+});
+
+test('changing provider invalidates an approval and keeps the original attempt on the same id', async (t) => {
+  const { start, settings, worker, sent } = await fixture(t);
+  const before = await start();
+  const first = await answer(before.service, { ...input, target: 'web' });
+  const prepared = await bind(before.service, first);
+  const original = prepared.attempts;
+  assert.equal(original?.[0].agent.provider, 'codex');
+  await before.close();
+  const { service } = await start(settings.replace('providers: {codex:', 'providers: {claude:'));
+  // The old sender has been disabled. Authorization for the old assignment ends before rechecking the proof.
+  await assert.rejects(service.act(first.id, { kind: 'approve', revision: prepared.revision }, editor), {
+    code: 'scope',
+    message: /作業条件を再確認/,
+  });
+  const visible = await preview(service, prepared);
+  assert.deepEqual(visible.changed, ['recipients']);
+  assert.equal(visible.reread, false);
+  assert.equal(visible.previous?.recipients[0]?.provider, 'codex');
+  assert.equal(visible.conditions.recipients[0]?.provider, 'claude');
+  assert.deepEqual(worker.stages, ['respond']);
+  const ready = await bind(service, prepared);
+  assert.deepEqual(ready.attempts, original);
+  assert.equal(ready.state, 'proposal');
+  await service.act(first.id, { kind: 'approve', revision: ready.revision }, editor);
+  await service.work(true);
+  const done = await service.get(first.id);
+  assert.equal(done.state, 'published', JSON.stringify(done.problem));
+  assert.ok(done.attempts?.slice(1).some(({ agent }) => agent.provider === 'claude'));
+  assert.deepEqual(sent, [first.id]);
+});
+
+test('a former source of guidance still controls reuse of proposals that depended on it', async (t) => {
+  const { put, start, settings, sent } = await fixture(t);
+  const extra = 'https://github.com/example/shared-rules.git';
+  await put({ 'rules.md': '以前の規約を確認してください' }, 'shared-rules');
+  await put({ 'sacty.project.yaml': definition.replace('path: .', 'repo: "' + extra + '", path: .') });
+  const trusted = await start(settings.replace('repositories: [', 'repositories: ["' + extra + '", '));
+  const first = await answer(trusted.service, { ...input, target: 'web' });
+  await put({ 'sacty.project.yaml': definition });
+  const next = await bind(trusted.service, first);
+  assert.equal(next.state, 'queued');
+  await trusted.service.work(true);
+  const latest = await trusted.service.get(first.id);
+  assert.equal(latest.state, 'proposal', latest.problem?.message);
+  assert.equal(latest.outputs?.length, 2);
+  await trusted.close();
+  const { service } = await start();
+  await assert.rejects(preview(service, latest), { code: 'sharing' });
+  await assert.rejects(service.act(first.id, { kind: 'approve', revision: latest.revision }, editor), {
+    code: 'sharing',
+  });
+  for (const [i, answer] of (latest.outputs ?? []).entries()) {
+    // A local archive remains readable. The result cannot authorize any further use.
+    assert.ok(await service.artifact('stock', answer.ref));
+    await assert.rejects(service.create({ ...input, from: [answer.ref] }, 'from-' + i, visitor), {
+      code: 'sharing',
+    });
+  }
+  assert.deepEqual(sent, []);
+});
+
+test('remote intake sends no source bytes, records a fresh manifest and re-reads an advanced branch', async (t) => {
+  const { start, settings, worker, put, repositories } = await fixture(t);
+  await put({
+    'repositories.yaml': repositories.replace(
+      'allowed_paths: [src]',
+      'source_paths: [src], allowed_paths: [src]',
+    ),
+  });
+  let head = '1'.repeat(40);
+  const sources = createSources({
+    resolve: async (repo, branch) => {
+      assert.equal(repo, 'example/shop');
+      assert.equal(branch, 'main');
+      return head;
+    },
+    inventory: async () => [{ path: 'src/stock.mjs', oid: 'a'.repeat(40), size: 2 }],
+    manifestFile: async () => assert.fail('intake tried to download code'),
+  });
+  const { service } = await start(
+    settings.replace(/^ {2}checkouts: .*\n/m, '').replace('kind: docker,', 'kind: docker, workspace: task,'),
+    sources,
+  );
+  worker.backend.load = async (_spec, source) => {
+    assert.deepEqual(source.files, {});
+    return { commit: source.commit, entries: {} };
+  };
+  const first = await answer(service);
+  const loads: string[] = [];
+  worker.backend.load = async (_spec, source) => {
+    assert.equal(source.files, null);
+    assert.deepEqual(source.paths, ['src']);
+    assert.equal(source.github, 'example/shop');
+    loads.push(source.commit);
+    return {
+      commit: source.commit,
+      entries: { 'src/stock.mjs': { digest: 'a'.repeat(64), bytes: 2, lines: 1 } },
+    };
+  };
+  const prepared = await bind(service, first);
+  assert.equal(prepared.remote_source, true);
+  assert.equal(prepared.base, head);
+  await service.work(true);
+  const current = await service.get(first.id);
+  assert.equal(current.state, 'proposal', JSON.stringify(current.problem));
+  assert.deepEqual(loads, [head]);
+  assert.ok(current.manifest_digest);
+  assert.equal((await preview(service, current)).reread, false);
+  head = '2'.repeat(40);
+  const moved = await preview(service, current);
+  assert.equal(moved.reread, true);
+  assert.deepEqual(moved.changed, ['base']);
+  const changed = await bind(service, current);
+  assert.equal(changed.manifest_digest, undefined);
+  await service.work(true);
+  const second = await service.get(first.id);
+  assert.equal(second.state, 'proposal', JSON.stringify(second.problem));
+  assert.equal(second.base, head);
+  assert.notEqual(second.manifest_digest, current.manifest_digest);
+  assert.deepEqual(loads, ['1'.repeat(40), head]);
+});
+
+test('after a missing image, a different environment can resume the same proposal before work starts', async (t) => {
+  const { start, settings, worker, put, repositories } = await fixture(t);
+  await put({
+    'repositories.yaml': repositories.replace(
+      'allowed_paths: [src]',
+      'environments: [absent, node], allowed_paths: [src]',
+    ),
+  });
+  const { service } = await start(
+    settings.replace(
+      'environments: {node:',
+      "environments: {absent: {image: 'worker:absent', checks: [[node, --test]], selectable_checks: [[inspect-stock]]}, node:",
+    ),
+  );
+  const first = await answer(service);
+  const ensure = worker.backend.ensure;
+  worker.backend.ensure = async () => {
+    throw new ExecutionFailure('configuration', '作業イメージがありません');
+  };
+  async function select(task: Task, environment: string) {
+    const request = { revision: task.revision, target: 'web', environment };
+    const shown = await service.develop(task.id, request, editor);
+    assert.equal(shown.kind, 'preview');
+    assert.equal(shown.conditions.environment, environment);
+    const started = await service.develop(task.id, { ...request, preview: shown.preview }, editor);
+    assert.equal(started.kind, 'prepared');
+    await service.work(true);
+    return service.get(task.id);
+  }
+  const halted = await select(first, 'absent');
+  assert.equal(halted.state, 'blocked', JSON.stringify(halted.problem));
+  assert.equal((await service.detail(first.id)).develop, 'plan');
+  worker.backend.ensure = ensure;
+  const fixed = await select(halted, 'node');
+  assert.equal(fixed.state, 'proposal', JSON.stringify(fixed.problem));
+  assert.equal(fixed.input.environment, 'node');
+  assert.equal(fixed.outputs?.length, 2);
+  assert.deepEqual(worker.stages, ['respond', 'respond']);
+});
+
+test('withdrawing older guidance after verification blocks delivery and publication, even without from', async (t) => {
+  const { put, start, settings, sent } = await fixture(t);
+  const extra = 'https://github.com/example/shared-rules.git';
+  await put({ 'rules.md': '以前の規約です' }, 'shared-rules');
+  await put({ 'sacty.project.yaml': definition.replace('path: .', 'repo: "' + extra + '", path: .') });
+  const trusted = await start(settings.replace('repositories: [', 'repositories: ["' + extra + '", '));
+  const first = await answer(trusted.service, { ...input, target: 'web' });
+  await put({ 'sacty.project.yaml': definition });
+  await bind(trusted.service, first);
+  await trusted.service.work(true);
+  const plan = await trusted.service.get(first.id);
+  const { id } = plan;
+  await trusted.service.act(id, { kind: 'approve', revision: plan.revision }, editor);
+  for (let i = 0; i < 90 && (await trusted.service.get(id)).state !== 'ready'; i++)
+    await trusted.service.step(id);
+  const ready = await trusted.service.get(id);
+  assert.equal(ready.state, 'ready', JSON.stringify(ready.problem));
+  assert.equal(ready.pr_first, true);
+  assert.ok(await trusted.service.patch(id, true));
+  assert.deepEqual(sent, []);
+  await trusted.close();
+  const { service } = await start();
+  await assert.rejects(service.patch(id, true), { code: 'sharing' });
+  await assert.rejects(service.act(id, { kind: 'publish', revision: ready.revision }, editor), {
+    code: 'sharing',
+  });
+  assert.ok((await service.detail(id)).source_warning);
+  assert.deepEqual(sent, []);
+});
+
+test('withdrawing an earlier plan stops its successor, without hiding the local record', async (t) => {
+  const { start, worker } = await fixture(t);
+  const { service } = await start();
+  const first = await answer(service);
+  const ref = first.outputs?.[0].ref;
+  assert.ok(ref);
+  await bind(service, first);
+  await service.work(true);
+  const next = await service.get(first.id);
+  assert.equal(next.state, 'proposal');
+  const latest = next.outputs?.at(-1)?.ref;
+  assert.ok(latest);
+  const held = await service.sharing(ref, next.revision, 'stop', editor);
+  assert.ok(await service.artifact('stock', latest));
+  const detail = await service.detail(first.id);
+  assert.ok(detail.source_warning);
+  assert.equal(detail.develop, undefined);
+  assert.ok(!detail.actions.includes('approve'));
+  await assert.rejects(service.act(first.id, { kind: 'approve', revision: held.revision }, editor), {
+    code: 'action',
+  });
+  await assert.rejects(service.create({ ...input, from: [latest] }, 'new', visitor), { code: 'sharing' });
+  const resumed = await service.sharing(ref, held.revision, 'resume', editor);
+  assert.ok((await service.detail(resumed.id)).actions.includes('approve'));
+  assert.deepEqual(worker.stages, ['respond', 'respond']);
+});
+
+test('a simultaneous code and operator change reports both reasons for rechecking', async (t) => {
+  const { start, settings, code } = await fixture(t);
+  const first = await start();
+  const plan = await bind(first.service, await answer(first.service, { ...input, target: 'web' }));
+  await first.close();
+  await commitStock(code, '7\n');
+  const { service } = await start(
+    settings.replace('defaults: {backend: local}', 'defaults: {backend: local, timeout_seconds: 321}'),
+  );
+  const change = await preview(service, plan);
+  assert.deepEqual(change.changed, ['base', 'settings']);
+});

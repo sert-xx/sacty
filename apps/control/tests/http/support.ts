@@ -50,6 +50,7 @@ export function service(operations: Partial<ConsoleService>): ConsoleService {
   return {
     create: unexpected,
     learn: unexpected,
+    develop: unexpected,
     survey: unexpected,
     act: unexpected,
     get: unexpected,

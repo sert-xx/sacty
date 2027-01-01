@@ -103,7 +103,7 @@ function isRevisable(task: Task, { draft, head, status }: PullFeed): boolean {
  * of the look either. The detail of the task warns about the source on its own.
  */
 async function hasStoppedSource(deps: PullDependencies, task: Task, signal: AbortSignal): Promise<boolean> {
-  if ((task.input.from ?? []).length === 0) return false;
+  if ((task.input.from ?? []).length === 0 && !task.development) return false;
   try {
     await checkSources(deps, task, signal);
     return false;

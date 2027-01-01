@@ -22,8 +22,8 @@ export function kindNote(plan: Plan, mode: TaskMode): string {
   if (mode === plan.mode || !plan.registered) return modeNote({ ...plan, mode });
   if (mode !== 'ask') return modeNotes[mode];
   return say(
-    '調査・企画・下書き・点検は成果を返して終了します。開発は提案までで終わり、始めるには新しい依頼が必要です。',
-    'Research, planning, drafts, and checks end when the result arrives. Development ends with a plan, and starting the work requires a new task.',
+    '調査・企画・下書き・点検は成果を返して終了します。開発は同じ依頼で作業条件を確認し、提案を承認すると始まります。',
+    'Research, planning, drafts, and checks end when the result arrives. For development, confirm the working conditions and approve the plan on this task.',
   );
 }
 

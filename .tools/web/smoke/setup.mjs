@@ -87,7 +87,7 @@ function settings(pages) {
   return insert(text, 'contexts:', projects(other));
 }
 
-export async function prepare() {
+export async function prepare(registration) {
   const out = mkdtempSync(resolve('.local/console-test-'));
   const bin = join(out, 'bin');
   // Only the browser writes here. The journal next to it stays untouched.
@@ -116,7 +116,7 @@ export async function prepare() {
   clone(guides, '--bare');
   clone(join(out, 'warehouse'), '--no-checkout', '--branch', 'main');
   const destinations = await pageServer();
-  const original = settings(destinations.yaml);
+  const original = registration ? registration({ out, bin, git, env, stock }) : settings(destinations.yaml);
   writeFileSync(config, original);
 
   let service;
@@ -135,7 +135,8 @@ export async function prepare() {
     async launch(address = '127.0.0.1:0') {
       const options = ['-config', config, '-state', state, '-admin-ref', 'env:SMOKE_ADMIN'];
       const serve = ['serve', '-listen', address, '-token-ref', 'env:SMOKE_ACCESS'];
-      service = spawn('sh', ['scripts/demo.sh', ...options, ...serve], {
+      const [program, ...args] = registration ? ['bin/sacty-v2'] : ['sh', 'scripts/demo.sh'];
+      service = spawn(program, [...args, ...options, ...serve], {
         env: { ...env, SMOKE_ACCESS: app.token, SMOKE_ADMIN: app.adminToken },
         stdio: ['ignore', 'pipe', 'inherit'],
       });

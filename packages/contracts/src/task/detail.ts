@@ -219,6 +219,8 @@ export interface Detail {
   source_warning?: string;
   /** Equivalent spelling in the current registration when different from the pinned Git URL. */
   page_registration?: string;
+  /** A separate preview is required before this task can use a working environment. */
+  develop?: 'plan' | 'inspect';
   decision_notice?: string;
   current_behavior_id?: string;
   /** Changed fields by the identifier of the measurement. */

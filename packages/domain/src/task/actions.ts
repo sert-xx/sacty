@@ -3,6 +3,7 @@ import type { ActionKind, State, Task } from '@sacty/contracts/task';
 import { preflight } from '../project.js';
 import type { Withdrawal } from '../project.js';
 import { stopped } from './revision.js';
+import { stoppedProposal } from './development.js';
 import { criteria, orchestrated } from './version.js';
 
 /**
@@ -13,6 +14,7 @@ export function actions(task: Task): ActionKind[] {
   // Nobody knows yet what an interrupted write to a page has changed.
   if (task.page_pending !== undefined) return [];
   if (overtaken(task)) return ['cancel'];
+  if (['proposal', 'ready', 'approved'].includes(task.state) && stoppedProposal(task)) return ['cancel'];
   if (task.unmet !== undefined && waiting.has(task.state)) return actionsWhenUnmet(task);
   if (isRefused(task)) return task.active === undefined ? ['retry', 'cancel'] : ['cleanup'];
   const held = stopped(task);
@@ -91,7 +93,8 @@ function actionsByState(task: Task): ActionKind[] {
     case 'paused':
       return ['resume', 'cancel'];
     case 'proposal':
-      if (task.stage !== 'respond') return ['approve', 'revise', 'cancel'];
+      if (task.stage !== 'respond' || task.development?.conditions.kind === 'plan')
+        return ['approve', 'revise', 'cancel'];
       return canImplement(task) ? ['approve', 'cancel'] : ['cancel'];
     case 'ready':
       // The merge on GitHub is the approval, so there must not be another one here.
@@ -159,9 +162,8 @@ function actionsWhenBlocked(task: Task): ActionKind[] {
 }
 
 /**
- * A question about a registered project is accepted without an environment, and
- * nothing adds one later. Its proposal can only lead to a change as the source
- * of a new request, which selects an environment.
+ * An unbound proposal cannot authorize work. A registered consultation first
+ * needs the separate confirmation of a working target and environment.
  */
 function canImplement({ definition, environment }: Task): boolean {
   return definition === undefined || environment !== undefined;
@@ -171,7 +173,8 @@ function idle({ active, peers = [] }: Task): boolean {
   return active === undefined && peers.length === 0;
 }
 
-function canRedirect({ stage, active, state, problem }: Task): boolean {
+function canRedirect({ stage, active, state, problem, development }: Task): boolean {
+  if (development) return false;
   if (stage !== 'respond' || active !== undefined) return false;
   if (state === 'blocked') return problem !== undefined && problem.code !== 'snapshot';
   return state === 'delivered' || state === 'proposal';

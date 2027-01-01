@@ -207,12 +207,14 @@ function ActionBar({ api, detail, catalog, notify, refresh, onNew, navigation }:
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary" />
         {waiting
           ? say('最新の状態を読み込んでいます', 'Loading the latest status')
-          : continuesAnew(detail)
-            ? say(
-                '提案を引き継いで、新しい依頼で開発に進めます',
-                'You can carry this plan over to a new task and start development',
-              )
-            : footerNote(task, Boolean(detail.source_warning), detail)}
+          : detail.develop && !task.development && !detail.source_warning
+            ? say('概要で作業対象と環境を確認できます', 'Choose a repository and environment under Overview')
+            : continuesAnew(detail)
+              ? say(
+                  '提案を引き継いで、新しい依頼で開発に進めます',
+                  'You can carry this plan over to a new task and start development',
+                )
+              : footerNote(task, Boolean(detail.source_warning), detail)}
       </p>
       {folded.length > 0 && (
         <Button

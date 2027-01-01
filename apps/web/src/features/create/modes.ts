@@ -70,6 +70,6 @@ export const callsAgent = (plan: Kind): boolean => !plan.preparing && plan.mode 
 export const delegates = ({ orchestrator }: Pick<Catalog, 'orchestrator'>, plan: Kind): boolean =>
   Boolean(orchestrator) && callsAgent(plan);
 
-/** 受付後にコードを変え得る種類か。登録したプロジェクトの相談は提案までで終わるので、含めない。 */
+/** 受付時の条件でコードを変更できるか。登録したプロジェクトの相談は別途作業条件の確定が必要。 */
 export const changesCode = (plan: Plan): boolean =>
   development.includes(plan.mode) || (plan.mode === 'ask' && !plan.registered && !plan.notes);

@@ -38,7 +38,7 @@ export async function compareSources(
   artifact: Artifact | undefined,
   signal?: AbortSignal,
 ): Promise<Pick<Detail, 'source_changes' | 'source_warning'>> {
-  if ((task.input.from ?? []).length === 0) return {};
+  if ((task.input.from ?? []).length === 0 && !task.development) return {};
   let entries: Source[];
   try {
     ({ entries } = await checkSources(deps, task, signal));

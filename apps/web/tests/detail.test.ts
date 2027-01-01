@@ -5,6 +5,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { pullEntry } from '@/features/actions/available';
 import { WithdrawalsNote } from '@/features/actions/review-notes';
 import { TaskDetail } from '@/features/detail';
+import {
+  workConditions,
+  workTargets,
+  changesForReview,
+  changedConditions,
+} from '@/features/detail/development-model';
+import { setLanguage } from '@/lib/locale';
 import { Withdrawals } from '@/features/detail/cautions';
 import { initiallyOpen, MAX_LINES, parsePatch } from '@/features/detail/diff';
 import { attention, decisionLead, outcomes } from '@/features/detail/focus';
@@ -396,6 +403,85 @@ test('作業環境は、決めた方法と、ほかの候補を外した理由�
     ['node の不明点', 'make の版が不明'],
   ]);
   assert.deepEqual(selectionFacts({ ...environment, name: '' })[0], ['候補', 'node']);
+});
+
+test('同じ依頼で準備できるときは、対象選択と、選択済みの提案の承認を混同しない', () => {
+  const proposed = task({ state: 'proposal', stage: 'respond', definition, notes_only: true });
+  const view = detail({ task: proposed, develop: 'plan', actions: ['redirect', 'cancel'] });
+  assert.equal(attention(view), null);
+  assert.match(decisionLead(view)?.body ?? '', /コードを読む前/);
+  assert.match(render(view), /作業対象と環境を選ぶ/);
+  assert.doesNotMatch(render(view), /新しい依頼で開発/);
+  const conditions = {
+    kind: 'plan' as const,
+    target: 'web',
+    repository: 'https://github.com/example/shop',
+    branch: 'main',
+    base: 'a'.repeat(40),
+    context_commit: 'b'.repeat(40),
+    allowed_paths: ['src'],
+    backend: 'docker',
+    image: 'node:24',
+    environment: 'node',
+    checks: ['npm test'],
+    conditional: 2,
+    comparison: true,
+    draft: 'example/shop',
+    recipients: [],
+  };
+  const bound = detail({
+    ...view,
+    actions: ['approve', 'revise', 'cancel'],
+    task: {
+      ...proposed,
+      notes_only: undefined,
+      development: { revision: 5, base_revision: 0, proof: 'a', conditions, origins: [], changed: ['target'] },
+    },
+  });
+  assert.match(render(bound), /作業条件を再確認/);
+  assert.match(render(bound), /example\/shop でドラフト PR/);
+  setLanguage('en');
+  try {
+    assert.match(render(view), /Choose repository and environment/);
+    assert.match(render(bound), /Recheck conditions/);
+    assert.match(render(bound), /Draft PR in example\/shop/);
+    assert.deepEqual(changesForReview(['context', 'base']), 'Project definition or guidance, Base code');
+    assert.deepEqual(changedConditions(conditions, conditions), []);
+    assert.deepEqual(
+      changedConditions(conditions, { ...conditions, base: 'c'.repeat(40), allowed_paths: ['src/stock.mjs'] }),
+      [
+        ['Base revision', 'main · aaaaaaaaaaaa → main · cccccccccccc'],
+        ['Edit scope', 'src → src/stock.mjs'],
+      ],
+    );
+    const inspection = workConditions({ ...conditions, kind: 'inspect', draft: undefined });
+    assert.match(JSON.stringify(inspection), /No external publishing/);
+  } finally {
+    setLanguage('ja');
+  }
+});
+
+test('作業対象の選択肢は、実行できない理由と変更範囲を対象別に示す', () => {
+  const view = detail({ develop: 'plan' });
+  const project = {
+    ...definition,
+    preview: 'abc',
+    definition: {
+      version: 1,
+      name: 'sample',
+      base_environment: 'base',
+      context: { format: 'sacty-v1' as const, path: '.' },
+      targets: {
+        web: { repository: 'https://example.test/web', allowed_paths: ['src'] },
+        docs: { repository: 'https://example.test/docs' },
+      },
+    },
+    read_only: { docs: { code: 'forbidden' as const, message: '検証の登録なし' } },
+  };
+  const choices = workTargets(view, project);
+  assert.match(choices[0].reason, /src/);
+  assert.equal(choices[1].unavailable, '検証の登録なし');
+  assert.match(workTargets({ ...view, develop: 'inspect' }, project)[0].unavailable ?? '', /点検/);
 });
 
 test('承認できない相談の提案では、新しい依頼で開発に進む手順を示す', () => {

@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
 import type { NewInput } from '@sacty/contracts/task';
-import { sampleKey } from '@sacty/domain/job';
+import { digest } from '@sacty/contracts/digest';
+import { InstructionMode } from '@sacty/contracts/job';
 
 import { loadSettings } from '../src/settings.js';
 import { definition, place, url } from './registered-support.js';
@@ -77,7 +78,11 @@ async function runProject(t: TestContext, throughGit: boolean) {
       measured.push(probe_input);
       return {
         checks: undefined,
-        sample: { key: sampleKey(id, probe, probe_input), status: 'ok', value: '{"left":0}' },
+        sample: {
+          key: digest([InstructionMode.measure, id, probe, probe_input]),
+          status: 'ok',
+          value: '{"left":0}',
+        },
       };
     }
     if (input.mode === 'inspect') {

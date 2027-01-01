@@ -270,9 +270,9 @@ test('種類は自動と提案を先に並べ、残りも減らさず、選べ�
   assert.deepEqual(kindsOf(planOf({}, undefined, direct)), { main: ['auto', 'plan', 'quick'], others: [] });
 });
 
-test('登録したプロジェクトの自動選択は、選んでいない間も、開発が提案までで終わると示す', () => {
+test('登録したプロジェクトの自動選択は、選んでいない間も、開発の確認に同じ依頼を使えると示す', () => {
   const plan = planOf({ project: 'shop', mode: 'plan' }, shop(['api']));
-  assert.match(kindNote(plan, 'ask'), /開発は提案までで終わり/);
+  assert.match(kindNote(plan, 'ask'), /開発は同じ依頼で作業条件を確認/);
   assert.equal(kindNote(plan, 'plan'), modeNote(plan));
   assert.match(kindNote(planOf({ mode: 'plan' }), 'ask'), /開発は提案への承認後に始まります/);
 });

@@ -105,3 +105,36 @@ test('a client reads the method and the pull request, but supplies neither', asy
     assert.equal(refused.status, 400, JSON.stringify(body));
   }
 });
+
+test('preparing work accepts selectors, never an actor, commands, a mode or a publication destination', async (t) => {
+  const line = `POST /api/tasks/${id}/develop`;
+  const body = { revision: 5, target: 'shop', backend: 'local', environment: 'node', preview: 'a'.repeat(64) };
+  let calls = 0;
+  const send = await start(t, {
+    service: service({
+      develop: async (taskId, request, creator) => {
+        calls++;
+        assert.equal(taskId, id);
+        assert.deepEqual(request, body);
+        assert.ok(creator.id);
+        return { kind: 'prepared', task: judged };
+      },
+    }),
+  });
+  for (const extra of [
+    { by: 'me' },
+    { approve: true },
+    { mode: 'quick' },
+    { checks: ['install'] },
+    { pr_first: true },
+    { repository: 'other' },
+    { target: 1 },
+  ]) {
+    assert.equal((await send({ line, body: { ...body, ...extra }, headers: localHeaders })).status, 400);
+  }
+  assert.equal(calls, 0);
+  const reply = await send({ line, body, headers: localHeaders });
+  assert.equal(reply.status, 200, reply.body);
+  assert.deepEqual(JSON.parse(reply.body), { kind: 'prepared', task: judged });
+  assert.equal(calls, 1);
+});

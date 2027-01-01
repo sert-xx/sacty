@@ -254,6 +254,7 @@ const instructions = exact<Instructions>(
     environment: checkEnvironment,
     mode: oneOf(...Object.values(InstructionMode)),
     notes_only: flag,
+    target_pending: flag,
     references: list(reference),
     original_criteria: texts,
     amendments: list(amendment),

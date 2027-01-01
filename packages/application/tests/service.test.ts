@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import type {
   Decisions,
+  DevelopmentFlow,
   Engine,
   Guidance,
   Intake,
@@ -12,7 +13,7 @@ import type {
   Service,
 } from '../src/service.js';
 
-type Parts = [Intake, Decisions, Records, Guidance, ProjectEditing, PagePublishing, Engine];
+type Parts = [Intake, DevelopmentFlow, Decisions, Records, Guidance, ProjectEditing, PagePublishing, Engine];
 
 type Keys<Part> = Part extends unknown ? keyof Part : never;
 type Missing = Exclude<keyof Service, Keys<Parts[number]>>;

@@ -95,7 +95,9 @@ export function revise({ task, next, action }: Operation): Outcome {
     // People also report what they see. The heading must not turn that into an order.
     if (!repeated) rememberDirection(next, question ?? '修正の依頼', note);
   }
-  enqueue(next, task.state === 'proposal' || task.stage === 'plan' ? 'plan' : 'implement');
+  // Refresh the proposal and its citations together on a continued consultation.
+  if (task.development && task.state === 'proposal' && task.stage === 'respond') enqueue(next, 'respond');
+  else enqueue(next, task.state === 'proposal' || task.stage === 'plan' ? 'plan' : 'implement');
   const selected = paths === undefined ? '' : `。修正先\u3000${shorten(paths.join('、'), 240)}`;
   return { detail: `修正を依頼しました${selected}` };
 }

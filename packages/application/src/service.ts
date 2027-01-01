@@ -13,6 +13,8 @@ import type {
   Detail,
   Feedback,
   Journal,
+  DevelopmentRequest,
+  DevelopmentResult,
   KnowledgePreview,
   KnowledgeRequest,
   LearnRequest,
@@ -59,6 +61,9 @@ export interface Service {
    * that a request with the same choice would use, and the result names it.
    */
   survey(project: string, signal?: AbortSignal, target?: string, backend?: string): Promise<Survey>;
+
+  /** Confirm a consultation's work target. Only approve can authorize the implementation. */
+  develop(id: string, input: DevelopmentRequest, by: Creator, signal?: AbortSignal): Promise<DevelopmentResult>;
 
   act(id: string, action: Action, by: Creator, signal?: AbortSignal): Promise<Task>;
 
@@ -166,6 +171,7 @@ export interface ConsoleService extends Service {
 
 // The parts of the service. One module implements each of them.
 export type Intake = Pick<Service, 'create' | 'learn' | 'survey'>;
+export type DevelopmentFlow = Pick<Service, 'develop'>;
 export type Decisions = Pick<Service, 'act'>;
 export type Records = Pick<
   ConsoleService,

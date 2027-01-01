@@ -15,6 +15,8 @@ import {
   withdrawals,
 } from '@sacty/domain/task';
 
+import { developmentKind } from '@sacty/domain/task/development';
+
 import { decisionNotice } from '../decision-source.js';
 import { callPort, isApplicationError } from '../errors.js';
 import { loadArtifact } from '../outputs.js';
@@ -44,6 +46,7 @@ export async function readDetail(
     task,
     history,
     actions: actions(task),
+    develop: developmentKind(task),
     standing: standingOf(task, deps.now()),
     decision: decision(task),
     judgment: currentJudgment(task),

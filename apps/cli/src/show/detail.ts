@@ -1,3 +1,4 @@
+import { conditionLines } from '../extra/develop.js';
 import type { Config } from '@sacty/contracts/config';
 import { Stage } from '@sacty/contracts/policy';
 import {
@@ -49,6 +50,7 @@ export function detailLines(detail: Detail, config: Config | undefined): string[
     ...environmentLines(task),
     ...unmetLines(detail),
     ...sourceLines(detail),
+    ...developmentLines(detail),
   ];
   const stopped = (task.outputs ?? []).filter(({ withdrawn }) => withdrawn === true);
   lines.push(...stopped.map(({ ref }) => row('引き継ぎ停止中', ref)));
@@ -306,7 +308,21 @@ function nextLines(detail: Detail): string[] {
  * A question about a registered project has no environment, and a redirection
  * adds none. Only a new request can turn its proposal into a change.
  */
-function continuationLines({ task, actions, source_warning: warning }: Detail): string[] {
+function developmentLines({ task, develop }: Detail): string[] {
+  if (!develop) return [];
+  const { id, revision, input, development } = task;
+  return [
+    ...(development ? conditionLines(development.conditions) : []),
+    ...(!input.target ? [row('対象の候補・環境', `projects ${input.project}`)] : []),
+    row(
+      develop === 'inspect' ? '点検の準備' : development ? '作業条件を再確認' : '開発の準備',
+      `develop ${id} -rev ${revision} -target ${input.target ?? '対象名'}`,
+    ),
+  ];
+}
+
+function continuationLines({ task, actions, source_warning: warning, develop }: Detail): string[] {
+  if (develop || task.development) return [];
   const { definition, state, unmet } = task;
   if (state !== State.proposal || definition === undefined || unmet !== undefined) return [];
   if (actions.includes(ActionKind.approve)) return [];

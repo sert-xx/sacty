@@ -58,8 +58,10 @@ function stockBasis() {
   return citations.every(Boolean) ? citations : [];
 }
 
+// Opt-in example for a proposal before the user has picked the stock project.
+const awaitingTarget = input.target_pending && input.title === '出庫超過時の残数を0にする';
 let answer;
-if (consulting && input.mode !== 'plan') {
+if (consulting && input.mode !== 'plan' && !awaitingTarget) {
   // Fixed stock examples exercise the delivery contract without an account.
   // The production CLI uses the orchestrator, not this example mapping.
   const basis = stockBasis();
@@ -163,7 +165,9 @@ if (consulting && input.mode !== 'plan') {
     criteria: input.criteria?.length
       ? input.criteria
       : ['在庫より多く出庫した場合は 0 を返す', '在庫の範囲内では差し引いた数を返す'],
-    approach: ['残数の下限を 0 にする', '在庫不足・同数・通常出庫のテストを実行する'],
+    approach: awaitingTarget
+      ? ['対象の決定後に残数の表示処理を調べる']
+      : ['残数の下限を 0 にする', '在庫不足・同数・通常出庫のテストを実行する'],
     excludes: ['入庫や注文の処理は変更しない'],
     parallel: false,
     question:
@@ -173,7 +177,9 @@ if (consulting && input.mode !== 'plan') {
   };
   if (consulting)
     answer = {
-      reason: '在庫表示の修正として着手前に方針を確認します。',
+      reason: awaitingTarget
+        ? '作業対象を選ぶ前のため、コードは未確認です。'
+        : '在庫表示の修正として着手前に方針を確認します。',
       answer: '',
       epic: null,
       evidence: (input.references || []).flatMap((ref, i) => {

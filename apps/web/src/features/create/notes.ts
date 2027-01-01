@@ -23,7 +23,7 @@ export function backendLabel(catalog: Catalog, name: string): string {
 }
 
 /**
- * 登録したプロジェクトの相談は作業環境を決めずに受け付けるので、出た提案を承認できない。
+ * 登録したプロジェクトの相談は、作業環境を提案後に決められる。
  * 開発と決めている人が依頼をやり直さずに済むよう、送る前に選ぶ種類を示す。
  */
 export function modeNote(plan: Plan): string {
@@ -47,8 +47,8 @@ export function modeNote(plan: Plan): string {
         `You receive results such as research and planning. Repository ${target} is read-only right now and cannot be used for tasks that change code.`,
       );
     return say(
-      `${reading}開発すると決まっているなら、種類で「${modeLabels.plan}」を選んでください。自動で選ぶと提案までで終わり、開発には新しい依頼が必要です。`,
-      `${reading}If you already know you want development, choose “${modeLabels.plan}” as the kind of task. If the kind is chosen automatically, the task ends with a plan, and development requires a new task.`,
+      `${reading}開発すると決まっているなら、種類で「${modeLabels.plan}」を選んでください。自動で選ぶ場合も、同じ依頼で作業条件を確認して提案を承認できます。`,
+      `${reading}If you already know you want development, choose “${modeLabels.plan}” as the kind of task. With automatic selection, you can review the working conditions and approve the plan on this task.`,
     );
   }
   if (plan.notes && plan.registered)

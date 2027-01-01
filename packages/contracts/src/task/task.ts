@@ -13,6 +13,7 @@ import type {
 } from '../policy.js';
 import type { DefinitionVersion } from '../project.js';
 import type { Basis, Output } from './artifact.js';
+import type { Development } from './development.js';
 import type { AttemptRecord } from './attempts.js';
 import type { EnvironmentImage, Preparation } from './environment.js';
 import type { Creator, Input, TaskMode } from './input.js';
@@ -99,6 +100,10 @@ export interface Task {
   definition?: DefinitionVersion;
   /** Names selected by the accepted Git definition. No destination data. */
   page_targets?: string[];
+  /** Set only when a person gives an existing consultation a working target. */
+  development?: Development;
+  /** Original path limit for a Git consultation. Null means inherited. Missing on earlier tasks. */
+  requested_paths?: string[] | null;
   base: string;
   /** The number of files left out of the base. */
   excluded: number;

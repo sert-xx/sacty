@@ -435,7 +435,7 @@ test('種類の名前と説明は、値と順番を変えずに、引いた時�
     inEnglish(() => modeNote(planOf(change, preview)));
   assert.match(
     note(onShop(), shop(['api'])),
-    /no code is fetched\. If .* choose “Development · approve the plan first” as the kind of task\..* requires a new task\.$/,
+    /no code is fetched\. If .* choose “Development · approve the plan first” as the kind of task\..* approve the plan on this task\.$/,
   );
   assert.match(note(onShop(), shop([])), /No repository can be used for development right now\.$/);
   const reading = shop(['api', 'web'], { read_only: { web: limited } });

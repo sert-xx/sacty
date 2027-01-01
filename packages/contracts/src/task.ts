@@ -1,6 +1,7 @@
 export * from './task/artifact.js';
 export * from './task/attempts.js';
 export * from './task/detail.js';
+export * from './task/development.js';
 export * from './task/environment.js';
 export * from './task/http.js';
 export * from './task/input.js';

@@ -355,8 +355,17 @@ export function beginInspection(next: Task, { project }: Pick<Pinned, 'project'>
     next.inspecting = true;
     return finish(next, 'queued', { kind: 'inspect', detail: next.route_reason });
   }
-  next.route_reason = '点検を選びましたが、このプロジェクトには検査の登録がありません。';
-  const report = unregisteredInspection();
+  const selecting = next.definition !== undefined && !next.environment;
+  next.route_reason = selecting
+    ? '点検は未実施です。作業対象と点検に使う環境を確認してください。'
+    : '点検を選びましたが、このプロジェクトには検査の登録がありません。';
+  const report = selecting
+    ? {
+        summary: next.route_reason,
+        limit: '登録された点検をこの依頼から選べます。対象で使える点検がなければ検査は始まりません。',
+        items: [],
+      }
+    : unregisteredInspection();
   const artifact = addInspection(next, report);
   return finish(next, 'delivered', { kind: 'inspected', detail: report.summary }, [artifact]);
 }

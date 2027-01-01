@@ -1,5 +1,6 @@
 import type { PullFeed, PullReview, Standing, StandingCode, Task } from '@sacty/contracts/task';
 import { actions, isRefused, mergedMeanwhile, overtaken, publishesItself, stopped } from '@sacty/domain/task';
+import { stoppedProposal } from '@sacty/domain/task/development';
 
 import { reconcileAfter } from '../decisions/publication.js';
 import { concerns, findEarlier, keyOf } from '../pulls/posts.js';
@@ -156,6 +157,6 @@ function repairsItself(task: Task, feed: PullFeed): boolean {
  * Whether a look at the open pull request may lead on without a person. A stopped source
  * would keep it from that, and the task does not tell, so with any source it is not certain.
  */
-function goesOnAlone({ input }: Task, { draft }: PullFeed): boolean {
-  return draft && (input.from ?? []).length === 0;
+function goesOnAlone(task: Task, { draft }: PullFeed): boolean {
+  return draft && (task.input.from ?? []).length === 0 && !stoppedProposal(task);
 }

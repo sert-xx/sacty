@@ -137,9 +137,13 @@ export function usedProviders({
   attempts,
   active,
   peers = [],
-}: Pick<Task, 'attempts' | 'active' | 'peers'>): ProviderName[] | undefined {
+  development,
+}: Pick<Task, 'attempts' | 'active' | 'peers' | 'development'>): ProviderName[] | undefined {
   if (attempts === undefined) return undefined;
-  const accepted = attempts.filter(({ code }) => code === undefined);
+  // A new work confirmation fixes the providers again. Old usage and source permissions remain in force.
+  const accepted = attempts.filter(
+    ({ code, revision }) => code === undefined && (!development || revision > development.revision),
+  );
   const providers = [...accepted, active, ...peers].flatMap((attempt) => attempt?.agent?.provider ?? []);
   return [...new Set(providers)];
 }

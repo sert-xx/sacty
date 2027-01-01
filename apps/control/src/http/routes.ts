@@ -3,6 +3,7 @@ import type { ConsoleService, Service } from '@sacty/application/service';
 import {
   isAction,
   isContextEdit,
+  isDevelopmentRequest,
   isFeedback,
   isKnowledgeRequest,
   isLearnRequest,
@@ -63,7 +64,10 @@ export function createRoutes(service: ConsoleService, manage: boolean): Routes {
     'GET /api/tasks/{}': async ({ name, signal }) => json(200, await service.detail(name, signal)),
     'POST /api/tasks/{}/actions': async ({ name, request, creator, signal }) => {
       const action = await readJson(request, isAction);
-      return json(200, await service.act(name, action, creator, signal));
+      return json(
+        200,
+        await service.act(name, action, creator, action.kind === 'approve' ? within(signal, 120_000) : signal),
+      );
     },
     'GET /api/tasks/{}/diff': async (call) => plain(await readPatch(service, call, false)),
     'GET /api/tasks/{}/patch': async (call) => {
@@ -83,6 +87,10 @@ export function createRoutes(service: ConsoleService, manage: boolean): Routes {
     'POST /api/tasks/{}/feedback': async ({ name, request, creator, signal }) => {
       const feedback = await readJson(request, isFeedback);
       return json(200, await service.annotate(name, feedback, creator, signal));
+    },
+    'POST /api/tasks/{}/develop': async ({ name, request, creator, signal }) => {
+      const conditions = await readJson(request, isDevelopmentRequest);
+      return json(200, await service.develop(name, conditions, creator, within(signal, 120_000)));
     },
     'POST /api/tasks/{}/learn': async ({ name, request, creator, signal }) => {
       const key = requestKey(request);

@@ -29,6 +29,11 @@ export type {
 export type {
   Action as ActionInput,
   ActionKind,
+  ChangedCondition,
+  DevelopmentConditions,
+  DevelopmentPreview,
+  DevelopmentRequest,
+  DevelopmentResult,
   Candidate,
   Comparison as ExampleComparison,
   CostGap,
@@ -188,6 +193,7 @@ type TaskFields = Pick<
   | 'study'
   | 'knowledge_prs'
   | 'page_targets'
+  | 'development'
   | 'page_pending'
   | 'page_results'
 >;

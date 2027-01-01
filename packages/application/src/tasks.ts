@@ -11,6 +11,7 @@ import {
 } from '@sacty/contracts/store';
 import type { Creator, DamagedTask, Pinned, Task } from '@sacty/contracts/task';
 import { amendmentRevision, applyAmendments } from '@sacty/domain/policy';
+import { canBind } from '@sacty/domain/task/development';
 
 import { ApplicationError } from './errors.js';
 import { pinName, type Evidence, type EvidenceName } from './evidence.js';
@@ -41,6 +42,8 @@ export interface Change {
   by?: Creator;
   objects?: readonly StoredObject[];
   page?: PageSlot;
+  /** Only for the explicit confirmation of an idle Git consultation. */
+  binding?: true;
 }
 
 /** Reads and writes whole tasks. Use the store directly for everything else. */
@@ -95,7 +98,7 @@ export function openTasks(store: TaskStore): Tasks {
   async function load(task: Task, name: string, expected: string | undefined): Promise<Uint8Array> {
     let data: Uint8Array;
     try {
-      data = await store.object(task.id, name);
+      data = await store.object(task.id, sourceName(task, name));
     } catch (error) {
       // A failed connection says nothing about the evidence.
       if (!isStoreError(error, 'not_found') && !isStoreError(error, 'damaged')) throw error;
@@ -142,8 +145,12 @@ export function openTasks(store: TaskStore): Tasks {
       return restore(await store.save({ id, key, input_hash, state, revision: 0, body }, event, objects, page));
     },
 
-    async save({ task, key, input_hash }, next, { event, by, objects, page }) {
-      if (identity(next) !== identity(task)) {
+    async save({ task, key, input_hash }, next, { event, by, objects, page, binding }) {
+      const bindingAllowed = binding && by && event.kind === 'work_prepared' && canBind(task, next);
+      if (
+        (binding && !bindingAllowed) ||
+        identity(next, !!bindingAllowed) !== identity(task, !!bindingAllowed)
+      ) {
         throw new TypeError(
           '保存済みのタスクの識別子、版、依頼者、操作した人、対象、差分の承認方法は変更できません',
         );
@@ -155,7 +162,8 @@ export function openTasks(store: TaskStore): Tasks {
       const body: Task = { ...next };
       if (by !== undefined) body.acts = [...(task.acts ?? []), { revision: revision + 1, by: identified(by) }];
       const draft = { id, key, input_hash, state, revision, body };
-      return restore(await store.save(draft, event, objects, page));
+      const evidence = objects?.map((item) => ({ ...item, name: sourceName(next, item.name) }));
+      return restore(await store.save(draft, event, evidence, page));
     },
 
     read,
@@ -180,11 +188,45 @@ export function readEntry(record: TaskRecord | DamagedTask): Task | DamagedTask 
 }
 
 /** What a later change can never alter, whoever makes it. Only `save` adds an operation to the others. */
-function identity(task: Task): string {
+function identity(task: Task, binding = false): string {
   const { id, revision, created_by, issue_author, acts, definition, input, pr_first } = task;
   const { issue, project, target } = input;
-  const origin = { id, revision, created_by, issue_author, acts, definition, project, target, issue };
-  return canonicalJson({ ...origin, pr_first });
+  const origin = {
+    id,
+    revision,
+    created_by,
+    issue_author,
+    acts,
+    project,
+    issue,
+    requested_paths: task.requested_paths,
+  };
+  if (binding) {
+    const { title, request, from, criteria, mode, lenses } = input;
+    return canonicalJson({
+      ...origin,
+      title,
+      request,
+      from,
+      criteria,
+      mode,
+      lenses,
+      issue_url: task.issue_url,
+      outputs: task.outputs,
+    });
+  }
+  return canonicalJson({ ...origin, definition, target, pr_first, development: task.development });
+}
+
+/** An earlier base and the manifest fetched by its runtime are immutable, including after a refresh. */
+function sourceName(task: Task, name: string): string {
+  const revision =
+    name === 'base'
+      ? task.development?.base_revision
+      : name === 'manifest'
+        ? task.development?.revision
+        : undefined;
+  return revision ? `${name}/${revision}` : name;
 }
 
 /**

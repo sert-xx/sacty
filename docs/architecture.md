@@ -232,6 +232,8 @@ GET /api/older-tasks?updated=1767139200000&id=ID&group=attention
 - 読み進める間に更新された依頼は、先頭の側へ移ります。`/api/tasks` も読み直し、同じ `id` の行は `revision` が大きい方を残してください。
 - `damaged` がある行は、保存内容が壊れたタスクです。`group` で絞っても入り、`standing` はありません。
 
+Git 登録から受け付けた相談の作業条件は [`POST /api/tasks/{id}/develop`](development.md#http) で確認・確定します。タスクの版と照らし合わせて保存し、確定した時点の設定、以前の成果とその参照元を残します。提案の承認と条件の確定は別の操作です。
+
 行と詳細（`GET /api/tasks/{id}`）の `standing` は、今の状況を `{ "group": "attention", "code": "proposal" }` の形で示します。`code` の一覧と意味は [`standing.ts`](../packages/contracts/src/task/standing.ts) にあります。
 
 | `group` | 意味 | 主な `code` |

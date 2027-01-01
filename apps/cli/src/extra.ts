@@ -1,5 +1,6 @@
 import { HelpRequest } from './extra/arguments.js';
 import type { Command, ExtraContext } from './extra/command.js';
+import { develop } from './extra/develop.js';
 import { decisions } from './extra/decisions.js';
 import { contextEdit, knowledge, learn } from './extra/knowledge.js';
 import { pagePreview, pagePublish, pageReconcile, pageRelease } from './extra/pages.js';
@@ -11,6 +12,7 @@ const commands: ReadonlyMap<string, Command> = new Map<string, Command>([
   ['recall', recall],
   ['feedback', feedback],
   ['learn', learn],
+  ['develop', develop],
   ['knowledge', knowledge],
   ['context-edit', contextEdit],
   ['page-preview', pagePreview],

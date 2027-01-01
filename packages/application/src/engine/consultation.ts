@@ -25,6 +25,12 @@ export async function consultationInput(
     ...statement(task),
     mode,
     notes_only: task.notes_only,
+    target_pending:
+      (task.notes_only &&
+        (mode === 'ask' || mode === 'plan') &&
+        Object.keys(pinned.definition?.definition.targets ?? {}).length > 0) ||
+      undefined,
+    previous_proposal: mode === 'plan' && task.development ? task.brief : undefined,
     criteria: task.input.criteria ?? [],
     // An approved proposal is implemented and checked there without another plan.
     environment: supportsEnvironment('respond', mode) ? checkEnvironment(task, pinned) : undefined,

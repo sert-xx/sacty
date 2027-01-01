@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { isHeld } from '@/features/actions/available';
 import { amount } from '@/features/actions/labels';
 import { say } from '@/lib/locale';
@@ -525,6 +526,7 @@ function Work({ view, premised, onPull }: { view: DetailView; premised: boolean;
 }
 
 export interface OverviewProps {
+  development?: ReactNode;
   view: DetailView;
   catalog: Catalog;
   onNew: (refs?: string[], mode?: 'plan') => void;
@@ -535,7 +537,7 @@ export interface OverviewProps {
  * PR で承認する依頼では、確認の要点、指摘と返答、変更、動作の根拠を、レビューと投稿の詳細より先に示す。
  * 人の修正依頼に答えた版では、先に読む注意が残っていなければ、指摘と返答、変更を、確認の要点より前に置く。
  */
-export function Overview({ view, catalog, onNew }: OverviewProps) {
+export function Overview({ view, catalog, onNew, development }: OverviewProps) {
   const { artifact, task: t } = view;
   const notice = attention(view);
   const pull = pullNotice(view);
@@ -566,6 +568,7 @@ export function Overview({ view, catalog, onNew }: OverviewProps) {
       ) : (
         <Work view={view} premised={premised} onPull={onPull} />
       )}
+      {development}
       {!notice && choices}
       {pull?.ahead && (
         <Section title={pull.title}>

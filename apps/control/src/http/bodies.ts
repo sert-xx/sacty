@@ -5,6 +5,7 @@ import { ActionKind, FeedbackMode, TaskMode } from '@sacty/contracts/task';
 import type {
   Action,
   ContextEdit,
+  DevelopmentRequest,
   Feedback,
   KnowledgeRequest,
   LearnRequest,
@@ -72,6 +73,11 @@ export const isLookup = exact<Lookup>({}, { ref: text, query: text, offset: inte
 export const isFeedback = exact<Feedback>(
   { revision: integer, ref: text, mode: oneOf(...Object.values(FeedbackMode)), reason: text },
   {},
+);
+
+export const isDevelopmentRequest = exact<DevelopmentRequest>(
+  { revision: integer },
+  { target: text, backend: text, environment: text, preview: text },
 );
 
 export const isLearnRequest = exact<LearnRequest>(

@@ -33,6 +33,8 @@ const maxOptions = 32;
 /** A validated request, opened with the settings of the same call, and the person who made it. */
 export interface Submission extends Opened {
   creator: Creator;
+  /** Continue a consultation on the same record, with fresh citations even without references. */
+  continuation?: string;
   /** Only if the task derives a lesson from a record. */
   study?: Study;
 }
@@ -51,9 +53,9 @@ interface Wording extends Pick<Input, 'title' | 'request'> {
 export async function prepareTask(
   deps: Pick<Dependencies, 'tasks' | 'sources' | 'contexts' | 'github'>,
   settings: Settings,
-  { input, place, creator, study }: Submission,
+  { input, place, creator, study, continuation }: Submission,
   signal?: AbortSignal,
-): Promise<{ task: NewTask; change: Change }> {
+): Promise<{ task: NewTask; change: Change; pinned: Pinned }> {
   const { config, revision } = settings;
   const { project, registered } = place;
   const { environments = [], source } = project;
@@ -66,7 +68,7 @@ export async function prepareTask(
   const allowed_paths = permittedPaths(project, input.allowed_paths);
 
   const { title, request, criteria, issue_url, issue_author } = await readWording(deps, project, input, signal);
-  const { stage, mode } = checkInput(() =>
+  const { stage: initial, mode } = checkInput(() =>
     startRequest({
       mode: chooseMode(input.mode, orchestrated),
       criteria,
@@ -78,6 +80,7 @@ export async function prepareTask(
       referenced: input.from !== undefined,
     }),
   );
+  const stage = continuation && mode === 'plan' ? 'respond' : initial;
   if (input.from !== undefined) {
     const current = { tasks: deps.tasks, settings: async () => settings };
     const references = await resolveReferences(current, input.project, input.from, signal);
@@ -105,7 +108,7 @@ export async function prepareTask(
   const drafted = changing && !images.some(demoImage) && permitsDrafts(settings, project);
 
   const accepted = compact<NewTask>({
-    id: newId(),
+    id: continuation ?? newId(),
     // Only the identity, whatever else the connection knows about the person.
     created_by: { id: creator.id, name: creator.name, source: creator.source },
     issue_author,
@@ -113,6 +116,7 @@ export async function prepareTask(
     study,
     definition: registered && versionOf(registered.definition),
     page_targets: registered?.definition.definition.pages,
+    requested_paths: registered && stage === 'respond' ? (input.allowed_paths ?? null) : undefined,
     input: compact<Input>({
       project: input.project,
       target: input.target,
@@ -164,6 +168,7 @@ export async function prepareTask(
   const packs = registered === undefined ? {} : packsOf(registered);
   return {
     task,
+    pinned,
     change: {
       event: { kind: 'created', detail },
       objects: [

@@ -190,7 +190,7 @@ export function blank(refs: string[] = []): Draft {
 
 /**
  * 引き継ぐ成果に合う種類の初期値。承認していない開発の提案は、開発の提案として続ける。
- * 自動で選ぶ種類のまま送ると、作業環境を決めない相談になり、また承認できない提案になり得る。
+ * 開発を選んだ人には、作業環境を先に決めて提案を依頼する経路を維持する。
  */
 export function continuedMode({ outputs, state }: Pick<TaskRow, 'outputs' | 'state'>, ref: string): string {
   const kind = outputs?.find((output) => output.ref === ref)?.kind;

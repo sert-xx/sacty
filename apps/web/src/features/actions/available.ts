@@ -49,9 +49,17 @@ export const isPlanningQuestion = (task: Task): boolean => task.problem?.code ==
 export const awaitsUnmet = (task: Task): boolean =>
   Boolean(task.unmet?.items.length) && !task.active && ['paused', 'blocked'].includes(task.state);
 
-/** 作業環境を決めずに受けた相談の提案。サーバーは承認を示さず、成果を引き継ぐ新しい依頼で開発に進む。 */
-export const continuesAnew = ({ actions, task }: Pick<Detail, 'actions' | 'task'>): boolean =>
-  task.state === 'proposal' && Boolean(task.definition) && !actions.includes('approve');
+/** 同じ依頼で作業条件を決められない旧サービスにだけ、新規依頼を案内する。 */
+export const continuesAnew = ({
+  actions,
+  task,
+  develop,
+}: Pick<Detail, 'actions' | 'task' | 'develop'>): boolean =>
+  !develop &&
+  !task.development &&
+  task.state === 'proposal' &&
+  Boolean(task.definition) &&
+  !actions.includes('approve');
 
 // 状態を変える操作はサーバーが示したものだけを使う。ここでは減らすことはあっても足さない。
 // この画面が知らない操作は、確認の内容を示せないので出さない。
@@ -70,7 +78,8 @@ export function availableActions(detail: Detail, orchestrator: boolean): ActionN
     names.push('download');
   const latest = latestOutput(task);
   // 前の版がマージされた PR には修正を反映できないので、続きは新しい依頼になる。
-  const finished = task.state === 'delivered' || continuesAnew(detail) || pullPhase(task) === 'overtaken';
+  const finished =
+    (task.state === 'delivered' && !detail.develop) || continuesAnew(detail) || pullPhase(task) === 'overtaken';
   if (finished && latest && !latest.withdrawn && orchestrator && !detail.source_warning)
     names.unshift('follow');
   if (!isHeld(detail)) return names;
@@ -352,8 +361,7 @@ export function redirectModes(task: Task): { modes: Intent[]; initial: Intent } 
 }
 
 /**
- * 訂正しても作業環境は決まらない。登録したプロジェクトの相談では、届いた提案を承認できるように案内しない。
- * 点検や、成果を引き継いだ開発の提案には作業環境があり、承認できる。
+ * 訂正だけでは作業環境は決まらない。提案を受け取ってから条件を確認する。
  */
 export function redirectNote({ definition, environment, notes_only: notes, study }: Task): string {
   const kept = say(
@@ -364,8 +372,8 @@ export function redirectNote({ definition, environment, notes_only: notes, study
   if (notes || study) return kept;
   return definition && !environment
     ? say(
-        `${kept}この依頼に届く提案は承認できません。開発に進むときは、届いた成果の「${ACTION_LABELS.follow}」を使います。`,
-        `${kept} A plan delivered to this task cannot be approved. To move on to development, use “${ACTION_LABELS.follow}” on the result you receive.`,
+        `${kept}開発の提案が届いたら、作業対象と環境を確認してから承認します。`,
+        `${kept} If you receive a development plan, check the repository and environment before approval.`,
       )
     : say(`${kept}開発は提案の承認後に始まります。`, `${kept} Development starts after you approve the plan.`);
 }
