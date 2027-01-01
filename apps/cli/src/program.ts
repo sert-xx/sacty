@@ -1,3 +1,4 @@
+import { operationCommands } from './extra/operations.js';
 import { bundleCommands } from './extra/bundles.js';
 import { automationCommands } from './extra/automation.js';
 import { reviewCommands } from './extra/reviews.js';
@@ -80,6 +81,8 @@ const extraCommands: ReadonlySet<string> = new Set([
   ...reviewCommands.keys(),
   ...automationCommands.keys(),
   ...bundleCommands.keys(),
+  ...operationCommands.keys(),
+  'reassign',
   'knowledge',
   'context-edit',
   'page-preview',
@@ -109,6 +112,8 @@ const remoteCommands: ReadonlySet<string> = new Set([
   ...reviewCommands.keys(),
   ...automationCommands.keys(),
   ...bundleCommands.keys(),
+  ...operationCommands.keys(),
+  'reassign',
   'knowledge',
   'context-edit',
   'sharing',

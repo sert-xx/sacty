@@ -48,6 +48,7 @@ const settingsNames: ReadonlySet<string> = new Set([
     database: true,
     defaults: true,
     git_access: true,
+    operations: true,
     jira: true,
     contexts: true,
     environments: true,

@@ -57,6 +57,8 @@ export interface PageLedger {
   /** A registration must never inherit another repository's pages by reusing its name. */
   origin?: string;
   last?: PageReceipt;
+  /** The normalized source for a guarded partial update of this dedicated page. */
+  document?: Page;
   /** The preview of an unconfirmed write. It blocks any other write. */
   pending?: string;
 }

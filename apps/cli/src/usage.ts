@@ -73,6 +73,10 @@ export const usage = `Sacty  調査・企画・開発を依頼し、成果を受
   jira-report ID -rev N [-missing]  結果通知の照合または拒否後の再試行。未反映を人が確認した場合のみ -missing
   issue-retry ID -rev N     取消済みの Issue を改めて受け付ける
   bundle [-key KEY] < request.json    複数対象の調査と提案を依頼
+  operations                            登録済みの外部操作と版を表示
+  operate [-key KEY] < request.json     読み取り、変更案または単発の更新を依頼
+  operation-decision ID < decision.json 変更値の指定、再照合、再試行または取消
+  reassign ID -rev N -stage STAGE -provider NAME [-restart]  選んだ工程の担当を交代
   bundle-approve ID < approval.json  全対象の方針と適用順を承認
   combination-retry ID -rev N -name NAME  失敗した組み合わせだけを再確認
   review-pr -project NAME -url PR_URL [-target NAME] [-backend NAME]

@@ -1,6 +1,8 @@
 'use client';
 
 import { type KeyboardEvent, type Ref, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { OperationPanel } from '../operations/panel';
+import { StaffingPanel } from './staffing';
 import { BundleLink, BundlePanel } from '../bundles/panel';
 import { SourcePanel } from '@/features/automation/source';
 import { ReviewPanel } from '@/features/reviews/panel';
@@ -102,6 +104,8 @@ export function TaskDetail(props: TaskDetailProps) {
   const panel = (tab: Tab) => {
     switch (tab.id) {
       case 'overview':
+        if (t.operation)
+          return <OperationPanel key={t.id + '-' + t.revision} {...props} operation={t.operation} />;
         if (detail.coordination) return <BundlePanel key={t.revision} {...props} />;
         return (
           <Overview
@@ -139,6 +143,7 @@ export function TaskDetail(props: TaskDetailProps) {
       <article className="@container min-w-0 space-y-3 sm:space-y-5">
         <Header view={view} />
         <BundleLink {...props} />
+        <StaffingPanel key={t.id} {...props} />
         <SourcePanel key={detail.task.id + '-' + detail.task.revision + '-source'} {...props} />
         <ReviewPanel key={detail.task.id + '-' + detail.task.revision} {...props} />
         {/* 狭い幅では文字と余白を段階的に詰めて 1 行に収める。それでも入らなければ、隠さずに折り返す。 */}

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Sacty v2 Agent Manager
-  version: 2.4.0
+  version: 2.5.0
   description: |
     同一運用者の非公開ソケット、または同一 Pod の専用ループバックで使う HTTP API。実行の判断と成果の採否は統括が管理する。
     要求と応答の Content-Type は application/json だけで、charset などの引数を付けない。未知の項目と重複キーは不正とする。
@@ -103,6 +103,48 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Ack' }
         default: { $ref: '#/components/responses/Failure' }
+  /v2/operate:
+    post:
+      operationId: operate
+      summary: 登録済みの単発操作を専用環境で実行する（任意）
+      description: |
+        資格情報と接続先は Manager の登録で決める。送信は replace だけで、再送も経路変更もしない。
+        読み取りは inspect、応答を失った操作の照合は同じ key と until の reconcile。期限後も照合できる。
+        proof は credential-proxy-v1.yaml の操作応答。操作ハッシュとその検証方法は docs/operations.md を参照。
+      parameters:
+        - { $ref: '#/components/parameters/Protocol' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invocation]
+              additionalProperties: false
+              properties:
+                invocation: { $ref: '#/components/schemas/Invocation' }
+      responses:
+        '200':
+          description: 操作の結果または未確定の通知
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proof]
+                additionalProperties: false
+                properties:
+                  proof: { $ref: '#/components/schemas/OperationProof' }
+        '422':
+          description: 送信前に確実に拒否した場合だけ not_dispatched。それ以外の失敗では未送信と判定しない。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                additionalProperties: false
+                properties:
+                  error: { enum: [not_dispatched, configuration, image, source] }
+        default: { $ref: '#/components/responses/Failure' }
   /v2/publish:
     post:
       operationId: publish
@@ -152,6 +194,72 @@ components:
               error:
                 enum: [invalid, access, missing, conflict, configuration, image, source, unavailable, unwritten, refused, collision]
   schemas:
+    Invocation:
+      type: object
+      description: 128 KiB まで。before と value は replace と reconcile で必須、inspect では指定しない。page は Confluence でのみ必須。
+      additionalProperties: false
+      required: [connection, destination, route, action, key, until]
+      properties:
+        connection: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$' }
+        destination: { $ref: '#/components/schemas/Digest' }
+        route: { enum: [standard, external, disabled] }
+        action: { enum: [inspect, replace, reconcile] }
+        key: { $ref: '#/components/schemas/Digest' }
+        until: { type: integer, description: '更新を開始できる期限（Unix ミリ秒）' }
+        before:
+          type: object
+          additionalProperties: false
+          required: [version, value]
+          properties:
+            version: { type: string }
+            value: { type: string, maxLength: 500 }
+        value: { type: string, minLength: 1, maxLength: 500 }
+        page:
+          type: object
+          additionalProperties: false
+          required: [previous, original]
+          properties:
+            original:
+              type: object
+              description: credential-proxy-v1 の Document と同じ形式
+              additionalProperties: false
+              required: [title, intro, sections]
+              properties:
+                title: { type: string, maxLength: 120 }
+                intro: { type: string, maxLength: 500 }
+                sections:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [heading, paragraphs]
+                    properties:
+                      heading: { type: string, maxLength: 120 }
+                      paragraphs: { type: array, items: { type: string, maxLength: 800 } }
+            previous:
+              type: object
+              additionalProperties: false
+              required: [id, version, url, edition, body_hash, text_hash]
+              properties:
+                id: { type: string }
+                version: { type: string }
+                url: { type: string }
+                edition: { type: string, pattern: '^[a-f0-9]{20}$' }
+                body_hash: { $ref: '#/components/schemas/Digest' }
+                text_hash: { $ref: '#/components/schemas/Digest' }
+    OperationProof:
+      type: object
+      additionalProperties: false
+      required: [operation, outcome]
+      description: 成功時は版と値（ページでは版、edition、本文と文字列のハッシュ）。失敗時は operation と outcome のみ。
+      properties:
+        operation: { $ref: '#/components/schemas/Digest' }
+        outcome: { enum: [current, applied, matched, mismatch, not_sent, rejected, denied, conflict, unknown, not_applied] }
+        version: { type: string }
+        value: { type: string, maxLength: 500 }
+        edition: { type: string, pattern: '^[a-f0-9]{20}$' }
+        body_hash: { $ref: '#/components/schemas/Digest' }
+        text_hash: { $ref: '#/components/schemas/Digest' }
     Id: { type: string, pattern: '^[a-f0-9]{32}$' }
     Sha: { type: string, pattern: '^[a-f0-9]{40}$' }
     Digest: { type: string, pattern: '^[a-f0-9]{64}$' }

@@ -95,7 +95,12 @@ export function closeAttempts(task: Task, ended: readonly Attempt[]): Task {
   for (const attempt of ended) {
     if (!attempt.dispatched) continue;
     const own = attempt === active && !stopped ? problem?.code : undefined;
-    next = record(next, attempt, { status: 'unobserved' }, own ?? unknownReason);
+    next = record(
+      next,
+      attempt,
+      { status: 'unobserved' },
+      attempt.replaced ? 'reassigned' : (own ?? unknownReason),
+    );
   }
   return next;
 }
@@ -113,13 +118,13 @@ export function keepRecord(
 
 function describe(
   { revision }: Task,
-  { agent, digest, lens, part, price_digest, spec, started }: Attempt,
+  { agent, digest, lens, part, price_digest, spec, started, assigned }: Attempt,
   usage: Readonly<UsageRecord>,
   code: string | undefined,
 ): AttemptRecord | undefined {
   if (agent === undefined) return undefined;
   const { id, stage } = spec;
-  const stored = { id, revision: revision + 1, stage, lens, part, digest, agent, started };
+  const stored = { id, revision: revision + 1, stage, lens, part, digest, agent, started, assigned };
   return compact<AttemptRecord>({ ...stored, code, usage: { ...usage }, price_digest });
 }
 

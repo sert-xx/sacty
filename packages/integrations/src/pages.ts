@@ -38,6 +38,22 @@ export function createPages(secrets: Secrets, openClient: typeof connect = conne
     async apply(target, page, signal) {
       return publish(await open(target, page, signal), page);
     },
+    async restored(target, page, signal) {
+      const previous = page.previous;
+      if (page.provider !== 'confluence' || !previous || page.action !== 'verify')
+        throw new PageError('changed');
+      const service = await open(target, page, signal);
+      const found = await service.read(previous.id);
+      if (
+        !service.checkDraft ||
+        Number(found.version) < Number(previous.version) ||
+        !Number.isSafeInteger(Number(found.version) + 1) ||
+        sha256(found.body) !== previous.body_hash
+      )
+        throw new PageError('changed');
+      await service.checkDraft(previous.id, found);
+      return { ...previous, version: found.version };
+    },
     async reconcile(target, page, id, signal) {
       const known = reportedId(page, id);
       if (known === undefined) throw new PageError('unknown');

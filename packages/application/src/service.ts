@@ -1,3 +1,5 @@
+import type { ExternalOperations } from '@sacty/contracts/operations';
+import type { Staffing } from '@sacty/contracts/staffing';
 import type { BundleOperations } from '@sacty/contracts/bundles';
 import type { Automation } from '@sacty/contracts/automation';
 import type { ReviewOperations } from '@sacty/contracts/reviews';
@@ -49,7 +51,7 @@ import type { Tasks } from './tasks.js';
  * authenticated connection and never from the input. The task keeps it with the
  * revision that the call stores. It neither permits nor refuses anything.
  */
-export interface Service extends ReviewOperations, Automation, BundleOperations {
+export interface Service extends ReviewOperations, Automation, BundleOperations, Staffing, ExternalOperations {
   /**
    * The creator comes from the authenticated connection, never from the input.
    * The same key from the same person returns the task that already exists.

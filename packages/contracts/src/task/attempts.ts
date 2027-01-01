@@ -70,6 +70,8 @@ export interface UsageRecord {
 
 /** One attempt of an agent that has ended. A verification has none, because it only runs commands. */
 export interface AttemptRecord {
+  /** A stage-specific choice is not a default for later stages. */
+  assigned?: true;
   /** The ID of the attempt. A task never has two records with the same one. */
   id: string;
   /** The task revision that stored it. */

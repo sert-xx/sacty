@@ -237,6 +237,7 @@ function workName({ lens, part, stage }: AttemptRecord): string {
 
 /** Without a received result, no code proves that the provider could not be used. */
 function outcome({ code, usage }: AttemptRecord): string {
+  if (code === 'reassigned') return '担当交代で中断';
   if (usage.status === 'unobserved') return '結果を受け取れず';
   return code === undefined ? '採用' : `不採用（${named(reasons, code)}）`;
 }

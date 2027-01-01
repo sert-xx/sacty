@@ -16,6 +16,8 @@ import type {
 } from '../src/service.js';
 
 type Parts = [
+  import('@sacty/contracts/operations').ExternalOperations,
+  import('@sacty/contracts/staffing').Staffing,
   import('@sacty/contracts/bundles').BundleOperations,
   Automation,
   ReviewOperations,

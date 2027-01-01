@@ -1,3 +1,5 @@
+import { operationLines } from './extra/operations.js';
+import { staffingLines } from './extra/staffing.js';
 import { sourceLines } from './show/source.js';
 import { reviewLines } from './extra/reviews.js';
 import type { Config } from '@sacty/contracts/config';
@@ -51,6 +53,8 @@ export const show: Command = {
     const detail = await service.detail(id, signal);
     const group = detail.coordination;
     const groupLines = [
+      ...operationLines(detail.task.operation),
+      ...staffingLines(detail.staffing),
       ...(detail.task.member ? ['全体の依頼 ' + detail.task.member.parent] : []),
       ...(group
         ? [

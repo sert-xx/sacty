@@ -12,6 +12,8 @@ export interface Pages {
   prepare(target: PageTarget, document: Page, previous: PageReceipt | undefined, seed: string): PreparedPage;
   /** Attempts at most one write. Store the intention first, then see `unconfirmedWrite`. */
   apply(target: PageTarget, page: PreparedPage, signal?: AbortSignal): Promise<PageReceipt>;
+  /** Read an identical restored edition without trusting a new body or permitting a write. */
+  restored?(target: PageTarget, page: PreparedPage, signal?: AbortSignal): Promise<PageReceipt>;
   /** Only reads. It rejects unless the page shows exactly the prepared text. */
   reconcile(target: PageTarget, page: PreparedPage, id: string, signal?: AbortSignal): Promise<PageReceipt>;
   /**

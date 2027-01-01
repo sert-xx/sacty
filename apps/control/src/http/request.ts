@@ -63,9 +63,9 @@ export function checkActor(request: IncomingMessage, { id }: Creator): void {
 }
 
 /** Without a key, every request is a new one. */
-export function requestKey(request: IncomingMessage): string {
+export function requestKey(request: IncomingMessage, required = false): string {
   const values = headerValues(request, 'idempotency-key');
-  if (values.length === 0) return newId();
+  if (values.length === 0 && !required) return newId();
   const [key = ''] = values;
   if (values.length > 1 || !keyPattern.test(key)) {
     throw new RequestError(400, 'Idempotency-Key には160文字以内の英数字か記号を1つだけ指定してください');

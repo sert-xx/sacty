@@ -11,6 +11,13 @@ import { criteria, orchestrated } from './version.js';
  * use this answer. An action can still fail on evidence outside of the task.
  */
 export function actions(task: Task): ActionKind[] {
+  if (task.operation) {
+    if (task.state === 'blocked' && task.active) return ['cleanup'];
+    if (task.operation.step !== 'interpret') return [];
+    return ordinaryActions(task).filter((kind) =>
+      ['cancel', 'cleanup', 'retry', 'pause', 'resume'].includes(kind),
+    );
+  }
   if (task.bundle) {
     if (task.bundle.stopping) return task.state === 'blocked' && task.active ? ['cleanup'] : [];
     if (task.state === 'coordinating' || task.bundle.pending) return ['cancel'];

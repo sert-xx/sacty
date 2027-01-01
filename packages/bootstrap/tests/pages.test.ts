@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { json } from 'node:stream/consumers';
 import { test, type TestContext } from 'node:test';
 
+import { operationRunner, serveTool, useTool } from '@sacty/integrations/operations/invoke';
 import { createService } from '@sacty/application/factory';
 import type { Service } from '@sacty/application/service';
 import { loadConfig } from '@sacty/config/load';
@@ -55,10 +56,12 @@ interface Site {
   /** Every write that was sent, carried out or not. */
   writes: number;
   page?: { title: string; text: string; version?: number };
+  moved?: boolean;
+  draft?: boolean;
 }
 
 /** Undefined if the service does not find anything that the account may see. */
-function find({ access, page }: Site, { pathname, searchParams }: URL): unknown {
+function find({ access, page, moved, draft }: Site, { pathname, searchParams }: URL): unknown {
   const { space, parent, created } = place;
   const visible = access === 'all' ? page : undefined;
   if (pathname === pagesPath) {
@@ -73,10 +76,10 @@ function find({ access, page }: Site, { pathname, searchParams }: URL): unknown 
     status: 'current',
     title: visible.title,
     spaceId: space,
-    parentId: parent,
+    parentId: moved ? '92344' : parent,
     parentType: 'page',
     version: { number: visible.version ?? 1 },
-    body: { storage: { value: visible.text } },
+    body: { storage: { value: draft && searchParams.has('get-draft') ? 'draft' : visible.text } },
   };
 }
 
@@ -200,7 +203,28 @@ async function createWorld(t: TestContext, throughGit = false) {
             )
           ).config
         : await loadConfig(config);
+      loaded.operations = {
+        guide: {
+          label: '案内の概要',
+          effect: 'ページを更新',
+          project: 'manual',
+          backend: 'local',
+          route: 'standard',
+          resource: 'guide',
+          adapter: 'confluence',
+          ...(useGit && { project_url: registeredUrl }),
+        },
+      };
       const ports = createPorts(loaded, store);
+      ports.operate = operationRunner(async ({ registration, page }, call) => {
+        const input = { registration, call, target: page! };
+        const proxy = await serveTool(input, '', 0);
+        try {
+          return await useTool(input, undefined, proxy.port);
+        } finally {
+          await proxy.close();
+        }
+      });
       return createService({
         ...ports,
         images,
@@ -231,7 +255,146 @@ function releaseOf({ revision, page_pending: pending }: Task): PageReleaseReques
   return { revision, edition: pending.edition, stopped: true, absent: true };
 }
 
+test('restoring a page refuses drafts, a moved page, another edition and a rollback', async (t) => {
+  const world = await createWorld(t, false);
+  const service = await world.restart();
+  await publish(service, await deliver(service, '最初の版'));
+  await publish(service, await deliver(service, '公開の手順'));
+  const page = world.site.page!;
+  const previous = page.text;
+  const [registration] = await service.operations();
+  assert.ok(registration);
+  for (const problem of ['draft', 'moved', 'edition', 'rollback']) {
+    world.site.draft = problem === 'draft';
+    world.site.moved = problem === 'moved';
+    page.text = problem === 'edition' ? previous.replace(/[0-9a-f]{20}/, 'aaabbaabbaabbaabbaab') : previous;
+    page.version = problem === 'rollback' ? 1 : 3;
+    const { id } = await service.startOperation(
+      {
+        connection: 'guide',
+        binding: registration.binding,
+        intent: 'replace',
+        instruction: '前文を更新',
+        value: '修正後',
+      },
+      problem,
+      person,
+    );
+    await service.work(true);
+    const held = await service.get(id);
+    assert.equal(held.operation?.noticeCode, 'edited_page', problem);
+    assert.equal(world.site.writes, 2);
+  }
+});
+
+test('a second page publication while waiting for confirmation prompts for the new value', async (t) => {
+  const world = await createWorld(t, false);
+  const service = await world.restart();
+  await publish(service, await deliver(service, '最初の版'));
+  world.site.page!.version = 2;
+  const [registration] = await service.operations();
+  assert.ok(registration);
+  const { id } = await service.startOperation(
+    {
+      connection: 'guide',
+      binding: registration.binding,
+      intent: 'replace',
+      instruction: '前文を更新',
+      value: '修正後',
+    },
+    'waiting',
+    person,
+  );
+  await service.work(true);
+  const held = await service.get(id);
+  assert.equal(held.operation?.step, 'question');
+  await publish(service, await deliver(service, '相談中に更新した内容'));
+  await service.decideOperation(id, { revision: held.revision, action: 'replace', value: '修正後' }, person);
+  await service.work(true);
+  const again = await service.get(id);
+  assert.equal(again.operation?.step, 'question', again.problem?.message);
+  assert.equal(again.operation?.before?.version, '3');
+  assert.equal(world.site.writes, 2);
+});
+
+test('a human edit stays protected, a restored edition may be read and explicitly updated', async (t) => {
+  const world = await createWorld(t, false);
+  const service = await world.restart();
+  await publish(service, await deliver(service, '公開の手順'));
+  const page = world.site.page!;
+  const previous = page.text;
+  page.text = previous.replace('<p>', '<p>Manual edit ');
+  page.version = 2;
+  const [registration] = await service.operations();
+  assert.ok(registration);
+  const { id } = await service.startOperation(
+    {
+      connection: 'guide',
+      binding: registration.binding,
+      intent: 'replace',
+      instruction: '前文を更新',
+      value: '修正後の概要',
+    },
+    'restored',
+    person,
+  );
+  await service.work(true);
+  const held = await service.get(id);
+  assert.equal(held.operation?.noticeCode, 'edited_page');
+  assert.equal(world.site.writes, 1);
+  assert.match(page.text, /Manual edit/);
+  page.text = previous;
+  page.version = 3;
+  await service.decideOperation(id, { revision: held.revision, action: 'retry' }, person);
+  await service.work(true);
+  const asked = await service.get(id);
+  assert.equal(asked.operation?.step, 'question', asked.problem?.message);
+  assert.equal(asked.operation?.before?.version, '3');
+  assert.equal(world.site.writes, 1);
+  await service.decideOperation(
+    id,
+    { revision: asked.revision, action: 'replace', value: '修正後の概要' },
+    person,
+  );
+  await service.work(true);
+  const completed = await service.get(id);
+  assert.equal(completed.operation?.result, 'applied', completed.problem?.message);
+  assert.equal(world.site.page?.version, 4);
+  assert.match(world.site.page!.text, /修正後の概要/);
+  assert.equal(world.site.writes, 2);
+});
+
 for (const throughGit of [false, true]) {
+  test(
+    (throughGit ? 'Git' : 'settings') + ' partial operation checks and advances the original page ledger',
+    async (t) => {
+      const world = await createWorld(t, throughGit);
+      const original = await world.restart();
+      const first = await deliver(original, '操作の手順');
+      await publish(original, first);
+      const service = await world.restart();
+      const [registration] = await service.operations();
+      assert.ok(registration);
+      const request = {
+        connection: 'guide',
+        binding: registration.binding,
+        intent: 'replace' as const,
+        instruction: '概要だけを更新',
+        value: '変更した概要',
+      };
+      const { id } = await service.startOperation(request, 'update', person);
+      await service.work(true);
+      const task = await service.get(id);
+      assert.equal(task.state, 'delivered', task.problem?.message);
+      assert.equal(task.operation?.after?.version, '2');
+      assert.match(world.site.page!.text, /変更した概要/);
+      const next = await deliver(service, '次の版');
+      await publish(service, next);
+      assert.equal(world.site.page!.version, 3);
+      assert.equal(world.site.writes, 3);
+    },
+  );
+
   test(`${throughGit ? 'Git' : 'settings'}: create, update and do not overwrite a later human edit`, async (t) => {
     const world = await createWorld(t, throughGit);
     let service = await world.restart();

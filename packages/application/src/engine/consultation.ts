@@ -10,6 +10,7 @@ import { ApplicationError } from '../errors.js';
 import { checkSources, type Sources, visibleAnswers, visibleReferences } from '../outputs.js';
 import type { Dependencies } from '../service.js';
 import { checkEnvironment, statement } from './input.js';
+import { instruction } from '../operations/interpretation.js';
 import type { Turn } from './turn.js';
 
 /**
@@ -44,6 +45,10 @@ export async function consultationInput(
     source_paths: task.source_paths,
     can_split: orchestrated(task),
   };
+  if (task.operation) {
+    input.request = instruction(task);
+    delete input.can_split;
+  }
   if (task.external_review) {
     const packet = await reviewPacket(deps.tasks, task);
     input.inspect_pull = reviewInput(task.external_review, packet);

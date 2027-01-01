@@ -1,3 +1,5 @@
+import { requester } from '../support.js';
+import { choices, staffing } from '../../src/decisions/staffing.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -151,6 +153,143 @@ test('work changes sides in both directions without losing a word, a decision or
   assert.doesNotMatch(JSON.stringify(task), /"rates"|MODEL_KEY/);
 });
 
+test('a manual restart never accepts the late answer, changes a later role, or renews the repair budget', async () => {
+  const h = createHandover(stock, connect);
+  const old = only(
+    await h.start({
+      attempts: [],
+      reworks: 1,
+      retries: 1,
+      repair: '小数を残す',
+      usage: { input_tokens: 4, output_tokens: 3 },
+    }),
+    'implement',
+  );
+  const running = await h.current();
+  const options = await choices(h.deps, running);
+  const entry = options?.find((item) => item.stage === 'implement');
+  assert.deepEqual(
+    entry?.choices.map((c) => [c.provider, c.rates?.input]),
+    [
+      ['codex', 2],
+      ['claude', 3],
+    ],
+  );
+  assert.ok(!JSON.stringify(options).includes('MODEL_KEY'));
+  assert.equal(entry?.restart, 1);
+  const move = { revision: running.revision, stage: 'implement', provider: 'claude', when: 'restart' } as const;
+  const { reassign } = staffing(h.deps);
+  const cancelled = await reassign('task', move, requester);
+  assert.equal(cancelled.state, 'stopping');
+  assert.equal(cancelled.retries, 1);
+  assert.equal(cancelled.reworks, 1);
+  assert.deepEqual(cancelled.usage, running.usage);
+  assert.deepEqual(cancelled.repair, running.repair);
+  assert.equal(cancelled.renewed, running.renewed);
+  await assert.rejects(reassign('task', move, requester), { code: 'conflict' });
+  const changed = only(await h.reply(old, edit({ 'src/stock.ts': file('late\n') }), million), 'implement');
+  assert.notEqual(changed.id, old.id);
+  assert.equal(changed.agent.provider, 'claude');
+  const resumed = await h.current();
+  assert.equal(resumed.candidate, undefined);
+  assert.deepEqual(
+    resumed.attempts?.map((a) => [a.id, a.code, a.usage.status, a.usage.usd]),
+    [[old.id, 'reassigned', 'unobserved', undefined]],
+  );
+  const test = only(await h.reply(changed, edit({ 'src/stock.ts': file('0\n') }), million), 'verify');
+  const observe = await h.verify(test);
+  assert.ok(observe.length > 0 && observe.every((a) => a.agent.provider === 'codex'));
+  assert.equal((await h.current()).attempts?.[1]?.usage.usd, 3);
+  const record = h.events.find((e) => e.kind === 'reassigned');
+  assert.match(record?.detail ?? '', /Codex.*Claude Code/);
+});
+
+test('a future choice leaves the actual attempt running and can be withdrawn without changing the assignment', async () => {
+  const h = createHandover(stock, connect);
+  const task = only(await h.start({ attempts: [] }), 'implement');
+  const { reassign } = staffing(h.deps);
+  const current = await h.current();
+  const input = { revision: current.revision, stage: 'observe', provider: 'claude', when: 'next' } as const;
+  const chosen = await reassign('task', input, requester);
+  assert.deepEqual(chosen.active, current.active);
+  assert.deepEqual(chosen.acts?.at(-1)?.by, requester);
+  const auto = await reassign('task', { ...input, revision: chosen.revision, provider: 'auto' }, requester);
+  assert.equal(auto.preferences, undefined);
+  await reassign('task', { ...input, revision: auto.revision }, requester);
+  const checking = only(await h.reply(task, edit({ 'src/stock.ts': file('0\n') })), 'verify');
+  const reviewers = await h.verify(checking);
+  assert.ok(reviewers.length > 1);
+  assert.ok(reviewers.every((r) => r.agent.provider === 'claude'));
+  const judge = only(await h.observe(), 'decide');
+  assert.equal(judge.agent.provider, 'codex');
+});
+
+for (const shared of [false, true])
+  test(
+    'reassign the remaining observations only after every old worker is gone (shared ' + shared + ')',
+    async () => {
+      const h = createHandover(stock, (config, pinned) => {
+        connect(config, pinned);
+        if (shared) pinned.backend.workspace = 'task';
+      });
+      const task = only(await h.start({ attempts: [] }), 'implement');
+      const checking = only(await h.reply(task, edit({ 'src/stock.ts': file('0\n') }), million), 'verify');
+      const initial = await h.verify(checking);
+      assert.ok(initial.length >= 3);
+      const pending = await h.reply(initial[0]!, { observation }, million);
+      const before = await h.current();
+      const old = new Set(h.environments);
+      assert.equal(pending.length, initial.length - 1);
+      const changed = await staffing(h.deps).reassign(
+        'task',
+        { stage: 'observe', when: 'restart', provider: 'claude', revision: before.revision },
+        requester,
+      );
+      assert.deepEqual(changed.reports, before.reports);
+      const after = await h.reply(pending[0]!, { observation }, million);
+      assert.deepEqual(
+        after.map((r) => r.input.lens),
+        pending.map((r) => r.input.lens),
+      );
+      assert.ok(after.every((r) => r.agent.provider === 'claude' && !pending.some((p) => p.id === r.id)));
+      assert.ok([...old].every((id) => !h.environments.has(id)));
+      const now = await h.current();
+      assert.equal(now.attempts?.filter((a) => a.code === 'reassigned').length, pending.length);
+      assert.deepEqual(now.candidate, before.candidate);
+      assert.deepEqual(now.checks, before.checks);
+      assert.deepEqual(now.reports, before.reports);
+      assert.deepEqual(now.usage, before.usage);
+    },
+  );
+
+test('only registered assignments can be chosen and an unavailable replacement is never silently used', async () => {
+  const h = createHandover(stock, connect);
+  await h.start({ attempts: [] });
+  const { reassign } = staffing(h.deps);
+  const input = {
+    revision: (await h.current()).revision,
+    stage: 'implement',
+    provider: 'claude',
+    when: 'restart',
+  } as const;
+  for (const bad of [
+    { model: 'unregistered' },
+    { provider: 'unknown' },
+    { stage: 'verify' },
+    { when: 'instant' },
+    { reasoning_effort: 'xhigh' },
+  ]) {
+    await assert.rejects(reassign('task', { ...input, ...bad } as typeof input, requester), {
+      code: 'invalid',
+    });
+  }
+  await assert.rejects(reassign('task', { ...input, stage: 'observe' }, requester), { code: 'action' });
+  await assert.rejects(reassign('task', { ...input, provider: 'codex' }, requester), { code: 'action' });
+  delete h.config.providers.claude;
+  await assert.rejects(reassign('task', input, requester), { code: 'scope' });
+  assert.equal((await h.current()).revision, input.revision);
+});
+
 test('each side is tried once for the same work, and a retry of a person continues there', async () => {
   const { act, current, reply, start } = createHandover(stock, connect);
   const first = only(await start({ attempts: [] }), 'implement');
@@ -226,4 +365,86 @@ test('an observer changes sides only after the verification, in an environment o
 
   const judge = only(await reply(successor, { observation }, million), 'decide');
   assert.deepEqual(Object.keys(judge.input.reports ?? {}).sort(), ['acceptance', 'maintenance', 'scope']);
+});
+
+test('an unmet obligation cannot be turned into an immediate restart while the other observations are pending', async () => {
+  const h = createHandover(stock, connect);
+  const task = only(await h.start({ attempts: [] }), 'implement');
+  const checking = only(await h.reply(task, edit({ 'src/stock.ts': file('0\n') })), 'verify');
+  const [first] = await h.verify(checking);
+  const remaining = await h.reply(first, {
+    unmet: [{ feature: '照会', reason: '条件に必要', done: '値を確認', remaining: '最新版を取得する' }],
+  });
+  assert.ok(remaining.length);
+  const state = await h.current();
+  assert.ok(state.unmet);
+  const entry = (await choices(h.deps, state))?.find((e) => e.stage === 'observe');
+  assert.equal(entry?.restart, 0);
+  await assert.rejects(
+    staffing(h.deps).reassign(
+      state.id,
+      { stage: 'observe', when: 'restart', revision: state.revision, provider: 'claude' },
+      requester,
+    ),
+    { code: 'action' },
+  );
+  assert.deepEqual(await h.current(), state);
+});
+
+test('a provider selected by fallback is remembered even when it took over from a manual preference', async () => {
+  const h = createHandover(stock, connect);
+  const original = only(await h.start({ attempts: [] }), 'implement');
+  await staffing(h.deps).reassign(
+    'task',
+    { stage: 'observe', provider: 'codex', when: 'next', revision: (await h.current()).revision },
+    requester,
+  );
+  const checks = only(await h.reply(original, edit({ 'src/stock.ts': file('0\n') })), 'verify');
+  const initial = await h.verify(checks);
+  for (const o of initial) await h.reply(o, { problem: quota }, unstarted);
+  const judge = only(await h.observe(), 'decide');
+  assert.equal(judge.agent.provider, 'claude');
+});
+
+test('losing permission between a manual choice and reservation stops just the affected stage', async () => {
+  const h = createHandover(stock, connect);
+  const current = only(await h.start({ attempts: [] }), 'implement');
+  await staffing(h.deps).reassign(
+    'task',
+    { stage: 'observe', provider: 'claude', when: 'next', revision: (await h.current()).revision },
+    requester,
+  );
+  delete h.config.providers.claude;
+  const checks = only(await h.reply(current, edit({ 'src/stock.ts': file('0\n') })), 'verify');
+  assert.deepEqual(await h.verify(checks), []);
+  const held = await h.current();
+  assert.equal(held.state, 'blocked');
+  assert.equal(held.problem?.code, 'providers_unavailable');
+  assert.equal(held.candidate?.id, current.id);
+});
+
+test('cleanup failure never makes remaining parallel attempts eligible to return their old answers', async () => {
+  const h = createHandover(stock, connect);
+  const first = only(await h.start({ attempts: [] }), 'implement');
+  const checks = only(await h.reply(first, edit({ 'src/stock.ts': file('0\n') })), 'verify');
+  const observers = await h.verify(checks);
+  const remove = h.backend.remove;
+  h.backend.remove = async () => {
+    throw Object.assign(new Error('remove'), { code: 'configuration' });
+  };
+  await staffing(h.deps).reassign(
+    'task',
+    { stage: 'observe', provider: 'claude', when: 'restart', revision: (await h.current()).revision },
+    requester,
+  );
+  await h.settle();
+  const held = await h.current();
+  assert.equal(held.state, 'blocked');
+  assert.equal(held.after, 'queued');
+  h.backend.remove = remove;
+  await h.reply(observers[1], { observation });
+  const fresh = await h.act({ kind: 'cleanup' });
+  assert.equal(fresh.length, observers.length);
+  assert.ok(fresh.every((job) => job.agent.provider === 'claude'));
+  assert.equal((await h.current()).reports?.length ?? 0, 0);
 });

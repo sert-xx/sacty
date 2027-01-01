@@ -14,7 +14,7 @@ WEB_SOURCES = $(WEB_JS) .tools/web/package.json
 .PHONY: build worker image images demo-image contract-image service-image service-test-image demo-setup demo fmt \
 	check test images-script-test oidc-script-test web-tools web-check ui-test review-cycle-test learning-test \
 	integration publisher-test discovery-test manager-test container-test handover-test storage-test socket-test \
-	npm-image-test dist dist-check dist-demo-test proxy-test proxy-docker-test proxy-kubernetes-test
+	npm-image-test dist dist-check dist-demo-test proxy-test proxy-docker-test proxy-kubernetes-test proxy-console-test
 
 # The tests share Docker, bin and the demo repository.
 .NOTPARALLEL:
@@ -76,14 +76,17 @@ dist-demo-test:
 test: $(MODULES)
 	$(NPM) test
 
-# Credential Proxy experiment. Use synthetic data only, with an isolated test cluster for kind.
+# Registered operations and Credential Proxy. Only synthetic data and an isolated kind cluster.
 proxy-test: $(MODULES)
 	node --import tsx --test scripts/credential-proxy/tests/*.test.ts
 
-proxy-docker-test: $(MODULES)
+proxy-docker-test: worker
 	sh scripts/credential-proxy/demo/check.sh docker
 
-proxy-kubernetes-test: $(MODULES)
+proxy-console-test: demo-setup web-tools
+	SACTY_PROBE_UI=1 sh scripts/credential-proxy/demo/check.sh docker
+
+proxy-kubernetes-test: worker
 	sh scripts/credential-proxy/demo/check.sh kind
 
 # None of these three needs a Docker daemon.
@@ -146,6 +149,7 @@ ui-test: demo-setup web-tools
 	node .tools/web/development.mjs
 	node .tools/web/automation.mjs
 	node .tools/web/bundles.mjs
+	node .tools/web/staffing.mjs
 
 # A person answers, sends back, approves again and applies the patch. The agent
 # is synthetic and nothing is published.

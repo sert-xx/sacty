@@ -8,6 +8,7 @@ import { openBackend, openPublisher } from '@sacty/execution/backend';
 import { managerAddress } from '@sacty/execution/http/address';
 import { KubernetesBackend } from '@sacty/execution/kubernetes';
 
+import { openOperations } from './operations.js';
 import { managerAccess } from './access.js';
 import type { ManagerArguments } from './arguments.js';
 import { openDefinitions } from './definitions.js';
@@ -48,6 +49,7 @@ export async function runManager(
     target: backend,
     open: (image) => openWorkspace({ ...target, image }),
     access,
+    operate: await openOperations(config, options.as, target, env),
     publisher: options.publish ? openPublisher(target, systemSecret) : undefined,
     defines: definable ? await openDefinitions(config, env, output.warn) : undefined,
     signal,

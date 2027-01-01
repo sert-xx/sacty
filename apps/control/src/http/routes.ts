@@ -1,3 +1,5 @@
+import { isReassignment } from '@sacty/domain/staffing';
+import { isOperationRequest, isOperationDecision } from '@sacty/domain/operations';
 import { bundleRoutes } from './bundles.js';
 import { automationRoutes } from './automation.js';
 import { reviewRoutes } from './reviews.js';
@@ -42,6 +44,21 @@ export function createRoutes(service: ConsoleService, manage: boolean): Routes {
     ...reviewRoutes(service),
     ...automationRoutes(service),
     ...bundleRoutes(service),
+    'GET /api/operations': async ({ signal }) => json(200, await service.operations(signal)),
+    'POST /api/operations': async ({ request, creator, signal }) => {
+      const key = requestKey(request, true);
+      return json(
+        201,
+        await service.startOperation(await readJson(request, isOperationRequest), key, creator, signal),
+      );
+    },
+    'POST /api/tasks/{}/operation': async ({ name, request, creator, signal }) =>
+      json(
+        200,
+        await service.decideOperation(name, await readJson(request, isOperationDecision), creator, signal),
+      ),
+    'POST /api/tasks/{}/reassign': async ({ request, creator, signal, name }) =>
+      json(200, await service.reassign(name, await readJson(request, isReassignment), creator, signal)),
     'GET /api/me': async ({ creator }) => json(200, creator),
     'GET /api/catalog': async ({ signal }) => {
       const { config, git } = await service.current(signal);

@@ -1,3 +1,4 @@
+import { choices as staffingChoices } from '../decisions/staffing.js';
 import { sameRepository } from '@sacty/contracts/git-url';
 import type { Artifact, CostSummary, Detail, Task } from '@sacty/contracts/task';
 import { differences, reconsideration, watchedValues } from '@sacty/domain/behavior';
@@ -49,6 +50,7 @@ export async function readDetail(
     task,
     history,
     coordination: await bundleView(deps, task),
+    staffing: await staffingChoices(deps, task, signal),
     actions: actions(task),
     develop: developmentKind(task),
     standing: standingOf(task, deps.now()),

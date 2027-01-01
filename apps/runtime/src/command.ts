@@ -3,6 +3,7 @@ import type { Readable, Writable } from 'node:stream';
 import { PublicationError } from '@sacty/contracts/backend';
 import { canonicalJson } from '@sacty/contracts/json';
 
+import { externalCommand } from './operation.js';
 import { checkLogin } from './github/input.js';
 import { serveHelpers } from './helpers.js';
 import { helperCommand } from './invocation/provider.js';
@@ -79,6 +80,12 @@ async function publishWith(fromInput: boolean, context: CommandContext): Promise
 function select(args: readonly string[], context: CommandContext): Task | undefined {
   const { path, run, fetchSnapshot, stopSignal, exitOnSignal, stdin, stdout } = context;
   const [command = '', first = '', second = '', third = ''] = args;
+  if (args.length === 1 && (command === 'operation-proxy' || command === 'operate')) {
+    return {
+      failure: 'external operation unavailable',
+      work: () => externalCommand(command, stdin, stdout, stopSignal()),
+    };
+  }
   if (args.length === 2 && isLookup(command)) {
     return { failure: 'worker lookup unavailable', work: () => serveSources(command, first) };
   }

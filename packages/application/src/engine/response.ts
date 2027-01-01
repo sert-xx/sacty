@@ -1,3 +1,4 @@
+import { interpretation } from '../operations/interpretation.js';
 import { acceptReviewAnalysis } from '../reviews/round.js';
 import type { Material } from '@sacty/contracts/config';
 import type { Instructions, Result } from '@sacty/contracts/job';
@@ -48,6 +49,8 @@ export async function acceptResponse(
   next.route_reason = content.reason;
   next.retries = 0;
   delete next.guidance;
+
+  if (task.operation) return interpretation(next, content);
 
   const { use_inspection: requested, proposal, evidence: citations, reason } = content;
   const unseen = input.mode === 'ask' && hasWithheld(input) && proposal !== undefined;

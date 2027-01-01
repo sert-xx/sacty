@@ -277,6 +277,17 @@ test('an absent append needs another human confirmation, a later push and merge 
   await assert.rejects(confirm(ready.revision), /確認/);
   const pending = await using((s) => s.get(ready.id));
   assert.ok(pending.repair_pull?.confirmed);
+  await assert.rejects(
+    using((s) =>
+      s.reassign(
+        ready.id,
+        { revision: pending.revision, stage: 'implement', provider: 'claude', when: 'next' },
+        visitor,
+      ),
+    ),
+    { code: 'action' },
+  );
+  assert.equal((await using((s) => s.get(ready.id))).revision, pending.revision);
   await assert.rejects(confirm(pending.revision));
   receipts.now += 600_000;
   const seen = await confirm(pending.revision);

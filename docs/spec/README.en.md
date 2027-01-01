@@ -125,6 +125,14 @@ Tasks move on only while `serve` or `work` is running, or `sacty-control` in a s
 
 If the operator has registered both AI providers, the other one takes over a step when the first is confirmed to be unavailable. With only one, the task stops and nothing is sent elsewhere. For each cause, see [when a task stops](../guide.md#停止したとき) and [when an AI provider is unavailable](../guide.md#担当の-ai-を使えないとき) (both Japanese).
 
+### External actions
+
+Select a registration from `GET /api/operations` and submit the target and intent to `POST /api/operations`. Sacty records the target, version and write intent before dispatch, reads again on conflict and never resends an inconclusive write. See [Routes, requests and recovery](../operations.en.md).
+
+### Agent choice by stage
+
+`GET /api/tasks/{id}` includes available stages, agents, destinations, base rates and the number of attempts that can be restarted in `staffing`. `POST /api/tasks/{id}/reassign` accepts only the displayed `revision`, `stage`, `provider` (`codex`, `claude`, or `auto` to clear a preference) and `when` (`next` or `restart`). A restart names a different provider. Unfinished work starts under new attempt IDs only after removal of the old environments is confirmed. Late results are discarded. The existing budget, permissions and automatic fallback rules still apply.
+
 ## Approval and completion
 
 There are two separate approvals. Approving a plan permits the implementation. It does not approve the changes. Where you approve the changes depends on whether the development has a GitHub destination.

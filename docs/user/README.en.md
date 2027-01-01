@@ -153,6 +153,20 @@ When **Choose repository and environment** appears, you can continue on this tas
 
 If the repository, guidance or checks have changed, select **Recheck conditions**. Review the changes and confirm the new conditions. Earlier plans and research remain in the task history.
 
+## Update an external service
+
+Choose **New task** and then **External action** and check the target and impact. You can read, draft or request an update. Entering a value on an update authorizes the write. See [External actions and recovery](../operations.en.md).
+
+## Change the agent
+
+Open **Change agent** on the task. Each destination must be allowed both by the original registration and the current settings. The screen shows base input and output rates. Long inputs, caching or a subscription can change the actual charge.
+
+1. Choose **Stage to change**. For work across repositories, open the individual target to change its implementation agent.
+2. Check the model, destination and rates. **Apply to next run** leaves current work running. The choice takes effect when this task next reserves work for that stage, until you change it or **Restore automatic selection**. It does not set the default for other stages.
+3. **Stop and reassign** discards all unfinished attempts shown for the current stage. It removes their environments before restarting. Completed observations, approvals, feedback, saved versions, the repair count and prior costs remain. Interrupted usage may be unknown. The new attempts incur their own cost.
+
+An immediate restart is unavailable during overlapping checks and observations, or after an unmet obligation is reported. Reconcile an uncertain publication or external change first. If the task moves on while you are choosing, review the latest options. **History** records who made the choice and which agents were involved.
+
 ## Ask for changes
 
 When the changes are ready, read them in **View diff**, and read the test results and the AI's judgment in **Checks and decisions**. Passing the checks and reviews does not prove that there are no defects.

@@ -9,6 +9,8 @@ import { createDefinitions } from '@sacty/integrations/definitions';
 import { resolveImage, statedVersions } from '@sacty/integrations/environment';
 import { createJira } from '@sacty/integrations/jira';
 import { createGitHub } from '@sacty/integrations/github';
+import { launchOperation } from '@sacty/execution/operations';
+import { operationRunner } from '@sacty/integrations/operations/invoke';
 import { createPages } from '@sacty/integrations/pages';
 import { createProjects } from '@sacty/integrations/projects';
 import { diffFor } from '@sacty/system/worktree';
@@ -42,6 +44,7 @@ export function createPorts(config: Config, store: OpenedStore): Ports {
     },
     github,
     jira: createJira(systemSecret),
+    operate: operationRunner(launchOperation(systemSecret)),
     pages: createPages(systemSecret),
     now: () => Date.now(),
   };

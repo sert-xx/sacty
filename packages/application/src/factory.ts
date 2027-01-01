@@ -1,8 +1,10 @@
+import { staffing } from './decisions/staffing.js';
 import { bundles } from './bundles/approval.js';
 import { createAutomation } from './automation/service.js';
 import { reviewIntake } from './reviews/intake.js';
 import { reviewPosting } from './reviews/post.js';
 import { repairs } from './reviews/repair.js';
+import { operations } from './operations/service.js';
 import { createDecisions } from './decisions.js';
 import { createEngine } from './engine.js';
 import { createGuidance } from './guidance.js';
@@ -23,6 +25,8 @@ export function createService(ports: Ports): ConsoleService {
   return {
     develop,
     ...bundles(deps),
+    ...staffing(deps),
+    ...operations(deps),
     ...reviewIntake(deps),
     ...reviewPosting(deps),
     ...repairs(deps),

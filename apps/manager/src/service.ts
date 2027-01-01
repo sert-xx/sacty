@@ -1,3 +1,4 @@
+import { NotDispatched } from '@sacty/contracts/operations';
 import { PublicationError } from '@sacty/contracts/backend';
 import type { ManagerReply, Publication, Publisher, WorkspaceBackend } from '@sacty/contracts/backend';
 import type { Status } from '@sacty/contracts/job';
@@ -11,6 +12,12 @@ import type { ManagerAccess } from './access.js';
 import { KeyedLock } from './lock.js';
 
 export interface ManagerOptions {
+  operate?:
+    | ((
+        call: import('@sacty/contracts/operations').Invocation,
+        signal: AbortSignal,
+      ) => Promise<Record<string, string>>)
+    | undefined;
   /** The image of the target. Any other image has to be registered. */
   image: string;
   target: WorkspaceBackend;
@@ -49,6 +56,10 @@ export class ManagerService {
   }
 
   async #run(call: ManagerCall, connected: () => boolean): Promise<ManagerReply> {
+    if (call.operation === 'operate') {
+      if (!this.#options.operate || !connected()) throw new NotDispatched();
+      return { proof: await this.#options.operate(call.body.invocation, this.#deadline()) };
+    }
     if (call.operation === 'publish') return this.#publish(call.body.publication, connected);
     const { spec } = call.body;
     const registered = this.#registered(spec.image);

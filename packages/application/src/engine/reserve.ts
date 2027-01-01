@@ -210,7 +210,10 @@ function newAttempt(
     confirmed: false,
     dispatched: false,
   };
-  const assignment = provider && fixedAssignment(pinned, own.spec.stage, provider);
+  const stage = own.spec.stage;
+  if (provider && stage !== 'verify' && task.preferences?.[stage]?.provider === provider)
+    attempt.assigned = true;
+  const assignment = provider && fixedAssignment(pinned, stage, provider);
   return fixAgent(task, attempt, assignment, settings.config.pricing);
 }
 

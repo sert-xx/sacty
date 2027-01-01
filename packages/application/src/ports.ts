@@ -75,6 +75,7 @@ export interface Ports {
   github: GitHub;
   jira?: import('./ports/automation.js').Jira;
   pages: Pages;
+  operate?: import('@sacty/contracts/operations').Operate;
   /** In milliseconds since the Unix epoch. */
   now: () => number;
 }

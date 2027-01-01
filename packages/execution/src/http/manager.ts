@@ -1,3 +1,4 @@
+import { NotDispatched } from '@sacty/contracts/operations';
 import type { ManagerOperation, ManagerReply, Publication } from '@sacty/contracts/backend';
 import type { Backend as BackendConfig } from '@sacty/contracts/config';
 import type { Manifest, Request, Source, Spec, Status } from '@sacty/contracts/job';
@@ -44,13 +45,17 @@ export class ManagerClient {
     await this.#run('remove', { spec }, signal);
   }
 
+  async operate(invocation: import('@sacty/contracts/operations').Invocation, signal?: AbortSignal) {
+    return present((await this.#run('operate', { invocation }, signal)).proof);
+  }
+
   async publish(publication: Publication, signal?: AbortSignal): Promise<string> {
     return present((await this.#run('publish', { publication }, signal)).head);
   }
 
   async #run(operation: ManagerOperation, body: object, signal?: AbortSignal): Promise<ManagerReply> {
     const call = createCall(operation, body);
-    if (call.operation !== 'publish') checkSpec(this.#config, call.body.spec);
+    if (call.operation !== 'publish' && call.operation !== 'operate') checkSpec(this.#config, call.body.spec);
     return this.#send(call, signal);
   }
 
@@ -58,8 +63,11 @@ export class ManagerClient {
     const body = encodeCall(call);
     const address = this.#address;
     if (address.kind === 'socket') {
-      if (!(await privateSocketDirectory(address.path))) throw new ExecutionError('access');
-      if (!(await isSocket(address.path))) throw new ExecutionError('unavailable');
+      const privateDirectory = await privateSocketDirectory(address.path);
+      if (!privateDirectory || !(await isSocket(address.path))) {
+        if (call.operation === 'operate') throw new NotDispatched();
+        throw new ExecutionError(privateDirectory ? 'unavailable' : 'access');
+      }
     }
     const reply = await sendRequest({
       method: 'POST',

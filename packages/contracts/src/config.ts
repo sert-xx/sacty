@@ -23,6 +23,7 @@ export interface Config {
   version: 1;
   /** Only for the control process. Never return it from an API. */
   database?: Database;
+  operations?: Record<string, import('./operations.js').Registration>;
   jira?: Record<string, import('./automation.js').JiraSite>;
   defaults: Defaults;
   projects: Record<string, Project>;

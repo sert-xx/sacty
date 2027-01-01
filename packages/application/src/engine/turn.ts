@@ -8,7 +8,17 @@ import type { Transition } from '../transitions.js';
 /** What the stages of the engine need together. Each function asks only for its own part. */
 export type EngineDependencies = Pick<
   Dependencies,
-  'tasks' | 'store' | 'settings' | 'secrets' | 'images' | 'execution' | 'diff' | 'statedVersions' | 'now'
+  | 'tasks'
+  | 'store'
+  | 'operate'
+  | 'pages'
+  | 'settings'
+  | 'secrets'
+  | 'images'
+  | 'execution'
+  | 'diff'
+  | 'statedVersions'
+  | 'now'
 >;
 
 /** Everything that one step has confirmed before it advances or accepts an attempt. */

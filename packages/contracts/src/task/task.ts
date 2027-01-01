@@ -72,6 +72,8 @@ export interface Act {
  * Times are in milliseconds since the Unix epoch.
  */
 export interface Task {
+  operation?: import('../operations.js').Operation;
+  preferences?: import('../staffing.js').Preferences;
   bundle?: import('../bundles.js').Bundle;
   group_instruction?: string;
   group_stopped?: true;

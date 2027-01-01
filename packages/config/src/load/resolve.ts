@@ -74,6 +74,12 @@ export function resolveSettings(settings: Partial<Settings>, baseDir: string): C
     validateDatabase(database);
     config.database = database;
   }
+  if (settings.operations) {
+    config.operations = each('operations', settings.operations, (op) => {
+      if (!lookup(config.backends ?? {}, op.backend)) throw new Error('外部操作の実行先を登録してください');
+      return op;
+    });
+  }
   if (settings.jira) config.jira = each('jira', settings.jira, jiraSite);
   if (access !== undefined) config.git_access = resolveGitAccess(access, baseDir);
   validateDefaults(config);

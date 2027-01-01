@@ -1,3 +1,5 @@
+import { reassign } from './extra/staffing.js';
+import { operationCommands } from './extra/operations.js';
 import { bundleCommands } from './extra/bundles.js';
 import { automationCommands } from './extra/automation.js';
 import { reviewCommands } from './extra/reviews.js';
@@ -19,6 +21,8 @@ const commands: ReadonlyMap<string, Command> = new Map<string, Command>([
   ...reviewCommands,
   ...automationCommands,
   ...bundleCommands,
+  ...operationCommands,
+  ['reassign', reassign],
   ['knowledge', knowledge],
   ['context-edit', contextEdit],
   ['page-preview', pagePreview],

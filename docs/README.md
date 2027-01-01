@@ -26,6 +26,7 @@
 | AI の送信先、費用、許可を決める | [送る相手](configuration.md#送る相手を決める) · [担当とモデル](configuration.md#担当とモデル) · [使えないときの動作と復旧](guide.md#担当の-ai-を使えないとき) · [費用の単価](pricing.md) · [許可の分け方](../SECURITY.md#許可の分け方) |
 | 認証、保存先、検証を設定する | [認証・規約・検証の設定](configuration.md) |
 | API と画面の変更をまとめて依頼する | [複数リポジトリと組み合わせ検証](bundles.md) · [English](bundles.en.md) |
+| 同じ依頼の担当を変更する | [変更の範囲と中断時の費用](user/README.md#担当を変更する) · [English](user/README.en.md#change-the-agent) |
 | 自動受付・予定・Jira | [受付方法と API](automation.md) · [English](automation.en.md) |
 | PR レビューと引き継ぎ修正 | [操作・CLI・Enterprise 設定](pr-review.md) · [English](pr-review.en.md) |
 | 指摘した後に確かめる | [戻ってきた差分と再承認](guide.md#戻ってきた差分を確かめる) |
@@ -35,7 +36,7 @@
 | 過去の判断を調べ、次に生かす | [記録と参考知識](learning.md) |
 | チームで使う | [OIDC でのログイン](oidc.md) · [1 台の Linux で、ログインから成果まで](oidc-docker.md) · [プロジェクトの設定を変える](project-edit.md) · [Git のプロジェクト規約](context.md) |
 | 実行先をつなぐ | [Agent Manager v2](manager.md) · [OpenAPI](../api/manager-v2.yaml) · [工程別 v1](runtime.md) |
-| 外部連携の接続を試す | [Credential Proxy の実証](credential-proxy.md) · [試験用 OpenAPI](../api/credential-proxy-v1.yaml) |
+| 登録した外部サービスを更新する | [外部作業と復旧](operations.md) · [Credential Proxy の接続試験](credential-proxy.md) · [OpenAPI](../api/credential-proxy-v1.yaml) |
 | 統括を複数台で動かす | [DB の切り替え](configuration.md#履歴と成果を保存する) · [Cloud Run サービスと GKE の雛形（クラウド上では未検証）](cloud.md) |
 | 仕組みを知る | [設計](architecture.md) |
 
@@ -57,4 +58,4 @@ The documents below are in Japanese only.
 | Operation | [Operation, CLI and recovery](guide.md) · [login with OIDC](oidc.md) · [trust boundaries](../SECURITY.md) |
 | Setup | [Git projects and rules](git-project.md) · [a repository on your machine](local-project.md) · [operator settings](settings.md) · [credentials, rules and checks](configuration.md) · [environments and images](environments.md) |
 | Coming from v1.31.0 | [Run both, switch and go back](coexist-v1.md) · [draft the definition files](convert-v1.md) |
-| Internals | [Design](architecture.md) · [Agent Manager v2](manager.md) · [Credential Proxy experiment](credential-proxy.md) |
+| Internals | [Design](architecture.md) · [Agent Manager v2](manager.md) · [External actions](operations.en.md) · [Credential Proxy tests](credential-proxy.md) |

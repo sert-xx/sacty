@@ -86,6 +86,8 @@ test('今の仕様書の版で加わった項目と、切り替えるときの�
   const [section = ''] = rest.split(/^#{2,3} /m);
   const protocol = `X-Kouba-Protocol: ${protocolVersion}`;
   for (const text of [
+    '`POST /v2/operate`',
+    '`422 not_dispatched`',
     '`request.input.inspect_pull`',
     '`result.analysis`',
     '`previous.append`',

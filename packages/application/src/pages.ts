@@ -1,6 +1,6 @@
 import type { PageTarget } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
-import { sameRepository } from '@sacty/contracts/git-url';
+import { ownedLedger } from '@sacty/domain/ownership';
 import type { PageSlot, Store } from '@sacty/contracts/store';
 import type {
   Creator,
@@ -116,14 +116,9 @@ export function createPagePublishing(
       revision: 0,
       body: { project, ...(origin && { origin }) },
     };
-    const ledger = slot.body;
-    if (ledger.project !== project) throw new ApplicationError('scope', messages.occupied);
-    if (ledger.origin !== origin) {
-      // A direct registration can migrate once. Persist its Git origin only with the confirmed claim.
-      if (!origin || (ledger.origin ? !sameRepository(ledger.origin, origin) : ledger.pending !== undefined))
-        throw new ApplicationError('scope', messages.occupied);
-      slot.body = { ...ledger, origin };
-    }
+    const ledger = ownedLedger(slot.body, project, origin);
+    if (!ledger) throw new ApplicationError('scope', messages.occupied);
+    slot.body = ledger;
 
     let { revision } = task;
     let slotRevision = slot.revision;
@@ -161,7 +156,12 @@ export function createPagePublishing(
     delete next.page_pending;
     next.page_results = [...(next.page_results ?? []), { ...receipt, target, ref }];
     const { origin } = slot.body;
-    const body: PageLedger = { project: next.input.project, ...(origin && { origin }), last: receipt };
+    const body: PageLedger = {
+      project: next.input.project,
+      ...(origin && { origin }),
+      last: receipt,
+      document: preview.document,
+    };
     const event = {
       kind: 'page_verified',
       detail: `${target} の資料版 ${receipt.edition} を照合しました`,

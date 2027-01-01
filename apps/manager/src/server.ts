@@ -1,3 +1,4 @@
+import { NotDispatched } from '@sacty/contracts/operations';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 
@@ -83,6 +84,8 @@ async function answer(
     if (Buffer.byteLength(body) > maxResponse) throw new ExecutionError('invalid');
     return { status: 200, body };
   } catch (error) {
+    if (error instanceof NotDispatched)
+      return { status: 422, body: canonicalJson({ error: 'not_dispatched' }) };
     if (error instanceof PublicationError) {
       return { status: rejectionStatus[error.code], body: canonicalJson({ error: error.code }) };
     }

@@ -103,6 +103,20 @@ export function createWorld() {
   };
   const deps: EngineDependencies = {
     tasks: openTasks(memory),
+    pages: {
+      destination: () => {
+        throw new Error();
+      },
+      pageId: () => {
+        throw new Error();
+      },
+      prepare: () => {
+        throw new Error();
+      },
+      apply: unused,
+      reconcile: unused,
+      confirmUnwritten: unused,
+    },
     store,
     settings: () => outside.settings(),
     secrets: { resolve: unused, subscription: unused },

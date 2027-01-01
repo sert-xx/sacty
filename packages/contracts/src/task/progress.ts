@@ -5,6 +5,9 @@ import type { UsedAgent } from './attempts.js';
 
 /** One execution, recorded before it starts so that a restart can find it again. */
 export interface Attempt {
+  assigned?: true;
+  /** Its container must be removed without accepting another result. */
+  replaced?: true;
   spec: Spec;
   /** Decided with the reservation. Absent for a verification and in earlier records. */
   agent?: UsedAgent;

@@ -212,6 +212,44 @@ export async function checkHandover(parts: Parts): Promise<void> {
     const { problem, state } = held.detail.task;
     assert.deepEqual([state, problem?.code], ['blocked', 'limit']);
   });
+
+  await step(report, '段 7 実装中の担当交代は実行環境を回収し、確認担当を替えない', async () => {
+    const switched = await Followed.create(both, report);
+    both.start({ keys: keys('slow', 'ok') });
+    const first = await both.until(async () => {
+      const { active } = (await switched.look()).task;
+      if (active?.spec.stage === 'implement' && active.agent?.provider === 'codex' && active.confirmed)
+        return active;
+    });
+    await both.kill();
+    switched.detail = await switched.look();
+    const old = containerName(first.spec);
+    assert.ok((await containers()).includes(old));
+    await switched.act('reassign', '-stage', 'implement', '-provider', 'claude', '-restart');
+    assert.equal(switched.detail.task.state, 'stopping');
+    const { rows, kinds } = await switched.advance(working);
+    assert.deepEqual(
+      rows,
+      describeRows([
+        standard.implement('codex', { code: 'reassigned', micro: undefined }),
+        standard.implement('claude'),
+        ...standard.judge('codex'),
+      ]),
+    );
+    assert.ok(follows(kinds, ['cleaned', 'reserved']));
+    switched.confirmReady();
+    const { attempts = [], candidate } = switched.detail.task;
+    const previous = attempts.find((a) => a.id === first.spec.id);
+    assert.deepEqual(
+      [previous?.code, previous?.usage.status, previous?.usage.usd],
+      ['reassigned', 'unobserved', undefined],
+    );
+    assert.equal(switched.detail.cost?.unknown, 1);
+    assert.ok(candidate && candidate.id !== first.spec.id);
+    assert.ok(!(await containers()).includes(old));
+    await switched.act('accept');
+    assert.deepEqual(await remainingWith(parts, 'reassigned', await switched.patch()), [0, 5, 0, 0]);
+  });
 }
 
 /** 失敗した段と、そのとき比べた値を合わせて示す。 */

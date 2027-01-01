@@ -176,6 +176,10 @@ export function createHandover(
 
   return {
     config,
+    deps,
+    backend,
+    environments,
+    settle,
     current,
     /** One event for each revision of the task, in this order. */
     events: world.memory.events,

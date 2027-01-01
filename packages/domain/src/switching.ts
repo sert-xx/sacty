@@ -81,6 +81,18 @@ export function chooseProvider(task: Task, work: Work, pinned: Pinned, config: C
     // Without records, nobody could tell that a provider has already been tried.
     (provider) => !failed.includes(provider) && (task.attempts !== undefined || provider === start),
   );
+  const preference = work.stage === 'verify' ? undefined : task.preferences?.[work.stage];
+  if (preference && !failed.includes(preference.provider)) {
+    // Removing permission for the chosen connection must not silently re-route a pending decision.
+    if (!left.includes(preference.provider))
+      return {
+        problem: {
+          code: 'providers_unavailable',
+          message: '選んだ担当を現在の設定で利用できません。担当と送信先を確認してください。',
+        },
+      };
+    left.sort((a, b) => Number(b === preference.provider) - Number(a === preference.provider));
+  }
   const replaced = start === undefined ? failed : [start, ...failed];
   const provider = left.find((next) => replaced.every((from) => keepsRules(pinned, work.stage, from, next)));
   return provider === undefined ? { problem: unavailable(failures, left) } : { provider };
@@ -185,10 +197,12 @@ function explain({ code, usage }: AttemptRecord): (typeof explanations)[Outage] 
 }
 
 /** The records that keep a provider from another try at the same work. */
-function outages({ attempts = [], renewed = 0 }: Task, work: Work): AttemptRecord[] {
+function outages({ attempts = [], renewed = 0, preferences }: Task, work: Work): AttemptRecord[] {
+  const preference = work.stage === 'verify' ? undefined : preferences?.[work.stage];
+  const since = Math.max(renewed, preference?.revision ?? 0);
   return attempts.filter(
     (record) =>
-      record.revision > renewed &&
+      record.revision > since &&
       record.stage === work.stage &&
       record.digest === work.digest &&
       record.lens === work.lens &&
@@ -202,7 +216,7 @@ function outageOf(code: string | undefined): Outage | undefined {
 }
 
 /** An agent that was not fixed at intake never takes over. */
-function keepsRules(pinned: Pinned, stage: Stage, from: ProviderName, next: ProviderName): boolean {
+export function keepsRules(pinned: Pinned, stage: Stage, from: ProviderName, next: ProviderName): boolean {
   if (from === next) return true;
   const agent = fixedAssignment(pinned, stage, from)?.agent;
   const successor = fixedAssignment(pinned, stage, next)?.agent;

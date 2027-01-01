@@ -82,6 +82,8 @@ function release(task: Task, after: State): Task {
   const { active, peers = [], workspace: shared } = task;
   // Without a shared environment, the others only go on if the task does. If not,
   // the problem of the first one must not be taken for theirs when they are removed.
+  // An explicit restart must remove each old attempt before a new team can start.
+  const restarting = active?.replaced === true;
   const goingOn = shared === undefined && after === 'queued';
   const ended = active === undefined ? [] : [active, ...(goingOn ? [] : peers)];
   const next = structuredClone(closeAttempts(task, ended));
@@ -90,7 +92,7 @@ function release(task: Task, after: State): Task {
   delete next.workspace;
   activate(next, rest);
   if (next.active !== undefined) {
-    if (after === 'queued') {
+    if (after === 'queued' && !restarting) {
       next.state = 'running';
       delete next.after;
     } else {

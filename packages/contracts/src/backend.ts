@@ -104,6 +104,7 @@ export const ManagerOperation = {
   submit: 'submit',
   remove: 'remove',
   publish: 'publish',
+  operate: 'operate',
 } as const;
 export type ManagerOperation = (typeof ManagerOperation)[keyof typeof ManagerOperation];
 
@@ -112,6 +113,7 @@ export const maxManagerRequest = maxRequest + 4096;
 
 /** Publish takes a publication. Every other operation takes a spec. */
 export interface ManagerRequest {
+  invocation?: import('./operations.js').Invocation;
   spec?: Spec;
   /** Only for load. */
   source?: Source;
@@ -133,6 +135,8 @@ export const ManagerErrorCode = {
 export type ManagerErrorCode = (typeof ManagerErrorCode)[keyof typeof ManagerErrorCode];
 
 export interface ManagerReply {
+  /** Credential Proxy receipt. The caller checks it against the exact intent. */
+  proof?: Record<string, string>;
   /** Only for load. */
   manifest?: Manifest;
   /** Only for inspect and submit. */

@@ -304,6 +304,8 @@ function modelNames({ agent, usage }: AttemptRecord): string {
 
 /** 結果を受け取れなかった試行の符号は、AI を使えなかった証拠にならない。 */
 function outcomeOf({ code, usage }: AttemptRecord): Status {
+  if (code === 'reassigned')
+    return { label: say('担当交代で中断', 'Interrupted for reassignment'), tone: 'hold' };
   if (usage.status === 'unobserved')
     return { label: say('結果を受け取れず', 'Result not received'), tone: 'hold' };
   if (code === undefined) return { label: say('採用', 'Adopted'), tone: 'good' };

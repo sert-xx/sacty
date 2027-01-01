@@ -4,6 +4,7 @@ import { defaultBaseEnvironment } from '@sacty/contracts/project';
 import type { TargetDefinition } from '@sacty/contracts/project';
 import type { Assignment, Pinned, PinnedProject, Task } from '@sacty/contracts/task';
 
+import { choiceOf, locate } from '../operations.js';
 import { comparisonCommand } from '../job/commands.js';
 import { lookup } from '../policy/shape.js';
 import { short } from '../policy/text.js';
@@ -70,6 +71,12 @@ export function withdrawal(
 ): Withdrawal | undefined {
   const reason = releaseWithdrawal(task, pinned, settings);
   if (reason !== undefined) return reason;
+  if (task.operation?.step === 'interpret') {
+    // Reading a registered resource is not permission to pass its data to an agent after withdrawal.
+    const { connection, binding } = task.operation.choice;
+    const current = locate(settings.config, connection, task);
+    if (!current || choiceOf(connection, current).binding !== binding) return refusal(pinned);
+  }
   return keepsAgents(task, pinned, settings.config, used) ? undefined : refusal(pinned);
 }
 
@@ -159,7 +166,8 @@ export function permittedProviders(task: Task, pinned: Pinned, config: Config): 
   const fixed = [roles, alternates].flatMap((agents) =>
     Object.values(agents).flatMap((assignment) => assignment?.agent.provider ?? []),
   );
-  const recent = task.attempts?.findLast(({ code }) => code === undefined)?.agent.provider;
+  const recent = task.attempts?.findLast(({ code, assigned }) => code === undefined && !assigned)?.agent
+    .provider;
   return [...new Set(fixed)]
     .filter((provider) => stands(task, config, (stage) => fixedAssignment(pinned, stage, provider)))
     .sort((a, b) => Number(b === recent) - Number(a === recent));

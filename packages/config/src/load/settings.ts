@@ -30,8 +30,11 @@ export interface ProviderFields {
 }
 
 /** The settings as they were written, before any default or rule applies. */
+import { registration } from './operation.js';
+import type { Registration } from '@sacty/contracts/operations';
 import type { JiraSite } from '@sacty/contracts/automation';
 export interface Settings {
+  operations: Record<string, Registration>;
   jira: Record<string, JiraSite>;
   version: number;
   database: DatabaseFields;
@@ -266,6 +269,7 @@ export const settings = explicit(
     defaults,
     projects: named(project),
     git_access: gitAccess,
+    operations: named(registration),
     jira: named((node, path) => {
       const data = fields<JiraSite>({
         edition: oneOf('cloud', 'data-center'),

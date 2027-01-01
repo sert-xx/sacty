@@ -21,6 +21,7 @@ import type { EngineDependencies, Outcome, Turn } from './turn.js';
  * How a step ended. An `idle` task needs a person before it can continue. With
  * `publish`, its pull request comes next, which is no transition of a step.
  */
+import { stepOperation } from '../operations/progress.js';
 export type Progress = 'stored' | 'waiting' | 'spare' | 'idle' | 'publish';
 
 /** Follows the message of the store, which names the limit. */
@@ -47,6 +48,15 @@ export async function step(
   signal?: AbortSignal,
 ): Promise<Progress> {
   const stored = await deps.tasks.get(id);
+  if (
+    stored.task.operation &&
+    stored.task.state === 'queued' &&
+    !stored.task.active &&
+    stored.task.operation.step !== 'interpret'
+  ) {
+    if (slots !== undefined && slots < 1) return 'waiting';
+    return stepOperation(deps, stored, signal);
+  }
   if (stored.task.bundle?.pending) return checkStep(deps, stored, signal);
   if (publishesItself(stored.task)) return 'publish';
   const outcome = await transition(deps, stored.task, slots, signal);

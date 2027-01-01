@@ -1,3 +1,6 @@
+import { NotDispatched } from '@sacty/contracts/operations';
+import { isHash, isInvocation } from '@sacty/domain/operations';
+import type { Invocation } from '@sacty/contracts/operations';
 import { maxManagerRequest, PublicationError, PublicationRejection } from '@sacty/contracts/backend';
 import type {
   ManagerErrorCode,
@@ -48,6 +51,7 @@ export type RuntimeSpec = Spec & { runtime: string };
 
 /** One operation with exactly the fields of its request body. */
 export type ManagerCall =
+  | { operation: 'operate'; body: { invocation: Invocation } }
   | { operation: 'ensure' | 'inspect' | 'remove'; body: { spec: RuntimeSpec } }
   | { operation: 'load'; body: { spec: RuntimeSpec; source: Source } }
   | { operation: 'submit'; body: { spec: RuntimeSpec; request: Request } }
@@ -76,6 +80,12 @@ export function createCall(operation: string, body: unknown): ManagerCall {
       validateRequest(request);
       checkRequest(bound, request);
       return { operation, body: { spec: bound, request } };
+    }
+    case 'operate': {
+      const { invocation } = fields(body, ['invocation']);
+      if (!isInvocation(invocation) || Buffer.byteLength(canonicalJson(invocation)) > maxDescription)
+        throw new ExecutionError('invalid');
+      return { operation, body: { invocation } };
     }
     case 'publish': {
       const { publication } = fields(body, ['publication']);
@@ -120,6 +130,22 @@ export function checkReply(call: ManagerCall, reply: unknown): ManagerReply {
         validateManifest(manifest, call.body.source);
         return { manifest };
       }
+      case 'operate': {
+        const { proof } = fields(reply, ['proof']);
+        if (
+          !isObject(proof) ||
+          !isHash(proof.operation) ||
+          typeof proof.outcome !== 'string' ||
+          Object.keys(proof).some(
+            (k) =>
+              !['operation', 'outcome', 'value', 'version', 'edition', 'body_hash', 'text_hash'].includes(k) ||
+              typeof proof[k] !== 'string',
+          ) ||
+          Buffer.byteLength(canonicalJson(proof)) > 65536
+        )
+          throw new ExecutionError('invalid');
+        return { proof: proof as Record<string, string> };
+      }
       case 'publish': {
         const { head } = fields(reply, ['head']);
         return { head: text(head, validCommit) };
@@ -133,6 +159,7 @@ export function decodeReply(call: ManagerCall, status: number, data: Uint8Array)
   if (status === 200) return checkReply(call, reply);
   if (status < 400) throw new ExecutionError('invalid');
   const { error } = fields(reply, ['error']);
+  if (call.operation === 'operate' && status === 422 && error === 'not_dispatched') throw new NotDispatched();
   const rejection = Object.values(PublicationRejection).find((code) => code === error);
   if (rejection !== undefined && call.operation === 'publish' && status === rejectionStatus[rejection]) {
     throw new PublicationError(rejection);
