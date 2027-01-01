@@ -77,22 +77,35 @@ console.log("SACTY_OPERATION_TOKEN_" + hash(["stock", destination]).toUpperCase(
 
 ## CLI and HTTP
 
-Put the actual `binding` from `operations` in `request.json`. To repeat an intake request, keep its key and content identical.
+Run these examples from the extracted archive or the built source directory with your project registration and `sacty-v2.yaml` in place. **If you use the [side-by-side setup](coexist-v1.md) (Japanese), change to the separate directory containing your `./v2` wrapper and use `./v2` in place of `bin/sacty-v2` throughout.**
+
+Submitting or updating a task only records the request. Run `serve` or `work` with the same settings and data store to process it.
+
+First, list the registered connections. Check the target and its effect.
 
 ```sh
-sacty operations
-sacty operate -key warehouse-a-close-01 < request.json
-sacty operation-decision TASK_ID < decision.json
+bin/sacty-v2 operations
 ```
+
+Save the following as `request.json`, replacing `binding` with the value for `stock`. This example reads the status without changing it.
 
 ```json
 {
   "connection": "stock",
   "binding": "<binding from operations>",
-  "instruction": "Close orders at warehouse A.",
-  "intent": "replace",
-  "value": "closed"
+  "instruction": "Check the current order status at warehouse A.",
+  "intent": "inspect"
 }
+```
+
+```sh
+bin/sacty-v2 operate -key warehouse-a-status-01 < request.json
+```
+
+Use the same key and body when retrying the same request. Choose a new key for a new task. To request a change, use `replace` and give an explicit instruction. **Setting `value` (for example, `"closed"`) authorizes the update without another confirmation.** Only send the following command if a task needs a decision. Replace `TASK_ID` with its ID and check the revision and action in `decision.json` first.
+
+```sh
+bin/sacty-v2 operation-decision TASK_ID < decision.json
 ```
 
 Use `GET /api/operations`, `POST /api/operations` (requires `Idempotency-Key`) and `POST /api/tasks/{id}/operation`. Choose `inspect`, `suggest` or `replace` as the `intent`. To reference an earlier completed action on the same registration, pass its ID as `previous`.

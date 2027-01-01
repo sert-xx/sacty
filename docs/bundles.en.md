@@ -43,16 +43,26 @@ combinations:
 
 Checks are required unless marked optional. Register required checks that connect all change targets using the selected repositories. A multi-repository request needs at least one such combination. With a single change and a reference, define a check covering both. Reference targets use their base versions. All targets must be available on the chosen backend. For direct Runtime fetches, use one GitHub host and a task workspace.
 
-Allow each repository under `git_access` in the operator settings and register the test images. Replace the example image below with a prebuilt one. The environment's mandatory commands cannot be omitted. The Git definition can only select known commands.
+Allow the project context and each target under `git_access` in the operator settings. Add these entries to `environments`, using your prebuilt images and the actual test commands for your project. The environment's mandatory commands cannot be omitted. The Git definition can only select known commands.
 
 ```yaml
 environments:
+  node:
+    image: example/node:1
+    checks: [[node, --test]]
   pair:
     image: example/contract-tests:1
     selectable_checks: [[node, spec/verify.mjs]]
+  browser:
+    image: example/browser-tests:1
+    selectable_checks: [[node, spec/mobile.mjs]]
 ```
 
 ## CLI and API
+
+Run these examples from the extracted archive or the built source directory with your project registration and `sacty-v2.yaml` in place. **If you use the [side-by-side setup](coexist-v1.md) (Japanese), change to the separate directory containing your `./v2` wrapper and use `./v2` in place of `bin/sacty-v2` throughout.**
+
+Submitting or updating a task only records the request. Run `serve` or `work` with the same settings and data store to process it. These examples use `jq`.
 
 Save this example as `request.json`. If a response is lost, reuse the same person, request and key.
 
@@ -70,17 +80,18 @@ Save this example as `request.json`. If a response is lost, reuse the same perso
 ```
 
 ```sh
-./v2 -json bundle -key stock-042 < request.json
-./v2 -json show "$ID"
+bin/sacty-v2 -json bundle -key stock-042 < request.json > bundle.json
+ID=$(jq -er '.id' bundle.json)
+bin/sacty-v2 -json show "$ID"
 ```
 
-Use the parent ID as `ID`. See `coordination` for targets, tests and order. Once the combined proposal arrives, prepare a file for review.
+`ID` now holds the parent task ID. See `coordination` for targets, tests and order. Once the combined proposal arrives, prepare a file for review.
 
 ```sh
-./v2 -json show "$ID" | jq '{revision: .task.revision, brief: .task.brief, order: .coordination.order}' > approval.json
+bin/sacty-v2 -json show "$ID" | jq '{revision: .task.revision, brief: .task.brief, order: .coordination.order}' > approval.json
 ```
 
-Use three entries in `brief.approach` for the contract, compatibility and rollout. Add `answer` for open questions. To edit a repository proposal, put its complete brief under the target name in `revisions`. Check the file before running `./v2 bundle-approve "$ID" < approval.json`. To rerun a failed or unverified test use `./v2 combination-retry "$ID" -rev N -name integration`. Replace `N` with the current parent revision.
+Use three entries in `brief.approach` for the contract, compatibility and rollout. Add `answer` for open questions. To edit a repository proposal, put its complete brief under the target name in `revisions`. Check the file before running `bin/sacty-v2 bundle-approve "$ID" < approval.json`. To rerun a failed or unverified test use `bin/sacty-v2 combination-retry "$ID" -rev N -name integration`. Replace `N` with the current parent revision.
 
 | Operation | HTTP |
 |---|---|

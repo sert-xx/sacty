@@ -4,7 +4,7 @@
 
 Ask for work in plain language from a web console, a CLI or a GitHub issue. Sacty handles research, planning, page drafts, inspections and development. Development ends in a tested and reviewed **Git patch or draft pull request**. You decide what to do with the result, and nothing is merged automatically. It runs on your own machine with Docker.
 
-**2.0.0-rc.1 is an unpublished release candidate.** There is no archive to download and no work image to pull yet.
+**2.0.0-rc.1 is a release candidate for evaluation.** Start with the ready-to-use archive if you have it, or build from source. Build your work images locally or register existing ones. If you use v1.31.0, read the [side-by-side setup guide](docs/coexist-v1.md) (Japanese) before registering a real project.
 
 The console is available in English and Japanese. The [user guide](docs/user/README.en.md) and the [product specification](docs/spec/README.en.md) are in English too. The CLI messages, the results that the AI writes and the detailed documents are in Japanese.
 

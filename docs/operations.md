@@ -77,22 +77,35 @@ console.log("SACTY_OPERATION_TOKEN_" + hash(["stock", destination]).toUpperCase(
 
 ## CLI と HTTP
 
-`request.json` の `binding` は `operations` の出力に置き換えます。最初の依頼の再送時は同じキーと同じ内容を使います。
+通常は配布物の展開先かビルド済みのソースのルートに `sacty-v2.yaml` を置いて実行します。**[v1 と並行利用する手順](coexist-v1.md)で `./v2` を用意した場合は、その専用フォルダーに移り、以下の `bin/sacty-v2` をすべて `./v2` に置き換えてください。**
+
+依頼の登録や更新だけでは処理は進みません。同じ設定と保存先で `serve` か `work` を起動してください。
+
+最初に接続の一覧で対象と影響を確認します。
 
 ```sh
-sacty operations
-sacty operate -key warehouse-a-close-01 < request.json
-sacty operation-decision TASK_ID < decision.json
+bin/sacty-v2 operations
 ```
+
+次の例を `request.json` に保存し、`binding` を一覧にある `stock` の値に置き換えます。この例では受付状況を読むだけです。
 
 ```json
 {
   "connection": "stock",
   "binding": "<binding from operations>",
-  "instruction": "Close orders at warehouse A.",
-  "intent": "replace",
-  "value": "closed"
+  "instruction": "Check the current order status at warehouse A.",
+  "intent": "inspect"
 }
+```
+
+```sh
+bin/sacty-v2 operate -key warehouse-a-status-01 < request.json
+```
+
+同じ依頼を再送するときはキーと内容を変えません。別の依頼には新しいキーを使ってください。更新を依頼するときは `replace` で変更内容を明示します。**`value` に `"closed"` などの値を入れると、再承認なしで更新します。** 次の操作は判断が必要な依頼にだけ使います。`TASK_ID` を依頼の ID に置き換え、`decision.json` の版と操作内容を確認してから実行してください。
+
+```sh
+bin/sacty-v2 operation-decision TASK_ID < decision.json
 ```
 
 HTTP は `GET /api/operations`、`POST /api/operations`（`Idempotency-Key` 必須）、`POST /api/tasks/{id}/operation` の順です。`intent` は `inspect`、`suggest`、`replace` です。同じ登録の完了済み依頼を参照する場合は `previous` にその ID を指定します。
