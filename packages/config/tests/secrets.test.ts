@@ -227,6 +227,7 @@ test('every provider and mode accepts its own fields', () => {
     ['codex', { ...bedrock, endpoint: 'runtime' }],
     ['codex', { ...bedrock, endpoint: 'mantle', mantle_path: '/v1' }],
     ['codex', gateway],
+    ['codex', { mode: 'runtime' }],
   ];
   for (const [provider, auth] of valid) {
     assert.doesNotThrow(() => validateAuth(provider, auth), JSON.stringify([provider, auth]));
@@ -238,6 +239,10 @@ test('every provider and mode accepts its own fields', () => {
     ['claude', { ...bedrock, endpoint: 'runtime' }],
     ['claude', gateway],
     ['codex', { mode: 'other', secret }],
+    ['claude', { mode: 'runtime' }],
+    ['codex', { mode: 'runtime', secret }],
+    ['codex', { mode: 'runtime', auth_file: 'login.json' }],
+    ['codex', { mode: 'runtime', base_url: 'https://gateway.example' }],
     ['codex', { mode: 'subscription', secret }],
     ['codex', { mode: 'subscription', auth_file: '/home/test/.env.local.json' }],
     ['codex', { mode: 'subscription', auth_file: '/home/test/.ssh/login.json' }],

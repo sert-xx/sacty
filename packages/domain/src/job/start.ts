@@ -8,7 +8,7 @@ import type { Denial, Material } from '@sacty/contracts/config';
 import type { Request } from '@sacty/contracts/job';
 
 import { short } from '../policy.js';
-import { commandProblem, readProhibitions, type Restricted } from './prohibitions.js';
+import { legacyCommands, readProhibitions, type Restricted } from './prohibitions.js';
 
 /** A worker with what is certain about its stage before any file is known. */
 export type Worker = Restricted & Pick<Request, 'stage'> & { context: Pick<Material, 'knowledge' | 'skills'> };
@@ -31,14 +31,6 @@ export function needsFiles({ agent: { provider }, context, stage }: Worker): boo
   if (stage === 'plan' || stage === 'replan' || stage === 'implement') return true;
   if (provider === 'codex' && stage !== 'observe' && stage !== 'decide') return true;
   return hasDocuments(context);
-}
-
-/**
- * Whether the stage starts with commands that only the CLI refuses. It misses
- * other notations and what a script does, so people have to know.
- */
-export function reliesOnRefusal(worker: Worker): boolean {
-  return hasShell(worker) && readProhibitions(worker).commands.length > 0;
 }
 
 /**
@@ -95,14 +87,11 @@ function problemOf(denial: Denial, worker: Worker): string | undefined {
   if (refusal !== undefined) return refusal;
   // The choice of an environment gets no tool that could be forbidden.
   if (worker.stage === 'choose') return undefined;
-  const conflict = 'command' in denial ? commandConflict(denial.command, worker) : toolConflict(tools, worker);
+  const conflict =
+    'command' in denial ? (hasShell(worker) ? legacyCommands : undefined) : toolConflict(tools, worker);
   if (conflict === undefined) return undefined;
   const reason = `${denial.source}: ${conflict}`;
   return short(reason, 300) ? reason : conflict;
-}
-
-function commandConflict(command: readonly string[], worker: Worker): string | undefined {
-  return hasShell(worker) ? commandProblem(command) : undefined;
 }
 
 /**

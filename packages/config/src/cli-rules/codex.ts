@@ -63,7 +63,7 @@ export function readCodex(layers: readonly CliLayer[], findings: Findings): void
       if (name === 'hooks') {
         hooks.add(place, value);
       } else if (limits.has(name)) {
-        findings.block(place, '再現できない制限です。コマンドの禁止は rules/ の prefix_rule に書いてください');
+        findings.block(place, '再現できない制限です。必要な制限は実行環境で設定してください');
       } else {
         findings.warn(place, unusedSetting(name, value));
       }
@@ -117,10 +117,9 @@ function readRules({ place, text }: Written, findings: Findings): void {
     findings.block(place, `${reason}。prefix_rule を文字列の一覧だけで書いてください`);
     return;
   }
-  for (const command of file.forbidden) {
-    findings.deny({ provider: 'codex', source: place.source, command });
+  if (file.forbidden.length > 0 || file.asks) {
+    findings.warn(place, 'Sacty は Codex のコマンド禁止を適用しません。必要な制限は実行環境で設定してください');
   }
-  if (file.asks) findings.warn(place, '実行中に確認する人がいないため、prompt は禁止として扱います');
   if (file.grants) findings.warn(place, '許可と、実行ファイルの場所の指定は引き継ぎません');
 }
 
@@ -131,7 +130,7 @@ function warnReplaced(earlier: Written, later: Written, findings: Findings): voi
   if (before !== undefined && [...before].every((command) => after?.has(command) === true)) return;
   findings.warn(
     later.place,
-    '同じ名前のファイルが、上位の層の内容を置き換えます。上位の禁止は効かなくなるため、必要なものは下位にも書いてください',
+    '同じ名前のファイルが上位の層を置き換えます。Sacty は Codex のコマンド禁止を適用しません',
   );
 }
 

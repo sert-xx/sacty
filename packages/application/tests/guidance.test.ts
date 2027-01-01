@@ -340,10 +340,10 @@ test('a preview tells what the CLI in use does with prohibitions, without changi
   assert.equal(before.warnings, undefined);
 
   config.agents.author = { provider: 'codex' };
-  const { context, preview, warnings = [] } = await service.previewProject('shop');
-  assert.equal(warnings.length, 2);
+  const { context, preview, warnings = [], stops } = await service.previewProject('shop');
+  assert.equal(warnings.length, 1);
   assert.match(warnings[0], /^Claude Code 用の禁止 1 件は、使う CLI（Codex）には適用しません/);
-  assert.match(warnings[1], /^実装では、.*直接の呼び出しだけを Codex が拒否します/);
+  assert.match(JSON.stringify(stops), /以前の依頼/);
   assert.deepEqual([context, preview], [before.context, before.preview]);
 
   // With both connected, the preview speaks about the one that may take over as well.

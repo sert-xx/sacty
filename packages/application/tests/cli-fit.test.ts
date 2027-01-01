@@ -72,7 +72,7 @@ test('a request is refused only if its own first stage cannot start', () => {
       code: 'scope',
       message: /Codex.*始められません。team\/agents\/codex\/rules\/a\.rules: .*push し、もう一度依頼/,
     });
-    assert.doesNotThrow(() => confirmStart(fixed('codex', push, hooks), stage));
+    assert.throws(() => confirmStart(fixed('codex', push, hooks), stage), /以前の依頼/);
   }
   assert.throws(() => confirmStart(fixed('claude', push, hooks), 'respond'), { message: /hooks は使えません/ });
 });
@@ -82,7 +82,7 @@ test('a proposal tells that it could not be carried out', () => {
   assert.doesNotThrow(() => confirmStart(claude, 'plan'));
   assert.match(implementationNotice(claude) ?? '', /提案は作れますが.*Claude Code.*実装を始められません/);
   assert.equal(implementationNotice(fixed('claude', push, hidden)), undefined);
-  assert.equal(implementationNotice(fixed('codex', push)), undefined);
+  assert.match(implementationNotice(fixed('codex', push)) ?? '', /以前の依頼/);
   assert.match(implementationNotice(fixed('codex', force)) ?? '', /Codex.*実装を始められません/);
 });
 
@@ -107,11 +107,10 @@ test('a preview tells what cannot start and what to do apart from the reasons', 
   assert.match(reasons.join('\n'), /^team\/agents\/codex\/rules\/a\.rules: [^\n]+$/);
 });
 
-test('a preview does not promise more than the refusal of a direct call', () => {
+test('a preview explains the stop instead of promising enforcement of a legacy ban', () => {
   const { notes, stops } = preview('codex', push);
-  assert.match(notes[0], /^開発の提案、実装では、.*直接の呼び出しだけを Codex が拒否します。.*防げません$/);
-  assert.doesNotMatch(notes[0], /git|push|始められません/);
-  assert.deepEqual([notes.length, stops], [1, []]);
+  assert.deepEqual([notes, stops.length], [[], 1]);
+  assert.match(stops[0].reasons?.join() ?? '', /以前の依頼/);
   // A stage that does not start needs no such notice.
   const blocked = preview('codex', push, force);
   assert.deepEqual([blocked.notes, blocked.stops.length], [[], 1]);
@@ -121,11 +120,11 @@ test('a preview announces every stage that waits instead of going on with the ot
   const { notes, stops } = describeFit(both, packedRules(push));
   assert.match(
     notes[0],
-    /^環境の選定以外では、Codex が[^。]*使えなくなっても、Claude Code に引き継がず保留にします。/,
+    /^相談と調査では、Codex が[^。]*使えなくなっても、Claude Code に引き継がず保留にします。/,
   );
   assert.match(notes[0], /規約の Git で Codex 用と同じ禁止を Claude Code 用にも書いて push してください$/);
   assert.doesNotMatch(notes.join(), /git push|a\.rules/);
-  assert.deepEqual([notes.length, stops], [2, []]);
+  assert.deepEqual([notes.length, stops.length], [1, 1]);
 
   // What the first CLI cannot start is a stop, so only the consultation would wait.
   const blocked = describeFit(both, packedRules(force));

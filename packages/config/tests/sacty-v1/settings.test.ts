@@ -76,7 +76,7 @@ test('a broken connection does not stop the work, and an empty one is not mentio
   }
 });
 
-test('the prohibitions of both CLIs are fixed, and grants are only mentioned', () => {
+test('Claude denies are fixed and dropped Codex commands and grants are explained', () => {
   const permissions = {
     deny: ['Read(./private/**)', 'Edit(docs/**)', 'Bash(curl *)', 'Grep', 'WebFetch'],
     allow: ['Bash(hidden-command)'],
@@ -90,14 +90,17 @@ test('the prohibitions of both CLIs are fixed, and grants are only mentioned', (
   const rules = ['Read(private/**)', 'Edit(docs/**)', 'Bash(curl *)', 'Grep', 'WebFetch'];
   assert.deepEqual(material(composition).denials, [
     ...rules.map((rule) => ({ provider: 'claude', source: `team/${claude}`, rule })),
-    { provider: 'codex', source: `team/${codex}`, command: ['git', 'push'] },
-    { provider: 'codex', source: `team/${codex}`, command: ['git', 'fetch'] },
   ]);
   assert.deepEqual(
     composition.record.warnings.map(({ source, message }) => [source, message.split(':')[0]]),
     [
       [`team/${claude}`, 'permissions.allow'],
       [`team/${claude}`, 'model'],
+      [`team/${codex}`, 'Sacty は Codex のコマンド禁止を適用しません。必要な制限は実行環境で設定してください'],
+      [
+        `team/${claude}`,
+        '禁止の指定は Claude だけに適用します。Codex でも必要な制限は実行環境で設定してください',
+      ],
     ],
   );
   assert.doesNotMatch(JSON.stringify(composition), /hidden/);
@@ -138,7 +141,7 @@ test('a prohibition for one CLI is pointed out, unless the other one is stopped'
   const other = composeSactyV1([
     layer('team', { [codex]: 'prefix_rule(pattern=["curl"], decision="forbidden")' }),
   ]);
-  assert.equal(warned(other, /Codex だけ/).length, 1);
+  assert.equal(warned(other, /コマンド禁止を適用しません/).length, 1);
   const without = composeSactyV1([layer('team', { [claude]: deny, [codex]: 'for x in y' })]);
   assert.deepEqual(without.record.warnings, []);
 });
@@ -154,7 +157,7 @@ test('a prohibition without an effect never seems to be in force', () => {
   const rule = 'prefix_rule(pattern=["curl"], decision="forbidden")';
   const other = composeSactyV1([layer('team', { [claude]: unused, [codex]: rule })]);
   assert.deepEqual(
-    warned(other, /Codex だけ/).map(({ source }) => source),
+    warned(other, /コマンド禁止を適用しません/).map(({ source }) => source),
     [`team/${codex}`],
   );
 });
@@ -183,7 +186,7 @@ test('settings in Git LFS only stop their own CLI and tell the cause', () => {
 test('too many combinations in one prohibition stop instead of being cut', () => {
   const choices = `[${Array.from({ length: 17 }, (_, index) => `"w${index}"`).join(', ')}]`;
   const rule = (words: string) => ({ [codex]: `prefix_rule(pattern=[${words}], decision="forbidden")` });
-  assert.equal(denials(rule(`"git", ${choices}`)).length, 17);
+  assert.equal(denials(rule(`"git", ${choices}`)).length, 0);
   assert.deepEqual(stopped(rule(`${choices}, ${choices}`)), ['codex']);
 });
 

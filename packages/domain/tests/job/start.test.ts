@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { Denial, Material, ProviderName } from '@sacty/contracts/config';
 import type { Stage } from '@sacty/contracts/policy';
 
-import { canTakeOver, needsFiles, reliesOnRefusal, startProblems, type Worker } from '../../src/job/start.js';
+import { canTakeOver, needsFiles, startProblems, type Worker } from '../../src/job/start.js';
 
 const source = 'team/agents/settings';
 const skills: Material['skills'] = { writing: { source: 'team/skills/writing', text: '手順', locked: false } };
@@ -41,17 +41,12 @@ test('a prohibition only stops the stages that cannot do without what it forbids
   }
   const harmless = ['Read(./private/**)', 'Edit(./dist/**)', 'Write', 'Bash', 'Bash(git push:*)', 'WebFetch'];
   for (const text of harmless) assert.deepEqual(stopped('claude', rule(text)), [], text);
-  for (const words of [['git', 'push'], ['rm']]) assert.deepEqual(stopped('codex', command(...words)), []);
 });
 
-test('only a stage with a shell relies on the CLI to refuse a command', () => {
-  const relying = (provider: ProviderName, denial: Denial, documents?: Material['skills']): Stage[] =>
-    stages.filter((stage) => reliesOnRefusal(worker(provider, stage, [denial], documents)));
-  const push = command('git', 'push');
-  assert.deepEqual(relying('codex', push), ['plan', 'implement', 'review', 'observe', 'decide']);
-  assert.deepEqual(relying('codex', push, {}), ['plan', 'implement', 'review']);
-  assert.deepEqual(relying('claude', push), []);
-  assert.deepEqual(relying('claude', rule('Bash(git push:*)')), []);
+test('pinned jobs with legacy shell prohibitions do not silently lose them', () => {
+  for (const words of [['git', 'push'], ['rm']]) {
+    assert.deepEqual(stopped('codex', command(...words)), ['plan', 'implement', 'review', 'observe', 'decide']);
+  }
 });
 
 test('what depends on the files is left to the runtime', () => {
@@ -90,13 +85,13 @@ test('Claude Code keeps every prohibition of a command, unless a helper could ru
   assert.deepEqual(continued('codex', [push, rule('Bash(git push)')], 'pack'), ['choose']);
 });
 
-test('Codex only takes over what its own rules forbid as well', () => {
+test('old command rules never allow Codex to take over a shell', () => {
   const push = rule('Bash(git push:*)');
   assert.deepEqual(continued('claude', [push]), ['choose', 'respond']);
   assert.deepEqual(continued('claude', [push], 'pack'), ['choose']);
   for (const own of [command('git', 'push'), command('git')]) {
-    assert.deepEqual(continued('claude', [push, own]), stages);
-    assert.deepEqual(continued('claude', [push, own], 'pack'), stages);
+    assert.deepEqual(continued('claude', [push, own]), ['choose', 'respond']);
+    assert.deepEqual(continued('claude', [push, own], 'pack'), ['choose', 'respond']);
   }
   for (const other of [command('git', 'pull'), command('rm')]) {
     assert.deepEqual(continued('claude', [push, other]), ['choose', 'respond']);

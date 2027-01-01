@@ -64,6 +64,7 @@ export interface Status {
 /** Sensitive. Never store it, log it or pass it on a command line. */
 export interface Credential {
   mode: Auth['mode'];
+  /** Empty only for a Codex connection supplied by the execution environment. */
   value: string;
   base_url?: string;
   region?: string;

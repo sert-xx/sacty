@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -205,30 +205,11 @@ test('a rule without an effect on the stage changes nothing', async (t) => {
   }
 });
 
-test('Codex receives nothing but the prohibitions for the commands of its shell', async (t) => {
-  const commands = [['mkdir', '-p'], ['touch'], ['cp', '-r'], ['cp', '-a'], ['ln', '-s']];
-  // The real CLI was seen to refuse the direct calls with exactly this file.
-  const expected = `prefix_rule(pattern = ["mkdir","-p"], decision = "forbidden")
-prefix_rule(pattern = ["touch"], decision = "forbidden")
-prefix_rule(pattern = ["cp","-r"], decision = "forbidden")
-prefix_rule(pattern = ["cp","-a"], decision = "forbidden")
-prefix_rule(pattern = ["ln","-s"], decision = "forbidden")
-`;
-  const launch = ({ args, home }: Started): string => JSON.stringify(args).replaceAll(home, '/home');
+test('no command files are installed and old restrictions cannot be silently dropped', async (t) => {
   for (const request of [sample('plan', {}, 'codex'), sample('implement', {}, 'codex'), largeObservation]) {
     const plain = await start(t, request);
-    const run = await start(t, forbid(request, ...commands, 'Bash(rm:*)'));
-    const folder = join(run.env.CODEX_HOME ?? '', 'rules');
-    assert.deepEqual(await readdir(folder), ['prohibitions.rules']);
-    const path = join(folder, 'prohibitions.rules');
-    assert.equal(await readFile(path, 'utf8'), expected);
-    assert.equal((await stat(path)).mode & 0o777, 0o600);
-
-    // No other setting may change with it.
-    assert.equal(launch(run), launch(plain), request.stage);
-    assert.deepEqual(Object.keys(run.env), Object.keys(plain.env));
-    assert.ok(run.input.includes('["mkdir -p","touch","cp -r","cp -a","ln -s"]'), request.stage);
-    assert.ok(run.input.includes('できなかったこととして伝えてください'));
+    await assert.rejects(stat(join(plain.home, 'codex', 'rules')), { code: 'ENOENT' });
+    await assert.rejects(start(t, forbid(request, ['touch'])), ProhibitionError);
   }
 });
 
@@ -272,8 +253,9 @@ const codexConsultation = sample('respond', { mode: 'ask' }, 'codex');
 
 test('rules for other commands leave the helpers to every stage that starts', async (t) => {
   const rules = ['Bash(rm:*)', 'Bash(git push:*)', 'Read(./private/**)', 'WebFetch', ['rm'], ['git', 'push']];
-  const authors = [sample('implement'), sample('implement', {}, 'codex')];
-  for (const request of [consultation, sample('plan'), ...authors, codexConsultation]) {
+  const old = forbid(packed(sample('implement', {}, 'codex')), ...rules);
+  await assert.rejects(start(t, old, { helpers, pack: runnable }), /以前の依頼/);
+  for (const request of [consultation, sample('plan'), sample('implement'), codexConsultation]) {
     const run = await start(t, forbid(packed(request), ...rules), { helpers, pack: runnable });
     assert.ok(run.args.join('\n').includes('sacty_helper'), request.stage);
     assert.ok(run.input.includes('sacty_helper の run で起動できます'), request.stage);
@@ -290,8 +272,9 @@ test('no helper can get around a rule for itself, its start, a shell or the cont
       forbid(packed(sample('implement')), rule),
     ),
     ...[['bash'], ['node']].map((command) => forbid(packed(codexConsultation), command)),
-    forbid(packed(sample('implement', {}, 'codex')), ['node']),
   ];
+  const old = forbid(packed(sample('implement', {}, 'codex')), ['node']);
+  await assert.rejects(start(t, old, { helpers, pack: runnable }), /以前の依頼/);
   for (const request of withheld) {
     const run = await start(t, request, { helpers, pack: runnable });
     assert.ok(!received(run).includes('sacty_helper'));

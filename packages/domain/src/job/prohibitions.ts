@@ -52,32 +52,9 @@ export function readProhibitions({ agent, context }: Restricted): Prohibitions {
   return found;
 }
 
-/**
- * Codex starts every command through a shell and edits files on its own, so a
- * rule for one of these names could reach everything or nothing.
- */
-const ownPrograms = /^(?:(?:a|ba|c|da|fi|k|mk|pw|tc|z)?sh|apply_?patch)$/;
-const programName = /^\w[\w.+-]*$/;
-/** A shell takes such a word as it is, so the direct call has one form only. */
-const plainWord = /^[\w@%+=:,./-]+$/;
-/** The CLI was not seen to refuse a call by more words than these. */
-const maxWords = 2;
-
-/**
- * Why a stage with a shell cannot start with this prohibition, or nothing if
- * Codex refuses the direct call. That is a fact about a version of the CLI, so
- * only forms that a real one has refused may pass. Never quotes the command.
- */
-export function commandProblem(command: readonly string[]): string | undefined {
-  const [name = '', ...rest] = command;
-  if (ownPrograms.test(name)) {
-    return 'シェル全体か、CLI 自身の編集機能の禁止は、シェルを使う工程では再現できません。';
-  }
-  const known =
-    command.length <= maxWords && programName.test(name) && rest.every((word) => plainWord.test(word));
-  if (known) return undefined;
-  return 'この書き方のコマンドの禁止は、CLI が拒否することを確かめていません。コマンドの名前だけか、続く 1 語までで書いてください。';
-}
+/** Only requests accepted before the switch to image-provided rules carry these. */
+export const legacyCommands =
+  '以前の依頼にあるコマンド禁止は再現できません。必要な制限を実行環境で設定し、新しく依頼してください。';
 
 /** The worker must not see the file of the project, wherever its content would come from. */
 export function hides({ paths }: Prohibitions, name: string): boolean {

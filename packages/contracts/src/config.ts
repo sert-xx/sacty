@@ -161,7 +161,7 @@ export interface Provider {
 }
 
 export interface Auth {
-  mode: 'subscription' | 'api-key' | 'bedrock' | 'openai-compatible';
+  mode: 'subscription' | 'api-key' | 'bedrock' | 'openai-compatible' | 'runtime';
   /** A reference, never the value. Absent for a Codex subscription. */
   secret?: string;
   /** Only for a Codex subscription. */

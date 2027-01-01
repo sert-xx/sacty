@@ -32,6 +32,7 @@ function loginTokens(value: string): string[] {
     // The value itself is the token.
     return [];
   }
-  if (!isRecord(login) || !isRecord(login.tokens)) return [];
-  return Object.values(login.tokens).filter((token) => typeof token === 'string');
+  if (!isRecord(login)) return [];
+  const tokens: unknown[] = isRecord(login.tokens) ? Object.values(login.tokens) : [];
+  return [...tokens, login.OPENAI_API_KEY].filter((token) => typeof token === 'string');
 }

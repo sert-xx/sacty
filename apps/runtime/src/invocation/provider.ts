@@ -63,6 +63,8 @@ export interface Launch {
   args: string[];
   /** Added to the base environment. */
   env: Record<string, string>;
+  /** Name only. The Runtime also checks deliverables against this local credential. */
+  runtimeKey?: string | undefined;
   /** Where the CLI writes its answer. Empty if it prints the answer. */
   last: string;
   /** The CLI prints its whole work, and only the end of it is needed. See `RunReader`. */

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import type { Request, Result, Usage } from '@sacty/contracts/job';
+import type { Credential, Request, Result, Usage } from '@sacty/contracts/job';
 import { maxResponse, Outage } from '@sacty/contracts/job';
 import type { Delta, Files } from '@sacty/contracts/worktree';
 import { fail, validateResult } from '@sacty/domain/job';
@@ -15,6 +15,7 @@ import { decodeAgent } from '../decode.js';
 import { RunReader } from '../decode/stream.js';
 import { helperIndex } from '../helpers.js';
 import { type Invocation, maxAgentOutput, prepare, ProhibitionError, SourceIndexError } from '../invocation.js';
+import { MissingConnection, runtimeLogin } from '../invocation/runtime-connection.js';
 import { guideFiles } from '../prompt.js';
 import { withoutModels } from '../usage.js';
 import { type Area, remove } from './area.js';
@@ -50,12 +51,16 @@ export async function runAgent(
     }
   }
   let invocation: Invocation;
+  let original: Credential | undefined;
+  const runtime = request.credential?.mode === 'runtime';
   try {
     const helpers = pack && (await helperIndex(pack, area.home));
     // The promise about the changes is kept by withChanges.
     const support = { pack, helpers, checksChanges: true };
     invocation = await prepare(request, area.source, area.home, area.guide, support);
+    if (runtime) original = await runtimeLogin(invocation.env);
   } catch (error) {
+    if (error instanceof MissingConnection) return fail(Outage.auth, error.message);
     if (error instanceof ProhibitionError) return fail('context', error.message);
     if (error instanceof SourceIndexError) return fail('workspace', error.message);
     // The credential has already been checked, so this is about the environment.
@@ -65,17 +70,37 @@ export async function runAgent(
   if (outcome.out === undefined) return outcome.problem;
   const decoded = await decodeAgent(request, outcome.out, invocation.last, pack);
   // Comes first, because a defect of the usage must not cost the work.
-  const answer = { ...decoded, usage: disclosed(decoded.usage, request) };
-  const result = outcome.problem ?? (await accept(request, answer, area, signal, formatter));
+  // A key supplied by the worker must not be copied into the request or sent back to the controller.
+  const value = invocation.runtimeKey && invocation.env[invocation.runtimeKey];
+  const guard: (Credential | undefined)[] = [request.credential, original];
+  if (value) guard.push({ mode: 'api-key', value });
+  if (runtime) {
+    try {
+      const refreshed = await runtimeLogin(invocation.env);
+      if (refreshed?.value !== original?.value) guard.push(refreshed);
+    } catch {
+      return {
+        ...fail('credential_output', '更新後の認証を確認できないため、成果を破棄しました。'),
+        usage: withoutRuntimeNames(decoded.usage),
+      };
+    }
+  }
+  const answer = { ...decoded, usage: disclosed(decoded.usage, guard) };
+  const result = outcome.problem ?? (await accept(request, answer, area, signal, guard, formatter));
   // A turn is paid for even if its answer is rejected.
   return { ...result, usage: answer.usage };
 }
 
 /** The details hold names that the CLI wrote, and nobody knows what is in them. */
-function disclosed(usage: Usage, { credential }: Request): Usage {
-  const { details } = usage;
-  if (details === undefined || !containsCredential({ usage }, credential)) return usage;
-  return { ...usage, details: withoutModels(details) };
+type Guard = readonly (Credential | undefined)[];
+function disclosed(usage: Usage, guard: Guard): Usage {
+  return usage.details && guard.some((c) => containsCredential({ usage }, c))
+    ? withoutRuntimeNames(usage)
+    : usage;
+}
+
+function withoutRuntimeNames(usage: Usage): Usage {
+  return usage.details === undefined ? usage : { ...usage, details: withoutModels(usage.details) };
 }
 
 type Outcome =
@@ -134,13 +159,14 @@ async function accept(
   answer: Result,
   area: Area,
   signal: AbortSignal,
+  guard: Guard,
   formatter?: string,
 ): Promise<Result> {
   if (answer.problem) return answer;
-  if (request.stage !== 'implement') return deliverable(request, answer);
+  if (request.stage !== 'implement') return deliverable(request, guard, answer);
   const collected = await withChanges(request, answer, area.source);
   if (collected.problem) return collected;
-  const accepted = deliverable(request, collected);
+  const accepted = deliverable(request, guard, collected);
   // Unfinished work is only kept for a person. A formatter that fails would
   // replace the report and lose the edits.
   if (accepted.problem || accepted.unmet) return accepted;
@@ -148,7 +174,7 @@ async function accept(
   // stop formatChanges from removing it, and that reports a home that is left.
   await remove(area.home).catch(() => undefined);
   const formatted = await formatChanges(request, accepted, area.source, area.home, signal, formatter);
-  return formatted.problem ? formatted : deliverable(request, formatted);
+  return formatted.problem ? formatted : deliverable(request, guard, formatted);
 }
 
 /** Every edit is either in the result or a reason to reject it. */
@@ -183,8 +209,8 @@ async function withChanges(request: Request, answer: Result, dir: string): Promi
 }
 
 /** Rejects an outcome that must not, or could not, leave this environment. */
-function deliverable(request: Request, result: Result): Result {
-  if (containsCredential(result, request.credential)) {
+function deliverable(request: Request, guard: Guard, result: Result): Result {
+  if (guard.some((c) => containsCredential(result, c))) {
     return fail('credential_output', '認証情報を含む可能性のある成果を破棄しました。');
   }
   try {

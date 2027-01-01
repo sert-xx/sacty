@@ -6,7 +6,7 @@
 import type { Agent, Bundle, Config, ProviderName } from '@sacty/contracts/config';
 import type { Stage } from '@sacty/contracts/policy';
 import type { Pinned, ProjectStop } from '@sacty/contracts/task';
-import { reliesOnRefusal, startProblems } from '@sacty/domain/job/start';
+import { startProblems } from '@sacty/domain/job/start';
 import { lookup } from '@sacty/domain/policy/shape';
 import { cliNames, guidanceOf, keepsProhibitions } from '@sacty/domain/switching';
 
@@ -62,14 +62,13 @@ export function describeFit({ agents, alternates = {}, defaults }: Config, stage
   const successor = lookup(alternates, defaults.agent);
 
   const blocked = new Map<string, { reasons: string[]; names: string[] }>();
-  const direct: string[] = [];
   for (const stage of starts) {
     const reasons = conflicts(stages, stage, agent);
     if (reasons !== undefined) {
       const key = reasons.join('');
       const names = blocked.get(key)?.names ?? [];
       blocked.set(key, { reasons, names: [...names, work[stage]] });
-    } else if (reliesOnRefusal({ agent, context: guidanceOf(stages, stage), stage })) direct.push(work[stage]);
+    }
   }
   const stops = [...blocked.values()].map(({ names, reasons }) => ({
     message: `${refusal(agent, names.join('、'))}。必要なら、規約の Git で禁止を見直して push してください`,
@@ -86,12 +85,7 @@ export function describeFit({ agents, alternates = {}, defaults }: Config, stage
         ? `使う CLI（${used}）には適用しません`
         : `${used} が担当する間は適用しません。${other} が引き継いだ工程では適用します${describeReturn(stages, agent, successor)}`;
     notes.push(
-      `${other} 用の禁止 ${unused} 件は、${scope}。${used} でも必要なら、${used} 用の設定にも書いてください`,
-    );
-  }
-  if (direct.length > 0) {
-    notes.push(
-      `${direct.join('、')}では、禁止したコマンドの直接の呼び出しだけを ${used} が拒否します。別の書き方や、スクリプトの中の操作までは防げません`,
+      `${other} 用の禁止 ${unused} 件は、${scope}。${used} でも必要な制限は実行環境で設定してください`,
     );
   }
   return { stops, notes };

@@ -108,6 +108,7 @@ manager-test: demo-setup
 # Run only the tests that read one of these variables in their own body. The
 # others need no container and belong to check.
 container-test: demo-setup contract-image
+	sh scripts/test-runtime-home.sh sacty-v2-contract:dev
 	SACTY_TEST_DOCKER=1 SACTY_TEST_CLI=1 sh scripts/selected-tests.sh 'SACTY_TEST_(DOCKER|CLI|KUBE_CONTEXT|OOM)'
 
 # One request changes sides in both directions, stops, and goes on after a kill.

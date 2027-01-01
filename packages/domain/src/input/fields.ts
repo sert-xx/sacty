@@ -13,7 +13,7 @@ export const isRecipients = list(
   exact<CatalogRecipient>(
     {
       provider: oneOf('claude', 'codex'),
-      auth: oneOf('subscription', 'api-key', 'bedrock', 'openai-compatible'),
+      auth: oneOf('subscription', 'api-key', 'bedrock', 'openai-compatible', 'runtime'),
     },
     {},
   ),

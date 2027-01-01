@@ -199,6 +199,8 @@ async function resolveCredential(
   { secret = '', auth_file: file = '', ...connection }: Auth,
   signal: AbortSignal | undefined,
 ): Promise<Credential | undefined> {
+  // The controller never consults its own login, keychain or 1Password for this route.
+  if (connection.mode === 'runtime') return { mode: 'runtime', value: '' };
   const login = provider === 'codex' && connection.mode === 'subscription';
   try {
     const value = await callPort(() => (login ? secrets.subscription(file) : secrets.resolve(secret)), signal);

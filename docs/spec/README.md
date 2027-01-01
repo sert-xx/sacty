@@ -190,7 +190,7 @@ Sacty の現行版は、v1.31.0 とは別のプログラムです。コマンド
 | Issue の自動の取り込み | 人が Issue を指定して依頼する |
 | PR のレビュー | 自動で見るのは、Sacty が作った下書きの PR だけ |
 | イメージの直接の指定 | 運用者が登録した作業環境を選ぶ |
-| Gateway を通す AI | 登録した認証で、Codex CLI か Claude Code を動かす |
+| Gateway を通す AI | 登録した接続で Codex CLI か Claude Code を動かす。Codex はタスク専用環境の設定も利用可能（`runtime`）。工程ごとのコマンド禁止は生成しない |
 
 **残していないもの**
 

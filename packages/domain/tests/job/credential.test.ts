@@ -8,6 +8,15 @@ const login = JSON.stringify({ auth_mode: 'chatgpt', OPENAI_API_KEY: null, token
 const compatible = { mode: 'openai-compatible', value: 'synthetic', base_url: 'https://models.example/v1' };
 const bedrock = { mode: 'bedrock', value: 'synthetic', region: 'ap-northeast-1' };
 
+test('runtime is an empty connection marker for Codex only', () => {
+  const marker = { mode: 'runtime', value: '' };
+  validateCredential(marker, 'codex');
+  assert.throws(() => validateCredential(marker, 'claude'));
+  for (const extra of [{ value: 'sent' }, { region: 'ap-northeast-1' }, { base_url: '' }, { secret: 'ref' }]) {
+    assert.throws(() => validateCredential({ ...marker, ...extra }, 'codex'));
+  }
+});
+
 test('an agent has only the options of its provider', () => {
   for (const good of [
     { provider: 'claude', max_turns: 100 },

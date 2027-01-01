@@ -14,7 +14,11 @@ const cli = basename(process.argv[1]);
 // Several CLIs can run side by side in one container, so each gets a free port.
 // Only the settings of a compatible provider already name one.
 const fixedPort = 45819;
-const port = process.argv.some((value) => value.includes(`127.0.0.1:${fixedPort}/`)) ? fixedPort : 0;
+const port =
+  process.env.SACTY_RUNTIME_FIXTURE_KEY ||
+  process.argv.some((value) => value.includes(`127.0.0.1:${fixedPort}/`))
+    ? fixedPort
+    : 0;
 const slowMs = 15_000;
 const file = 'src/stock.mjs';
 const original = 'return current - count;';

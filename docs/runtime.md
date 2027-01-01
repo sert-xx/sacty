@@ -227,7 +227,7 @@ Vitest が成功し、全出力が 1 MiB 以内で、合格ファイル一覧を
 
 ## 既存のコンテナ API に載せる
 
-1. 権限を落とした専用コンテナを作り、`/usr/local/bin/sacty-runtime serve ID STAGE TTL` を起動する。標準イメージの `/usr/local/bin/kouba-worker` は同じプログラムの別名。作業用の一時領域は /tmp のみでよい。資格情報、ホストの作業パス、Docker ソケット、クラスタのサービスアカウントをコンテナ作成時に渡さない。
+1. 権限を落とした専用コンテナを作り、`/usr/local/bin/sacty-runtime serve ID STAGE TTL` を起動する。作業用の一時領域は通常 `/tmp` のみでよい。ホストの作業パス、Docker ソケット、クラスタのサービスアカウントをコンテナ作成時に渡さない。原則として資格情報も渡さない。[実行環境の Codex 接続](configuration.md#実行環境の-codex-接続を使う)を明示して専用環境を用意する場合だけ、起動前にその接続を設定する。
 2. コンテナ内で `/usr/local/bin/sacty-runtime status` を実行し、標準出力を読む。標準エラーに `worker exchange unavailable` を出して失敗する間は starting。コンテナが停止した場合は lost。自動再起動・ジョブ再試行を無効にする。
 3. ready を確認したら、`/usr/local/bin/sacty-runtime start` を実行し、Request を標準入力に流して閉じる。起動の記録やコンテナのログに値を含めない。再送されても同じコンテナを使う。
 4. 結果の採用後に、試行 ID と不変の資源 ID の両方を確認して削除する。制御側の切断はキャンセルとみなさない。実行期限を過ぎた資源の回収を運用に含める。

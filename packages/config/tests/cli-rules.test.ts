@@ -178,7 +178,7 @@ test('a sandbox for commands becomes a denial of all commands', () => {
   assert.deepEqual(claude(sandbox, { sandbox: { enabled: false } }).denials, []);
 });
 
-test('Codex keeps forbidden commands and drops permissions', () => {
+test('Codex reports discarded command rules and permissions without disclosing them', () => {
   const { denials, warnings } = read({
     [ruleFile]: `
 # Comments, trailing commas and both kinds of quotes are usual.
@@ -194,13 +194,9 @@ prefix_rule(pattern = ["ls"])
 host_executable(name = "git", paths = ["/usr/bin/git"])
 `,
   });
-  const provider = 'codex';
   const source = `1/${ruleFile}`;
-  assert.deepEqual(denials, [
-    { provider, source, command: ['git', 'push'] },
-    { provider, source, command: ['git', 'reset'] },
-    { provider, source, command: ['rm', '-rf'] },
-  ]);
+  assert.deepEqual(denials, []);
+  assert.match(warnings[0].message, /コマンド禁止を適用しません/);
   assert.deepEqual(
     warnings.map((warning) => warning.source),
     [source, source],
@@ -215,15 +211,15 @@ test('a rule file replaces the one with the same name and reports lost denials',
   assert.deepEqual(lost.denials, []);
   assert.equal(lost.warnings.length, 1);
   assert.equal(lost.warnings[0].source, `2/${ruleFile}`);
-  assert.match(lost.warnings[0].message, /上位の禁止は効かなくなる/);
+  assert.match(lost.warnings[0].message, /コマンド禁止を適用しません/);
 
-  assert.deepEqual(read({ [ruleFile]: forbidden }, { [ruleFile]: `# same\n${forbidden}` }).warnings, []);
+  assert.equal(read({ [ruleFile]: forbidden }, { [ruleFile]: `# same\n${forbidden}` }).warnings.length, 1);
   const added = read({ [ruleFile]: forbidden }, { 'agents/codex/rules/other.rules': allowed });
-  assert.equal(added.denials.length, 1);
+  assert.equal(added.denials.length, 0);
   // The CLI never saw the first text, so it only leads to a warning.
   const repaired = read({ [ruleFile]: 'load(' }, { [ruleFile]: forbidden });
-  assert.deepEqual(repaired.denials, [{ provider: 'codex', source: `2/${ruleFile}`, command: ['rm'] }]);
-  assert.equal(repaired.warnings.length, 1);
+  assert.deepEqual(repaired.denials, []);
+  assert.equal(repaired.warnings.length, 2);
 });
 
 test('the result does not depend on the order of the files', () => {

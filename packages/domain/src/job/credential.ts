@@ -46,7 +46,7 @@ export function validSubscription(content: string): boolean {
 }
 
 /** Plain HTTP is limited to this host. */
-function safeUrl(raw: string): boolean {
+export function safeModelUrl(raw: string): boolean {
   // The parser rewrites dot segments and drops some characters, so the raw text
   // is checked. It must contain no user name, query or fragment.
   if (!/^https?:\/\/[^\s\p{Cc}\\/?#@]+(?:\/[^\s\p{Cc}\\?#]*)?$/iu.test(raw)) return false;
@@ -61,7 +61,17 @@ function safeUrl(raw: string): boolean {
  * another mode are rejected, because the worker would silently ignore them.
  */
 export function validateCredential(value: unknown, provider: string): asserts value is Credential {
-  if (!isCredential(value) || value.value === '' || byteLength(value.value) > maxCredential) {
+  if (!isCredential(value)) throw unavailable();
+  if (value.mode === 'runtime') {
+    if (
+      provider !== 'codex' ||
+      value.value !== '' ||
+      Object.keys(value).some((key) => key !== 'mode' && key !== 'value')
+    )
+      throw unavailable();
+    return;
+  }
+  if (value.value === '' || byteLength(value.value) > maxCredential) {
     throw unavailable();
   }
   const { mode, value: secret, base_url: url = '', region = '', endpoint = '', mantle_path: path = '' } = value;
@@ -72,7 +82,7 @@ export function validateCredential(value: unknown, provider: string): asserts va
     throw new Error('指定した項目は Bedrock 専用です');
   }
   if (mode !== 'openai-compatible' && url !== '') throw new Error('base_url は openai-compatible 専用です');
-  if (mode === 'openai-compatible' && (provider !== 'codex' || !safeUrl(url))) {
+  if (mode === 'openai-compatible' && (provider !== 'codex' || !safeModelUrl(url))) {
     throw new Error('接続先には Codex Responses API の安全な base_url が必要です');
   }
   if (mode === 'bedrock') checkBedrock(provider, region, endpoint, path);

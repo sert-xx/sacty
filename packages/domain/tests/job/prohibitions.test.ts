@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import type { Denial, ProviderName } from '@sacty/contracts/config';
 
 import {
-  commandProblem,
   consultable,
   forbidsChange,
   hides,
@@ -81,39 +80,6 @@ test('a rule for the workspace does not apply to a skill with the same path', ()
     ['Bash(cat:*)', all, all],
   ];
   for (const [rule, project, pack] of cases) assert.deepEqual(readable([rule]), [project, pack], rule);
-});
-
-test('a command is only left to the CLI in a form that a real one has refused', () => {
-  const refused = [
-    ['touch'],
-    ['mkdir', '-p'],
-    ['git', 'push'],
-    ['python3.12', '-m'],
-    ['ssh'],
-    ['npm', 'run:x'],
-  ];
-  for (const command of refused) assert.equal(commandProblem(command), undefined, command.join(' '));
-
-  for (const name of ['sh', 'bash', 'zsh', 'fish', 'pwsh', 'apply_patch']) {
-    assert.match(commandProblem([name]) ?? '', /再現できません。$/, name);
-  }
-  const unknown = [
-    ...[[], [''], ['marker', '-r', '-f'], ['/bin/marker'], ['./marker'], ['~/marker'], ['marker x'], ['mark*']],
-    ...[
-      ['A=1', 'marker'],
-      ['x', ''],
-      ['x', '*marker'],
-      ['x', '$marker'],
-      ['x', '"marker"'],
-      ['x', 'marker\n'],
-    ],
-  ];
-  for (const command of unknown) {
-    const problem = commandProblem(command) ?? '';
-    assert.match(problem, /確かめていません/, JSON.stringify(command));
-    // A rule can hold a secret.
-    assert.doesNotMatch(problem, /mark/);
-  }
 });
 
 test('a consultation has read nothing if it could not start or had no tool for it', () => {

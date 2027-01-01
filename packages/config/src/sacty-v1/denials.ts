@@ -25,7 +25,7 @@ export function readDenials(layers: readonly Layer[]): CliRules {
     return { denials, warnings };
   }
   const [name, other] = first.provider === 'claude' ? ['Claude', 'Codex'] : ['Codex', 'Claude'];
-  const message = `禁止の指定は ${name} だけに適用します。${other} でも必要なら、${other} 用の設定にも書いてください`;
+  const message = `禁止の指定は ${name} だけに適用します。${other} でも必要な制限は実行環境で設定してください`;
   return { denials, warnings: [...warnings, { source: first.source, message }] };
 }
 

@@ -11,6 +11,7 @@
   "dependencies": {
     "@sacty/contracts": "*",
     "@sacty/domain": "*",
-    "@sacty/system": "*"
+    "@sacty/system": "*",
+    "smol-toml": "^1.9.1"
   }
 }

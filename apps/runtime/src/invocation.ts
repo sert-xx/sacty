@@ -31,6 +31,7 @@ export interface Invocation {
   args: string[];
   /** The whole environment of the CLI. It holds the credential. */
   env: NodeJS.ProcessEnv;
+  runtimeKey?: string | undefined;
   input: string;
   /** Where the CLI writes its answer. Empty if it prints the answer. */
   last: string;
@@ -128,13 +129,12 @@ export async function prepare(
       const restricted = received.context.denials?.some(({ provider }) => provider === agent.provider);
       if (started !== undefined && restricted === true) notes.push(helperLimit);
     }
-    const { commands } = prohibitions;
-    if (!access.complete && commands.length > 0) notes.push(commandHint(commands));
   }
   const {
     args,
     env,
     last,
+    runtimeKey,
     streamed = false,
   } = await providers[agent.provider]({
     request,
@@ -153,14 +153,9 @@ export async function prepare(
     env: { ...baseEnv(home, tmp), ...env },
     input: prompt(request, shownGuide, access.inventory + notes.join('')),
     last,
+    runtimeKey,
     streamed,
   };
-}
-
-/** The CLI only refuses the direct call, so the worker has to know what is meant. */
-function commandHint(commands: readonly string[][]): string {
-  const list = JSON.stringify(commands.map((command) => command.join(' ')));
-  return `\n規約により、次の語で始まるコマンドは実行できません。書き方を変えたり、スクリプトやスキルの補助を通したりして、同じ操作をしないでください。必要なら、できなかったこととして伝えてください。\n${list}\n`;
 }
 
 /** Refuses what neither the choice of the tools nor a later check could still prevent. */

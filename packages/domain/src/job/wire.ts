@@ -213,7 +213,7 @@ const material = exact<Material>(
 );
 
 export const isCredential = exact<Credential>(
-  { mode: oneOf('subscription', 'api-key', 'bedrock', 'openai-compatible'), value: text },
+  { mode: oneOf('subscription', 'api-key', 'bedrock', 'openai-compatible', 'runtime'), value: text },
   { base_url: text, region: text, endpoint: text, mantle_path: text },
 );
 

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { runCommand } from './command.js';
 import { execute } from './execute.js';
 import { githubSnapshot, publishFromStdin } from './github.js';
+import { bindRuntimeConnection } from './invocation/runtime-connection.js';
 
 function onSignal(handle: () => void): void {
   for (const name of ['SIGTERM', 'SIGINT'] as const) process.on(name, handle);
@@ -16,7 +17,9 @@ function stopSignal(): AbortSignal {
 
 process.exitCode = await runCommand(process.argv.slice(2), {
   path: '/tmp/sacty-runtime.sock',
-  run: execute,
+  run: ['serve', 'runtime'].includes(process.argv[2])
+    ? await bindRuntimeConnection(execute, process.env)
+    : execute,
   fetchSnapshot: githubSnapshot,
   publish: () => publishFromStdin(),
   readMounts: () => readFile('/proc/self/mountinfo', 'utf8'),

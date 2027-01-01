@@ -2,11 +2,13 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Credential } from '@sacty/contracts/job';
-import { commandProblem } from '@sacty/domain/job/prohibitions';
+import { legacyCommands } from '@sacty/domain/job/prohibitions';
 
 import { requestSchema } from '../prompt.js';
 import { ProhibitionError } from './prohibitions.js';
 import { helperCommand, helperServer, type Launch, runtimeBinary, type Start, wireName } from './provider.js';
+
+import { runtimeConnection } from './runtime-connection.js';
 
 /** Matches one of the patterns that hide a variable from the commands of the model. */
 const compatibleKey = 'SACTY_PROVIDER_API_KEY';
@@ -33,7 +35,6 @@ const isolation = [
   'features.plugins=false',
   // Also on by default. It can cost extra, and a patch cannot hold the image.
   'features.image_generation=false',
-  'shell_environment_policy.exclude=["*API_KEY*","*TOKEN*","*SECRET*","*CREDENTIAL*"]',
 ];
 
 /** Everything that could run a command. */
@@ -45,18 +46,15 @@ interface Connection {
 }
 
 export async function codex(start: Start): Promise<Launch> {
-  const { access, agent, consulting, credential, helpers, home, prohibitions, request } = start;
+  const { access, agent, consulting, credential, helpers, home, request } = start;
   const { complete, lookup } = access;
   const { model = '', reasoning_effort: effort } = agent;
-  // Without a shell there is nothing to refuse.
-  const forbidden = complete ? [] : prohibitions.commands;
-  const problem = forbidden.map(commandProblem).find((text) => text !== undefined);
-  if (problem !== undefined) throw new ProhibitionError(problem);
-  // The CLI also installs command aliases here, so it is not the directory for
-  // temporary files.
+  // A large observation may need the shell even when the controller expected inline input.
+  if (!complete && start.prohibitions.commands.length > 0) throw new ProhibitionError(legacyCommands);
+  // Only Sacty-provided credentials need an isolated, disposable CLI home.
+  // The schema and answer are always private to this invocation.
   const directory = join(home, 'codex');
-  await mkdir(directory, { mode: 0o700 });
-  if (forbidden.length > 0) await writeRules(directory, forbidden);
+  if (credential.mode !== 'runtime') await mkdir(directory, { mode: 0o700 });
   const schema = join(home, 'output-schema.json');
   await writeFile(schema, requestSchema(request), privateFile);
   const last = join(home, 'answer.json');
@@ -68,7 +66,11 @@ export async function codex(start: Start): Promise<Launch> {
   args.push('--sandbox', consulting ? 'read-only' : 'danger-full-access');
   args.push('--output-schema', schema, '--output-last-message', last);
   if (complete) args.push(...shellFeatures.flatMap((feature) => ['--disable', feature]));
-  settings.unshift(...isolation);
+  const excluded = ['*API_KEY*', '*TOKEN*', '*SECRET*', '*CREDENTIAL*'];
+  const [runtimeKey] = credential.mode === 'runtime' ? connectionKeys(env) : [];
+  if (runtimeKey) excluded.push(runtimeKey);
+  if (credential.mode === 'runtime') settings.push(`shell_environment_policy.set={HOME=${quoted(home)}}`);
+  settings.unshift(...isolation, `shell_environment_policy.exclude=${JSON.stringify(excluded)}`);
   if (lookup !== undefined) settings.push(server(wireName, [lookup.mode, lookup.index], lookup.required));
   // A helper that is missing without notice could be replaced by a guess.
   if (helpers !== undefined) settings.push(server(helperServer, [helperCommand, helpers], true));
@@ -76,27 +78,19 @@ export async function codex(start: Start): Promise<Launch> {
   args.push(...settings.flatMap((setting) => ['-c', setting]));
   if (model !== '') args.push('--model', model);
   args.push('--', '-');
-  return { args, env: { CODEX_HOME: directory, ...env }, last };
+  if (credential.mode !== 'runtime') env.CODEX_HOME = directory;
+  return { args, env, last, runtimeKey };
 }
 
-/**
- * The CLI refuses the direct call of these commands. A nested shell, a variable,
- * a redirection or a script gets around it. The file is written anew, because
- * the one of a project can also hold permissions. The CLI does not start with a
- * file that it cannot read. A command is plain here, so JSON is valid Starlark.
- */
-async function writeRules(directory: string, commands: readonly string[][]): Promise<void> {
-  const rules = commands.map(
-    (command) => `prefix_rule(pattern = ${JSON.stringify(command)}, decision = "forbidden")\n`,
-  );
-  const folder = join(directory, 'rules');
-  await mkdir(folder, { mode: 0o700 });
-  await writeFile(join(folder, 'prohibitions.rules'), rules.join(''), privateFile);
+function connectionKeys(env: Record<string, string>): string[] {
+  return Object.keys(env).filter((name) => name !== 'HOME' && name !== 'CODEX_HOME');
 }
 
 async function connect(credential: Credential, directory: string): Promise<Connection> {
   const { base_url: url = '', mode, region = '', value } = credential;
   switch (mode) {
+    case 'runtime':
+      return { env: await runtimeConnection(process.env), settings: [] };
     case 'subscription':
       await writeFile(join(directory, 'auth.json'), value, privateFile);
       return { env: {}, settings: [] };

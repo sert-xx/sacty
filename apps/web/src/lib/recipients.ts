@@ -19,6 +19,7 @@ const COMPANIES: Readonly<Record<CatalogRecipient['provider'], string>> = {
 const AUTH: Readonly<Record<CatalogRecipient['auth'], Text | string>> = {
   subscription: text('定額契約', 'subscription'),
   'api-key': text('API キー', 'API key'),
+  runtime: text('実行環境で設定された接続先', 'endpoint set by the runtime'),
   bedrock: 'Amazon Bedrock',
   'openai-compatible': text(
     '運用者が指定した OpenAI 互換の接続先',

@@ -116,6 +116,7 @@ function connection({ mode, region = '', value }: Credential): Record<string, st
       return { ANTHROPIC_API_KEY: value };
     case 'bedrock':
       return { CLAUDE_CODE_USE_BEDROCK: '1', AWS_REGION: region, AWS_BEARER_TOKEN_BEDROCK: value };
+    case 'runtime':
     case 'openai-compatible':
       throw new Error('Claude Code では使えない認証方式です');
   }

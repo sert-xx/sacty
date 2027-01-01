@@ -364,6 +364,7 @@ test('a failed store, an interruption and a mistake in the code are not problems
 test('a credential takes over the connection, but no reference', async () => {
   const login = JSON.stringify({ tokens: { access_token: secret } });
   const connections: [Auth, unknown][] = [
+    [{ mode: 'runtime' }, { mode: 'runtime', value: '' }],
     [
       { mode: 'subscription', auth_file: '/synthetic/auth.json' },
       { mode: 'subscription', value: login },

@@ -74,6 +74,7 @@ TLS の既定は接続先で変わります。変えるときは、接続文字�
 | Claude Code | `subscription` | `claude setup-token` のトークンを指す `secret` |
 | Claude Code | `api-key` | Anthropic API キーの `secret` |
 | Claude Code | `bedrock` | Bedrock API キーの `secret`、`region` |
+| Codex CLI | `runtime` | タスク専用の実行環境で設定済みの接続。他の認証項目は省略する |
 | Codex CLI | `subscription` | ChatGPT ログインの `auth_file`。省略時は `~/.codex/auth.json` |
 | Codex CLI | `api-key` | OpenAI API キーの `secret` |
 | Codex CLI | `bedrock` | Bedrock API キーの `secret`、`region`。`endpoint` は `runtime` または `mantle` |
@@ -90,6 +91,21 @@ TLS の既定は接続先で変わります。変えるときは、接続文字�
 キーチェーンのサービス `sacty` に既存の項目があっても、`名前` だけの参照を明示しない限り読みません。
 
 Claude Code の対話ログインをホストから自動転送する仕組みはありません。Codex のファイル方式では、指定したログイン情報を実行ごとに一時ホームに配置します。キーチェーンのみのログイン、API キー入りの認証ファイル、リンクは対象外です。コンテナ内の更新結果はホストに戻さないため、期限切れ時は参照元を再認証し `retry` してください。
+
+### 実行環境の Codex 接続を使う
+
+```yaml
+providers:
+  codex:
+    auth:
+      mode: runtime
+```
+
+実行環境でタスク専用の `HOME` と、必要なら `CODEX_HOME` を用意します。どちらも絶対パスにします。Sacty は `CODEX_HOME`（省略時は `$HOME/.codex`）の接続設定を使い、ログインや規則を書き換えません。各工程の回答先は別で、セッションの続きは読み込みません。CLI 自身による状態の保存や認証の更新はあり得るため、複数タスクや個人のホームと共用しないでください。
+
+- 標準接続は実行環境の `CODEX_API_KEY` か、CLI が利用できる `auth.json` を使います。独自接続は `config.toml` の `model_provider` と対応する `model_providers` に HTTPS の `base_url`（同一ホストでは HTTP も可）と、必要なら `env_key` を指定します。接続に必要なその変数だけを CLI に渡します。制御側と Manager はキーを受け取りません。モデル名は変換しません。
+- 設定が読めない、選んだ接続やキーがない場合はその接続で起動しません。接続、追加のツール、フックなど、実行環境の設定は運用者が管理してください。標準の Docker と Kubernetes では、ホストの設定は自動で入りません。起動前に環境を準備できる Manager で使用します。設定ファイルは読み取り専用にし、CLI のキャッシュとログイン更新のため書き込み可能な領域を確保してください。`env_http_headers` や設定内の認証ヘッダー、トークンの直接指定は扱いません。設定と指示の変更を実行前後に検出すると停止します。
+- 検証コマンドを含む同じコンテナ内のコードが、ファイルや親プロセスにある認証情報を読める場合があります。信頼できる作業専用の環境で、接続先と権限を絞って使います。実行環境が用意できない場合は従来の認証方式を選べます。
 
 ### 送る相手を決める
 

@@ -167,6 +167,12 @@ export function validateAuth(provider: string, auth: AuthFields): asserts auth i
   if (auth.mode !== 'openai-compatible' && auth.base_url) {
     throw new Error('base_url は openai-compatible 専用です');
   }
+  if (auth.mode === 'runtime') {
+    if (provider !== 'codex' || auth.secret) {
+      throw new Error('runtime は実行環境で設定済みの Codex 専用です。secret は指定できません');
+    }
+    return;
+  }
   if (codexLogin) {
     if (auth.secret) {
       throw new Error('認証方式が Codex subscription の場合は secret を省いてください');

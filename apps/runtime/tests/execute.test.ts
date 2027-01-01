@@ -75,13 +75,56 @@ async function install(
   await writeFile(join(bin, 'reply'), `${JSON.stringify(turn)}\n`);
   await writeFile(join(bin, 'answer'), JSON.stringify(reply));
   // Codex writes its answer to a file instead of printing it.
-  const write = provider === 'codex' ? `cp '${join(bin, 'answer')}' "$HOME/answer.json"; ` : '';
+  const write = provider === 'codex' ? `cp '${join(bin, 'answer')}' "$output"; ` : '';
+  const parse =
+    provider === 'codex'
+      ? 'while [ "$#" -gt 1 ]; do if [ "$1" = --output-last-message ]; then output="$2"; break; fi; shift; done'
+      : '';
   const print = `reply() { ${write}cat '${join(bin, 'reply')}'; }`;
-  const lines = ['#!/bin/sh', `notes='${area.notes}'`, print, script];
+  const lines = ['#!/bin/sh', `notes='${area.notes}'`, print, parse, script];
   await writeFile(join(bin, provider), `${lines.join('\n')}\n`, { mode: 0o700 });
   setVariable(t, 'PATH', `${bin}:${process.env.PATH ?? ''}`);
   return area;
 }
+
+test('a key from the selected runtime provider is screened locally and never returned', async (t) => {
+  const area = await install(t, 'printf %s "$MODEL_SAMPLE" > new.txt; reply', answer, 'codex');
+  const directory = join(area.temporary, '..', 'configured');
+  await mkdir(directory);
+  setVariable(t, 'HOME', directory);
+  setVariable(t, 'CODEX_HOME', directory);
+  setVariable(t, 'MODEL_SAMPLE', secret);
+  const request: Request = { ...sample('implement', {}, 'codex'), credential: { mode: 'runtime', value: '' } };
+  await writeFile(join(directory, 'config.toml'), 'model_provider="unknown"');
+  assert.equal((await start(area, request)).problem?.code, 'provider_auth');
+  await writeFile(
+    join(directory, 'config.toml'),
+    'model_provider="p"\n[model_providers.p]\nbase_url="https://models.test/v1"\nenv_key="MODEL_SAMPLE"',
+  );
+  const result = await start(area, request);
+  assert.equal(result.problem?.code, 'credential_output');
+  assert.ok(!JSON.stringify([request, result]).includes(secret));
+});
+
+test('neither an original nor a refreshed runtime login can travel with a change', async (t) => {
+  const refreshed = 'synthetic-refreshed-token';
+  const updated = JSON.stringify({ tokens: { access_token: refreshed } });
+  const area = await install(
+    t,
+    `printf %s '${updated}' > "$CODEX_HOME/auth.json"; printf %s '${refreshed}' > new.txt; reply`,
+    answer,
+    'codex',
+  );
+  const directory = join(area.temporary, '..', 'managed');
+  await mkdir(directory);
+  setVariable(t, 'HOME', directory);
+  setVariable(t, 'CODEX_HOME', directory);
+  await writeFile(join(directory, 'auth.json'), JSON.stringify({ tokens: { access_token: secret } }));
+  const request: Request = { ...sample('implement', {}, 'codex'), credential: { mode: 'runtime', value: '' } };
+  const result = await start(area, request);
+  assert.equal(result.problem?.code, 'credential_output');
+  assert.ok(!JSON.stringify([request, result]).includes(refreshed));
+});
 
 /** Checks what holds for every outcome. */
 async function start(area: Sandbox, request: Request, signal?: AbortSignal, pack?: Files): Promise<Result> {

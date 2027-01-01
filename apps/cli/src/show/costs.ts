@@ -46,6 +46,7 @@ const observerNames: Names = {
 export const authNames: Names<Auth['mode']> = {
   subscription: '定額契約',
   'api-key': 'API キー',
+  runtime: '実行環境で設定された接続先',
   bedrock: 'Amazon Bedrock',
   'openai-compatible': '運用者が指定した OpenAI 互換の接続先',
 };

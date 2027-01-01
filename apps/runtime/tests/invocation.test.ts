@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -8,6 +8,7 @@ import type { ProviderName } from '@sacty/contracts/config';
 import type { Credential, Request } from '@sacty/contracts/job';
 
 import { baseEnv, type Invocation, prepare, SourceIndexError } from '../src/invocation.js';
+import { MissingConnection, runtimeConnection } from '../src/invocation/runtime-connection.js';
 import { decision, document, file, sample, secret } from './prompt/requests.js';
 
 const providers: ProviderName[] = ['claude', 'codex'];
@@ -33,6 +34,84 @@ function option({ args }: Invocation, name: string): string | undefined {
 function settings({ args }: Invocation): string[] {
   return args.filter((_, i) => args[i - 1] === '-c');
 }
+
+test('a task-owned Codex connection survives independent parallel sessions', async (t) => {
+  const root = await temporary(t);
+  const directory = join(root, 'configured');
+  await mkdir(directory);
+  const config =
+    'model_provider="local"\n[model_providers.local]\nbase_url="https://model.example/v1"\nenv_key="MODEL_ACCESS"\n';
+  await writeFile(join(directory, 'config.toml'), config);
+  const variables = {
+    HOME: root,
+    CODEX_HOME: directory,
+    MODEL_ACCESS: secret,
+    UNRELATED_EXAMPLE: 'not-shared',
+  };
+  for (const [name, value] of Object.entries(variables)) {
+    const old = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (old === undefined) delete process.env[name];
+      else process.env[name] = old;
+    });
+  }
+  const request: Request = { ...sample('implement', {}, 'codex'), credential: { mode: 'runtime', value: '' } };
+  const [one, two] = await Promise.all([start(t, request), start(t, request)]);
+  assert.notEqual(one.last, two.last);
+  assert.notEqual(option(one, '--output-schema'), option(two, '--output-schema'));
+  for (const run of [one, two]) {
+    assert.equal(run.env.HOME, root);
+    assert.equal(run.env.CODEX_HOME, directory);
+    assert.equal(run.env.MODEL_ACCESS, secret);
+    assert.equal(run.runtimeKey, 'MODEL_ACCESS');
+    assert.equal(run.env.UNRELATED_EXAMPLE, undefined);
+    assert.ok(run.args.includes('--ephemeral'));
+    assert.ok(
+      settings(run).some(
+        (entry) => entry.startsWith('shell_environment_policy.exclude=') && entry.includes('MODEL_ACCESS'),
+      ),
+    );
+    assert.doesNotMatch(settings(run).join(), /model_provider|base_url/);
+    assert.ok(!JSON.stringify([run.args, run.input, request]).includes(secret));
+    assert.ok(!(await readdir(run.home)).includes('codex'));
+  }
+  assert.deepEqual(await readdir(directory), ['config.toml']);
+  assert.equal(await readFile(join(directory, 'config.toml'), 'utf8'), config);
+});
+
+test('runtime honours the default home and fails closed on an unusable selected provider', async (t) => {
+  const HOME = await temporary(t);
+  const root = join(HOME, '.codex');
+  await mkdir(root);
+  for (const source of [{}, { HOME }, { HOME, CODEX_HOME: 'relative' }]) {
+    await assert.rejects(runtimeConnection(source), MissingConnection);
+  }
+  const local = { HOME, CODEX_API_KEY: secret };
+  assert.deepEqual(await runtimeConnection(local), local);
+  await writeFile(join(root, 'auth.json'), 'managed-by-cli');
+  assert.deepEqual(await runtimeConnection({ HOME }), { HOME });
+  const header = 'model_provider="private"\n[model_providers.private]\nbase_url="https://example.test"\n';
+  const config = join(root, 'config.toml');
+  await writeFile(config, header);
+  assert.deepEqual(await runtimeConnection(local), { HOME });
+  for (const body of [
+    'bad[',
+    'model_provider="missing"',
+    header.replace('https:', 'http:'),
+    header + 'env_key="MODEL_ACCESS"',
+    header + 'env_key="NODE_OPTIONS"',
+    header + 'env_http_headers={Authorization="MODEL_ACCESS"}',
+    header + 'env_key="HOME"',
+  ]) {
+    await writeFile(config, body);
+    await assert.rejects(runtimeConnection({ ...local, NODE_OPTIONS: secret }), (error: unknown) => {
+      assert.ok(error instanceof MissingConnection);
+      assert.doesNotMatch(error.message, /private|MODEL_ACCESS|NODE_OPTIONS|example\.test|synthetic/);
+      return true;
+    });
+  }
+});
 
 test('the base environment passes on nothing but the search path', (t) => {
   process.env.SACTY_TEST_UNRELATED = 'unrelated';

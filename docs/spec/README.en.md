@@ -190,7 +190,7 @@ The current Sacty is a separate program from v1.31.0. Its command is `sacty-v2`,
 | Issues imported automatically | A person submits each issue |
 | Review of pull requests | Only drafts that Sacty created are reviewed automatically |
 | Naming an image directly | You choose an environment that the operator has registered |
-| AI through the Gateway | Codex CLI or Claude Code runs with the registered credentials |
+| AI through the Gateway | Codex CLI or Claude Code uses the registered connection. Codex can also use a task-specific home with preconfigured credentials (`runtime`). Sacty does not install per-stage command rules |
 
 **Not carried over**
 
