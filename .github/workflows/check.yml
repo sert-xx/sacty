@@ -1,12 +1,9 @@
 name: Check Sacty v2
 on:
-  # A pull request to main is only told to choose v2.
   pull_request:
-    branches: [v2, main]
-  # GitHub offers the manual start only for a workflow on the default branch, and
-  # that is main. So a push to v2-candidate starts the slow tests as well.
+    branches: [main]
   push:
-    branches: [v2, v2-candidate]
+    branches: [main, v2-candidate]
   workflow_dispatch:
 
 # No job needs a secret or writes to the repository. A release is made by a
@@ -25,12 +22,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      # Sacty v1 is updated with git pull origin main. With v2 on main, that would
-      # replace v1 without a question.
-      - if: github.base_ref == 'main'
-        run: |
-          echo '::error::Send Sacty v2 changes to the v2 branch, main is Sacty v1. / v2 の変更は v2 ブランチに送ってください。main は v1 です。See CONTRIBUTING.md'
-          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

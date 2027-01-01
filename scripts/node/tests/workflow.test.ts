@@ -17,14 +17,10 @@ test('継続検査は読み取りだけの権限で動き、版を固定した�
   for (const action of actions) assert.match(action, /^actions\/(checkout|setup-node)@[0-9a-f]{40} # v/);
 });
 
-// v1 の利用者は main から更新する。v2 の変更が main に向いたら、ほかの検査より先に知らせる。
-test('継続検査は main 宛ての変更を最初に失敗させ、タグやリリースでは動かない', () => {
-  assert.match(workflow, /^ {2}pull_request:\n {4}branches: \[v2, main\]$/m);
-  assert.match(
-    workflow,
-    /^ {2}checks:\n(?: {4}.*\n)*? {4}steps:\n {6}- if: github\.base_ref == 'main'\n {8}run: \|\n {10}echo .*\n {10}exit 1$/m,
-  );
-  assert.doesNotMatch(workflow, /^ +(tags|release|schedule|workflow_run):/m);
+test('main 宛ての PR とマージ後の push を検査し、タグやリリースでは動かない', () => {
+  assert.match(workflow, /^ {2}pull_request:\n {4}branches: \[main\]$/m);
+  assert.match(workflow, /^ {2}push:\n {4}branches: \[main, v2-candidate\]$/m);
+  assert.doesNotMatch(workflow, /github\.base_ref|^ +(tags|release|schedule|workflow_run):/m);
 });
 
 test('継続検査は、変更のたびに配布物を作り、候補では受け取った側の手順も確かめる', () => {

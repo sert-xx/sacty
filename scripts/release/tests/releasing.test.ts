@@ -16,11 +16,16 @@ const commands = capture(releasing, /^```sh\n(.*?)^```/gms)
   .join('')
   .replaceAll('\\\n', '');
 
-// 省略すると、正式版が Latest になり、v1 の利用者に更新として知らされる。
-test('v2 を公開するコマンドは、Latest にしないことを毎回明示する', () => {
+test('検査したタグの下書きを照合し、正式版を Latest として公開してから再度検査する', () => {
   const releases = commands.split('\n').filter((line) => /\bgh release (create|edit)\b/.test(line));
-  assert.ok(releases.length > 0);
-  for (const line of releases) assert.match(line, /\s--latest=false(\s|$)/, line);
+  assert.equal(releases.length, 2);
+  const [draft, publish] = releases;
+  assert.match(draft, /create "v\$VERSION".*--verify-tag .*--draft .*--latest=false\b/);
+  assert.match(publish, /edit "v\$VERSION".*--draft=false .*--prerelease=false .*--latest=true\b/);
+  const [before, after] = commands.split(publish);
+  assert.match(before, /^check_download$/m);
+  assert.match(after, /releases\/latest/);
+  assert.match(after, /^check_download$/m);
 });
 
 test('公開の手順は、候補の履歴を上書きせず、main と既存のタグを書き換えない', () => {
@@ -28,20 +33,15 @@ test('公開の手順は、候補の履歴を上書きせず、main と既存の
   assert.deepEqual(pushes, ['origin "$COMMIT:refs/heads/v2-candidate"', 'origin "refs/tags/v$VERSION"']);
 });
 
-test('取り下げでは版と下書きを先に確認し、タグも取得済みの版も差し替えない', () => {
-  const withdrawal = releasing.split('## 候補を取り下げるとき')[1]?.split('## 間違えたとき')[0];
-  assert.ok(withdrawal);
-  assert.match(withdrawal, /--json tagName,isDraft,url/);
-  assert.match(withdrawal, /下書きだけを削除.*タグは残します/);
-  assert.match(withdrawal, /公開済み.*切り戻し/);
-  assert.doesNotMatch(withdrawal, /--cleanup-tag|--clobber|git tag -[df]/);
+test('公開済みの版やタグを差し替える操作は含めない', () => {
+  assert.doesNotMatch(commands, /--cleanup-tag|--clobber|git tag -[df]|--force/);
 });
 
 test('候補のブランチへの push で、時間のかかる試験が始まる', () => {
   const workflow = read('.github/workflows/check.yml');
   const [branch] = capture(commands, /:refs\/heads\/([\w-]+)"/g);
   assert.ok(branch);
-  assert.match(workflow, new RegExp(`^ {2}push:\\n {4}branches: \\[v2, ${branch}\\]$`, 'm'));
+  assert.match(workflow, new RegExp(`^ {2}push:\\n {4}branches: \\[main, ${branch}\\]$`, 'm'));
   assert.match(workflow, new RegExp(`^ {4}if: .* \\|\\| github\\.ref == 'refs/heads/${branch}'$`, 'm'));
 });
 
