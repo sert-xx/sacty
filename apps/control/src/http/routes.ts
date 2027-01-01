@@ -1,3 +1,4 @@
+import { bundleRoutes } from './bundles.js';
 import { automationRoutes } from './automation.js';
 import { reviewRoutes } from './reviews.js';
 import type { ConsoleService, Service } from '@sacty/application/service';
@@ -40,6 +41,7 @@ export function createRoutes(service: ConsoleService, manage: boolean): Routes {
   return {
     ...reviewRoutes(service),
     ...automationRoutes(service),
+    ...bundleRoutes(service),
     'GET /api/me': async ({ creator }) => json(200, creator),
     'GET /api/catalog': async ({ signal }) => {
       const { config, git } = await service.current(signal);

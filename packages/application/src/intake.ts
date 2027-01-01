@@ -193,7 +193,7 @@ export function createIntake(deps: IntakeDependencies): Intake {
   };
 }
 
-function checkKey(key: string): void {
+export function checkKey(key: string): void {
   if (key.trim() !== key || !short(key, 160)) {
     throw new ApplicationError('invalid', '依頼キーは、前後に空白のない160文字以内の1行にしてください');
   }

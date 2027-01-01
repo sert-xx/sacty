@@ -18,5 +18,8 @@
     "@sacty/integrations": "*",
     "@sacty/storage": "*",
     "@sacty/system": "*"
+  },
+  "devDependencies": {
+    "@sacty/domain": "*"
   }
 }

@@ -21,6 +21,7 @@ export interface OutputRow {
 
 /** The list entry of a task. Requests, logs, findings and answers are never part of it. */
 export interface TaskRow {
+  targets?: string[];
   outputs?: OutputRow[];
   id: string;
   title: string;

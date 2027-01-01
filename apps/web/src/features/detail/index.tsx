@@ -1,6 +1,7 @@
 'use client';
 
 import { type KeyboardEvent, type Ref, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { BundleLink, BundlePanel } from '../bundles/panel';
 import { SourcePanel } from '@/features/automation/source';
 import { ReviewPanel } from '@/features/reviews/panel';
 import { TaskResources } from '@/features/resources';
@@ -101,6 +102,7 @@ export function TaskDetail(props: TaskDetailProps) {
   const panel = (tab: Tab) => {
     switch (tab.id) {
       case 'overview':
+        if (detail.coordination) return <BundlePanel key={t.revision} {...props} />;
         return (
           <Overview
             view={view}
@@ -136,6 +138,7 @@ export function TaskDetail(props: TaskDetailProps) {
       {/* 本文の幅は置く側が決めるため、段組みは画面ではなくこの領域の幅で決める。 */}
       <article className="@container min-w-0 space-y-3 sm:space-y-5">
         <Header view={view} />
+        <BundleLink {...props} />
         <SourcePanel key={detail.task.id + '-' + detail.task.revision + '-source'} {...props} />
         <ReviewPanel key={detail.task.id + '-' + detail.task.revision} {...props} />
         {/* 狭い幅では文字と余白を段階的に詰めて 1 行に収める。それでも入らなければ、隠さずに折り返す。 */}

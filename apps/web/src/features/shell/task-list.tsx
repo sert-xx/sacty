@@ -447,6 +447,9 @@ function Row({ row, mine, now, onOpen }: RowProps) {
       <Icon aria-hidden="true" className={classes('mt-0.5 size-5 lg:mt-0', tone)} />
       <span className="min-w-0">
         <span className="block text-[0.9375rem] leading-normal font-semibold">{row.title}</span>
+        {row.targets && (
+          <span className="block text-xs wrap-anywhere text-muted-foreground">{row.targets.join(' · ')}</span>
+        )}
         <span className="row-status block text-muted-foreground">
           {status}
           {showsPullMethod(row) && (

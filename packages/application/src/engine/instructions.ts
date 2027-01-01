@@ -108,7 +108,7 @@ function planInput({ task, pinned }: Turn): Instructions {
     criteria: input.criteria ?? [],
     environment: checkEnvironment(task, pinned),
     previous_proposal: brief,
-    can_split: orchestrated(task),
+    can_split: !task.bundle && orchestrated(task),
   };
 }
 

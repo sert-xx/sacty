@@ -55,6 +55,8 @@ export const continuesAnew = ({
   task,
   develop,
 }: Pick<Detail, 'actions' | 'task' | 'develop'>): boolean =>
+  !task.bundle &&
+  !task.member &&
   !develop &&
   !task.development &&
   task.state === 'proposal' &&
@@ -236,6 +238,15 @@ export function footerNote(
 }
 
 function stateNote(task: Task): string {
+  if (task.bundle && task.state === 'proposal')
+    return say('概要で全体の提案を確認してください', 'Review the combined plan under Overview');
+  if (task.member && task.state === 'proposal')
+    return say(
+      '全体の依頼で承認と作業順を確認できます',
+      'Check the approval and work order on the parent task',
+    );
+  if (task.bundle && task.state === 'coordinating')
+    return say('対象別の状況と組み合わせ検証を確認できます', 'Check each repository and the combined tests');
   switch (task.state) {
     case 'delivered':
       return say('成果を保存しました', 'The result has been saved');

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { parseYaml } from '@sacty/config/load/yaml';
 import type { Node } from '@sacty/config/load/yaml';
 import { ManagerOperation, PublicationRejection } from '@sacty/contracts/backend';
-import { maxChecks } from '@sacty/contracts/config';
+import { maxChecks, namePattern } from '@sacty/contracts/config';
 import { maxPlaces, ObservedReason, Phase, RepairBase, SampleStatus, version } from '@sacty/contracts/job';
 import type { PullReviewInput, Spec } from '@sacty/contracts/job';
 import { Stage } from '@sacty/contracts/policy';
@@ -305,3 +305,25 @@ for (const name of ['docs/manager.md', 'docs/runtime.md']) {
     for (const script of scripts) assert.ok(existsSync(path.join(root, script)), script);
   });
 }
+
+test('複数対象の取得契約が固定の版、個別の取得範囲と共通ホストを保つ', () => {
+  assert.equal(scalar(schema('Source', 'properties', 'together', '$ref')), '#/components/schemas/Together');
+  assert.deepEqual(sortedItems(schema('Together', 'required')), ['others', 'root']);
+  assert.deepEqual(sortedItems(schema('Companion', 'required')), ['commit', 'folder', 'github']);
+  assert.deepEqual(names(schema('Companion', 'properties')), ['commit', 'folder', 'github', 'paths']);
+  const pattern = new RegExp(String(scalar(schema('Together', 'properties', 'root', 'pattern'))));
+  const additional = new RegExp(String(scalar(schema('Companion', 'properties', 'folder', 'pattern'))));
+  for (const name of ['client', 'API1', '../web', 'a'.repeat(64), '_invalid']) {
+    assert.equal(pattern.test(name), namePattern.test(name));
+    assert.equal(additional.test(name), namePattern.test(name));
+  }
+  const source = { files: null, github: 'example/api', commit: 'a'.repeat(40) };
+  const part = { github: 'example/web', folder: 'web', commit: 'b'.repeat(40), paths: ['src'] };
+  const combined = (change: object) => ({
+    ...source,
+    together: { root: 'api', others: [{ ...part, ...change }] },
+  });
+  assert.doesNotThrow(() => validateSource(combined({}), true));
+  for (const change of [{ commit: 'main' }, { github: 'git.example.org/example/web' }, { folder: 'API' }])
+    assert.throws(() => validateSource(combined(change), true));
+});

@@ -197,6 +197,26 @@ components:
           contentEncoding: base64
           description: 空のファイルは空文字。省略と null は不正
         executable: { type: boolean, default: false }
+    Companion:
+      type: object
+      additionalProperties: false
+      required: [folder, github, commit]
+      properties:
+        folder: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$' }
+        github: { $ref: '#/components/schemas/Repository' }
+        commit: { $ref: '#/components/schemas/Sha' }
+        paths: { type: array, minItems: 1, maxItems: 64, uniqueItems: true, items: { type: string } }
+    Together:
+      description: >-
+        組み合わせ検証専用。主対象を root、追加の各対象を folder 直下に置く。
+        大小文字を無視して別々の安全な名前とし、全対象を同一の GitHub ホストで取得する。
+        各リポジトリと paths の許可を個別に確かめる。pack と併用しない。
+      type: object
+      additionalProperties: false
+      required: [root, others]
+      properties:
+        root: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$' }
+        others: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Companion' } }
     Source:
       type: object
       additionalProperties: false
@@ -207,6 +227,7 @@ components:
             - { $ref: '#/components/schemas/Sha' }
             - { $ref: '#/components/schemas/Digest' }
         github: { $ref: '#/components/schemas/Repository' }
+        together: { $ref: '#/components/schemas/Together' }
         paths: { type: array, minItems: 1, maxItems: 64, uniqueItems: true, items: { type: string }, description: 取得する範囲。省略はリポジトリ全体 }
         files:
           type: [object, 'null']
@@ -219,12 +240,13 @@ components:
           minProperties: 1
           propertyNames: { type: string, pattern: '^skills/[A-Za-z0-9][A-Za-z0-9_.-]{0,62}/.+$' }
           additionalProperties: { $ref: '#/components/schemas/File' }
+      not: { required: [together, pack] }
       oneOf:
         - required: [github]
           properties:
             files: { type: 'null' }
             commit: { $ref: '#/components/schemas/Sha' }
-        - not: { required: [github] }
+        - not: { anyOf: [{ required: [github] }, { required: [together] }] }
           properties:
             files: { type: object }
     Load:

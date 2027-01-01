@@ -71,12 +71,14 @@ export async function work(
   findLeft: FindLeft = async () => [],
   startRounds?: () => Rounds,
   collect?: (signal: AbortSignal) => Promise<void>,
+  reconcile?: (signal: AbortSignal, damaged: Damaged) => Promise<boolean>,
 ): Promise<void> {
   const { store } = deps;
   for (;;) {
     try {
       return await store.withLease(signal, (active) => {
-        const run = (stop: AbortSignal) => schedule(deps, step, untilIdle, stop, findLeft, startRounds?.());
+        const run = (stop: AbortSignal) =>
+          schedule(deps, step, untilIdle, stop, findLeft, startRounds?.(), reconcile);
         return collect ? withIntake(active, untilIdle, collect, run) : run(active);
       });
     } catch (error) {
@@ -128,7 +130,9 @@ async function schedule(
   signal: AbortSignal,
   findLeft: FindLeft,
   rounds: Rounds | undefined,
+  reconcile?: (signal: AbortSignal, damaged: Damaged) => Promise<boolean>,
 ): Promise<void> {
+  let nextSweep = 0;
   const stop = new AbortController();
   const active = AbortSignal.any([signal, stop.signal]);
   const running = new Map<string, Running>();
@@ -183,6 +187,10 @@ async function schedule(
       if (rounds !== undefined && !looking) {
         const next = await rounds.next(idle, active);
         if (next !== undefined && !running.has(next)) run(next, 0, look);
+      }
+      if (reconcile && ((untilIdle && idle && !running.size) || Date.now() >= nextSweep)) {
+        nextSweep = Date.now() + 1500;
+        if (await reconcile(active, damaged)) continue;
       }
       if (untilIdle && idle && running.size === 0) {
         const [first] = [...damaged.values()];

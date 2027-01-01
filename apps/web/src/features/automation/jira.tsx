@@ -1,4 +1,6 @@
 'use client';
+import { BundleForm } from '../bundles/create';
+import type { ProjectPreview } from '@/lib/types';
 import { useId, useState } from 'react';
 import type { Inbox, TicketChoice, TicketRequest, TicketResult } from '@sacty/contracts/automation';
 import { Button } from '@/components/ui/button';
@@ -105,7 +107,16 @@ export function JiraForm({ where, api, run, select, busy, onCancel }: Props) {
   );
 }
 
-export function ChooseTarget({ choices, select, api, run, busy, where: { project } }: Props) {
+export function ChooseTarget({
+  choices,
+  select,
+  api,
+  run,
+  busy,
+  where: { project },
+  preview,
+}: Props & { preview?: ProjectPreview }) {
+  const [multiple, setMultiple] = useState('');
   const pending = choices.filter((c) => c.project === project);
   if (!pending.length) return null;
   const choose = (ticket: TicketChoice & { site: string }, target: string) => {
@@ -149,7 +160,27 @@ export function ChooseTarget({ choices, select, api, run, busy, where: { project
                 {target}
               </Button>
             ))}
+            {preview && (
+              <Button
+                variant="outline"
+                type="button"
+                disabled={busy}
+                onClick={() => setMultiple(choice.receipt)}
+              >
+                {say('複数リポジトリ', 'Multiple repositories')}
+              </Button>
+            )}
           </div>
+          {multiple === choice.receipt && preview && (
+            <BundleForm
+              api={api}
+              project={project}
+              ticket={choice}
+              preview={preview}
+              select={select}
+              onCancel={() => setMultiple('')}
+            />
+          )}
         </div>
       ))}
     </section>

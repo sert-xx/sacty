@@ -10,6 +10,11 @@ import type { RemoteClient } from './client.js';
  */
 export function createRemoteService(client: RemoteClient): Service {
   return {
+    startBundle: async (body, key, _creator, signal) => client.call('bundles', signal, { body, key }),
+    approveBundle: async (id, body, _creator, signal) =>
+      client.call('tasks/' + segment(id) + '/bundle-approve', signal, { body }),
+    retryCombination: async (id, revision, name, _creator, signal) =>
+      client.call('tasks/' + segment(id) + '/combination-retry', signal, { body: { revision, name } }),
     create: async (input, key, _creator, signal) => client.call('tasks', signal, { body: input, key }),
     learn: async (id, request, key, _creator, signal) =>
       client.call(`tasks/${segment(id)}/learn`, signal, { body: request, key }),

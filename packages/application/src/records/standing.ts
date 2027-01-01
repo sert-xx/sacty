@@ -20,6 +20,8 @@ const closed = (code: StandingCode): Standing => ({ group: 'closed', code });
  */
 export function standingOf(task: Task, now: number): Standing {
   if (task.page_pending !== undefined) return attention('page_unconfirmed');
+  if (task.bundle && task.state === 'proposal') return attention('proposal');
+  if (task.state === 'coordinating') return task.bundle?.issue ? attention('direction') : active('working');
   switch (task.state) {
     case 'queued':
     case 'running':
@@ -133,6 +135,7 @@ function whenOpen(task: Task, feed: PullFeed): Standing {
   if (review === undefined) return attention('pull_unreviewed');
   if (hasOpenPosts(feed, review)) return attention('pull_attention');
   if (feed.partial) return attention('posts_unconfirmed');
+  if (task.member && feed.ci === 'success') return attention('pull_attention');
   return attention(afterReview[feed.ci] ?? 'ci_unknown');
 }
 

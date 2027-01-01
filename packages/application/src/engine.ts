@@ -1,3 +1,4 @@
+import { coordinate } from './bundles/coordinate.js';
 import { publishesItself } from '@sacty/domain/task';
 
 import { publishUnattended } from './decisions/publication.js';
@@ -19,7 +20,13 @@ const batch = 50;
 export function createEngine(deps: PullDependencies, collect?: (signal: AbortSignal) => Promise<void>): Engine {
   return {
     async step(id, signal = new AbortController().signal) {
-      await deps.store.withLease(signal, (active) => step(deps, id, undefined, active));
+      await deps.store.withLease(signal, async (active) => {
+        const result = await step(deps, id, undefined, active);
+        const { task } = await deps.tasks.get(id);
+        const parent = task.member?.parent ?? (task.bundle ? id : undefined);
+        if (parent) await coordinate(deps, active, parent);
+        return result;
+      });
     },
     async work(untilIdle, signal = new AbortController().signal) {
       const next = (id: string, slots: number, active: AbortSignal): Promise<Progress> =>
@@ -29,7 +36,9 @@ export function createEngine(deps: PullDependencies, collect?: (signal: AbortSig
       // An earlier connection to GitHub cannot read a feed. There, only a person looks.
       const watching = deps.github.readPullFeed !== undefined;
       const startRounds = watching ? () => createRounds(deps, look, untilIdle) : undefined;
-      await work(deps, next, untilIdle, signal, findLeft, startRounds, collect);
+      await work(deps, next, untilIdle, signal, findLeft, startRounds, collect, (active, damaged) =>
+        coordinate(deps, active, undefined, damaged),
+      );
     },
   };
 }

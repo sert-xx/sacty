@@ -1,3 +1,4 @@
+import { bundleCommands } from './extra/bundles.js';
 import { automationCommands } from './extra/automation.js';
 import { reviewCommands } from './extra/reviews.js';
 import { type OperatorService, resolvePaths, type StartOptions } from '@sacty/bootstrap/start';
@@ -78,6 +79,7 @@ const extraCommands: ReadonlySet<string> = new Set([
   'develop',
   ...reviewCommands.keys(),
   ...automationCommands.keys(),
+  ...bundleCommands.keys(),
   'knowledge',
   'context-edit',
   'page-preview',
@@ -106,6 +108,7 @@ const remoteCommands: ReadonlySet<string> = new Set([
   'develop',
   ...reviewCommands.keys(),
   ...automationCommands.keys(),
+  ...bundleCommands.keys(),
   'knowledge',
   'context-edit',
   'sharing',

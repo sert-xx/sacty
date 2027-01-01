@@ -72,6 +72,9 @@ export const usage = `Sacty  調査・企画・開発を依頼し、成果を受
   jira -project NAME -site NAME -ticket KEY_OR_URL [-target NAME] [-backend NAME] [-report] [-receipt ID] [-retry ID]
   jira-report ID -rev N [-missing]  結果通知の照合または拒否後の再試行。未反映を人が確認した場合のみ -missing
   issue-retry ID -rev N     取消済みの Issue を改めて受け付ける
+  bundle [-key KEY] < request.json    複数対象の調査と提案を依頼
+  bundle-approve ID < approval.json  全対象の方針と適用順を承認
+  combination-retry ID -rev N -name NAME  失敗した組み合わせだけを再確認
   review-pr -project NAME -url PR_URL [-target NAME] [-backend NAME]
   review-refresh ID -rev N         現在の版・議論と照合して再レビュー
   review-post ID -rev N -select ID,ID|none [-omit 見送り理由]

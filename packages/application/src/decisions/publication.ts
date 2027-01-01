@@ -1,3 +1,4 @@
+import { confirmLinked } from '../bundles/fence.js';
 import { digest } from '@sacty/contracts/digest';
 import { evidence } from '../evidence.js';
 import { type EventDraft, isStoreError } from '@sacty/contracts/store';
@@ -309,11 +310,13 @@ async function confirmCall(
     const release = await confirmRelease(current, task, signal);
     return { release, send: (sent, limit) => github.publish(sent, limit) };
   } catch (error) {
-    const interrupted = task.pr_first === true && task.state === 'publishing';
+    const linked = task.member?.role === 'change';
+    const interrupted = (task.pr_first === true || linked) && task.state === 'publishing';
     const find = github.findPullRequest?.bind(github);
-    if (!interrupted || find === undefined || !isApplicationError(error, 'scope')) throw error;
+    const denied = isApplicationError(error, 'scope') || (linked && isApplicationError(error, 'sharing'));
+    if (!interrupted || !find || !denied) throw error;
     // Nobody knows whether it is published, and a stopped version must not become so.
-    const { release } = await confirmReading(current, task, 'use', signal);
+    const { release } = await confirmReading(current, task, linked ? 'look' : 'use', signal);
     return {
       release,
       async send(sent, limit) {
@@ -359,6 +362,7 @@ export async function confirmRelease(
   signal: AbortSignal | undefined,
 ): Promise<Confirmed> {
   const { tasks, github } = deps;
+  await confirmLinked(deps, task, signal);
   if (task.pr_first === true) inspector(github);
   const pinned = await tasks.pinned(task);
   const settings = await confirmWithoutAgents(deps, task, pinned, signal);

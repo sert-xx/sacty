@@ -67,6 +67,12 @@ export function pullRequestBody(task: Task, candidate: Candidate, ruling: Ruling
   }
   // Both stay true after a revision and after the merge. People can add to the text of a
   // pull request, so no publisher edits it later, and it has to say which version it means.
+  if (task.member)
+    parts.push(
+      '> この PR は複数リポジトリにまたがる変更の一部です。単体の検証だけではマージできません。Sacty の親依頼 ' +
+        code(task.member.parent) +
+        ' で、現在の組み合わせ検証と適用順を確認してから判断してください。',
+    );
   if (task.pr_first === true) {
     parts.push(
       '> この PR は、人が差分を承認する前に作成しました。内容を確認し、承認する場合だけマージしてください。レビューの Approve やクローズは、納品の承認になりません。この依頼の修正以外でブランチの内容を変えると別の版になり、マージしても納品済みになりません。',

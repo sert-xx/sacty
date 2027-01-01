@@ -29,6 +29,8 @@ Run research, inspection, planning, questions or epic preparation on a daily, we
 
 ## Jira
 
+When prompted to choose a target, you can select [Multiple repositories](bundles.en.md). With reporting enabled, Sacty sends the original ticket a single message with the merged PR links after the parent finishes.
+
 Define sites in deployment settings. The site allows posting with `report: true`. The person importing the ticket or registering the rule must also select delivery.
 
 ```yaml

@@ -2,6 +2,7 @@ import { maxChecks, namePattern } from '@sacty/contracts/config';
 import { digest, sha256 } from '@sacty/contracts/digest';
 import { ContextFormat, defaultBaseEnvironment, definitionFiles } from '@sacty/contracts/project';
 import type {
+  Combination,
   ContextLocation,
   ProjectDefinition,
   ProjectFault,
@@ -12,7 +13,7 @@ import { short } from '@sacty/domain/policy';
 import { inScope, inSources, safePath } from '@sacty/system/worktree';
 
 import { parseGitUrl } from './git-url.js';
-import { entries, explicit, fields, integer, list, oneOf, text } from './load/decode.js';
+import { entries, explicit, fields, flag, integer, list, oneOf, text } from './load/decode.js';
 import type { Decoder } from './load/decode.js';
 import { checkRevision } from './load/location.js';
 import { parseYaml } from './load/yaml.js';
@@ -81,8 +82,12 @@ const projectFields = explicit(
 );
 
 const repositoriesFields = explicit(
-  fields<{ repositories: [string, Node][] }>({ repositories: entries }),
+  fields<{ repositories: [string, Node][]; combinations: [string, Node][] }>({
+    repositories: entries,
+    combinations: entries,
+  }),
   'repositories',
+  'combinations',
 );
 
 const targetFields = explicit(
@@ -220,8 +225,51 @@ function resolveContext({ format, repo, ref, path = '.' }: Partial<ContextLocati
   };
 }
 
-function readTargets(data: Uint8Array): Pick<ProjectDefinition, 'targets' | 'faults'> {
-  const { repositories } = repositoriesFields(parse(data), '');
+const combinationFields = explicit(
+  fields<Combination>({
+    targets: unique(bounded(text, maxItems)),
+    environment: text,
+    checks: unique(bounded(bounded(text, maxItems), maxChecks)),
+    required: flag,
+  }),
+  'targets',
+  'environment',
+  'checks',
+  'required',
+);
+
+function readCombinations(nodes: [string, Node][], targets: Map<string, TargetDefinition>) {
+  const result = new Map<string, Combination>();
+  const faults: NonNullable<ProjectDefinition['combination_faults']> = [];
+  for (const [name, node] of nodes) {
+    const path = 'combinations.' + name;
+    let affected: string[] | undefined;
+    try {
+      const { targets: names, environment, checks, required = true } = combinationFields(node, path);
+      affected = names;
+      if (
+        !namePattern.test(name) ||
+        !environment ||
+        !namePattern.test(environment) ||
+        !names ||
+        names.length < 2 ||
+        names.some((t) => !targets.has(t)) ||
+        !checks?.length
+      )
+        throw new Error(path + ' に名前、登録済みの対象を2件以上、作業環境、検証を指定してください');
+      within(path + '.checks', () => validateChecks(checks));
+      result.set(name, { targets: names, environment, checks, required });
+    } catch (error) {
+      faults.push({ name, targets: affected, message: invalid(definitionFiles.repositories, error).message });
+    }
+  }
+  return { combinations: Object.fromEntries(result), ...(faults.length && { combination_faults: faults }) };
+}
+
+function readTargets(
+  data: Uint8Array,
+): Pick<ProjectDefinition, 'targets' | 'faults' | 'combinations' | 'combination_faults'> {
+  const { repositories, combinations } = repositoriesFields(parse(data), '');
   if (repositories === undefined) {
     throw new Error('repositories に対象を指定してください。対象がない場合は repositories: {} と書きます');
   }
@@ -252,6 +300,7 @@ function readTargets(data: Uint8Array): Pick<ProjectDefinition, 'targets' | 'fau
   }
   return {
     targets: Object.fromEntries(targets),
+    ...(combinations?.length && readCombinations(combinations, targets)),
     ...(faults.size > 0 && { faults: Object.fromEntries(faults) }),
   };
 }

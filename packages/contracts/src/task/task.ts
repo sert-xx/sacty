@@ -35,6 +35,7 @@ import type {
 import type { PullFeed, PullReview } from './pull.js';
 
 export const State = {
+  coordinating: 'coordinating',
   queued: 'queued',
   running: 'running',
   cleaning: 'cleaning',
@@ -71,6 +72,10 @@ export interface Act {
  * Times are in milliseconds since the Unix epoch.
  */
 export interface Task {
+  bundle?: import('../bundles.js').Bundle;
+  group_instruction?: string;
+  group_stopped?: true;
+  member?: import('../bundles.js').MemberLink;
   origin?: import('../automation.js').Origin;
   jira_report?: import('../automation.js').Report;
   /** A review of someone else's PR never authorizes an implementation or an approval. */

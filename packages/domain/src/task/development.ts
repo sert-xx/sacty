@@ -40,6 +40,7 @@ export function stoppedProposal(
 
 /** Only consultations without a live worker or any implementation can be bound. */
 export function developmentKind(task: Task): DevelopmentKind | undefined {
+  if (task.member || task.bundle) return undefined;
   if (task.external_review || task.repair_pull) return undefined;
   const { definition, created_by, stage, state, environment, development, outputs = [] } = task;
   const stopped =

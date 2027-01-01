@@ -301,3 +301,24 @@ test('a Git definition can select names only', () => {
   const bad = define(project, `repositories: {web: {repository: "${url}", features: {command: [sh]}}}\n`);
   assert.equal(bad.faults?.web.code, 'invalid');
 });
+
+test('an unavailable target in a combined check does not break individual targets or unrelated checks', () => {
+  const data = define(
+    project,
+    `repositories:
+  stock: {repository: "${url}", branch: main, environments: [node]}
+  web: {repository: "https://github.com/example/web.git", branch: main, environments: [node]}
+  bad: {branch: invalid}
+combinations:
+  good: {targets: [stock,web], environment: node, checks: [[node, web/pair.js]]}
+  broken: {targets: [stock,bad], environment: node, checks: [[node, bad/check.js]]}
+`,
+  );
+  assert.deepEqual(Object.keys(data.targets), ['stock', 'web']);
+  assert.equal(data.combinations?.good?.required, true);
+  assert.ok(data.faults?.bad);
+  assert.deepEqual(
+    data.combination_faults?.map((f) => f.targets),
+    [['stock', 'bad']],
+  );
+});

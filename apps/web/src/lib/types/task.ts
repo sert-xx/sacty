@@ -131,6 +131,8 @@ type TaskFields = Pick<
   | 'issue_url'
   | 'published_url'
   | 'pr_head'
+  | 'member'
+  | 'bundle'
   | 'origin'
   | 'jira_report'
   | 'external_review'

@@ -52,7 +52,7 @@ const watchedStates: readonly State[] = ['published', 'ready', 'blocked', 'pause
  */
 export function isWatched(task: Task): boolean {
   const { pr_first: first, pr_status: status, published_url: url, state } = task;
-  if (first !== true || url === undefined) return false;
+  if (task.group_stopped || first !== true || url === undefined) return false;
   if (state === 'published') return status !== 'merged';
   return hasStopped(task) && !mergedMeanwhile(task);
 }
@@ -114,7 +114,7 @@ export function createRounds(
 
   /** Reads every task in a watched state once, and later only the tasks that have changed. */
   async function discover(signal: AbortSignal): Promise<void> {
-    const latest = await store.revisions(recent);
+    const latest = await store.revisions(recent, true);
     const before = known;
     known = new Map(latest.map(({ id, revision }) => [id, revision]));
     discovered = clock();

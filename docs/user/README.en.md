@@ -55,7 +55,7 @@ Development work arrives as a PR if the repository has a GitHub destination, and
 
    > If more items are shipped than we have in stock, the remaining count becomes negative. Show 0 instead. Do not change the calculation for normal shipments.
 
-3. Choose the **Project**, and check under **Repository** which code will be read or changed. If there are several, choose one. To change several repositories, submit a separate task for each. If you leave research or planning without a repository, no code is read.
+3. Choose the **Project**, and check under **Repository** which code will be read or changed. If there are several, choose one. For a coordinated change, use [Multiple repositories](../bundles.en.md) to choose references, change targets and work order. If you leave research or planning without a repository, no code is read.
 4. Choose the **Kind of task**.
 
    | What you need | Kind to choose | What arrives first |

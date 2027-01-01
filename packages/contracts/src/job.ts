@@ -417,7 +417,19 @@ export interface Result {
 }
 
 /** The base of a workspace. It is loaded once, before any attempt starts. */
+/** Each additional remote source is fetched under a separate, validated folder. */
+export interface Companion {
+  folder: string;
+  github: string;
+  commit: string;
+  paths?: string[];
+}
+export interface Together {
+  root: string;
+  others: Companion[];
+}
 export interface Source {
+  together?: Together;
   commit: string;
   github?: string;
   paths?: string[];

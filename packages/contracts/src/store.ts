@@ -137,7 +137,14 @@ export interface RegisterBook {
   /** All revisions must match. A missing record has revision zero. */
   commit(writes: RegisterWrite[]): Promise<void>;
 }
+export interface NewRecord {
+  draft: TaskDraft;
+  event: EventDraft;
+  objects?: readonly Object[];
+}
 export interface Store {
+  /** Create the parent and its fixed sources in a single transaction, or return the original parent. */
+  createFamily?(root: NewRecord, members: readonly NewRecord[]): Promise<TaskRecord>;
   readonly registers?: RegisterBook;
   /** Several hosts may use this store. Then a standby may wait for the lease of another host. */
   readonly shared: boolean;
@@ -149,7 +156,7 @@ export interface Store {
   /** The most recently updated tasks first. A damaged one does not hide the others. */
   list(limit: number): Promise<(TaskRecord | DamagedTask)[]>;
   /** Like `list`, without the bodies. Finds the tasks that any process has changed. */
-  revisions(limit: number): Promise<Revision[]>;
+  revisions(limit: number, includeMembers?: boolean): Promise<Revision[]>;
   /**
    * The places in the order of `list` that follow the given one, or the first ones. No
    * task has to be at the given place any more. A save moves its task to the front, so

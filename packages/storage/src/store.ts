@@ -9,6 +9,7 @@ import {
   type Event,
   type EventDraft,
   type Object as StoredObject,
+  type NewRecord,
   type OpenedStore,
   type PageSlot,
   type ProposalRecord,
@@ -98,8 +99,8 @@ export class SqlStore implements OpenedStore {
     return this.#db.read(listTasks(limit));
   }
 
-  revisions(limit: number): Promise<Revision[]> {
-    return this.#db.read(listRevisions(limit));
+  revisions(limit: number, includeMembers = false): Promise<Revision[]> {
+    return this.#db.read(listRevisions(limit, includeMembers));
   }
 
   positions(limit: number, after?: TaskPosition): Promise<TaskPosition[]> {
@@ -116,6 +117,49 @@ export class SqlStore implements OpenedStore {
 
   workset(limit: number, except: readonly string[] = []): Promise<Workset> {
     return this.#db.read(selectWorkset(limit, except));
+  }
+
+  async createFamily(root: NewRecord, members: readonly NewRecord[]): Promise<TaskRecord> {
+    const { draft } = root;
+    const expected = draft.body.bundle?.members;
+    if (
+      !expected ||
+      !members.length ||
+      expected.length !== members.length ||
+      draft.body.member ||
+      members.some(
+        ({ draft: d }, i) =>
+          d.body.member?.parent !== draft.id ||
+          d.id !== expected[i]?.id ||
+          d.key !== 'member/' + draft.id + '/' + d.id ||
+          d.body.bundle,
+      )
+    )
+      throw new StoreError('conflict');
+    const now = Date.now();
+    const changes: Change[] = [];
+    for (const { draft: entry, event, objects = [] } of [root, ...members]) {
+      validate(entry, event, undefined);
+      if (entry.revision !== 0) throw new StoreError('conflict');
+      const packed: StoredObject[] = [];
+      for (const { name, data } of objects) packed.push({ name, data: await pack(data) });
+      changes.push({
+        draft: entry,
+        body: JSON.stringify(entry.body),
+        objects: packed,
+        event,
+        now,
+        page: undefined,
+      });
+    }
+    try {
+      return await this.#db.transaction(createFamily(changes, draft));
+    } catch (error) {
+      if (!(error instanceof DuplicateError)) throw error;
+      const winner = await this.#db.read(findTask('request_key', draft.key));
+      if (!winner) throw new StoreError('conflict');
+      return sameRequest(winner, draft);
+    }
   }
 
   async save(
@@ -264,21 +308,26 @@ function* findTask(column: 'id' | 'request_key', value: string): Script<TaskReco
 }
 
 function* listTasks(limit: number): Script<(TaskRecord | DamagedTask)[]> {
-  const { rows } = yield* run(`${selectTasks} ORDER BY updated DESC,id DESC ${limited(limit)}`);
+  const { rows } = yield* run(
+    `${selectTasks} WHERE request_key NOT LIKE 'member/%' ORDER BY updated DESC,id DESC ${limited(limit)}`,
+  );
   return rows.map(readEntry);
 }
 
-function* listRevisions(limit: number): Script<Revision[]> {
-  const { rows } = yield* run(`SELECT id,rev FROM tasks ORDER BY updated DESC,id DESC ${limited(limit)}`);
+function* listRevisions(limit: number, includeMembers: boolean): Script<Revision[]> {
+  const roots = includeMembers ? '' : " WHERE request_key NOT LIKE 'member/%'";
+  const { rows } = yield* run(
+    `SELECT id,rev FROM tasks${roots} ORDER BY updated DESC,id DESC ${limited(limit)}`,
+  );
   return rows.map((row) => ({ id: text(row, 'id'), revision: integer(row, 'rev') }));
 }
 
 // The first comparison alone limits the range of the index, which not every database
 // would derive from the others. An offset would skip tasks once another one has moved.
 function* listPositions(limit: number, after: TaskPosition | undefined): Script<TaskPosition[]> {
-  const rest = after === undefined ? '' : ' WHERE updated<=? AND (updated<? OR id<?)';
+  const rest = after === undefined ? '' : ' AND updated<=? AND (updated<? OR id<?)';
   const { rows } = yield* run(
-    `SELECT id,updated FROM tasks${rest} ORDER BY updated DESC,id DESC ${limited(limit)}`,
+    `SELECT id,updated FROM tasks WHERE request_key NOT LIKE 'member/%'${rest} ORDER BY updated DESC,id DESC ${limited(limit)}`,
     ...(after === undefined ? [] : [after.updated, after.updated, after.id]),
   );
   return rows.map((row) => ({ updated: integer(row, 'updated'), id: text(row, 'id') }));
@@ -406,6 +455,19 @@ function* addProposal(record: ProposalRecord): Script<void> {
 function sameRequest(existing: TaskRecord, draft: TaskDraft): TaskRecord {
   if (existing.input_hash !== draft.input_hash) throw new StoreError('key');
   return existing;
+}
+
+function* createFamily(changes: Change[], draft: TaskDraft): Script<TaskRecord> {
+  const old = yield* findTask('request_key', draft.key);
+  if (old) return sameRequest(old, draft);
+  let root: TaskRecord | undefined;
+  for (const change of changes) {
+    const written = yield* write(change);
+    if (written.id !== change.draft.id || written.revision !== 1) throw new StoreError('conflict');
+    root ??= written;
+  }
+  if (!root) throw new StoreError('conflict');
+  return root;
 }
 
 function* write({ draft, body, event, objects, page, now }: Change): Script<TaskRecord> {

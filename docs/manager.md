@@ -158,6 +158,7 @@ node examples/manager/local.mjs .local/agent-manager/api.sock sacty-v2-demo:dev
 
 | 項目 | 届く場所 | 意味 |
 |---|---|---|
+| `source.together` | `load` の要求 | [組み合わせ検証](bundles.md)用。リモート取得では `root` と `others[].folder` ごとに指定された基準版を入れ、接頭辞付きの `manifest` を返す。全対象のホストと各取得範囲を確認する。未対応の Manager は要求を拒否し、一部だけで実行しない |
 | `source.pack` | `load` の要求 | スキルのファイル一式。一度だけ届く。作業対象の `source.files` とは別 |
 | `manifest.pack` | `load` の応答 | Runtime が受け取った内容の一覧。要求から作り直さない |
 | `request.context.pack` | `submit` の要求 | 使うスキルの識別値。ロード済みの内容と違えば開始しない |

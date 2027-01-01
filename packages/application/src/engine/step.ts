@@ -1,3 +1,4 @@
+import { checkStep } from '../bundles/verify.js';
 import { settleRepair } from '../reviews/resolution.js';
 import { isStoreError, type StoreError } from '@sacty/contracts/store';
 import type { Pinned, Task } from '@sacty/contracts/task';
@@ -46,6 +47,7 @@ export async function step(
   signal?: AbortSignal,
 ): Promise<Progress> {
   const stored = await deps.tasks.get(id);
+  if (stored.task.bundle?.pending) return checkStep(deps, stored, signal);
   if (publishesItself(stored.task)) return 'publish';
   const outcome = await transition(deps, stored.task, slots, signal);
   if (typeof outcome === 'string') return outcome;

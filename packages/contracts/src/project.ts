@@ -85,7 +85,17 @@ export type ProposalPermission =
     }
   | { fault: ProjectFault; github?: never };
 
+/** In the selected environment, run the registered argv with one folder per target. */
+export interface Combination {
+  targets: string[];
+  environment: string;
+  checks: string[][];
+  required: boolean;
+}
 export interface ProjectDefinition {
+  combinations?: Record<string, Combination>;
+  /** Faults only block bundles that would need the affected target set. */
+  combination_faults?: { name: string; targets?: string[]; message: string }[];
   /** Only for display. The registered name identifies the project. */
   name: string;
   context: ContextLocation;

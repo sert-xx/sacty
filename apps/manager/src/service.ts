@@ -63,7 +63,12 @@ export class ManagerService {
         return this.#change(spec, connected, (target, signal) => target.ensure(spec, signal));
       case 'load': {
         const { source } = call.body;
-        const readable = spec.remote !== true || canRead(this.#options.access, source.github, source.paths);
+        const readable =
+          spec.remote !== true ||
+          (canRead(this.#options.access, source.github, source.paths) &&
+            (source.together?.others ?? []).every((item) =>
+              canRead(this.#options.access, item.github, item.paths),
+            ));
         if (!registered || !readable) break;
         return { manifest: await this.#target(spec).load(spec, source, this.#deadline()) };
       }

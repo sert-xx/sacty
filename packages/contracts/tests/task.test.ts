@@ -39,6 +39,7 @@ test('task enumerations keep their wire values', () => {
     [
       State,
       [
+        'coordinating',
         'queued',
         'running',
         'cleaning',

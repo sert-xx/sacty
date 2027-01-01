@@ -188,6 +188,50 @@ export async function checkJournal(t: TestContext, open: () => Promise<OpenedSto
       assert.deepEqual(Buffer.from(await a.object(first.id, 'source')), source.data);
     });
 
+    await t.test('a parent and its members are atomic, idempotent, and only one row is visible', async () => {
+      const family = (id: string, last: string) => {
+        const members = ['one-' + id, last].map((child) => ({
+          id: child,
+          base: 'c0ffee',
+          role: 'change' as const,
+          target: child,
+        }));
+        const children = members.map((m) => ({
+          draft: sampleDraft(m.id, {
+            key: 'member/' + id + '/' + m.id,
+            body: sampleTask({ id: m.id, member: { parent: id, role: m.role } }),
+          }),
+          event: created,
+          objects: [source],
+        }));
+        const root = {
+          draft: sampleDraft(id, {
+            body: sampleTask({ id, state: 'coordinating', bundle: { members, combinations: {}, results: [] } }),
+            state: 'coordinating',
+          }),
+          event: created,
+        };
+        return { root, children };
+      };
+      const { root, children } = family('group', 'two');
+      const accepted = await Promise.all(stores.map((store) => store.createFamily!(root, children)));
+      assert.deepEqual(accepted[1], accepted[0]);
+      assert.equal((await b.get('two')).body.member?.parent, 'group');
+      assert.deepEqual(Buffer.from(await a.object('two', 'source')), source.data);
+      const visible = (await a.list(100)).map((r) => r.id);
+      assert.ok(visible.includes('group'));
+      assert.ok(!visible.includes('one-group') && !visible.includes('two'));
+      assert.equal(
+        (await a.revisions(100)).some((r) => r.id === 'two'),
+        false,
+      );
+      assert.ok((await b.revisions(100, true)).some((r) => r.id === 'two'));
+      const collision = family('rollback-group', 'two');
+      await assert.rejects(a.createFamily!(collision.root, collision.children), { code: 'conflict' });
+      for (const id of ['rollback-group', 'one-rollback-group'])
+        await assert.rejects(b.get(id), { code: 'not_found' });
+    });
+
     await t.test('a page slot changes only together with its task', () => checkPages(a, b));
 
     await t.test('everybody who confirms a change is recorded once', async () => {

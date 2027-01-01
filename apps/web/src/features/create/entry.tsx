@@ -3,14 +3,16 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { say } from '@/lib/locale';
 import { StartReview } from '../reviews/start';
+import { StartBundle } from '../bundles/create';
 import { Automation } from '../automation';
 import { NewTask, type NewTaskProps } from './index';
 
 export function RequestEntry(props: NewTaskProps) {
-  const [mode, setMode] = useState<'request' | 'review' | 'jira' | 'rules'>('request');
+  const [mode, setMode] = useState<'request' | 'bundle' | 'review' | 'jira' | 'rules'>('request');
   if (props.initialRefs.length || props.initialMode) return <NewTask {...props} />;
   const options = {
     request: say('新しい依頼', 'New request'),
+    bundle: say('複数リポジトリ', 'Multiple repositories'),
     review: say('PR レビュー', 'Review a PR'),
     jira: 'Jira',
     rules: say('自動受付・予定', 'Intake & schedules'),
@@ -22,7 +24,7 @@ export function RequestEntry(props: NewTaskProps) {
         role="group"
         aria-label={say('依頼の入口', 'Request type')}
       >
-        {(['request', 'review', 'jira', 'rules'] as const).map((key) => (
+        {(['request', 'bundle', 'review', 'jira', 'rules'] as const).map((key) => (
           <Button
             key={key}
             type="button"
@@ -37,6 +39,8 @@ export function RequestEntry(props: NewTaskProps) {
       </div>
       {mode === 'request' ? (
         <NewTask {...props} />
+      ) : mode === 'bundle' ? (
+        <StartBundle {...props} />
       ) : mode === 'review' ? (
         <StartReview {...props} />
       ) : (

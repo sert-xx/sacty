@@ -88,12 +88,22 @@ export async function choices(deps: Dependencies, signal?: AbortSignal) {
   }
   return entries;
 }
+export type GroupImport = (source: {
+  key: string;
+  creator: Creator;
+  text: ReturnType<typeof intakeText>;
+  origin: import('@sacty/contracts/automation').Origin;
+  backend?: string;
+}) => Promise<Task>;
+
 export async function importTicket(
   deps: Dependencies,
   value: TicketRequest,
   by: Creator,
   signal?: AbortSignal,
   automatic?: { rule: string; id: string; actor: string; endpoint: string; updated: number; active: Rule },
+  group?: GroupImport,
+  choiceOptions?: { environment?: string; preview?: string },
 ): Promise<TicketResult> {
   const input = checkInput(() => ticketRequest(value));
   const db = book(deps);
@@ -129,6 +139,7 @@ export async function importTicket(
     (ticket.id !== pending.ticket.id ||
       ticket.author !== pending.ticket.author ||
       ticket.request !== pending.ticket.request ||
+      digest(ticket.criteria ?? []) !== digest(pending.ticket.criteria ?? []) ||
       ticket.title !== pending.ticket.title)
   )
     throw new ApplicationError(
@@ -185,23 +196,32 @@ export async function importTicket(
     if (!target) mode = 'ask';
   } else if (lookup(config.projects, input.project)?.source === 'notes') mode = 'ask';
   if (source.report) await updateIndex(db, 'reports', key, true);
-  const task = await accept(
-    deps,
-    key,
-    {
-      ...destination(request),
-      target,
-      mode,
-      title: text.title,
-      request: text.request,
-      criteria: text.criteria,
-    },
-    { kind: 'jira', ticket: source, rule, actor: ticket.author, shortened: text.shortened },
-    pending?.by ?? by,
-    signal,
-    undefined,
-    automatic?.active,
-  );
+  const task = group
+    ? await group({
+        key,
+        creator: pending?.by ?? by,
+        text,
+        backend: request.backend,
+        origin: { kind: 'jira', ticket: source, rule, actor: ticket.author, shortened: text.shortened },
+      })
+    : await accept(
+        deps,
+        key,
+        {
+          ...destination(request),
+          ...choiceOptions,
+          target,
+          mode,
+          title: text.title,
+          request: text.request,
+          criteria: text.criteria,
+        },
+        { kind: 'jira', ticket: source, rule, actor: ticket.author, shortened: text.shortened },
+        pending?.by ?? by,
+        signal,
+        undefined,
+        automatic?.active,
+      );
   await updateIndex(db, 'choice', choiceKey, false);
   return { task };
 }

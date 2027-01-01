@@ -49,9 +49,39 @@ export const show: Command = {
       return;
     }
     const detail = await service.detail(id, signal);
+    const group = detail.coordination;
+    const groupLines = [
+      ...(detail.task.member ? ['全体の依頼 ' + detail.task.member.parent] : []),
+      ...(group
+        ? [
+            '適用順 ' + group.order.join(' → '),
+            ...group.targets.map((t) =>
+              [
+                t.target,
+                t.role,
+                t.state,
+                t.status,
+                t.id,
+                t.base,
+                t.agent,
+                t.environment,
+                t.image,
+                t.after?.length ? '先行 ' + t.after.join(',') : undefined,
+                t.url,
+              ]
+                .filter(Boolean)
+                .join(' '),
+            ),
+            ...group.tests.map((t) => t.name + ' ' + (t.required ? '必須' : '任意') + ' ' + t.status),
+            ...group.blockers,
+            ...(group.next ? ['次の対象 ' + group.next] : []),
+          ]
+        : []),
+    ];
     if (!context.json && !context.remote) {
       printLines(context, [
         ...detailLines(detail, await currentConfig(context)),
+        ...groupLines,
         ...reviewLines(detail.task),
         ...sourceLines(detail),
       ]);
@@ -59,8 +89,8 @@ export const show: Command = {
     }
     printJson(context, detail);
     if (context.json) return;
-    // The JSON alone does not tell a person where to approve, or what an approval leaves open.
     const notes = [
+      ...groupLines,
       ...undecidedLines(detail.task),
       ...methodLines(detail.task),
       ...scopeLines(detail, '範囲は JSON の task.source_paths'),

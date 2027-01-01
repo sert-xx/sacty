@@ -154,7 +154,7 @@ export function Automation({
       </div>
       {inbox && project && (!registered || lookup.preview) && (
         <>
-          <ChooseTarget {...common} />
+          <ChooseTarget {...common} preview={lookup.preview} />
           {mode === 'jira' ? (
             <JiraForm key={project + ':' + chosen} {...common} />
           ) : (

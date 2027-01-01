@@ -4,7 +4,7 @@ import { setImmediate as settle } from 'node:timers/promises';
 
 import { PublicationError } from '@sacty/contracts/backend';
 import type { Project } from '@sacty/contracts/config';
-import type { Status } from '@sacty/contracts/job';
+import type { Source, Status } from '@sacty/contracts/job';
 import type { ManagerCall } from '@sacty/execution/http/messages';
 
 import { canPublish, canRead, managerAccess } from '../src/access.js';
@@ -15,7 +15,7 @@ const connected = (): boolean => true;
 const other = { ...spec, image: 'worker:other' };
 const publish: ManagerCall = { operation: 'publish', body: { publication } };
 
-function load(change: { github?: string; paths?: string[] }, image = spec.image): ManagerCall {
+function load(change: Pick<Source, 'github' | 'paths' | 'together'>, image = spec.image): ManagerCall {
   const source = { commit, github: 'example/project', paths: ['src', 'test'], files: null, ...change };
   return { operation: 'load', body: { spec: { ...spec, image, remote: true }, source } };
 }
@@ -382,4 +382,32 @@ test('a project for publishing without paths permits the whole repository and an
   // It belongs to another manager, so it permits nothing here.
   const foreign = managerAccess(config({ projects: { a: { ...whole, backends: ['second'] } } }), 'manager');
   assert.equal(canRead(foreign, 'example/project', ['src']), false);
+});
+
+test('a combined load needs read permission on every source and its exact paths', async () => {
+  const entry = { digest: 'a'.repeat(64), bytes: 1, lines: 1 };
+  const manifest = {
+    commit,
+    entries: { 'api/src/a': entry, 'web/test/a': entry, 'api/test/a': entry, 'web/src/a': entry },
+  };
+  let calls = 0;
+  const reader = service({
+    access: { projects: [project, { ...project, github: 'example/second' }], images: [] },
+    target: target({
+      load: async () => {
+        calls++;
+        return manifest;
+      },
+    }),
+  });
+  const part = { github: 'example/second', folder: 'web', commit, paths: ['src', 'test'] };
+  const combined = (item: typeof part) => load({ together: { root: 'api', others: [item] } });
+  await assert.rejects(reader.execute(combined({ ...part, paths: ['src'] }), connected), failure('access'));
+  await assert.rejects(
+    reader.execute(combined({ ...part, github: 'example/unknown' }), connected),
+    failure('access'),
+  );
+  assert.equal(calls, 0);
+  assert.deepEqual(await reader.execute(combined(part), connected), { manifest });
+  assert.equal(calls, 1);
 });

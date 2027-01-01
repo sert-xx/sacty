@@ -410,9 +410,14 @@ export const isStatus = exact<Status>(
   },
 );
 
+const companion = exact<import('@sacty/contracts/job').Companion>(
+  { folder: text, github: text, commit: text },
+  { paths: texts },
+);
+const together = exact<import('@sacty/contracts/job').Together>({ root: text, others: list(companion) }, {});
 export const isSource = exact<Source>(
   { commit: text, files: nullable(files) },
-  { github: text, paths: texts, pack: files },
+  { github: text, paths: texts, pack: files, together },
 );
 
 const entry = exact<Entry>({ digest: text, lines: integer, bytes: integer }, {});

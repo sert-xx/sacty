@@ -15,6 +15,7 @@ import {
   validateSourcePaths,
   within,
 } from './files.js';
+import { safeSource } from './paths.js';
 import { isManifest, isSource } from './wire.js';
 
 const commitPattern = /^[0-9a-f]{40}$/;
@@ -42,8 +43,27 @@ export function validateSource(value: unknown, remote: boolean): asserts value i
   if (remote) {
     const repository = validGithubId(github) && repositoryPattern.test(githubSite(github).name);
     if (files !== null || !validCommit(commit) || !repository) throw invalid;
+    if (value.together) {
+      const { root, others } = value.together;
+      if (pack || !others.length) throw invalid;
+      const folders = new Set<string>();
+      for (const item of [{ folder: root, github, commit, paths: value.paths }, ...others]) {
+        if (
+          !namePattern.test(item.folder) ||
+          !safeSource(item.folder + '/file') ||
+          folders.has(item.folder.toLowerCase()) ||
+          !validGithubId(item.github) ||
+          githubSite(item.github).host !== githubSite(github).host ||
+          !validCommit(item.commit)
+        )
+          throw invalid;
+        validateSourcePaths(item.paths);
+        folders.add(item.folder.toLowerCase());
+      }
+    }
     return;
   }
+  if (value.together) throw invalid;
   if (files === null || github !== '' || !(validCommit(commit) || validDigest(commit))) throw invalid;
   checkFiles(files);
 }
@@ -130,7 +150,12 @@ export function validateManifest(value: unknown, source: Source): asserts value 
   if (!isManifest(value)) throw invalid;
   const entries = Object.entries(value.entries);
   if (value.commit !== source.commit || entries.length > maxFiles || (value.excluded ?? 0) < 0) throw invalid;
-  const { commit, files, pack, paths = [] } = source;
+  const { commit, files, pack } = source;
+  const paths = source.together
+    ? [{ folder: source.together.root, paths: source.paths }, ...source.together.others].flatMap((item) =>
+        item.paths?.length ? item.paths.map((p) => item.folder + '/' + p) : [item.folder],
+      )
+    : (source.paths ?? []);
   const expected = index({ commit, files: files ?? {}, excluded: 0 }, pack);
   if (packDigest(value.pack) !== packDigest(expected.pack)) {
     throw new Error('スキルのファイル一覧が一致しません');

@@ -5,6 +5,7 @@ import { orchestrated } from '@sacty/domain/task';
 
 import { ApplicationError, checkInput } from '../errors.js';
 import type { Settings } from '../ports.js';
+import { confirmLinked } from '../bundles/fence.js';
 import { confirmedVersion, confirmSources } from '../release.js';
 import { requireSeparate } from '../separation.js';
 import type { Dependencies } from '../service.js';
@@ -57,6 +58,7 @@ export async function accept(
   settings: Settings,
   signal?: AbortSignal,
 ): Promise<Outcome> {
+  await confirmLinked(deps, task, signal);
   requireSeparate(await confirmedVersion(deps, task, signal), task, pinned, settings);
   next.state = 'approved';
   return { detail: '検証済みの差分を承認しました' };

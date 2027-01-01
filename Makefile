@@ -145,6 +145,7 @@ ui-test: demo-setup web-tools
 	node .tools/web/smoke.mjs
 	node .tools/web/development.mjs
 	node .tools/web/automation.mjs
+	node .tools/web/bundles.mjs
 
 # A person answers, sends back, approves again and applies the patch. The agent
 # is synthetic and nothing is published.

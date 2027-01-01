@@ -225,6 +225,26 @@ function openCode({ pull_posts: posts, standing, task }: OpenDetail): OpenCode {
 export function openPull(detail: OpenDetail): OpenPull | null {
   if (pullPhase(detail.task) !== 'open') return null;
   const code = openCode(detail);
+  if (
+    detail.task.member &&
+    (code === 'pull_ready' ||
+      (detail.standing?.code === 'pull_attention' &&
+        code === 'posts_unconfirmed' &&
+        !hasUnjudged(detail.pull_posts)))
+  ) {
+    return {
+      code: 'pull_attention',
+      tone: 'active',
+      label: read(text('親依頼で確認', 'Check parent task')),
+      title: read(text('この PR は複数の変更の一つです', 'This PR is part of a set of changes')),
+      body: read(
+        text(
+          'GitHub の投稿と CI を確認し、親依頼で必須の組み合わせ検証と適用順を確認するまで、マージを待ってください。',
+          'Check comments and CI on GitHub. Wait to merge until you have checked the required combined tests and rollout order in the parent task.',
+        ),
+      ),
+    };
+  }
   const { body, label, revised, title, tone } = OPEN_PULLS[code];
   // 自動で直し始める間は、人の対応が要るように目立たせない。
   const starts = code === 'pull_fix' && detail.standing?.group === 'active';

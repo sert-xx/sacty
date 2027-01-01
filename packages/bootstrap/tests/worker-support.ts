@@ -108,14 +108,14 @@ export function createWorker() {
     const result = results.get(id);
     const instance = runtime ? { instance: runtime } : {};
     if (result === undefined)
-      return environments.has(id) ? { id, phase: 'ready', ...instance } : { id, phase: 'missing' };
+      return environments.has(runtime ?? id) ? { id, phase: 'ready', ...instance } : { id, phase: 'missing' };
     return stage === worker.held
       ? { id, phase: 'running', ...instance }
       : { id, phase: 'finished', result, ...instance };
   };
   const backend: Backend = {
-    ensure: async ({ id }) => {
-      environments.add(id);
+    ensure: async ({ id, runtime }) => {
+      environments.add(runtime ?? id);
     },
     inspect: async (spec) => status(spec),
     submit: async (spec, request) => {
@@ -123,8 +123,8 @@ export function createWorker() {
       results.set(spec.id, { ...reply(spec.stage, worker.stock, request), ...worker.answer?.(request) });
       return status(spec);
     },
-    remove: async ({ id }) => {
-      environments.delete(id);
+    remove: async ({ id, runtime }) => {
+      environments.delete(runtime ?? id);
       results.delete(id);
     },
   };

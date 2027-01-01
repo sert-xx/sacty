@@ -1,3 +1,4 @@
+import { bundles } from './bundles/approval.js';
 import { createAutomation } from './automation/service.js';
 import { reviewIntake } from './reviews/intake.js';
 import { reviewPosting } from './reviews/post.js';
@@ -21,6 +22,7 @@ export function createService(ports: Ports): ConsoleService {
   const { develop, confirmDevelopment } = createDevelopment(deps);
   return {
     develop,
+    ...bundles(deps),
     ...reviewIntake(deps),
     ...reviewPosting(deps),
     ...repairs(deps),

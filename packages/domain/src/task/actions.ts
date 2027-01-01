@@ -11,6 +11,28 @@ import { criteria, orchestrated } from './version.js';
  * use this answer. An action can still fail on evidence outside of the task.
  */
 export function actions(task: Task): ActionKind[] {
+  if (task.bundle) {
+    if (task.bundle.stopping) return task.state === 'blocked' && task.active ? ['cleanup'] : [];
+    if (task.state === 'coordinating' || task.bundle.pending) return ['cancel'];
+    return ordinaryActions(task).filter((kind) =>
+      ['revise', 'pause', 'resume', 'retry', 'cleanup', 'cancel', 'answer'].includes(kind),
+    );
+  }
+  if (task.member) {
+    if (task.group_stopped) {
+      if (task.state === 'publishing') return ['reconcile'];
+      return task.state === 'blocked' && task.active ? ['cleanup'] : [];
+    }
+    if (task.member.role === 'reference')
+      return ordinaryActions(task).filter((kind) =>
+        ['pause', 'resume', 'retry', 'cleanup', 'answer'].includes(kind),
+      );
+    return ordinaryActions(task).filter(
+      (kind) =>
+        !['approve', 'replan', 'redirect', 'cancel'].includes(kind) &&
+        (task.state !== 'proposal' || kind === 'cleanup'),
+    );
+  }
   if (task.repair_pull?.confirmed && task.repair_pull.writable) return [];
   if (task.external_review)
     return ordinaryActions(task).filter((kind) =>
@@ -100,6 +122,8 @@ export function isRefused({ state, problem }: Task): boolean {
 
 function actionsByState(task: Task): ActionKind[] {
   switch (task.state) {
+    case 'coordinating':
+      return [];
     case 'queued':
     case 'running':
       return ['pause', 'cancel'];

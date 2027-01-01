@@ -43,9 +43,9 @@ If you submit an issue, the bulleted list under its heading "Acceptance criteria
 
 You choose a repository in projects that are registered by Git URL.
 
-- A task can have only one repository. If a change spans several repositories, submit a separate task for each.
+- [Multiple repositories](../bundles.en.md) groups change targets and references in one project. After approval of a shared plan, implementation respects prerequisites and checks run on individual and combined versions. In PR mode, all PRs must be confirmed merged.
 - Research and planning read code only if you choose a repository. Otherwise they use your text, the project rules and the attached material.
-- Development, inspections and environment checks need exactly one. If only one is registered, you can leave it out. If there are several, Sacty asks you to choose and never picks one itself.
+- Ordinary development, inspections and environment checks need exactly one. If only one is registered, you can leave it out. If there are several, Sacty asks you to choose and never picks one itself.
 - If other repositories are unusable and only one is left, Sacty does not pick that one automatically either.
 - An issue from a different repository than the chosen one is refused.
 

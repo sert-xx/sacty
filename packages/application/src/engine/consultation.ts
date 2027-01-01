@@ -1,3 +1,4 @@
+import { confirmLinked } from '../bundles/fence.js';
 import { reviewInput, reviewPatch } from '@sacty/domain/reviews/assessment';
 import { reviewPacket } from '../reviews/round.js';
 import type { Instructions } from '@sacty/contracts/job';
@@ -22,6 +23,7 @@ export async function consultationInput(
   signal?: AbortSignal,
 ): Promise<{ input: Instructions; sources: Sources }> {
   const mode = consultationMode(task);
+  await confirmLinked(deps, task, signal);
   const sources = await checkSources(deps, task, signal);
   const input: Instructions = {
     ...statement(task),

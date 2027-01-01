@@ -167,7 +167,7 @@ export class Runtime implements Service {
   async #fetch(source: Source, token: string): Promise<Reply> {
     let snapshot: Snapshot;
     try {
-      snapshot = await this.#read(source, token);
+      snapshot = source.together ? await this.#combined(source, token) : await this.#read(source, token);
     } catch {
       // The reason can quote the login.
       return { error: 'source' };
@@ -182,6 +182,24 @@ export class Runtime implements Service {
     } catch {
       return invalid;
     }
+  }
+
+  /** Same origin credential, one pinned commit per folder. No checkout goes back to Control. */
+  async #combined(source: Source, token: string): Promise<Snapshot> {
+    if (!source.together || !source.github) throw new Error('invalid');
+    const { root, others } = source.together;
+    const files: Files = {};
+    const reserved_dirs: Record<string, true> = {};
+    let excluded = 0;
+    const first = { folder: root, github: source.github, commit: source.commit, paths: source.paths };
+    for (const { folder, ...input } of [first, ...others]) {
+      const part = await this.#read({ ...input, files: null }, token);
+      if (part.commit !== input.commit) throw new Error('source');
+      for (const [path, file] of Object.entries(part.files)) files[folder + '/' + path] = file;
+      for (const path of Object.keys(part.reserved_dirs ?? {})) reserved_dirs[folder + '/' + path] = true;
+      excluded += part.excluded;
+    }
+    return { commit: source.commit, files, reserved_dirs, excluded };
   }
 
   async #read({ commit, github = '', paths = [], files }: Source, token: string): Promise<Snapshot> {

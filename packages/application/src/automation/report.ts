@@ -4,11 +4,12 @@ import { newId } from '@sacty/contracts/digest';
 import { isStoreError } from '@sacty/contracts/store';
 import { ApplicationError, callPort } from '../errors.js';
 import type { Dependencies } from '../service.js';
+import { membersOf } from '../bundles/read.js';
 import { book, updateIndex } from './registry.js';
 import { completed, finished } from './requests.js';
 import { refreshTicket } from './tickets.js';
 
-function summary(task: Task, marker: string): string {
+function summary(task: Task, marker: string, links: string[]): string {
   const clean = (line: string) =>
     line
       .replace(/[<>{}[\]@!*_|\\]/g, ' ')
@@ -20,6 +21,7 @@ function summary(task: Task, marker: string): string {
     clean(task.candidate?.summary ?? task.outputs?.at(-1)?.title ?? '成果を確認できます'),
     'Sacty #' + task.id,
     task.published_url,
+    ...links,
     '[Sacty result ' + marker + ']',
   ]
     .filter(Boolean)
@@ -42,7 +44,15 @@ export async function report(
   const before = task.jira_report;
   if (before?.status === 'sent' || (!by && before?.status === 'refused')) return task;
   const key = before?.key ?? newId();
-  const message = before?.message ?? summary(task, key);
+  const links =
+    task.bundle && !before
+      ? (await membersOf(deps, task)).flatMap(({ task: member }) =>
+          member.member?.role === 'change' && member.pr_status === 'merged' && member.published_url
+            ? [member.input.target + ' · ' + member.published_url]
+            : [],
+        )
+      : [];
+  const message = before?.message ?? summary(task, key, links);
   const confirmed = async (intent: Report, detail: string) => {
     stored = await deps.tasks.save(
       stored,

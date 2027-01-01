@@ -16,6 +16,7 @@ import type {
 } from '../src/service.js';
 
 type Parts = [
+  import('@sacty/contracts/bundles').BundleOperations,
   Automation,
   ReviewOperations,
   Intake,

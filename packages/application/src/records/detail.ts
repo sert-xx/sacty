@@ -17,6 +17,7 @@ import {
 
 import { developmentKind } from '@sacty/domain/task/development';
 
+import { view as bundleView } from '../bundles/read.js';
 import { currentRisk } from '@sacty/domain/reviews/risk';
 import { reviewPacket } from '../reviews/round.js';
 import { decisionNotice } from '../decision-source.js';
@@ -47,6 +48,7 @@ export async function readDetail(
   const detail = compact<Detail>({
     task,
     history,
+    coordination: await bundleView(deps, task),
     actions: actions(task),
     develop: developmentKind(task),
     standing: standingOf(task, deps.now()),

@@ -431,3 +431,38 @@ test('does not serve with invalid settings or without a way to find leftovers', 
   if (process.platform === 'linux') return;
   await assert.rejects(serveRuntime(options, { path, seconds: 60, signal }), /Linux/);
 });
+
+test('a combined checkout validates all folders and hosts before fetching either pinned version', async () => {
+  const secondBase = 'd'.repeat(40);
+  const calls: string[] = [];
+  const { send } = setup({
+    origin: 'github-stdin',
+    fetchSnapshot: async (github, commit, paths, key) => {
+      assert.equal(key, token);
+      calls.push(github);
+      assert.deepEqual(paths, ['src']);
+      assert.equal(commit, github === 'test/example' ? remote.commit : secondBase);
+      return { commit, files: { 'src/save.mjs': file(github) }, excluded: 1 };
+    },
+  });
+  const secondPart = { github: 'test/second', folder: 'web', paths: ['src'], commit: secondBase };
+  const pair = (part: typeof secondPart) => ({
+    source: { ...remote, paths: ['src'], together: { root: 'api', others: [part] } },
+    bootstrap,
+  });
+  for (const changes of [
+    { github: 'git.example.invalid/test/second' },
+    { folder: '../web' },
+    { folder: 'Api' },
+    { commit: 'main' },
+  ]) {
+    assert.deepEqual(await send(first, pair({ ...secondPart, ...changes })), { error: 'invalid' });
+  }
+  assert.equal(calls.length, 0);
+  const reply = await send(first, pair(secondPart));
+  assert.deepEqual(calls, ['test/example', 'test/second']);
+  assert.equal(reply.manifest?.excluded, 2);
+  assert.deepEqual(Object.keys(reply.manifest?.entries ?? {}).sort(), ['api/src/save.mjs', 'web/src/save.mjs']);
+  assert.equal(JSON.stringify(reply).includes(token), false);
+  assert.equal(JSON.stringify(reply).includes('test/second'), false);
+});

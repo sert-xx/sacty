@@ -78,6 +78,7 @@ function rowOf(task: Task, now: number): TaskRow {
   const row: TaskRow = {
     id: task.id,
     title: input.title,
+    ...(task.bundle && { targets: task.bundle.members.map((m) => m.target) }),
     project: input.project,
     issue: input.issue ?? 0,
     stage: task.stage,

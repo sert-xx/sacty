@@ -1,3 +1,4 @@
+import { cancelBundle } from './bundles/cancel.js';
 import { validateAction } from '@sacty/domain/input';
 import { actions } from '@sacty/domain/task';
 
@@ -39,6 +40,7 @@ export function createDecisions(deps: DecisionDependencies): Decisions {
           throw new ApplicationError('scope', task.development.conditions.implementation_stop);
         throw new ApplicationError('action');
       }
+      if (task.bundle && action.kind === 'cancel') return cancelBundle(deps, stored, by);
       if (action.kind === 'publish' || action.kind === 'reconcile') {
         if (task.state !== 'published') return publish(deps, stored, by, signal);
         return (await followUp(deps, stored, by, signal)).task;

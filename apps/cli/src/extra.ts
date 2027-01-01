@@ -1,3 +1,4 @@
+import { bundleCommands } from './extra/bundles.js';
 import { automationCommands } from './extra/automation.js';
 import { reviewCommands } from './extra/reviews.js';
 import { HelpRequest } from './extra/arguments.js';
@@ -17,6 +18,7 @@ const commands: ReadonlyMap<string, Command> = new Map<string, Command>([
   ['develop', develop],
   ...reviewCommands,
   ...automationCommands,
+  ...bundleCommands,
   ['knowledge', knowledge],
   ['context-edit', contextEdit],
   ['page-preview', pagePreview],

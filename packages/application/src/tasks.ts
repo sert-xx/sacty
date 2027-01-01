@@ -200,6 +200,9 @@ function identity(task: Task, binding = false): string {
     project,
     issue,
     requested_paths: task.requested_paths,
+    member: task.member,
+    members: task.bundle?.members,
+    combinations: task.bundle?.combinations,
   };
   if (binding) {
     const { title, request, from, criteria, mode, lenses } = input;

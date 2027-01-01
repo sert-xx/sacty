@@ -48,6 +48,7 @@ export function nameOf(names: Names, key: string | undefined, fallback = ''): st
 }
 
 export const STATES = labels<TaskState>({
+  coordinating: { label: text('複数対象を調整中', 'Coordinating repositories'), tone: 'active' },
   delivered: { label: text('成果あり', 'Result available'), tone: 'good' },
   queued: { label: text('待機中', 'Queued'), tone: 'idle' },
   running: { label: text('進行中', 'In progress'), tone: 'active' },
