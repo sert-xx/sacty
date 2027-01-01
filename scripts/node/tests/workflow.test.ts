@@ -28,11 +28,30 @@ test('継続検査は main 宛ての変更を最初に失敗させ、タグや�
 });
 
 test('継続検査は、変更のたびに配布物を作り、候補では受け取った側の手順も確かめる', () => {
-  assert.match(workflow, /^ {6}- run: make dist dist-check$/m);
-  assert.match(
-    workflow,
-    /^ *make dist dist-check dist-demo-test\n *tar .*-source\.tar\.gz .*\n *cd .*\n *make check dist dist-check$/m,
+  const marker = workflow.indexOf("      - if: github.event_name == 'workflow_dispatch'");
+  assert.ok(marker > 0);
+  const regular = workflow.slice(0, marker);
+  assert.match(regular, /^ {6}- run: make ci$/m);
+  assert.doesNotMatch(regular, /\bdocker\b|make (?:ui|review-cycle|learning|local)-test/);
+  const dryRun = (goal: string) =>
+    execFileSync('make', ['-n', goal, 'ARCH=amd64'], { cwd: root, encoding: 'utf8' });
+  const ci = dryRun('ci');
+  assert.match(ci, /npm run check/);
+  assert.match(ci, /node --test .*review\.test\.mjs .*smoke\.test\.mjs/);
+  assert.match(ci, /scripts\/release\/pack\.ts/);
+  assert.doesNotMatch(
+    ci,
+    /^docker |^npm run build|test-review-cycle\.sh|test-learning\.sh|scripts\/release\/check\.ts/m,
   );
+  assert.match(
+    workflow.slice(marker),
+    /^ *make dist-demo-test\n +folder=.*\n +mkdir .*\n +tar .*-source\.tar\.gz .*\n +cd .*\n +make dist\n +node --import tsx --test scripts\/contract\/tests\/manager\.test\.ts$/m,
+  );
+  const local = dryRun('local-test');
+  assert.match(local, /node \.tools\/web\/smoke\.mjs/);
+  assert.match(local, /sh scripts\/test-review-cycle\.sh/);
+  assert.match(local, /sh scripts\/test-learning\.sh/);
+  assert.equal(local.match(/sh scripts\/demo\.sh check/g)?.length, 1);
   // 浅い場所では、展開先の下に作ったソケットのパスが上限を超えることに気付けない。
   const [, folder = ''] = /^ *folder="\$RUNNER_TEMP\/(.+)"$/m.exec(workflow) ?? [];
   assert.ok(Buffer.byteLength(folder) > 103, folder);
@@ -50,11 +69,6 @@ test('継続検査が呼び出す Make のターゲットとファイルがあ�
   const files = workflow.match(/(?:scripts|examples|docker|\.tools)\/[\w./*-]+/g) ?? [];
   assert.ok(files.length > 0);
   for (const file of files) assert.ok(globSync(file, { cwd: root }).length > 0, file);
-});
-
-test('継続検査は make check に含まれる試験を繰り返さない', () => {
-  assert.match(workflow, /run: make check$/m);
-  assert.doesNotMatch(workflow, /scripts\/(\S+\.test\.ts|oidc\/test\.sh|test-images\.sh)/);
 });
 
 test('ログインの試験は、使うイメージをすべて取得し、組み立てた制御プロセスまで確かめる', () => {

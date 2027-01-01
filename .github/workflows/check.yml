@@ -14,12 +14,16 @@ on:
 permissions:
   contents: read
 
+# A newer PR head supersedes the old one. Candidate checks remain independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  # Every pull request, starting with the steps that need no container.
+  # Every pull request. Only an explicitly selected candidate needs containers.
   checks:
     runs-on: ubuntu-24.04
-    # Most of this is make ui-test, which covers Japanese and English.
-    timeout-minutes: 55
+    timeout-minutes: 20
     steps:
       # Sacty v1 is updated with git pull origin main. With v2 on main, that would
       # replace v1 without a question.
@@ -38,22 +42,25 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             .tools/web/package-lock.json
-      # This includes the tests of every script and of the OIDC example.
-      - run: make check
-      # Build both archives and check them. They are not kept or published.
-      - run: make dist dist-check
-      - run: make web-check
-      - run: node --test .tools/web/review.test.mjs .tools/web/smoke.test.mjs
-      - run: make ui-test
-      - run: make review-cycle-test
-      - run: make learning-test
+      - run: make ci
+      # Use the exact archive just checked. Repack the extracted source in a
+      # long path, without running the full test suite a second time.
+      - if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/v2-candidate'
+        run: |
+          make dist-demo-test
+          folder="$RUNNER_TEMP/ソケットのパスの上限より深い場所に/ソースの配布物だけを展開した利用者の検査"
+          mkdir -p "$folder"
+          tar -xzf dist/sacty-v2-*-source.tar.gz -C "$folder"
+          cd "$folder"/sacty-v2-*-source
+          make dist
+          # This contract opens a Unix socket. Its path must fit even here.
+          node --import tsx --test scripts/contract/tests/manager.test.ts
 
   # Slow tests, started by a person for a release candidate. Images, databases and
   # the cluster stay on the runner and end with it. Nothing is pushed.
   extended:
     name: extended (${{ matrix.name }})
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/v2-candidate'
-    needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -70,17 +77,6 @@ jobs:
             run: |
               docker pull --quiet node:24-bookworm-slim
               make proxy-console-test proxy-kubernetes-test
-          # The first use from the ready archive alone. Then a recipient of the
-          # source, who has no Git history, checks it and packs it again. The
-          # folder is deeper than the longest path of a Unix socket.
-          - name: distribution
-            run: |
-              folder="$RUNNER_TEMP/ソケットのパスの上限より深い場所に/ソースの配布物だけを展開した利用者の検査"
-              mkdir -p "$folder"
-              make dist dist-check dist-demo-test
-              tar -xzf dist/sacty-v2-*-source.tar.gz -C "$folder"
-              cd "$folder"/sacty-v2-*-source
-              make check dist dist-check
           - name: databases
             run: make storage-test socket-test
           - name: images

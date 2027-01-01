@@ -726,6 +726,17 @@ test('AI の質問を要求の根拠にせず、指摘がない入力には読�
   assert.ok(!lensJob(pack, 'C-1', snapshot()).prompt.includes(feedbackGuide));
 });
 
+test('レビューの入力に予約名があれば PR を読まない', async () => {
+  const read = () => {
+    throw new Error('reached');
+  };
+  const attempt = (path) => reviewPR({ url: 'https://github.com/example/stock/pull/1', include: [path], read });
+  for (const path of ['.git/config', '.sacty/a.yaml', 'app/.Sacty-V2/a.md']) {
+    await assert.rejects(attempt(path), { message: 'unsupported_path' });
+  }
+  await assert.rejects(attempt('docs/.sacty-notes/a.md'), { message: 'reached' });
+});
+
 test('PR のファイル一覧に予約名があれば、差分を読まず担当にも送らない', async () => {
   const attempt = async (path, message) => {
     const files = ['src/stock.mjs', path].map((name) => ({ path: name, additions: 1, deletions: 1 }));

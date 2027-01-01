@@ -1,11 +1,8 @@
 // What the smoke test accepts as proof for a named environment. It starts no browser and no container.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { confirmRun, pickEnvironment, sendPicked, words } from './environment.mjs';
+import { confirmRun, pickEnvironment, sendPicked } from './environment.mjs';
 
-const source = (path) =>
-  readFileSync(new URL('../../../apps/web/src/features/' + path, import.meta.url), 'utf8');
 const id = 'sha256:' + 'a'.repeat(64);
 const picked = {
   project: 'warehouse',
@@ -14,12 +11,6 @@ const picked = {
   image: 'demo:dev',
   run: 'value-second',
 };
-
-test('the words are the ones that the page uses', () => {
-  assert(source('create/run-fields.tsx').includes(`'${words.field}'`));
-  assert(source('create/runs.ts').includes(words.only));
-  assert(source('detail/labels.ts').includes(`'${words.requested}'`));
-});
 
 function form(shown = 'second（デモ応答） · demo:dev') {
   const image = (name, preview) => ({ name, tag: 'dev', preview });

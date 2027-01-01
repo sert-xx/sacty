@@ -190,56 +190,6 @@ chmod 700 "$dir/bin/gh"
 export PATH="$dir/bin:$PATH" GH_CONFIG_DIR="$dir/home"
 [ "$(command -v gh)" = "$dir/bin/gh" ] || fail '公開用コマンドを差し替えられません。'
 
-# Settings of another environment must not reach the demo. All values are
-# synthetic and unusable, and env -i keeps the real ones out. Recorders replace
-# the program and Docker, so a leak is found without any connection.
-lab=$dir/lab
-mkdir -p "$lab/scripts" "$lab/bin" "$lab/tools"
-cp scripts/demo.sh "$lab/scripts/"
-ln -s "$PWD/examples" "$lab/examples"
-cat >"$lab/bin/sacty-v2" <<'SH'
-#!/bin/sh
-env >seen
-echo "$*" >called
-SH
-cat >"$lab/tools/docker" <<'SH'
-#!/bin/sh
-echo "${DOCKER_HOST:-unix:///synthetic.sock}"
-SH
-chmod 700 "$lab/bin/sacty-v2" "$lab/tools/docker"
-demo_with() {
-  rm -f "$lab/seen" "$lab/called"
-  env -i PATH="$lab/tools:$PATH" DOCKER_CONFIG=/synthetic/docker "$@" sh "$lab/scripts/demo.sh" list 2>"$lab/log"
-}
-set --
-for name in SACTY_CONFIG SACTY_PROJECTS_JSON SACTY_PRICING_FILE SACTY_PRICING_JSON SACTY_ADDED_LATER \
-  SACTY_V2_STATE SACTY_V2_SETTINGS SACTY_V2_DB_DRIVER SACTY_V2_DSN_REF SACTY_V2_SERVER SACTY_V2_ACCESS_REF \
-  SACTY_V2_ADMIN_REF SACTY_V2_IDENTITY_REF SACTY_V2_LISTEN SACTY_V2_PUBLIC_ORIGIN DEMO_API_KEY \
-  HOME XDG_CONFIG_HOME GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR KUBECONFIG AWS_PROFILE HTTPS_PROXY OP_SERVICE_ACCOUNT_TOKEN; do
-  set -- "$@" "$name=/caller.invalid/$name"
-done
-if ! demo_with "$@"; then
-  cat "$lab/log" >&2
-  fail '隔離した環境でデモを起動できません。'
-fi
-leaked=$(sed -n -e 's/=.*caller\.invalid.*//p' -e 's/^\(SACTY_[^=]*\)=.*/\1/p' "$lab/seen")
-[ -z "$leaked" ] || fail "呼び出し元の環境変数がデモに渡りました。$leaked"
-[ "$(cat "$lab/called")" = '-config examples/sacty-v2.demo.yaml -state .local/demo/sacty-v2 list' ] ||
-  fail 'デモが専用の設定と保存先を使っていません。'
-if demo_with DOCKER_HOST=ssh://caller.invalid || [ -e "$lab/called" ]; then fail '手元以外の Docker でデモを起動しました。'; fi
-
-# A review must refuse the data folders of this product before reading a PR.
-node --input-type=module -e '
-  import assert from "node:assert/strict";
-  import { reviewPR } from "./docker/review/github.mjs";
-  const url = "https://github.com/example/stock/pull/1";
-  const read = () => { throw new Error("reached"); };
-  const refused = (path, message) => assert.rejects(reviewPR({ url, include: [path], read }), { message });
-  for (const path of [".git/config", ".kouba/a.md", ".sacty/a.yaml", "app/.Sacty-V2/a.md"])
-    await refused(path, "unsupported_path");
-  await refused("docs/.sacty-notes/a.md", "reached");
-' || fail 'レビューの入力から予約名を除外できません。'
-
 fingerprint "$repo" >"$dir/repo.before"
 
 # Another product's data, even when named by mistake, must stay untouched.

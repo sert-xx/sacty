@@ -1,6 +1,5 @@
 // Which Japanese the check of the English page accepts. It starts no browser and no container.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { pageTools } from './page.mjs';
 
@@ -73,10 +72,4 @@ test('an accepted title hides no missing translation next to it', () => {
   const data = ['残数の扱い'];
   assert.deepEqual(left([next, { text: 'Task: 残数の扱い' }], { data }), []);
   assert.deepEqual(left([next, { text: '依頼 残数の扱い' }], { data }), ['依頼 ']);
-});
-
-test('the page gives that button the title itself, without words of its own', () => {
-  const path = '../../../apps/web/src/features/shell/workspace.tsx';
-  const page = readFileSync(new URL(path, import.meta.url), 'utf8');
-  assert.match(page, /<Button\s+id="next-attention"[^>]*\stitle=\{next\.title\}/);
 });

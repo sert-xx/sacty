@@ -12,7 +12,7 @@ WEB_JS = docker/*.mjs docker/review/*.mjs examples/manager/*.mjs examples/stock/
 WEB_SOURCES = $(WEB_JS) .tools/web/package.json
 
 .PHONY: build worker image images demo-image contract-image service-image service-test-image demo-setup demo fmt \
-	check test images-script-test oidc-script-test web-tools web-check ui-test review-cycle-test learning-test \
+	check quality ci test images-script-test oidc-script-test web-tools web-check local-test ui-test review-cycle-test learning-test \
 	integration publisher-test discovery-test manager-test container-test handover-test storage-test socket-test \
 	npm-image-test dist dist-check dist-demo-test proxy-test proxy-docker-test proxy-kubernetes-test proxy-console-test
 
@@ -89,17 +89,23 @@ proxy-console-test: demo-setup web-tools
 proxy-kubernetes-test: worker
 	sh scripts/credential-proxy/demo/check.sh kind
 
-# None of these three needs a Docker daemon.
+# The script tests use stand-ins and need no Docker daemon.
 images-script-test:
 	sh scripts/test-images.sh
 
 oidc-script-test:
 	sh scripts/oidc/test.sh
 
-check: images-script-test oidc-script-test $(MODULES)
+quality: images-script-test oidc-script-test $(MODULES)
 	$(NPM) run check
+
+# Local edits are built as they are. CI builds and checks the committed source
+# once, inside dist, including the programs from the ready-to-use archive.
+check: quality
 	$(NPM) run build
 	$(NPM) run verify:bundle
+
+ci: quality web-check dist
 
 storage-test: demo-setup
 	sh scripts/test-storage.sh
@@ -143,6 +149,10 @@ web-tools: .tools/web/node_modules/.installed
 web-check: web-tools
 	$(WEB_BIN)/prettier --check $(WEB_SOURCES)
 	$(WEB_BIN)/eslint --max-warnings=0 --config .tools/web/eslint.config.mjs $(WEB_JS)
+	node --test .tools/web/review.test.mjs .tools/web/smoke.test.mjs
+
+# Run all three with one build and a single setup of the demo.
+local-test: ui-test review-cycle-test learning-test
 
 ui-test: demo-setup web-tools
 	node .tools/web/smoke.mjs

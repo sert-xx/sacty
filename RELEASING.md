@@ -17,7 +17,7 @@ Sacty v2 の候補と正式版を、v1 の利用者に影響を与えずに公�
 1. 版を `package.json`、`package-lock.json`、`apps/cli/src/usage.ts`、`apps/cli/tests/program.test.ts`、`README.md`、`README.en.md` でそろえる。
 2. README の公開状態の説明を、公開した後に読んでも正しい文にする。配布物に入るため、後から直せない。
 3. `v2` への PR をマージし、`checks` の成功を確かめる。
-4. 同じコミットで、時間のかかる試験（`extended`）も動かす。手動起動が使えない場合は、検査用の `v2-candidate` を作成するか、同じ履歴の先に進める。すでに同じ版なら既存の実行を確認する。履歴が分かれていたら、上書きせず管理者に確認する。
+4. 同じコミットで、配布物からの再開とソースの再ビルド、実行環境別の試験（`extended`）も動かす。手動起動が使えない場合は、検査用の `v2-candidate` を作成するか、同じ履歴の先に進める。すでに同じ版なら既存の実行を確認する。履歴が分かれていたら、上書きせず管理者に確認する。
 
 ```sh
 git fetch origin
@@ -25,15 +25,18 @@ COMMIT=$(git rev-parse origin/v2)
 git push origin "$COMMIT:refs/heads/v2-candidate"
 ```
 
+通常の PR は `make ci` までです。候補は `checks` と `extended` の全ジョブが成功したことを確認します。ソース配布物は深いディレクトリに展開して作り直し、Unix ソケットを使う Manager の接続も試します。
+
 失敗と、飛ばされた試験の名前を記録します。CI は Linux だけで動き、実際の AI、GitHub への投稿、クラウドは試しません。別に確かめた範囲と、確かめていない範囲を分けておきます。
 
 ## 2. 配布物を作る
 
-検査に合格したコミットだけを取り出し、同じシェルで続けます。
+検査に合格したコミットだけを取り出し、同じシェルで続けます。手元の Docker で画面の実操作と完了後の学習を試します。レビュー後の修正と再承認は `dist-demo-test` で配布物から確認します。
 
 ```sh
 git worktree add --detach ../sacty-v2-release "$COMMIT"
 cd ../sacty-v2-release
+make ui-test learning-test
 make dist dist-check
 make dist-demo-test   # Docker と jq が必要
 echo "$COMMIT"
@@ -52,7 +55,7 @@ echo "$COMMIT"
 | [v1 と並べて試す手順](docs/coexist-v1.md) | v1 の設定と DB を使わせず、戻す手順がある |
 | `THIRD_PARTY_NOTICES.txt` と依存の変更 | 追加された部品と利用条件を受け入れられる |
 | `.github/` と `scripts/release/` の変更 | CI に、書き込み権限、秘密、自動公開が加わっていない |
-| 検査の結果 | 失敗がなく、飛ばされた試験の理由を説明できる |
+| 検査の結果 | 同じコミットで CI と手元の画面・学習試験に合格した。実行した OS と、試験内で省かれた項目・理由を記録した |
 | リリースの説明文（`../NOTES.md` に用意する） | 候補か正式版か、v1 はそのまま使えること、確かめていない範囲を書いた |
 
 一つでも判断できなければ公開しません。
