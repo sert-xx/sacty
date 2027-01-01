@@ -37,6 +37,19 @@ test('宣言した依存と領域内の参照を認める', async (t) => {
   assert.deepEqual(found, []);
 });
 
+test('ルートの版を読む CLI の入口に限り、製品のメタデータを参照できる', async (t) => {
+  const version = "import release from '../../../package.json' with { type: 'json' };";
+  const found = await violations(t, {
+    'apps/cli/package.json': manifest('@sacty/cli'),
+    'apps/cli/src/usage.ts': version + "import '../../../scripts/node/build.js';",
+    'apps/cli/src/other.ts': version,
+  });
+  assert.deepEqual(found.sort(), [
+    'apps/cli/src/other.ts: ../../../package.json は、ほかの領域を相対パスで参照しています',
+    'apps/cli/src/usage.ts: ../../../scripts/node/build.js は、ほかの領域を相対パスで参照しています',
+  ]);
+});
+
 test('ほかの領域への相対参照と、宣言のない依存を示す', async (t) => {
   const found = await violations(t, {
     'packages/contracts/package.json': manifest('@sacty/contracts'),

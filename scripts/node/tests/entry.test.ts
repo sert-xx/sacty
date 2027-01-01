@@ -29,17 +29,13 @@ test('日本語と英語の入口は、同じコマンドを同じ順に案内�
   assert.deepEqual(commands(english), commands(japanese));
 });
 
-test('入口が案内する make の対象、スクリプト、版がある', () => {
+test('入口が案内する make の対象とスクリプトがある', () => {
   const text = commands(japanese).join('\n');
   const targets = capture(text, /^make ([a-z-]+)/gm);
   const scripts = capture(text, /(scripts\/\S+\.sh)/g);
   assert.ok(targets.length > 0 && scripts.length > 0);
   for (const target of targets) assert.match(read('Makefile'), new RegExp(`^${target}:`, 'm'));
   for (const script of scripts) assert.ok(existsSync(path.join(root, script)), script);
-
-  const { version } = JSON.parse(read('package.json')) as { version: string };
-  const packages = capture(text, /sacty-v2-(\d\S*?)(?:\.tar\.gz)?$/gm);
-  assert.deepEqual([...new Set(packages)], [version]);
 });
 
 test('入口の設定は、試験で読み込んでいる記入例に一致する', () => {

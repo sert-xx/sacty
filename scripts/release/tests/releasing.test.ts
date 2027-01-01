@@ -54,12 +54,11 @@ test('公開の手順が使う make の対象とスクリプトがある', () =>
   for (const script of scripts) assert.ok(existsSync(path.join(root, script)), script);
 });
 
-test('公開の手順が挙げるファイルに、今の版が書いてある', () => {
+test('配布物の版とロックファイルのルートの版が一致する', () => {
   const { version } = JSON.parse(read('package.json')) as { version: string };
-  const [line = ''] = capture(releasing, /^1\. (版を .*)$/gm);
-  const files = capture(line, /`([^`]+)`/g);
-  assert.ok(files.length > 0);
-  for (const file of files) assert.ok(read(file).includes(version), file);
+  const lock = JSON.parse(read('package-lock.json'));
+  assert.equal(lock.version, version);
+  assert.equal(lock.packages[''].version, version);
 });
 
 test('保守者と貢献者の資料は、ソースにだけ入れ、リンク先がある', () => {

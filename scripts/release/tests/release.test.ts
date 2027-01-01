@@ -29,7 +29,7 @@ import {
 import { readSource } from '../origin.js';
 import { checkPaths, checkPrograms, verifyArchives } from '../verify.js';
 
-const origin: Origin = { version: '2.0.0-rc.1', commit: 'a'.repeat(40), committed: 1_700_000_000 };
+const origin: Origin = { version: '0.0.0-test.1', commit: 'a'.repeat(40), committed: 1_700_000_000 };
 
 async function temporary(t: TestContext): Promise<string> {
   const directory = await mkdtemp(path.join(tmpdir(), 'sacty-release-test-'));
@@ -282,7 +282,7 @@ test('そろった配布物を展開して、すぐ使える方の場所を返�
   const [dist, work] = [await temporary(t), await temporary(t)];
   await distribute(dist);
   const { directory, manifest } = await verifyArchives(dist, work);
-  assert.equal(path.basename(directory), 'sacty-v2-2.0.0-rc.1');
+  assert.equal(path.basename(directory), `sacty-v2-${origin.version}`);
   assert.equal(manifest.commit, origin.commit);
 });
 

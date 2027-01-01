@@ -4,7 +4,7 @@
 
 Ask for work in plain language from a web console, a CLI or a GitHub issue. Sacty handles research, planning, page drafts, inspections and development. Development ends in a tested and reviewed **Git patch or draft pull request**. You decide what to do with the result, and nothing is merged automatically. It runs on your own machine with Docker.
 
-**2.0.0-rc.1 is a release candidate for evaluation.** Start with the ready-to-use archive if you have it, or build from source. Build your work images locally or register existing ones. If you use v1.31.0, read the [side-by-side setup guide](docs/coexist-v1.md) (Japanese) before registering a real project.
+**This is a release candidate for evaluation.** Start with the ready-to-use archive if you have it, or build from source. Build your work images locally or register existing ones. If you use v1.31.0, read the [side-by-side setup guide](docs/coexist-v1.md) (Japanese) before registering a real project.
 
 The console is available in English and Japanese. The [user guide](docs/user/README.en.md) and the [product specification](docs/spec/README.en.md) are in English too. The CLI messages, the results that the AI writes and the detailed documents are in Japanese.
 
@@ -17,9 +17,11 @@ You need macOS or Linux, Node.js 24.22 or later, Git and a running local Docker.
 **If you were given the archives**, put `SHA256SUMS` and the two `.tar.gz` files in one directory. This needs neither npm nor a build. [START.md](START.md#english) explains how to check the contents and how to remove them.
 
 ```sh
-shasum -a 256 -c SHA256SUMS   # or: sha256sum -c SHA256SUMS
-tar -xzf sacty-v2-2.0.0-rc.1.tar.gz
-cd sacty-v2-2.0.0-rc.1
+# Use sh, bash or zsh. If shasum is unavailable, replace shasum -a 256 with sha256sum.
+shasum -a 256 -c SHA256SUMS &&
+archive=$(awk '$2 !~ /-source\.tar\.gz$/ { print $2 }' SHA256SUMS) &&
+tar -xzf "$archive" &&
+cd "${archive%.tar.gz}" &&
 sh demo.sh
 ```
 

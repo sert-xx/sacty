@@ -1,5 +1,7 @@
-/** The same as in the package.json of the root, which names the release. */
-export const productVersion = '2.0.0-rc.1';
+import release from '../../../package.json' with { type: 'json' };
+
+/** Bundled at build time so a standalone CLI never reads a caller's package.json. */
+export const productVersion = release.version;
 
 export const upUsage = `sacty up [--port PORT]
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { ApplicationError } from '@sacty/application/errors';
@@ -17,8 +18,9 @@ test('the help and the version need no settings', async () => {
     assert.equal(started.output, usage, args.join(' '));
     assert.equal(started.opened.length, 0);
   }
+  const { version } = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));
   for (const args of [['version'], ['-version'], ['--version']]) {
-    assert.equal(await output(args, {}, { env }), 'sacty-v2 2.0.0-rc.1\n');
+    assert.equal(await output(args, {}, { env }), `sacty-v2 ${version}\n`);
   }
 });
 

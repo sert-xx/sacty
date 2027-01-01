@@ -4,7 +4,7 @@
 
 画面、CLI、GitHub Issue から自然文で依頼できます。調査、企画、案内ページの作成、依存関係や設定の点検、開発に対応します。開発の成果はテストとレビューを経た **Git パッチまたはドラフト PR** です。手元の Docker で始められます。
 
-**2.0.0-rc.1 は試用向けのリリース候補です。** 配布物を受け取った方はそのまま、ソースから試す方はビルドして始められます。作業イメージは手元で構築するか、利用できるものを登録します。v1.31.0 をお使いの方は、実際のプロジェクトを登録する前に[並行利用の準備](docs/coexist-v1.md)を確認してください。
+**現在は試用向けのリリース候補です。** 配布物を受け取った方はそのまま、ソースから試す方はビルドして始められます。作業イメージは手元で構築するか、利用できるものを登録します。v1.31.0 をお使いの方は、実際のプロジェクトを登録する前に[並行利用の準備](docs/coexist-v1.md)を確認してください。
 
 画面は日本語と英語で使えます。操作は[利用者ガイド](docs/user/README.md)、できることと人に任せることは[製品仕様](docs/spec/README.md)にまとめています。
 
@@ -17,9 +17,11 @@ macOS または Linux で、Node.js 24.22 以降、Git、起動済みのロー�
 **配布物を受け取っている場合**　`SHA256SUMS` と 2 つの `.tar.gz` を同じ場所に置きます。npm もビルドも使いません。中身の確かめ方と消し方は [START.md](START.md) にあります。
 
 ```sh
-shasum -a 256 -c SHA256SUMS   # shasum がなければ sha256sum -c SHA256SUMS
-tar -xzf sacty-v2-2.0.0-rc.1.tar.gz
-cd sacty-v2-2.0.0-rc.1
+# sh、bash、zsh で実行します。shasum がなければ shasum -a 256 を sha256sum に置き換えます。
+shasum -a 256 -c SHA256SUMS &&
+archive=$(awk '$2 !~ /-source\.tar\.gz$/ { print $2 }' SHA256SUMS) &&
+tar -xzf "$archive" &&
+cd "${archive%.tar.gz}" &&
 sh demo.sh
 ```
 

@@ -14,7 +14,7 @@ Sacty v2 の候補と正式版を、v1 の利用者に影響を与えずに公�
 
 ## 1. 候補を決めて検査する
 
-1. 版を `package.json`、`package-lock.json`、`apps/cli/src/usage.ts`、`apps/cli/tests/program.test.ts`、`README.md`、`README.en.md` でそろえる。
+1. 製品の版はルートの `package.json` だけで決める。作業ブランチのルートで `npm version --no-git-tag-version --ignore-scripts 新しい版` を実行し、`package.json` と自動更新された `package-lock.json` を一緒にコミットする。CLI、配布ファイル名、同梱の記録はこの版を使う。各ワークスペース、API、依存ソフトウェアの版は独立している。
 2. README の公開状態の説明を、公開した後に読んでも正しい文にする。配布物に入るため、後から直せない。
 3. `v2` への PR をマージし、`checks` の成功を確かめる。
 4. 同じコミットで、配布物からの再開とソースの再ビルド、実行環境別の試験（`extended`）も動かす。手動起動が使えない場合は、検査用の `v2-candidate` を作成するか、同じ履歴の先に進める。すでに同じ版なら既存の実行を確認する。履歴が分かれていたら、上書きせず管理者に確認する。
@@ -62,11 +62,12 @@ echo "$COMMIT"
 
 ## 4. 公開する
 
-ここから GitHub に書き込みます。公開を決めた人が、自分の `gh` の認証で実行します。`REPO` と `VERSION` は実際の値に直します。
+ここから GitHub に書き込みます。公開を決めた人が、自分の `gh` の認証で実行します。`REPO` は公開先に直します。版は検査したコミットから読みます。下の確認で版が空、ファイルが足りない、または検査時と異なる場合は公開を止めます。
 
 ```sh
 REPO=所有者/リポジトリ
-VERSION=2.0.0-rc.1
+VERSION=$(git show "$COMMIT:package.json" | jq -er .version)
+test -n "$VERSION" && ls "dist/sacty-v2-$VERSION.tar.gz" "dist/sacty-v2-$VERSION-source.tar.gz" dist/SHA256SUMS
 LATEST=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
 MAIN=$(git ls-remote origin refs/heads/main)
 echo "$LATEST / $MAIN"   # LATEST が v1 の版でなければ、ここで止める
@@ -116,6 +117,8 @@ test "$(git ls-remote origin refs/heads/main)" = "$MAIN" && echo 'main は同じ
 `main` だけで直し、v1 の版のタグで公開します。`gh release create` には `--latest` を明示します。v2 の公開は v1 の画面には出ないため、知らせる場合は v1 の修正版の説明文に書きます。
 
 ## 候補を取り下げるとき
+
+`REPO` と `VERSION` には取り下げるリポジトリと版（先頭の `v` を除く）を明示します。現在の作業ブランチから推測しません。
 
 `gh release view "v$VERSION" --repo "$REPO" --json tagName,isDraft,url` で対象と公開状態を確認します。リポジトリ、版、タグのコミットが想定と違えば操作を止めます。
 

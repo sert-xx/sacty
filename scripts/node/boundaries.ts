@@ -92,6 +92,8 @@ function checkImports({ id, manifest, imports }: Workspace, tools: readonly stri
   for (const item of imports) {
     if (item.specifier.startsWith('.')) {
       const target = path.join(path.dirname(item.file), item.specifier);
+      // One metadata import for the release number. This does not allow importing root code.
+      if (item.file === path.join('apps', 'cli', 'src', 'usage.ts') && target === 'package.json') continue;
       if (!target.startsWith(id + path.sep)) {
         found.push(`${item.file}: ${item.specifier} は、ほかの領域を相対パスで参照しています`);
       }
