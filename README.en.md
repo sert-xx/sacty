@@ -210,7 +210,9 @@ Read [where pull requests go and what to consider](docs/settings.md#pr-を作る
 
 ## Coming from v1.31.0
 
-This is a separate program from v1.31.0. The commands `sacty` and `sacty-v2` run the same CLI. Data lives in `~/.sacty-v2`. Neither settings nor history are carried over. The product is called Sacty, and the `v2` in the names of the command, the archives and the data directory keeps the two apart. Keep the settings, data and database of v1.31.0 as they are, and never point `sacty-v2` at them. The guide to [running both, switching and going back](docs/coexist-v1.md) (Japanese) also lists what cannot move yet.
+If you maintain a modified fork, start with the [fork migration guide](docs/fork-migration-v2.md). To migrate only project settings, see [converting project definitions](docs/convert-v1.md). Both guides are in Japanese.
+
+This is a separate program from v1.31.0. The commands `sacty` and `sacty-v2` run the same CLI. Data lives in `~/.sacty-v2`. Neither settings nor history are carried over. The product is called Sacty, and the `v2` in the names of the command, the archives and the data directory keeps the two apart. Keep the settings, data and database of v1.31.0 as they are, and never point `sacty-v2` at them. The guide to [running both side by side](docs/coexist-v1.md) (Japanese) also lists what cannot move yet.
 
 To use both versions at once, set `SACTY_CONFIG` to a separate v2 registration file for that command and choose another port, for example `SACTY_CONFIG="$PWD/projects.yaml" bin/sacty-v2 up --port 4790`. The UI and API share one port, so omit `--daemon-port`. The same stop and restart instructions apply to `up` and `serve`.
 

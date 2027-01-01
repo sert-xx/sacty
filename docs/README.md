@@ -11,7 +11,8 @@
 | 依頼し、成果を確かめて受け取る人 | [利用者ガイド](user/README.md) |
 | Sacty が何をして、何を人に任せるかを知りたい人 | [製品仕様](spec/README.md) |
 | 導入と運用をする人 | [Git のプロジェクトと規約で始める](git-project.md)、[運用設定](settings.md)、[信頼境界](../SECURITY.md) |
-| v1.31.0 から移る人 | [並べて試し、切り替え、戻す](coexist-v1.md)、[定義ファイルの案を作る](convert-v1.md) |
+| v1.31.0 の設定を移す人 | [定義ファイルの案を作る](convert-v1.md)、[並行利用の準備](coexist-v1.md) |
+| v1.31.0 から分岐した本体を移す人 | [フォークの差分調査、機能の移植と検証、Codex への指示例](fork-migration-v2.md) |
 
 ### 目的から探す
 
@@ -58,6 +59,6 @@ The documents below are in Japanese only.
 |---|---|
 | Operation | [Operation, CLI and recovery](guide.md) · [login with OIDC](oidc.md) · [trust boundaries](../SECURITY.md) |
 | Setup | [Git projects and rules](git-project.md) · [a repository on your machine](local-project.md) · [operator settings](settings.md) · [credentials, rules and checks](configuration.md) · [environments and images](environments.md) |
-| Coming from v1.31.0 | [Run both, switch and go back](coexist-v1.md) · [draft the definition files](convert-v1.md) |
+| Coming from v1.31.0 | [Migrate a customized fork](fork-migration-v2.md) · [draft the definition files](convert-v1.md) · [run both side by side](coexist-v1.md) |
 | After delivery | [Report a defect, review the evidence and draft a follow-up](audit.en.md) |
 | Internals | [Design](architecture.md) · [Agent Manager v2](manager.md) · [External actions](operations.en.md) · [Credential Proxy tests](credential-proxy.md) |
