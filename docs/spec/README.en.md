@@ -173,6 +173,12 @@ Sacty checks the records for each delivery in the background. The check and opti
 
 A pass records that the registered checks succeeded in the fixed environment, and that the AI review found the acceptance criteria met. It does not prove that there are no defects. Effects outside the files that were read, behavior in other environments and anything without a registered check remain unconfirmed. Add important requirements as [independent checks](../configuration.md#守りたい仕様を検証に残す) (Japanese), and read the changes yourself.
 
+## Calls to external services
+
+Each process starts at most 10 requests in any rolling second for each service and destination. Reads and writes to Jira, Confluence, Notion and registered JSON fields all count. For GitHub, each `gh` invocation counts once. Tasks and credentials share the same allowance. Other services and destinations can proceed independently.
+
+Excess requests wait in order. Failed sends count and the limiter never retries a write. This does not enforce a combined limit across independent processes or count extra requests inside `gh`, Git transfers or a custom proxy. See [limits on external calls](../operations.en.md#limits-on-external-calls) for timeouts and deployment-wide limits.
+
 ## Display language
 
 The console is available in Japanese and English. At first it uses whichever of the two comes first in your browser's language preferences. If neither is listed, it uses English. If the browser gives no language, it uses Japanese. Your choice is kept in that browser. Switching keeps your unfinished input and your connection. In the dialogs for approving a plan, for projects and for connecting with a token, which lose their input when closed, you can switch without closing them.

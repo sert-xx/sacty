@@ -2,6 +2,7 @@ import { githubSite } from '@sacty/contracts/github';
 import { rejectedAppend } from '@sacty/system/github-append';
 import { githubTrust } from '@sacty/system/github-trust';
 import { parseJson } from '@sacty/contracts/json';
+import { outbound } from '@sacty/system/outbound';
 import { run } from '@sacty/system/process';
 
 import { GitHubError } from './error.js';
@@ -78,13 +79,13 @@ function rejectsMutation(answer: string): boolean {
 export const systemGh: Gh = async (args, { input, signal } = {}) => {
   let refused: string | undefined;
   try {
-    const { stdout, code } = await run('gh', args, {
-      env: environment(args),
-      input,
-      signal,
-      maxBytes,
-      timeoutMs,
-    });
+    const env = environment(args);
+    const { stdout, code } = await outbound(
+      'github',
+      'https://' + env.GH_HOST,
+      () => run('gh', args, { env, input, signal, maxBytes, timeoutMs }),
+      { signal },
+    );
     if (code === 0) return new TextDecoder('utf-8', { fatal: true }).decode(stdout);
     refused = refusal.exec(stdout.toString('latin1', 0, 32))?.[1];
     if (refused === undefined && args.includes('graphql') && input && rejectedAppend(stdout.toString()))

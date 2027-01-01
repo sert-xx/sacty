@@ -89,8 +89,10 @@ RUN --mount=type=cache,target=/root/.npm \
 COPY --from=github-cli --chmod=0755 /tmp/gh /usr/local/bin/gh
 # A private extraction (umask 077) leaves the modules and their references owner-only.
 COPY docker/review/*.mjs /usr/local/lib/sacty/review/
+COPY packages/system/package.json /usr/local/lib/packages/system/package.json
+COPY packages/system/src/outbound.ts /usr/local/lib/packages/system/src/outbound.ts
 COPY assets/review/ /usr/local/lib/assets/review/
-RUN chmod -R a+rX /usr/local/lib/sacty/review /usr/local/lib/assets/review
+RUN chmod -R a+rX /usr/local/lib/sacty/review /usr/local/lib/assets/review /usr/local/lib/packages/system
 USER 1000:1000
 # Native builds exercise all executables. A cross-build can install a
 # working CLI that cannot start under the builder's user-mode emulator.

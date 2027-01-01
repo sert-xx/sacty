@@ -21,6 +21,21 @@ The task retains the requester, readings, proposal, versions and history. Drafti
 - **Check without resending** is read-only, including after lost responses or restarts. Other writes on the target wait for reconciliation. The task distinguishes a matching value from a verified write.
 - Retry after a known failure to send, or when absence is confirmed at least ten minutes after the sending deadline. If verification remains inconclusive, check the external history and confirm sending has stopped. After the same waiting period, **Close without confirmation** releases the hold. It records neither a successful write nor a reversal.
 
+## Limits on external calls
+
+Sacty starts at most 10 requests in any rolling second for each combination of service and origin (scheme, host and port). Projects on one Jira site share a limit. Confluence and Jira on the same host have separate limits, as do GitHub and a separate GitHub Enterprise Server. Cancelling a queued request prevents it from being sent. After a write starts, Sacty continues checking the result.
+
+Each registered action runs in its own container. The controller and the standard Manager reserve the following allowances from launch until one second after completion. They include reads and conflict checks, so a task may wait even if another one used fewer requests.
+
+| Target | Read or reconcile | Update |
+|---|---:|---:|
+| Confluence | 2 | 5 |
+| JSON field | 1 | 3 |
+
+A launch waits up to 30 seconds. A page or JSON field request waits up to 12 seconds to be sent. An earlier deadline on an update takes precedence. If verification times out after a write, reconcile the result before trying again.
+
+Limits apply per process. The standard proxy and direct mode also limit individual HTTP sends. A custom proxy must limit its own traffic. Workers that continue after a lost connection can still send requests. For a combined limit across controllers or independent CLI processes, enforce it at a shared egress point. Each GitHub CLI invocation counts once. Extra requests inside `gh`, Git transfers and AI calls are outside this limit. The destination's own limits still apply.
+
 ## Register a connection
 
 Add the following to the [operator settings](settings.md) (Japanese). This example assumes `inventory` is a `projects` entry with `source: notes` and `local` runs a compatible Runtime image on Docker. Limit network access and the upstream account to what the task requires.

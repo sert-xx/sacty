@@ -1,6 +1,7 @@
 import { PublicationError } from '@sacty/contracts/backend';
 import { rejectedAppend } from '@sacty/system/github-append';
 import { githubSite } from '@sacty/contracts/github';
+import { outbound } from '@sacty/system/outbound';
 import { githubTrust } from '@sacty/system/github-trust';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -100,7 +101,8 @@ export async function withRepository<T>(
     const gitConfig = configFor(host);
     const env = environment(home, token, host);
     const attempt: Repository['attempt'] = (command, args, input) => {
-      if (command === 'gh') return run(command, args, { cwd: home, env, input, signal });
+      if (command === 'gh')
+        return outbound('github', url, () => run(command, args, { cwd: home, env, input, signal }), { signal });
       return run(command, [...gitConfig, ...args], { cwd: dir, env, input, signal });
     };
     const call = async (command: 'git' | 'gh', args: readonly string[], input?: string): Promise<string> => {

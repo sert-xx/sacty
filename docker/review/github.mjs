@@ -1,6 +1,7 @@
 // Read an existing PR only. Never run its checkout, its tests, or any Git hook.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { outbound } from '../../packages/system/src/outbound.ts';
 import { readChecks } from './ci.mjs';
 import { humanFeedback, unselectedFeedback } from './feedback.mjs';
 import { digest } from './runner.mjs';
@@ -25,14 +26,26 @@ const stop = (code) => Object.assign(new Error(code), { notice: notices[code] })
 
 const runGH = promisify(execFile);
 async function gh(args, signal) {
-  const { stdout } = await runGH('gh', args, {
-    encoding: 'utf8',
-    timeout: 60000,
-    signal,
-    killSignal: 'SIGKILL',
-    maxBuffer: 16 * 1024 * 1024,
-    env: { ...process.env, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat' },
-  });
+  const { stdout } = await outbound(
+    'github',
+    'https://github.com',
+    () =>
+      runGH('gh', args, {
+        encoding: 'utf8',
+        timeout: 60000,
+        signal,
+        killSignal: 'SIGKILL',
+        maxBuffer: 16 * 1024 * 1024,
+        env: {
+          ...process.env,
+          GH_HOST: 'github.com',
+          GH_PROMPT_DISABLED: '1',
+          GH_PAGER: 'cat',
+          GH_NO_UPDATE_NOTIFIER: '1',
+        },
+      }),
+    { signal },
+  );
   return stdout;
 }
 

@@ -10,7 +10,9 @@ import type { PageTarget } from '@sacty/contracts/config';
 import type { Page } from '@sacty/contracts/policy';
 import type { PagePreview, PageReceipt, PreparedPage } from '@sacty/contracts/task';
 
+import { outbound } from '@sacty/system/outbound';
 import { createPages, PageError } from '../src/pages.js';
+import { connect } from '../src/pages/client.js';
 import type { PageFailure } from '../src/pages.js';
 import { confluenceView, notionChild, notionText, places, startRemote } from './pages/remote.js';
 import type { Provider, Remote, Reply, StoredPage } from './pages/remote.js';
@@ -70,6 +72,17 @@ async function failure(result: Promise<unknown>, code: PageFailure): Promise<Pag
 function sent({ writes }: Remote): unknown[] {
   return writes.map(({ method, path, body }) => ({ method, path, body }));
 }
+
+test('a cancellation while queued proves that the write was not sent', async (t) => {
+  const { remote, target } = await createWorld(t, 'confluence');
+  const cancel = new AbortController();
+  const client = await connect(target, noSecrets, cancel.signal);
+  await Promise.all(Array.from({ length: 10 }, () => outbound('confluence', remote.url, async () => {})));
+  const waiting = client.write('PUT', '/page', page);
+  cancel.abort();
+  await failure(waiting, 'unreachable');
+  assert.equal(remote.calls.length, 0);
+});
 
 test('a preview fixes the destination, the text and the edition', () => {
   const url = 'http://127.0.0.1:2911';

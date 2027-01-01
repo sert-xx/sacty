@@ -101,7 +101,7 @@ export function checkPaths(entries: readonly Entry[], place: string): void {
 }
 
 /**
- * 展開した場所で 4 つのプログラムを起動する。home は空のディレクトリ。設定、
+ * 展開した場所でプログラムと単独レビュー CLI を起動する。home は空のディレクトリ。設定、
  * DB、Docker には触れない引数だけを使う。
  */
 export function checkPrograms({ directory, manifest }: Unpacked, home: string): void {
@@ -109,7 +109,7 @@ export function checkPrograms({ directory, manifest }: Unpacked, home: string): 
   writeFileSync(path.join(path.dirname(directory), 'package.json'), '{ "type": "commonjs" }\n');
   const PATH = [path.dirname(process.execPath), process.env.PATH].join(path.delimiter);
   const run = (program: string, args: readonly string[], expected: number): string => {
-    const { status, stdout, stderr } = spawnSync(path.join(directory, 'bin', program), args, {
+    const { status, stdout, stderr } = spawnSync(path.resolve(directory, 'bin', program), args, {
       cwd: home,
       env: { PATH, HOME: home },
       encoding: 'utf8',
@@ -129,4 +129,5 @@ export function checkPrograms({ directory, manifest }: Unpacked, home: string): 
   run('sacty-v2', ['manager', '-help'], 0);
   // 引数がなければ、使い方を示して 2 で終わる。
   run('sacty-runtime', [], 2);
+  run(process.execPath, [path.join(directory, 'docker/review/cli.mjs'), '--help'], 0);
 }

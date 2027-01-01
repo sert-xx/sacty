@@ -111,6 +111,7 @@ test('すぐ使える配布物には、起動とデモに使うファイルだ�
     'README.en.md',
     'demo.sh',
     'docker/images/Dockerfile',
+    'packages/system/src/outbound.ts',
     'LICENSE.Kouba',
     'scripts/oidc/render.sh',
   ]) {
@@ -119,6 +120,7 @@ test('すぐ使える配布物には、起動とデモに使うファイルだ�
   for (const file of [
     'Makefile',
     'apps/cli/src/main.ts',
+    'packages/system/src/process.ts',
     'docker/Dockerfile.test',
     'docker/test-skill.mjs',
     'scripts/oidc/check.sh',
@@ -239,7 +241,14 @@ test('CommonJS を指定した package.json の下に展開しても、プログ
     'process.exitCode = process.argv.length > 2 ? 0 : 2;',
   ].join('\n');
   const names = ['bin/sacty', 'bin/sacty-v2', 'bin/sacty-runtime'];
-  await save(directory, [programType, ...names.map((name) => entry(name, program))]);
+  const review = globSync(['docker/review/*.mjs', 'packages/system/package.json', 'packages/system/src/*'], {
+    cwd: root,
+  }).filter(isReadyFile);
+  await save(directory, [
+    programType,
+    ...names.map((name) => entry(name, program)),
+    ...(await readEntries(root, review)),
+  ]);
   for (const name of names) await chmod(path.join(directory, name), 0o755);
 
   checkPrograms({ directory, manifest: createManifest('ready', origin, []) }, home);

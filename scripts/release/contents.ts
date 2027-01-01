@@ -59,6 +59,8 @@ const ready = [
   /^(demo\.sh|\.dockerignore)$/,
   // assets は、同梱する docker/review が読む観点の資料。
   /^(api|assets|docs|examples)\//,
+  // The review CLI also runs directly in Node under a recipient's package type.
+  /^packages\/system\/(package\.json|src\/outbound\.ts)$/,
   /^docker\/(?!test-|Dockerfile\.test$)/,
   /^scripts\/(demo|images|oidc\/render)\.sh$/,
 ];
@@ -129,6 +131,8 @@ const required: Record<Kind, readonly string[]> = {
     'docker/images/java/pom.xml',
     'docker/images/sacty-playwright',
     'docker/review/cli.mjs',
+    'packages/system/package.json',
+    'packages/system/src/outbound.ts',
     'docker/sacty-github',
     'docker/sacty-runtime',
     'examples/sacty-v2.demo.yaml',

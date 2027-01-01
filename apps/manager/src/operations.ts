@@ -26,8 +26,7 @@ export async function openOperations(
     });
     current = { ...config, registrations: registry.registrations, registration_faults: registry.faults };
   }
-  const launch = localOperation(systemSecret);
-  return async (call, signal) => {
+  return async (call, signal, connected) => {
     const location = locate(current, call.connection);
     if (
       !location ||
@@ -36,6 +35,7 @@ export async function openOperations(
       !validCall({ registration: location.registration, call, ...(location.page && { target: location.page }) })
     )
       throw new NotDispatched();
+    const launch = localOperation(systemSecret, undefined, connected);
     return (await launch({ ...location, backend: target }, call, signal)) as Record<string, string>;
   };
 }

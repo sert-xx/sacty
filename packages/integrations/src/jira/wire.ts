@@ -1,5 +1,6 @@
 import type { JiraSite } from '@sacty/contracts/automation';
 import type { Secrets } from '@sacty/config/secrets';
+import { outbound } from '@sacty/system/outbound';
 import { parseJson } from '@sacty/contracts/json';
 
 export type Row = Record<string, unknown>;
@@ -59,14 +60,21 @@ export function client(site: JiraSite, secrets: Secrets, signal?: AbortSignal): 
       const authorization = cloud
         ? 'Basic ' + Buffer.from(site.email + ':' + token).toString('base64')
         : 'Bearer ' + token;
-      const timeout = AbortSignal.timeout(15_000);
-      const response = await fetch(path + suffix, {
-        method: body ? 'POST' : 'GET',
-        headers: { accept: 'application/json', authorization, 'content-type': 'application/json' },
-        redirect: 'error',
-        body: body ? JSON.stringify(body) : undefined,
-        signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
-      });
+      const response = await outbound(
+        'jira',
+        site.url,
+        () => {
+          const timeout = AbortSignal.timeout(15_000);
+          return fetch(path + suffix, {
+            method: body ? 'POST' : 'GET',
+            headers: { accept: 'application/json', authorization, 'content-type': 'application/json' },
+            redirect: 'error',
+            body: body ? JSON.stringify(body) : undefined,
+            signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+          });
+        },
+        { signal },
+      );
       if (!response.ok) {
         await response.body?.cancel();
         if ([400, 401, 403, 404, 405, 409, 413, 415, 422, 429].includes(response.status))

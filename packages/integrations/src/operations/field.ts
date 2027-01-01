@@ -1,6 +1,7 @@
 import { request as http } from 'node:http';
 import { request as https } from 'node:https';
 import { digest } from '@sacty/contracts/digest';
+import { outbound } from '@sacty/system/outbound';
 import { parseJson } from '@sacty/contracts/json';
 import type { OperationFailure, Reading, Registration } from '@sacty/contracts/operations';
 import {
@@ -128,6 +129,10 @@ export function jsonField(connection: string, registration: Registration, token:
   const info = describeField(connection, registration);
   const { resource, field } = registration;
   if (!field || !token || /[\r\n\0]/.test(token)) throw new Error('認証情報を確認してください');
+  const readCurrent = () =>
+    outbound('json-field', resource, () => exchange(resource, field, token), {
+      signal: AbortSignal.timeout(maxWait),
+    });
   let writing = false;
   return {
     describe: () => info,
@@ -145,7 +150,7 @@ export function jsonField(connection: string, registration: Registration, token:
       if (writing) return fail('unknown');
       let read: Resource;
       try {
-        read = await exchange(resource, field, token);
+        read = await readCurrent();
       } catch {
         return fail(reconcile ? 'unknown' : 'not_sent');
       }
@@ -164,10 +169,23 @@ export function jsonField(connection: string, registration: Registration, token:
       }
       if (Date.now() >= until || writing) return fail('not_sent');
       writing = true;
+      let dispatched = false;
       try {
-        const { status } = await exchange(resource, field, token, cmd);
+        const sent = await outbound(
+          'json-field',
+          resource,
+          async () => {
+            // A queued change may outlive its authorization. Never send it late.
+            if (Date.now() >= until) return;
+            dispatched = true;
+            return exchange(resource, field, token, cmd);
+          },
+          { signal: AbortSignal.timeout(Math.max(0, Math.min(maxWait, until - Date.now()))) },
+        );
+        if (!sent) return fail('not_sent');
+        const { status } = sent;
         if (status === 412 || status === 409) {
-          const { current, last } = await exchange(resource, field, token);
+          const { current, last } = await readCurrent();
           if (!current || current.version === cmd.base) return fail('unknown');
           if (last === cmd.intent && current.value === cmd.value)
             return { operation, outcome: 'applied', ...current };
@@ -176,11 +194,11 @@ export function jsonField(connection: string, registration: Registration, token:
         if (status === 401 || status === 403) return fail('denied');
         if ([400, 404, 405, 413, 415, 422, 429].includes(status)) return fail('rejected');
         if (![200, 204].includes(status)) return fail('unknown');
-        const { current } = await exchange(resource, field, token);
+        const { current } = await readCurrent();
         if (!current || current.value !== cmd.value || current.version === cmd.base) return fail('unknown');
         return { operation, outcome: 'applied', ...current };
       } catch {
-        return fail('unknown');
+        return fail(dispatched ? 'unknown' : 'not_sent');
       } finally {
         writing = false;
       }

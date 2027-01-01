@@ -156,7 +156,12 @@ export class Remote {
 
 export async function startRemote(t: TestContext, provider: Provider): Promise<Remote> {
   const remote = new Remote(provider);
+  // Advance the monotonic clock on each response, including the 100-page pagination test.
+  // The real client still schedules every request. Tests of bursts control the clock separately.
+  let now = performance.now();
+  t.mock.method(performance, 'now', () => now);
   const server = createServer((request, response) => {
+    now += 1000;
     remote.answer(request, response).catch((error: unknown) => response.destroy(error as Error));
   });
   server.listen(0, '127.0.0.1');

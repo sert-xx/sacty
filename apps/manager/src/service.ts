@@ -16,6 +16,7 @@ export interface ManagerOptions {
     | ((
         call: import('@sacty/contracts/operations').Invocation,
         signal: AbortSignal,
+        connected: () => boolean,
       ) => Promise<Record<string, string>>)
     | undefined;
   /** The image of the target. Any other image has to be registered. */
@@ -58,7 +59,7 @@ export class ManagerService {
   async #run(call: ManagerCall, connected: () => boolean): Promise<ManagerReply> {
     if (call.operation === 'operate') {
       if (!this.#options.operate || !connected()) throw new NotDispatched();
-      return { proof: await this.#options.operate(call.body.invocation, this.#deadline()) };
+      return { proof: await this.#options.operate(call.body.invocation, this.#deadline(), connected) };
     }
     if (call.operation === 'publish') return this.#publish(call.body.publication, connected);
     const { spec } = call.body;

@@ -4,6 +4,7 @@ import { request as requestHttps } from 'node:https';
 
 import type { Secrets } from '@sacty/config/secrets';
 import type { PageTarget } from '@sacty/contracts/config';
+import { outbound } from '@sacty/system/outbound';
 import { parseJson } from '@sacty/contracts/json';
 
 import { PageError } from './error.js';
@@ -49,13 +50,22 @@ export async function connect(target: PageTarget, secrets: Secrets, signal?: Abo
   let written = false;
   const cancelled = (): boolean => !written && signal?.aborted === true;
 
+  // Even a read after a write can be queued behind workers. Stop waiting for admission
+  // on its own deadline, independently of the HTTP timeout and any caller cancellation.
+  function waiting() {
+    const deadline = AbortSignal.timeout(timeoutMs);
+    return signal && !written ? AbortSignal.any([deadline, signal]) : deadline;
+  }
+
   async function find(path: string): Promise<unknown> {
     if (cancelled()) throw new PageError('unreadable');
     let answer: Answer;
     try {
-      answer = await exchange(new URL(origin + path), 'GET', headers);
+      answer = await outbound(target.provider, origin, () => exchange(new URL(origin + path), 'GET', headers), {
+        signal: waiting(),
+      });
     } catch {
-      throw new PageError('unreadable');
+      throw new PageError(written ? 'unknown' : 'unreadable');
     }
     if (answer.status === 404) return undefined;
     if (!accepted(answer.status)) throw new PageError('unreadable', undefined, answer.status);
@@ -71,12 +81,20 @@ export async function connect(target: PageTarget, secrets: Secrets, signal?: Abo
     },
     async write(method, path, body) {
       if (cancelled()) throw new PageError('unreachable');
-      written = true;
       let answer: Answer;
       try {
         const sent = { ...headers, 'Content-Type': 'application/json' };
-        answer = await exchange(new URL(origin + path), method, sent, JSON.stringify(body));
+        answer = await outbound(
+          target.provider,
+          origin,
+          () => {
+            written = true;
+            return exchange(new URL(origin + path), method, sent, JSON.stringify(body));
+          },
+          { signal: waiting() },
+        );
       } catch (error) {
+        if (!written) throw new PageError('unreachable');
         throw error instanceof PageError ? error : new PageError('unknown');
       }
       if (accepted(answer.status)) return answer.body;

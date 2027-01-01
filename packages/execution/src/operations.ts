@@ -6,19 +6,27 @@ import { NotDispatched, type OperationLauncher, type ToolInput } from '@sacty/co
 import { requireOutput, systemRunner, withDeadline, type Runner } from './cli.js';
 import { inDocker } from './operations/docker.js';
 import type { Visit } from './operations/environment.js';
+import { limitOperations } from './operations/limit.js';
 import { inPod } from './operations/pod.js';
 
 export function launchOperation(secrets: Secrets): OperationLauncher {
   const local = localOperation(secrets);
+  const remote = limitOperations((location, call, signal) =>
+    new ManagerClient(location.backend).operate(call, signal),
+  );
   return (location, call, signal) =>
-    location.backend.kind === 'manager'
-      ? new ManagerClient(location.backend).operate(call, signal)
-      : local(location, call, signal);
+    (location.backend.kind === 'manager' ? remote : local)(location, call, signal);
 }
 
 /** No checkout, agent session, credential mount, public port or configurable command. */
-export function localOperation(secrets: Secrets, run: Runner = systemRunner): OperationLauncher {
-  return async (location, call, stop) => {
+export function localOperation(
+  secrets: Secrets,
+  run: Runner = systemRunner,
+  connected: () => boolean = () => true,
+): OperationLauncher {
+  return limitOperations(async (location, call, stop) => {
+    // A client can disconnect while waiting for admission or while starting the container.
+    if (!connected()) throw new NotDispatched();
     const { backend, registration, page } = location;
     const signal = withDeadline(stop, 125000);
     let started = false;
@@ -51,6 +59,7 @@ export function localOperation(secrets: Secrets, run: Runner = systemRunner): Op
           });
         }
         signal.throwIfAborted();
+        if (!connected() || (call.action === 'replace' && Date.now() >= call.until)) throw new NotDispatched();
         started = true;
         return parseJson(await requireOutput(execute('worker', { input: JSON.stringify({ input }), signal })));
       };
@@ -63,5 +72,5 @@ export function localOperation(secrets: Secrets, run: Runner = systemRunner): Op
     } finally {
       await sidecar;
     }
-  };
+  });
 }

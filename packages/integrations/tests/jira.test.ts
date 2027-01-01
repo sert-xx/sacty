@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { test, type TestContext } from 'node:test';
 import type { JiraSite, JiraSubscription } from '@sacty/contracts/automation';
 import { createJira } from '../src/jira.js';
-import { prose } from '../src/jira/wire.js';
+import { client, prose } from '../src/jira/wire.js';
 
 interface Reply {
   data?: unknown;
@@ -57,6 +57,25 @@ async function wire(t: TestContext, edition: JiraSite['edition']) {
   });
   return { site, replies, requests, jira };
 }
+test('different Jira clients on one site share the limit, a queued comment is cancellable', async (t) => {
+  const { site, replies, requests } = await wire(t, 'cloud');
+  const token = async () => 'example-token';
+  const read = client(site, token);
+  const now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+  for (let i = 0; i < 10; i++) {
+    replies.push({ status: 200 });
+    await read('/myself');
+  }
+  const cancel = new AbortController();
+  const comment = client({ ...site, url: site.url + '/other' }, token, cancel.signal);
+  const queued = comment('/issue/1/comment', { body: 'do not send' });
+  await new Promise<void>((done) => setImmediate(done));
+  cancel.abort();
+  await assert.rejects(queued, { name: 'AbortError' });
+  assert.equal(requests.length, 10);
+});
+
 const rule: JiraSubscription = {
   kind: 'jira',
   site: 'tickets',

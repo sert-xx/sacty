@@ -33,6 +33,14 @@ docker/*
 !docker/review/
 docker/review/*
 !docker/review/*.mjs
+!packages/
+packages/*
+!packages/system/
+packages/system/*
+!packages/system/package.json
+!packages/system/src/
+packages/system/src/*
+!packages/system/src/outbound.ts
 !assets/
 assets/*
 !assets/review/
