@@ -19,6 +19,22 @@ export async function checkJournal(t: TestContext, open: () => Promise<OpenedSto
   let people: ProposalRecord[] = [];
 
   try {
+    await t.test('one claim across controllers, and a stale multi-record update is rolled back', async () => {
+      const claim = { kind: 'index', id: 'subscriptions', revision: 0, body: { ids: ['登録1'] } } as const;
+      const writes = () => [{ ...claim, body: { ids: [...claim.body.ids] } }];
+      const first = await Promise.allSettled(stores.map((s) => s.registers.commit(writes())));
+      assert.equal(first.filter((r) => r.status === 'fulfilled').length, 1);
+      const got = await a.registers.read('index', claim.id);
+      assert.deepEqual(got, { revision: 1, body: claim.body });
+      await assert.rejects(
+        b.registers.commit([{ kind: 'index', id: 'rollback', revision: 0, body: { ids: [] } }, ...writes()]),
+        { code: 'conflict' },
+      );
+      assert.equal(await a.registers.read('index', 'rollback'), undefined);
+      assert.equal(await b.registers.read('rule', claim.id), undefined);
+      await a.registers.commit([{ kind: 'index', id: claim.id, revision: 1, body: { ids: ['登録2'] } }]);
+      assert.deepEqual(await b.registers.read('index', claim.id), { revision: 2, body: { ids: ['登録2'] } });
+    });
     await t.test('one request creates one task, whoever sends it', async () => {
       const body = sampleTask({ base: '発送🌠\0', peers: [sampleAttempt('p1'), sampleAttempt('p2')] });
       const request = { key: 'Case.発送🌠', state: 'running', body } as const;

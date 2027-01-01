@@ -15,7 +15,8 @@ export async function startReview(
   input: ReviewRequest,
   by: Creator,
   signal?: AbortSignal,
-  automatic = false,
+  automatic: { rule: string; actor: string } | false = false,
+  beforeCreate?: () => Promise<void>,
 ): Promise<Task> {
   const { github, number } = parsePull(input.url);
   const key = reviewKey(github, number);
@@ -40,8 +41,10 @@ export async function startReview(
   const { task, change } = await prepareTask(deps, settings, { ...opened, creator: by }, signal);
   const round = revisionOf(packet, deps.now());
   delete task.pr_first;
+  if (automatic) task.origin = { kind: 'github', ...automatic };
   task.external_review = { ...address, rounds: [round], target, paths, ...(automatic && { auto: true }) };
   const input_hash = digest([key, input.project, target ?? '']);
+  await beforeCreate?.();
   const stored = await deps.tasks.create({ key, input_hash }, task, {
     ...change,
     event: { kind: 'review_requested', detail: 'PR #' + number + ' の差分を固定しました' },

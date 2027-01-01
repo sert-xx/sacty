@@ -29,6 +29,7 @@ export function validateDatabase(database: DatabaseFields): asserts database is 
  * with projects of their own have to be complete. Without any, they only serve
  * registered projects, which can be looked at before an AI is connected.
  */
+import { jiraSite } from './jira.js';
 export function resolveSettings(settings: Partial<Settings>, baseDir: string): Config {
   const { database, git_access: access, projects = {}, version } = settings;
   if (version !== 1) throw new Error('version: 1 を指定してください');
@@ -73,6 +74,7 @@ export function resolveSettings(settings: Partial<Settings>, baseDir: string): C
     validateDatabase(database);
     config.database = database;
   }
+  if (settings.jira) config.jira = each('jira', settings.jira, jiraSite);
   if (access !== undefined) config.git_access = resolveGitAccess(access, baseDir);
   validateDefaults(config);
   each('environments', environments ?? {}, (item) => validateEnvironment(item, config));

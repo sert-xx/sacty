@@ -11,7 +11,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { TaskActions } from '@/features/actions';
 import { ProjectContexts } from '@/features/contexts';
-import { RequestEntry } from '@/features/create';
+import { RequestEntry } from '@/features/create/entry';
 import { TaskDetail } from '@/features/detail';
 import type { Navigation } from '@/features/detail/parts';
 import { createApi, createLoginApi } from '@/lib/api';

@@ -1,3 +1,5 @@
+import { subscriptions } from './github/subscriptions.js';
+import type { GitHubSubscription, Match } from '@sacty/contracts/automation';
 import { reviewGateway } from './github/external.js';
 import type { Issue, PullFeed, Task } from '@sacty/contracts/task';
 import type { Entry } from '@sacty/contracts/worktree';
@@ -22,6 +24,9 @@ export type { Ruling } from './github/text.js';
 /** Every repository is given as owner/name and has to come from the settings. */
 export interface GitHub {
   reviews: ReturnType<typeof reviewGateway>;
+  feed: {
+    list(github: string, rule: GitHubSubscription, since: number, signal?: AbortSignal): Promise<Match[]>;
+  };
   /** Rejects if GitHub does not accept the login of this host, for example after it was revoked. */
   confirmLogin(signal?: AbortSignal): Promise<void>;
   /** Reads an open issue. Its author is not the person who made the request. */
@@ -60,6 +65,7 @@ export interface GitHub {
 export function createGitHub(gh: Gh = systemGh): GitHub {
   return {
     reviews: reviewGateway(gh),
+    feed: { list: (repo, rule, since, signal) => subscriptions(gh, repo, rule, since, signal) },
     async confirmLogin(signal) {
       // Every kind of token may read this. It does not count against the limit.
       await callApi(gh, 'rate_limit', signal);

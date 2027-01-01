@@ -25,6 +25,7 @@
 | 作業環境とイメージを用意する | [作業環境の準備](environments.md) · [言語別の作業イメージ](../docker/images/README.md) |
 | AI の送信先、費用、許可を決める | [送る相手](configuration.md#送る相手を決める) · [担当とモデル](configuration.md#担当とモデル) · [使えないときの動作と復旧](guide.md#担当の-ai-を使えないとき) · [費用の単価](pricing.md) · [許可の分け方](../SECURITY.md#許可の分け方) |
 | 認証、保存先、検証を設定する | [認証・規約・検証の設定](configuration.md) |
+| 自動受付・予定・Jira | [受付方法と API](automation.md) · [English](automation.en.md) |
 | PR レビューと引き継ぎ修正 | [操作・CLI・Enterprise 設定](pr-review.md) · [English](pr-review.en.md) |
 | 指摘した後に確かめる | [戻ってきた差分と再承認](guide.md#戻ってきた差分を確かめる) |
 | 修正の往復を減らす | [修正の引き継ぎ](corrections.md)（Git の URL で登録したプロジェクトでは既定で有効） · [操作の比較](comparison.md)と[対の操作の規約](paired-operations.md)（既定は無効） |

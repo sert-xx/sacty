@@ -1,6 +1,5 @@
 'use client';
 
-import { StartReview } from '../reviews/start';
 import { Play } from 'lucide-react';
 import { type ComponentProps, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
@@ -190,42 +189,6 @@ export function NewTask(props: NewTaskProps) {
       opened={opened}
       onSwitch={(next) => setState(show(next, true))}
     />
-  );
-}
-
-export function RequestEntry(props: NewTaskProps) {
-  const [review, setReview] = useState(false);
-  const choose = !props.initialRefs.length && !props.initialMode;
-  return (
-    <>
-      {choose && (
-        <div
-          className="mb-4 flex w-fit flex-wrap gap-1 rounded-lg bg-muted p-1"
-          role="group"
-          aria-label={say('依頼の入口', 'Request type')}
-        >
-          <Button
-            type="button"
-            size="sm"
-            aria-pressed={!review}
-            variant={review ? 'ghost' : 'secondary'}
-            onClick={() => setReview(false)}
-          >
-            {say('新しい依頼', 'New request')}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            aria-pressed={review}
-            variant={!review ? 'ghost' : 'secondary'}
-            onClick={() => setReview(true)}
-          >
-            {say('PR レビュー', 'Review a PR')}
-          </Button>
-        </div>
-      )}
-      {choose && review ? <StartReview {...props} /> : <NewTask {...props} />}
-    </>
   );
 }
 

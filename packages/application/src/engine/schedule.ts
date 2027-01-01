@@ -70,19 +70,49 @@ export async function work(
   signal: AbortSignal,
   findLeft: FindLeft = async () => [],
   startRounds?: () => Rounds,
+  collect?: (signal: AbortSignal) => Promise<void>,
 ): Promise<void> {
   const { store } = deps;
   for (;;) {
     try {
-      return await store.withLease(signal, (active) =>
-        schedule(deps, step, untilIdle, active, findLeft, startRounds?.()),
-      );
+      return await store.withLease(signal, (active) => {
+        const run = (stop: AbortSignal) => schedule(deps, step, untilIdle, stop, findLeft, startRounds?.());
+        return collect ? withIntake(active, untilIdle, collect, run) : run(active);
+      });
     } catch (error) {
       signal.throwIfAborted();
       const passing = isStoreError(error, 'lease') || isStoreError(error, 'database');
       if (!store.shared || untilIdle || !passing) throw error;
     }
     await pause(reclaimInterval, undefined, { signal });
+  }
+}
+
+/** One scanner per lease. A slow API never consumes a worker slot or holds a task transition. */
+async function withIntake(
+  lease: AbortSignal,
+  once: boolean,
+  collect: (signal: AbortSignal) => Promise<void>,
+  run: (signal: AbortSignal) => Promise<void>,
+) {
+  if (once) {
+    await collect(lease);
+    return run(lease);
+  }
+  const end = new AbortController();
+  const signal = AbortSignal.any([lease, end.signal]);
+  const intake = (async () => {
+    while (!signal.aborted) {
+      await collect(signal);
+      await pause(15_000, undefined, { signal });
+    }
+  })();
+  const worker = run(signal);
+  try {
+    await Promise.race([intake, worker]);
+  } finally {
+    end.abort();
+    await Promise.allSettled([worker, intake]);
   }
 }
 

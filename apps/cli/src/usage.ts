@@ -12,7 +12,7 @@ export const usage = `Sacty  調査・企画・開発を依頼し、成果を受
   -config のファイルに projects があり、2 つの変数がなければ、~/.sacty/config.yaml は読みません。
   -state の既定は SACTY_V2_STATE、なければホームディレクトリの .sacty-v2 です。
   -driver と -dsn-ref は設定ファイルの database の代わりに使います。
-  -admin-ref は遠隔から Git の規約と知識を提案するときと、project-edit に指定します。
+  -admin-ref は遠隔から外部の自動受付を管理するとき、Git への提案と project-edit に指定します。
   -json は機械向けの JSON で表示します。共通の引数はコマンド名の前に置きます。
 
 準備と運用
@@ -65,6 +65,13 @@ export const usage = `Sacty  調査・企画・開発を依頼し、成果を受
   sharing ID@版 -rev N -mode stop|resume    指定した版の引き継ぎを停止・再開
   redirect ID -rev N [-mode 種類] [-note 補足]    相談の種類や前提を訂正（種類の既定は ask）
   github-check -project NAME [-target NAME]    GitHub の接続診断（書き込みなし）
+  inbox | poll             受付・定期予定の一覧、または一度巡回
+  intake-preview < subscription.json
+  subscribe < registration.json
+  intake-action ID -rev N -action pause|resume|run|scan
+  jira -project NAME -site NAME -ticket KEY_OR_URL [-target NAME] [-backend NAME] [-report] [-receipt ID] [-retry ID]
+  jira-report ID -rev N [-missing]  結果通知の照合または拒否後の再試行。未反映を人が確認した場合のみ -missing
+  issue-retry ID -rev N     取消済みの Issue を改めて受け付ける
   review-pr -project NAME -url PR_URL [-target NAME] [-backend NAME]
   review-refresh ID -rev N         現在の版・議論と照合して再レビュー
   review-post ID -rev N -select ID,ID|none [-omit 見送り理由]

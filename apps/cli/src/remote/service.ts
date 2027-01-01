@@ -26,6 +26,21 @@ export function createRemoteService(client: RemoteClient): Service {
         'projects/' + segment(project) + '/github' + (target ? '?target=' + segment(target) : ''),
         signal,
       ),
+    inbox: async (signal) => client.call('inbox', signal),
+    poll: async (signal) => client.call('intake/poll', signal, { body: {} }),
+    subscribe: async (body, _by, signal) =>
+      client.call(body.subscription.kind === 'schedule' ? 'schedules' : 'admin/intake', signal, { body }),
+    previewSubscription: async (body, signal) =>
+      client.call(body.kind === 'schedule' ? 'intake/preview' : 'admin/intake/preview', signal, { body }),
+    changeRule: async (body, _by, signal) =>
+      client.call(client.administrative ? 'admin/intake/action' : 'intake/action', signal, { body }),
+    retryIssue: async (id, revision, _by, signal) =>
+      client.call('tasks/' + segment(id) + '/issue-retry', signal, { body: { revision } }),
+    importTicket: async (body, _by, signal) => client.call('jira', signal, { body }),
+    confirmReport: async (id, revision, _by, signal, missing) =>
+      client.call('tasks/' + segment(id) + (missing ? '/jira-resend' : '/jira-report'), signal, {
+        body: { revision },
+      }),
     reviewPull: async (body, _by, signal) => client.call('reviews', signal, { body }),
     refreshReview: async (id, revision, _by, signal) =>
       client.call('tasks/' + segment(id) + '/review-refresh', signal, { body: { revision } }),

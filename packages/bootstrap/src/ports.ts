@@ -7,6 +7,7 @@ import { openBackend, openPublisher } from '@sacty/execution/backend';
 import { createContexts } from '@sacty/integrations/contextgit';
 import { createDefinitions } from '@sacty/integrations/definitions';
 import { resolveImage, statedVersions } from '@sacty/integrations/environment';
+import { createJira } from '@sacty/integrations/jira';
 import { createGitHub } from '@sacty/integrations/github';
 import { createPages } from '@sacty/integrations/pages';
 import { createProjects } from '@sacty/integrations/projects';
@@ -40,6 +41,7 @@ export function createPorts(config: Config, store: OpenedStore): Ports {
       publisher: (backend) => openPublisher(backend, systemSecret),
     },
     github,
+    jira: createJira(systemSecret),
     pages: createPages(systemSecret),
     now: () => Date.now(),
   };

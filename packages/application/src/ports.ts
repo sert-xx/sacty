@@ -1,3 +1,4 @@
+export type { Feed, Jira } from './ports/automation.js';
 export type { ReviewGateway } from './ports/github.js';
 import type { Store } from '@sacty/contracts/store';
 
@@ -72,6 +73,7 @@ export interface Ports {
   images: Images;
   execution: Execution;
   github: GitHub;
+  jira?: import('./ports/automation.js').Jira;
   pages: Pages;
   /** In milliseconds since the Unix epoch. */
   now: () => number;

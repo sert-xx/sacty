@@ -14,6 +14,9 @@ import {
   type ProposalRecord,
   type ProposalRecords,
   type Revision,
+  type RegisterBook,
+  type Registers,
+  type RegisterWrite,
   type TaskDraft,
   type TaskRecord,
   type Workset,
@@ -56,11 +59,27 @@ interface ProposalLedger {
 export class SqlStore implements OpenedStore {
   readonly shared: boolean;
   readonly proposalRecords: ProposalRecords;
+  readonly registers: RegisterBook;
   readonly #db: Database;
 
   constructor(db: Database) {
     this.shared = db.shared;
     this.#db = db;
+    this.registers = {
+      read: async <K extends keyof Registers>(kind: K, id: string) => {
+        const data = await db.read(findSlot<RegisterBody>(registerKey(kind, id)));
+        if (!data) return;
+        if (
+          data.body.kind !== kind ||
+          data.body.id !== id ||
+          !data.body.value ||
+          typeof data.body.value !== 'object'
+        )
+          throw new StoreError('damaged');
+        return { revision: data.revision, body: data.body.value as Registers[K] };
+      },
+      commit: (writes) => db.transaction(writeRegisters(writes)),
+    };
     this.proposalRecords = {
       keep: (record) => this.#keepProposal(record),
       find: (references) => db.read(listProposals(references)),
@@ -201,7 +220,7 @@ async function pack(data: Uint8Array): Promise<Uint8Array> {
 }
 
 /** Only this module writes these columns, and the types of its arguments determine their contents. */
-function parse<T extends Task | PageLedger | ProposalLedger>(json: string): T {
+function parse<T extends Task | PageLedger | ProposalLedger | RegisterBody>(json: string): T {
   let value: unknown;
   try {
     value = JSON.parse(json);
@@ -325,7 +344,25 @@ function* listOwners(name: string, limit?: number): Script<string[]> {
   return rows.map((row) => text(row, 'task'));
 }
 
-function* findSlot<T extends PageLedger | ProposalLedger>(key: string): Script<Slot<T> | undefined> {
+interface RegisterBody {
+  kind: keyof Registers;
+  id: string;
+  value: Registers[keyof Registers];
+}
+function registerKey(kind: keyof Registers, id: string): string {
+  if (!id) throw new TypeError('管理記録には識別子が必要です');
+  return digest({ kind: 'control', type: kind, id });
+}
+function* writeRegisters(writes: RegisterWrite[]): Script<void> {
+  for (const { kind, id, body, revision } of writes) {
+    if (!Number.isSafeInteger(revision) || revision < 0) throw new TypeError('管理記録の版が不正です');
+    yield* writeSlot({ key: registerKey(kind, id), revision, body: { kind, id, value: body } });
+  }
+}
+
+function* findSlot<T extends PageLedger | ProposalLedger | RegisterBody>(
+  key: string,
+): Script<Slot<T> | undefined> {
   const { rows } = yield* run('SELECT rev,body FROM page_slots WHERE slot_key=?', key);
   if (rows.length === 0) return undefined;
   return { key, revision: integer(rows[0], 'rev'), body: parse<T>(text(rows[0], 'body')) };
@@ -407,7 +444,7 @@ function* write({ draft, body, event, objects, page, now }: Change): Script<Task
   return { id, key, input_hash, state, revision, body: parse<Task>(body), created, updated: now };
 }
 
-function* writeSlot({ key, revision, body }: Slot<PageLedger | ProposalLedger>): Script<void> {
+function* writeSlot({ key, revision, body }: Slot<PageLedger | ProposalLedger | RegisterBody>): Script<void> {
   const json = JSON.stringify(body);
   if (revision === 0) {
     yield* orReject('conflict', run('INSERT INTO page_slots(slot_key,rev,body) VALUES(?,1,?)', key, json));

@@ -199,6 +199,7 @@ export interface Withdrawal {
 
 /** A task with everything derived from it for display. None of it is stored. */
 export interface Detail {
+  source_edit?: import('../automation.js').TextChange;
   current_risk?: import('../reviews.js').ChangeRisk;
   review_comments?: import('../reviews.js').ReviewPost[];
   task: Task;

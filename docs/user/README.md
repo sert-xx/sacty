@@ -1,6 +1,6 @@
 # はじめて使う人のガイド
 
-[English](README.en.md) · [別の人の PR をレビュー・修正する](../pr-review.md)
+[English](README.en.md) · [別の人の PR をレビュー・修正する](../pr-review.md) · [自動受付・予定・Jira](../automation.md)
 
 Sacty は、文章で頼んだ調査や開発を AI が進め、その結果を人が確かめて受け取るツールです。このガイドでは、ブラウザで依頼し、直してもらい、受け取るまでを説明します。
 

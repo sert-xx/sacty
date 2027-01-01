@@ -1,6 +1,7 @@
 'use client';
 
 import { type KeyboardEvent, type Ref, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { SourcePanel } from '@/features/automation/source';
 import { ReviewPanel } from '@/features/reviews/panel';
 import { TaskResources } from '@/features/resources';
 import type { Api } from '@/lib/api';
@@ -135,6 +136,7 @@ export function TaskDetail(props: TaskDetailProps) {
       {/* 本文の幅は置く側が決めるため、段組みは画面ではなくこの領域の幅で決める。 */}
       <article className="@container min-w-0 space-y-3 sm:space-y-5">
         <Header view={view} />
+        <SourcePanel key={detail.task.id + '-' + detail.task.revision + '-source'} {...props} />
         <ReviewPanel key={detail.task.id + '-' + detail.task.revision} {...props} />
         {/* 狭い幅では文字と余白を段階的に詰めて 1 行に収める。それでも入らなければ、隠さずに折り返す。 */}
         <div

@@ -16,7 +16,7 @@ const batch = 50;
  * no two processes ever advance the same attempt. Only `work` publishes, and only
  * `work` looks at what has been published.
  */
-export function createEngine(deps: PullDependencies): Engine {
+export function createEngine(deps: PullDependencies, collect?: (signal: AbortSignal) => Promise<void>): Engine {
   return {
     async step(id, signal = new AbortController().signal) {
       await deps.store.withLease(signal, (active) => step(deps, id, undefined, active));
@@ -29,7 +29,7 @@ export function createEngine(deps: PullDependencies): Engine {
       // An earlier connection to GitHub cannot read a feed. There, only a person looks.
       const watching = deps.github.readPullFeed !== undefined;
       const startRounds = watching ? () => createRounds(deps, look, untilIdle) : undefined;
-      await work(deps, next, untilIdle, signal, findLeft, startRounds);
+      await work(deps, next, untilIdle, signal, findLeft, startRounds, collect);
     },
   };
 }

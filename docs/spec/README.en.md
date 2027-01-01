@@ -20,7 +20,7 @@ For step-by-step instructions, see the [user guide](../user/README.en.md). The i
 
 ## What you put in a request
 
-You need a project, and either a text or a GitHub issue. Everything else is optional. Some details depend on how you submit and on the kind of task.
+A standard request uses a project and either a description or a GitHub issue. Separate entry points support [another author's PR](../pr-review.en.md) and [Jira tickets, automatic intake and schedules](../automation.en.md). External descriptions and comments supply evidence. They cannot grant approval to implement or change an external service.
 
 - **Console**: If you write a text, the title is taken from its first sentence.
 - **`create` in the CLI, and the API**: Without an issue, a title is required and the text is optional. With an issue, give neither.
@@ -187,7 +187,7 @@ The current Sacty is a separate program from v1.31.0. Its command is `sacty-v2`,
 | A daemon that is always running | Tasks move on only while `serve` or `work` is running |
 | Project settings changed in the console | YAML operator settings, and files in the registered Git repository. If permitted, the console can create a pull request that changes those files |
 | Registering a whole organization | Repositories are registered one by one |
-| Issues imported automatically | A person submits each issue |
+| GitHub intake, Jira and schedules | [Register trusted sources, conditions and schedules](../automation.en.md). Select existing items explicitly. Manual and automatic intake share one request |
 | Review of pull requests | Automatic review for drafts created by Sacty. [Review or repair another author's PR](../pr-review.en.md) with independent choices for commenting and pushing |
 | Naming an image directly | You choose an environment that the operator has registered |
 | AI through the Gateway | Codex CLI or Claude Code uses the registered connection. Codex can also use a task-specific home with preconfigured credentials (`runtime`). Sacty does not install per-stage command rules |
@@ -195,8 +195,8 @@ The current Sacty is a separate program from v1.31.0. Its command is `sacty-v2`,
 **Not carried over**
 
 - Settings, tasks, history and databases. Finish open tasks in v1.31.0.
-- Ticket import, scheduled tasks, Slack notifications and monitoring after a merge.
-- MCP and automatic queries to external services. If you need them, [a person looks up the answer](../git-project.md#以前の連携が必要なとき) (Japanese).
+- Automatic migration of intake rules and schedules, Slack notifications and monitoring after a merge.
+- MCP and automatic queries to arbitrary external services. If you need them, [a person looks up the answer](../git-project.md#以前の連携が必要なとき) (Japanese).
 - Building images during a task, and shared Compose services.
 - Certification for a specific GitHub Enterprise Server version. [Testing has used mock APIs](../pr-review.en.md#github-enterprise-server).
 

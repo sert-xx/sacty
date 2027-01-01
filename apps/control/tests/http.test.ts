@@ -44,6 +44,29 @@ const imported = {
 };
 const brief = { goal: '目的', criteria: ['条件'], approach: ['方針'], excludes: [], question: '' };
 const inspect = { project: 'stock', target: 'web', url: 'https://code.example.org/team/warehouse/pull/12' };
+const scheduled = {
+  kind: 'schedule',
+  project: 'stock',
+  mode: 'research',
+  title: '棚卸し',
+  request: '在庫を調べる',
+  calendar: { frequency: 'weekly', zone: 'Asia/Tokyo', time: '09:00', weekday: 1 },
+};
+const recurring = { subscription: scheduled, preview: 'plan' };
+const intake = {
+  subscription: {
+    kind: 'github',
+    project: 'stock',
+    event: 'pr-label',
+    match: 'review',
+    actors: ['reviewer'],
+    post: true,
+  },
+  preview: 'review',
+  past: ['selected'],
+};
+const suspend = { id: 'registration', revision: 4, action: 'pause' };
+const ticket = { site: 'work', project: 'stock', ticket: 'SKU-3', report: true };
 const finding = { revision: 9, selected: ['verified'] };
 const append = { revision: 8, digest: 'a'.repeat(64) };
 const approve = { kind: 'approve', note: '', revision: 2, brief };
@@ -73,6 +96,17 @@ test('every operation of the console reaches the service with its input', async 
     ['GET /api/contexts/team?project=stock', undefined, 200, ['projectContext', 'stock', 'team']],
     ['GET /api/contexts/team', undefined, 200, ['projectContext', '', 'team']],
     ['GET /api/projects/stock/github?target=web', undefined, 200, ['diagnoseRepository', 'stock', 'web']],
+    ['GET /api/inbox', undefined, 200, ['inbox']],
+    ['POST /api/admin/intake/preview', intake.subscription, 200, ['previewSubscription', intake.subscription]],
+    ['POST /api/intake/preview', scheduled, 200, ['previewSubscription', scheduled]],
+    ['POST /api/schedules', recurring, 200, ['subscribe', recurring, creator]],
+    ['POST /api/admin/intake', intake, 200, ['subscribe', intake, creator]],
+    ['POST /api/intake/action', suspend, 200, ['changeRule', suspend, creator, 'schedule']],
+    ['POST /api/admin/intake/action', suspend, 200, ['changeRule', suspend, creator]],
+    ['POST /api/intake/poll', {}, 200, ['poll']],
+    ['POST /api/jira', ticket, 200, ['importTicket', ticket, creator]],
+    [`POST /api/tasks/${id}/jira-report`, { revision: 8 }, 200, ['confirmReport', id, 8, creator]],
+    [`POST /api/tasks/${id}/issue-retry`, { revision: 7 }, 200, ['retryIssue', id, 7, creator]],
     ['POST /api/reviews', inspect, 200, ['reviewPull', inspect, creator]],
     [`POST /api/tasks/${id}/review-post`, finding, 200, ['postReview', id, finding, creator]],
     [`POST /api/tasks/${id}/review-refresh`, { revision: 6 }, 200, ['refreshReview', id, 6, creator]],
@@ -144,6 +178,11 @@ test('a review request cannot claim a different creator, automatic posting or an
   const { calls, service: recorded } = recorder({ id });
   const send = await start(t, { service: recorded });
   for (const [route, body] of [
+    ['intake/poll', { automatic: true }],
+    ['schedules', { ...recurring, creator }],
+    ['schedules', { ...recurring, subscription: { ...scheduled, mode: 'quick' } }],
+    ['intake/action', { ...suspend, admin: true }],
+    ['jira', { ...ticket, endpoint: 'https://elsewhere.example' }],
     ['reviews', { ...inspect, auto: true }],
     ['reviews', { ...inspect, creator }],
     ['tasks/' + id + '/review-post', { ...finding, actor: 'owner' }],
@@ -297,6 +336,9 @@ test('administration is closed to the ordinary permission', async (t) => {
     { line: 'GET /api/admin/contexts/team' },
     { line: 'POST /api/admin/context-edit', body: edit },
     { line: `POST /api/admin/tasks/${id}/knowledge`, body: knowledge },
+    { line: 'POST /api/admin/intake/preview', body: intake.subscription },
+    { line: 'POST /api/admin/intake', body: intake },
+    { line: 'POST /api/admin/intake/action', body: suspend },
     { line: 'GET /api/admin/unknown' },
   ];
   const insufficient: Headers[] = [{}, { 'X-Kouba-Admin': token }, { 'X-Kouba-Admin': [admin, admin] }];

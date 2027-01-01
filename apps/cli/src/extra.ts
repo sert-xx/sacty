@@ -1,3 +1,4 @@
+import { automationCommands } from './extra/automation.js';
 import { reviewCommands } from './extra/reviews.js';
 import { HelpRequest } from './extra/arguments.js';
 import type { Command, ExtraContext } from './extra/command.js';
@@ -15,6 +16,7 @@ const commands: ReadonlyMap<string, Command> = new Map<string, Command>([
   ['learn', learn],
   ['develop', develop],
   ...reviewCommands,
+  ...automationCommands,
   ['knowledge', knowledge],
   ['context-edit', contextEdit],
   ['page-preview', pagePreview],

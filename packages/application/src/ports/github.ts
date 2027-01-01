@@ -72,6 +72,7 @@ export interface ReviewGateway {
 
 export interface GitHub {
   reviews?: ReviewGateway;
+  feed?: import('./automation.js').Feed;
   /** Reads an open issue. Its author is not the person who makes the request. */
   issue(repository: string, number: number, signal?: AbortSignal): Promise<Issue>;
   /**

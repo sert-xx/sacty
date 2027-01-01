@@ -23,6 +23,7 @@ export interface Config {
   version: 1;
   /** Only for the control process. Never return it from an API. */
   database?: Database;
+  jira?: Record<string, import('./automation.js').JiraSite>;
   defaults: Defaults;
   projects: Record<string, Project>;
   /** Git URLs by name. Each repository defines its own project, unlike those above. */

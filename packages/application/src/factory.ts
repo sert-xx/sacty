@@ -1,3 +1,4 @@
+import { createAutomation } from './automation/service.js';
 import { reviewIntake } from './reviews/intake.js';
 import { reviewPosting } from './reviews/post.js';
 import { repairs } from './reviews/repair.js';
@@ -16,6 +17,7 @@ import { openTasks } from './tasks.js';
 /** Creates everything that the command line and the HTTP API can do from the same parts. */
 export function createService(ports: Ports): ConsoleService {
   const deps: Dependencies = { ...ports, tasks: openTasks(ports.store) };
+  const automation = createAutomation(deps);
   const { develop, confirmDevelopment } = createDevelopment(deps);
   return {
     develop,
@@ -28,6 +30,7 @@ export function createService(ports: Ports): ConsoleService {
     ...createGuidance(deps),
     ...createProjectEditing(deps),
     ...createPagePublishing(deps),
-    ...createEngine(deps),
+    ...automation.service,
+    ...createEngine(deps, automation.check),
   };
 }

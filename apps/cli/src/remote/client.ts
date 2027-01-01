@@ -31,6 +31,9 @@ export class RemoteClient {
   readonly #options: RemoteOptions;
   readonly #secret: Secrets;
 
+  get administrative(): boolean {
+    return this.#options.adminRef !== '';
+  }
   private constructor(base: string, token: string, options: RemoteOptions, secret: Secrets) {
     this.#base = base;
     this.#token = token;
@@ -96,7 +99,7 @@ export class RemoteClient {
     if (path.startsWith('admin/')) {
       if (adminRef === '') {
         throw invalid(
-          'Git への提案とプロジェクトの設定の表示には、-admin-ref で管理用トークンの参照を指定してください',
+          '自動受付の管理、Git への提案、プロジェクトの設定の表示には、-admin-ref で管理用トークンの参照を指定してください',
         );
       }
       values['X-Kouba-Admin'] = await this.#resolve(adminRef);

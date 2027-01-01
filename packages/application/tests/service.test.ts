@@ -1,3 +1,4 @@
+import type { Automation } from '@sacty/contracts/automation';
 import type { ReviewOperations } from '@sacty/contracts/reviews';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -15,6 +16,7 @@ import type {
 } from '../src/service.js';
 
 type Parts = [
+  Automation,
   ReviewOperations,
   Intake,
   DevelopmentFlow,

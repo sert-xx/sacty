@@ -458,7 +458,8 @@ export function identify({ task, project, version, author }: Release): Target {
     throw new GitHubError('target');
   }
   const issue = input.issue ?? 0;
-  const title = `${issue > 0 ? 'fix' : 'feat'}: ${plain(input.title)}`;
+  const key = task.origin?.ticket?.key;
+  const title = `${issue > 0 ? 'fix' : 'feat'}: ${key ? key + ' ' : ''}${plain(input.title)}`;
   const trailers = [`Sacty-Task: ${id}`];
   if (author === 'codex') trailers.push('Co-authored-by: Codex <codex@openai.com>');
   const previous = previousOf(task, github);

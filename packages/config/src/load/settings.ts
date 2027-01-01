@@ -30,7 +30,9 @@ export interface ProviderFields {
 }
 
 /** The settings as they were written, before any default or rule applies. */
+import type { JiraSite } from '@sacty/contracts/automation';
 export interface Settings {
+  jira: Record<string, JiraSite>;
   version: number;
   database: DatabaseFields;
   defaults: DefaultsInput;
@@ -264,6 +266,20 @@ export const settings = explicit(
     defaults,
     projects: named(project),
     git_access: gitAccess,
+    jira: named((node, path) => {
+      const data = fields<JiraSite>({
+        edition: oneOf('cloud', 'data-center'),
+        url: text,
+        token: text,
+        projects: texts,
+        spaces: texts,
+        email: text,
+        acceptance: text,
+        report: flag,
+      })(node, path);
+      if (!data.edition) throw new Error(path + '.edition に cloud または data-center を指定してください');
+      return { url: '', token: '', projects: [], ...data, edition: data.edition };
+    }),
     contexts: named(context),
     environments: named(environment),
     providers: named(provider),

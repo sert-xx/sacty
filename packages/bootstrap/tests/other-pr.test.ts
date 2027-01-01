@@ -51,6 +51,8 @@ async function setup(t: TestContext) {
     rejected: false,
     delayed: false,
     reads: 0,
+    packets: 0,
+    failPacket: 0,
     visible: true,
     afterPush: false,
     writes: 0,
@@ -61,8 +63,11 @@ async function setup(t: TestContext) {
   const gateway: ReviewGateway = {
     diagnose: async () => assert.fail(),
     revision: async () => ({ ...packet }),
-    snapshot: async (_a, _paths, ignore) =>
-      structuredClone({ ...packet, comments: packet.comments.filter((c) => !ignore.includes(c.id)) }),
+    snapshot: async (_a, _paths, ignore) => {
+      receipts.packets++;
+      if (receipts.packets === receipts.failPacket) throw new Error('temporary snapshot failure');
+      return structuredClone({ ...packet, comments: packet.comments.filter((c) => !ignore.includes(c.id)) });
+    },
     actor: async () => '17',
     comment: async (_pr, message) => {
       sent.push(message);
@@ -452,4 +457,134 @@ test('a temporary permission loss or a pending review never consumes the right t
   const result = await send();
   assert.equal(receipts.writes, 1);
   assert.equal(result.repair_pull?.applied, packet.head);
+});
+
+const incoming = {
+  kind: 'github',
+  project: 'shop',
+  event: 'review-request',
+  match: 'triage',
+  actors: ['maintainer'],
+  post: true,
+} as const;
+function watch(data: Awaited<ReturnType<typeof setup>>, post = true) {
+  const { github, receipts, using } = data;
+  const trigger = {
+    id: '72',
+    key: '#72',
+    url,
+    actor: 'maintainer',
+    title: '在庫',
+    at: receipts.now,
+    updated: receipts.now,
+    eligible: true,
+    fingerprint: 'e'.repeat(64),
+  };
+  let requested = true;
+  github.feed = { list: async () => (requested ? [trigger] : []) };
+  return {
+    touch: () => {
+      trigger.updated = ++receipts.now;
+    },
+    again: () => {
+      requested = true;
+      trigger.fingerprint = 'a'.repeat(64);
+      trigger.updated = trigger.at = ++receipts.now;
+    },
+    clear: () => {
+      requested = false;
+    },
+    async begin() {
+      const subscription = { ...incoming, post, actors: [...incoming.actors] };
+      return using(async (s) => {
+        const preview = await s.previewSubscription(subscription);
+        await s.subscribe({ subscription, preview: preview.digest, past: [trigger.fingerprint] }, visitor);
+        return (await s.poll()).rules[0];
+      });
+    },
+  };
+}
+test('review requests follow replies after the trigger disappears, reconcile lost publication and do not post twice', async (t) => {
+  const data = await setup(t);
+  const { using, open, sent, receipts, packet, phases } = data;
+  const source = watch(data);
+  const started = await source.begin();
+  const id = started.latest;
+  assert.ok(id, started.problem);
+  source.clear();
+  const done = await advance(open, id);
+  assert.equal(done.origin?.rule, started.id);
+  assert.equal(done.state, 'delivered');
+  receipts.visible = false;
+  const lost = await using((s) => s.poll());
+  assert.equal(sent.length, 1, lost.rules[0].problem);
+  assert.equal(sent[0].comments.length, 1);
+  receipts.visible = true;
+  await using((s) => s.poll());
+  packet.comments.push({ id: 'line:7', body: 'our own', author: 'same' });
+  await using((s) => s.poll());
+  assert.equal((await using((s) => s.get(id))).external_review?.rounds[0].publication?.status, 'posted');
+  assert.deepEqual(phases, ['overview', 'decision']);
+  receipts.now += 31 * 60000;
+  packet.comments.push({ id: 'line:8', body: 'please check again', author: 'author', reply_to: 'line:7' });
+  await using((s) => s.poll());
+  const checked = await advance(open, id);
+  assert.equal(checked.external_review?.rounds.length, 2);
+  await using((s) => s.poll());
+  assert.equal(sent.length, 1);
+  const prior = receipts.packets;
+  for (let i = 0; i < 3; i++) {
+    receipts.now += 60000;
+    await using((s) => s.poll());
+  }
+  assert.equal(receipts.packets, prior, 'no further detail fetch until the quiet interval elapses');
+  receipts.now += 31 * 60000;
+  packet.head = 'd'.repeat(40);
+  await using((s) => s.poll());
+  const resolved = await advance(open, id);
+  assert.equal(resolved.external_review?.rounds.length, 3);
+  const final = await using((s) => s.poll());
+  assert.equal(sent.length, 1);
+  assert.equal(final.rules[0].following.length, 0);
+  packet.head = 'e'.repeat(40);
+  source.again();
+  await using((s) => s.poll());
+  const again = await advance(open, id);
+  assert.equal(again.external_review?.rounds.length, 4);
+  assert.equal(again.external_review?.rounds.at(-1)?.head, packet.head);
+});
+test('an automatic trigger never takes over publication of an existing human review', async (t) => {
+  const data = await setup(t);
+  const { done } = await data.first();
+  const active = await watch(data).begin();
+  assert.equal(active.latest, done.id);
+  await data.using((s) => s.poll());
+  assert.equal(data.sent.length, 0);
+});
+
+test('an explicit review requested during work survives unrelated changes and a failed refresh', async (t) => {
+  const data = await setup(t);
+  const { receipts, using, open, packet } = data;
+  receipts.author = true;
+  const feed = watch(data, false);
+  const id = (await feed.begin()).latest;
+  assert.ok(id);
+  feed.again();
+  await using((s) => s.poll());
+  feed.touch();
+  const changed = await using((s) => s.poll());
+  assert.equal(changed.rules[0].following[0].requested, true);
+  const first = await advance(open, id);
+  assert.equal(first.state, 'delivered', first.problem?.message);
+  assert.equal(first.external_review?.rounds[0].findings.length, 0);
+  packet.head = 'd'.repeat(40);
+  receipts.failPacket = receipts.packets + 2;
+  const failed = await using((s) => s.poll());
+  assert.ok(failed.rules[0].problem);
+  assert.equal(failed.rules[0].following[0].requested, true);
+  await using((s) => s.poll());
+  const second = await advance(open, id);
+  assert.equal(second.external_review?.rounds.length, 2);
+  assert.equal(second.external_review?.rounds.at(-1)?.head, packet.head);
+  assert.equal(data.sent.length, 0);
 });

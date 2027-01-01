@@ -1,0 +1,47 @@
+'use client';
+import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { say } from '@/lib/locale';
+import { StartReview } from '../reviews/start';
+import { Automation } from '../automation';
+import { NewTask, type NewTaskProps } from './index';
+
+export function RequestEntry(props: NewTaskProps) {
+  const [mode, setMode] = useState<'request' | 'review' | 'jira' | 'rules'>('request');
+  if (props.initialRefs.length || props.initialMode) return <NewTask {...props} />;
+  const options = {
+    request: say('新しい依頼', 'New request'),
+    review: say('PR レビュー', 'Review a PR'),
+    jira: 'Jira',
+    rules: say('自動受付・予定', 'Intake & schedules'),
+  };
+  return (
+    <>
+      <div
+        className="mb-4 flex w-fit max-w-full flex-wrap gap-1 rounded-lg bg-muted p-1"
+        role="group"
+        aria-label={say('依頼の入口', 'Request type')}
+      >
+        {(['request', 'review', 'jira', 'rules'] as const).map((key) => (
+          <Button
+            key={key}
+            type="button"
+            size="sm"
+            aria-pressed={mode === key}
+            variant={mode === key ? 'default' : 'ghost'}
+            onClick={() => setMode(key)}
+          >
+            {options[key]}
+          </Button>
+        ))}
+      </div>
+      {mode === 'request' ? (
+        <NewTask {...props} />
+      ) : mode === 'review' ? (
+        <StartReview {...props} />
+      ) : (
+        <Automation key={mode} {...props} mode={mode} />
+      )}
+    </>
+  );
+}

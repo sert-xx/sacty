@@ -60,6 +60,10 @@ export async function readDetail(
     test_edits: some(await findTestEdits(deps, task)),
     exchange: lastExchange(history, task),
     pull_posts: pullPosts(task),
+    source_edit:
+      task.origin || task.input.issue
+        ? (await deps.store.registers?.read('drift', id))?.body.change
+        : undefined,
     current_risk: currentRisk(task),
     review_comments: task.external_review ? some((await reviewPacket(deps.tasks, task)).comments) : undefined,
     revised: await describeRevision(deps, task),

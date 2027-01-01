@@ -119,7 +119,26 @@ export function isStoreError(error: unknown, code?: StoreErrorCode): error is St
  * The journal of all tasks. A new state, its event, its objects and its page
  * slot become visible together, or none of them do.
  */
+/** Operational records, outside the task journal and under distinct key domains. */
+export interface Registers {
+  index: { ids: string[] };
+  drift: { change?: import('./automation.js').TextChange };
+  rule: import('./automation.js').Rule;
+  choice: import('./automation.js').PendingChoice;
+}
+export type RegisterWrite = {
+  [K in keyof Registers]: { kind: K; id: string; revision: number; body: Registers[K] };
+}[keyof Registers];
+export interface RegisterBook {
+  read<K extends keyof Registers>(
+    kind: K,
+    id: string,
+  ): Promise<{ revision: number; body: Registers[K] } | undefined>;
+  /** All revisions must match. A missing record has revision zero. */
+  commit(writes: RegisterWrite[]): Promise<void>;
+}
 export interface Store {
+  readonly registers?: RegisterBook;
   /** Several hosts may use this store. Then a standby may wait for the lease of another host. */
   readonly shared: boolean;
 
@@ -209,6 +228,7 @@ export interface ProposalRecords {
 
 /** Also keeps what belongs to no task, and tells whether any task has changed. */
 export interface OpenedStore extends Store {
+  readonly registers: RegisterBook;
   readonly proposalRecords: ProposalRecords;
   /** How often tasks have been saved so far. The same number twice means that none has changed in between. */
   saves(): Promise<number>;

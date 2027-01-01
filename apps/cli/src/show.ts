@@ -1,3 +1,4 @@
+import { sourceLines } from './show/source.js';
 import { reviewLines } from './extra/reviews.js';
 import type { Config } from '@sacty/contracts/config';
 
@@ -49,7 +50,11 @@ export const show: Command = {
     }
     const detail = await service.detail(id, signal);
     if (!context.json && !context.remote) {
-      printLines(context, [...detailLines(detail, await currentConfig(context)), ...reviewLines(detail.task)]);
+      printLines(context, [
+        ...detailLines(detail, await currentConfig(context)),
+        ...reviewLines(detail.task),
+        ...sourceLines(detail),
+      ]);
       return;
     }
     printJson(context, detail);
@@ -62,6 +67,7 @@ export const show: Command = {
       ...pullLines(detail),
       ...pullReviewLines(detail),
       ...reviewLines(detail.task),
+      ...sourceLines(detail),
     ];
     if (notes.length > 0) printLines({ ...context, write: context.remark }, notes);
   },
