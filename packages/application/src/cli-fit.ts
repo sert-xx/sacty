@@ -24,28 +24,37 @@ const guidedStages = [...starts, 'review', 'decide'] as const;
 
 /** The reasons that one message lists. The rest follows once these are corrected. */
 const maxReasons = 3;
+const recheck = '規約の Git で禁止を見直して push した後、この依頼で作業条件を再確認してください';
 
 /**
  * Refuses a request whose first stage could not start. A later stage is only a
  * matter of a notice, because nobody has asked for it yet.
  */
-export function confirmStart({ context, roles }: Fixed, stage: Stage): void {
+export function confirmStart({ context, roles }: Fixed, stage: Stage, next: 'new' | 'recheck' = 'new'): void {
   const name = lookup(work, stage);
   const agent = roles[stage]?.agent;
   const reasons = conflicts(context, stage, agent);
   if (name === undefined || agent === undefined || reasons === undefined) return;
-  const advice = projectAdvice(reasons, '規約の Git で禁止を見直して push し、もう一度依頼してください');
+  const advice = projectAdvice(
+    reasons,
+    next === 'recheck' ? recheck : '規約の Git で禁止を見直して push し、もう一度依頼してください',
+  );
   throw new ApplicationError('scope', `${refusal(agent, name)}。${reasons.join('')}${advice}`);
 }
 
 /** Tells that a proposal can be made, but not carried out with the rules that were fixed for it. */
-export function implementationNotice({ context, roles }: Fixed): string | undefined {
+export function implementationNotice(
+  { context, roles }: Fixed,
+  next: 'new' | 'recheck' = 'new',
+): string | undefined {
   const agent = roles.implement?.agent;
   const reasons = conflicts(context, 'implement', agent);
   if (agent === undefined || reasons === undefined) return undefined;
   const advice = projectAdvice(
     reasons,
-    '実装まで進めるには、規約の Git で禁止を見直して push し、新しく依頼してください',
+    next === 'recheck'
+      ? recheck
+      : '実装まで進めるには、規約の Git で禁止を見直して push し、新しく依頼してください',
   );
   return `提案は作れますが、${refusal(agent, work.implement)}。${reasons.join('')}${advice}`;
 }

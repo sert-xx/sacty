@@ -41,6 +41,10 @@ export interface DevelopmentConditions {
   comparison: boolean;
   draft?: string;
   recipients: CatalogRecipient[];
+  /** Advice read at confirmation time. No command text or credential values. */
+  notices?: string[];
+  /** A plan can still be discussed, but the pinned rules preclude implementation. */
+  implementation_stop?: string;
 }
 
 /** Identifies the older evidence of an answer even after the task changes its working base. */

@@ -93,6 +93,7 @@ function actionsByState(task: Task): ActionKind[] {
     case 'paused':
       return ['resume', 'cancel'];
     case 'proposal':
+      if (task.development?.conditions.implementation_stop) return ['revise', 'cancel'];
       if (task.stage !== 'respond' || task.development?.conditions.kind === 'plan')
         return ['approve', 'revise', 'cancel'];
       return canImplement(task) ? ['approve', 'cancel'] : ['cancel'];

@@ -305,8 +305,7 @@ function nextLines(detail: Detail): string[] {
 }
 
 /**
- * A question about a registered project has no environment, and a redirection
- * adds none. Only a new request can turn its proposal into a change.
+ * An eligible consultation keeps its id while the person selects or rechecks the working conditions.
  */
 function developmentLines({ task, develop }: Detail): string[] {
   if (!develop) return [];

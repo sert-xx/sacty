@@ -58,6 +58,14 @@ const guides: Readonly<Record<StandingCode, Entry>> = {
     ),
     text('提案を判断する', 'Decide on the plan'),
   ),
+  work_conditions: guide(
+    'document',
+    text(
+      '提案が届きました。実装前に作業条件の確認が必要です',
+      'A plan is ready. Review the working conditions before implementation.',
+    ),
+    text('作業条件を確認する', 'Review working conditions'),
+  ),
   proposal_only: guide(
     'document',
     text(

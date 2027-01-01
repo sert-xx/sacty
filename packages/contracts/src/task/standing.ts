@@ -17,6 +17,8 @@ type WaitCode =
   /** A worker could not do a part of the work. */
   | 'unmet'
   | 'proposal'
+  /** Conditions can be set or corrected on this same task before approval. */
+  | 'work_conditions'
   /** The proposal can only lead to a change as the source of a new request. */
   | 'proposal_only'
   /** The change is approved here, not on GitHub. */

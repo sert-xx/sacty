@@ -7,8 +7,10 @@ import type { Ports } from '@sacty/application/ports';
 import type { Service } from '@sacty/application/service';
 import type { NewInput, Task } from '@sacty/contracts/task';
 import type { Instructions } from '@sacty/contracts/job';
+import { digest } from '@sacty/contracts/digest';
 
 import { ExecutionFailure } from '@sacty/application/engine/connection';
+import { createProjects } from '@sacty/integrations/projects';
 import { createSources } from '../src/sources.js';
 import { loadSettings } from '../src/settings.js';
 import { definition, place, url } from './registered-support.js';
@@ -111,7 +113,7 @@ git_access:
       },
     };
   };
-  const start = async (source = settings, remote?: Ports['sources']) => {
+  const start = async (source = settings, remote?: Ports['sources'], projects?: Ports['projects']) => {
     await writeFile(paths.config, source);
     const { config } = await loadSettings(paths, {
       HOME: dir,
@@ -120,6 +122,7 @@ git_access:
     const opened = await connect(config, paths.state, worker.backend, {
       github,
       ...(remote && { sources: remote }),
+      ...(projects && { projects }),
     });
     t.after(opened.close);
     return opened;
@@ -168,6 +171,7 @@ test('an unassigned consultation obtains a new proposal and a draft on its origi
   const original = await service.artifact('stock', ref);
   const initial = await service.detail(id);
   assert.equal(initial.develop, 'plan');
+  assert.equal(initial.standing?.code, 'work_conditions');
   assert.ok(!initial.actions.includes('approve'));
   await assert.rejects(service.act(id, { kind: 'approve', revision }, editor), { code: 'action' });
   await assert.rejects(service.develop(id, { revision }, editor), { code: 'invalid' });
@@ -618,4 +622,122 @@ test('a simultaneous code and operator change reports both reasons for recheckin
   );
   const change = await preview(service, plan);
   assert.deepEqual(change.changed, ['base', 'settings']);
+});
+
+test('the project, intake and work confirmation disclose ignored rules once without their commands', async (t) => {
+  const { start, put } = await fixture(t);
+  const marker = 'do-not-reveal-example';
+  await put({
+    'agents/codex/rules/a.rules': `prefix_rule(["${marker}"], "forbidden")`,
+    'agents/codex/rules/b.rules': `prefix_rule(["${marker}"], "prompt")`,
+  });
+  const { service } = await start();
+  const project = await service.previewProject('stock');
+  const warning = /コマンド禁止を適用しません/;
+  assert.match(project.warnings?.[0] ?? '', warning);
+  assert.equal(project.warnings?.filter((item) => warning.test(item)).length, 1);
+  const first = await answer(service);
+  const shown = await preview(service, first);
+  assert.deepEqual(shown.conditions.notices, [project.warnings?.[0]]);
+  const prepared = await bind(service, first);
+  assert.deepEqual(prepared.development?.conditions.notices, shown.conditions.notices);
+  const { history } = await service.detail(prepared.id);
+  assert.match(history[0].detail, warning);
+  assert.match(history.find((entry) => entry.kind === 'work_prepared')?.detail ?? '', warning);
+  assert.ok(!JSON.stringify([project, shown, history]).includes(marker));
+  await service.work(true);
+  const revised = await service.get(first.id);
+  assert.equal(revised.state, 'proposal');
+  const check = await preview(service, revised);
+  assert.deepEqual(check.changed, []);
+  assert.deepEqual(check.conditions.notices, shown.conditions.notices);
+  await service.act(first.id, { kind: 'approve', revision: revised.revision }, editor);
+});
+
+test('a changed implementation restriction is visible before the proposal is confirmed and in its history', async (t) => {
+  const { start, put, settings } = await fixture(t);
+  const { service } = await start(settings.replace('providers: {codex:', 'providers: {claude:'));
+  const first = await answer(service);
+  const was = await preview(service, first);
+  assert.equal(was.conditions.notices, undefined);
+  await put({ 'agents/claude/settings.json': JSON.stringify({ permissions: { deny: ['Edit(**)'] } }) });
+  await assert.rejects(
+    service.develop(first.id, { revision: first.revision, target: 'web', preview: was.preview }, editor),
+    { code: 'conflict' },
+  );
+  const shown = await preview(service, first);
+  assert.equal(shown.reread, true);
+  const explanation = shown.conditions.implementation_stop;
+  assert.match(explanation ?? '', /実装を始められません.*作業条件を再確認/);
+  assert.doesNotMatch(explanation ?? '', /新しく依頼/);
+  const next = await bind(service, first);
+  const { history } = await service.detail(next.id);
+  assert.match(history.find((entry) => entry.kind === 'work_prepared')?.detail ?? '', /実装を始められません/);
+  await service.work(true);
+  const locked = await service.detail(first.id);
+  assert.equal(locked.task.state, 'proposal');
+  assert.equal(locked.develop, 'plan');
+  assert.equal(locked.standing?.code, 'work_conditions');
+  assert.ok(!locked.actions.includes('approve'));
+  assert.ok(locked.actions.includes('revise'));
+  const revision = locked.task.revision;
+  await assert.rejects(service.act(first.id, { kind: 'approve', revision }, editor), {
+    code: 'scope',
+    message: /作業条件を再確認/,
+  });
+  assert.deepEqual(await service.get(first.id), locked.task);
+  await put({ 'agents/claude/settings.json': '{}' });
+  const fresh = await preview(service, locked.task);
+  assert.ok(fresh.changed.includes('context'));
+  assert.equal(fresh.conditions.implementation_stop, undefined);
+  assert.equal(fresh.reread, true);
+  await bind(service, locked.task);
+  await service.work(true);
+  const fixed = await service.detail(first.id);
+  assert.ok(fixed.actions.includes('approve'));
+  assert.equal(fixed.task.outputs?.length, 3);
+  await service.act(first.id, { kind: 'approve', revision: fixed.task.revision }, editor);
+  await service.work(true);
+  assert.equal((await service.get(first.id)).state, 'published');
+});
+
+test('a pinned legacy command requires one fresh reading even when the file has gone', async (t) => {
+  const { start, settings } = await fixture(t);
+  const actual = createProjects({ shared: false, secrets: async () => assert.fail('No credentials required') });
+  // Only the older reader result is different. Use normal intake and immutable storage for both releases.
+  const old = await start(settings, undefined, {
+    ...actual,
+    async resolve(...args) {
+      const result = await actual.resolve(...args);
+      if (!result.fault) {
+        const { stages } = result.guidance.snapshot;
+        stages.implement = {
+          rules: [],
+          skills: {},
+          ...stages.implement,
+          denials: [
+            { provider: 'codex', source: 'stock/agents/codex/rules/policy.rules', command: ['hidden-word'] },
+          ],
+        };
+        result.guidance.snapshot.digest = digest(stages);
+      }
+      return result;
+    },
+  });
+  const task = await answer(old.service, { ...input, target: 'web' });
+  await old.close();
+  const { service } = await start();
+  const shown = await preview(service, task);
+  assert.equal(shown.reread, true);
+  assert.ok(shown.changed.includes('context'));
+  assert.match(shown.conditions.notices?.[0] ?? '', /コマンド禁止を適用しません/);
+  assert.ok(!JSON.stringify(shown).includes('hidden-word'));
+  await bind(service, task);
+  await service.work(true);
+  const renewed = await service.detail(task.id);
+  assert.equal(renewed.task.outputs?.length, 2);
+  assert.ok(renewed.actions.includes('approve'));
+  assert.deepEqual((await preview(service, renewed.task)).changed, []);
+  await service.act(task.id, { kind: 'approve', revision: renewed.task.revision }, editor);
+  assert.equal((await service.get(task.id)).stage, 'implement');
 });

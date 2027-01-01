@@ -118,7 +118,11 @@ function readRules({ place, text }: Written, findings: Findings): void {
     return;
   }
   if (file.forbidden.length > 0 || file.asks) {
-    findings.warn(place, 'Sacty は Codex のコマンド禁止を適用しません。必要な制限は実行環境で設定してください');
+    findings.warn(
+      place,
+      'Sacty は Codex のコマンド禁止を適用しません。必要な制限は実行環境で設定してください',
+      'codex_commands_ignored',
+    );
   }
   if (file.grants) findings.warn(place, '許可と、実行ファイルの場所の指定は引き継ぎません');
 }
@@ -126,11 +130,16 @@ function readRules({ place, text }: Written, findings: Findings): void {
 /** The CLI only ever saw the later file, so what the earlier one forbids is lost. */
 function warnReplaced(earlier: Written, later: Written, findings: Findings): void {
   const before = forbidden(earlier);
+  if (before === undefined) {
+    findings.warn(later.place, '同じ名前のファイルが上位の層の設定を置き換えます');
+    return;
+  }
   const after = forbidden(later);
-  if (before !== undefined && [...before].every((command) => after?.has(command) === true)) return;
+  if ([...before].every((command) => after?.has(command) === true)) return;
   findings.warn(
     later.place,
     '同じ名前のファイルが上位の層を置き換えます。Sacty は Codex のコマンド禁止を適用しません',
+    'codex_commands_ignored',
   );
 }
 

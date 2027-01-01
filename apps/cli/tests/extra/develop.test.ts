@@ -73,3 +73,22 @@ test('a recheck lists changed values, leaving unchanged details in show or JSON'
   assert.match(current.output, /変更はありません/);
   assert.doesNotMatch(current.output, /-preview|node --test/);
 });
+
+test('a blocked implementation still explains the new reading and the way back on this task', async () => {
+  const blocked = {
+    ...preview.conditions,
+    implementation_stop: '規約を直して再確認',
+    notices: ['実行環境で設定'],
+  };
+  const args = ['develop', id, '-rev', '5', '-target', 'web'];
+  const shown = await run({ develop: async () => ({ ...preview, conditions: blocked }) }, args);
+  assert.match(shown.output, /実装の保留.*規約を直して再確認/);
+  assert.match(shown.output, /注意.*実行環境で設定/);
+  assert.match(shown.output, /コードを読み直し.*承認はできません/);
+  const fixed = await run(
+    { develop: async () => ({ ...preview, previous: blocked, changed: ['context'] }) },
+    args,
+  );
+  assert.match(fixed.output, /保留は解消/);
+  assert.doesNotMatch(fixed.output, /承認はできません/);
+});

@@ -1,4 +1,4 @@
-import type { ChangedCondition, DevelopmentConditions } from '@sacty/contracts/task';
+import type { ChangedCondition, DevelopmentConditions, DevelopmentPreview } from '@sacty/contracts/task';
 
 import { invalid, Options, splitTask } from './arguments.js';
 import type { Command } from './command.js';
@@ -42,8 +42,7 @@ export const develop: Command = {
     );
     if (context.json) return printJson(context, result);
     if (result.kind === 'prepared') return printTask(context, result.task);
-    const { conditions, changed, reread } = result;
-    const inspect = conditions.kind === 'inspect';
+    const { conditions, changed } = result;
     const confirm = [
       `develop ${id} -rev ${result.revision}`,
       `-target ${conditions.target}`,
@@ -56,27 +55,36 @@ export const develop: Command = {
       ...(changed.length
         ? [row('変更点', changed.map((name) => names[name]).join('、'))]
         : ['現在の作業条件に変更はありません。']),
-      !changed.length
-        ? reread
-          ? '停止した工程を同じ条件で再開するには show で状態を確かめて retry を使います。'
-          : 'このまま提案を確認できます。'
-        : inspect
-          ? '確認すると、この対象に登録済みの点検だけを実行します。'
-          : reread
-            ? '確認後にコードを読み直します。新しい提案を承認するまで実装は始まりません。'
-            : '提案を承認するまで実装は始まりません。未決の質問と提案は show で確認できます。',
+      nextStep(result),
       ...(changed.length ? [row('条件を確定', confirm.join(' '))] : []),
     ]);
   },
 };
 
+function nextStep({ conditions, changed, reread }: DevelopmentPreview): string {
+  if (conditions.implementation_stop)
+    return `${reread && changed.length ? '確認後にコードを読み直します。' : ''}規約を見直し、作業条件を再確認するまで承認はできません。`;
+  if (!changed.length)
+    return reread
+      ? '停止した工程を同じ条件で再開するには show で状態を確かめて retry を使います。'
+      : 'このまま提案を確認できます。';
+  if (conditions.kind === 'inspect') return '確認すると、この対象に登録済みの点検だけを実行します。';
+  return reread
+    ? '確認後にコードを読み直します。新しい提案を承認するまで実装は始まりません。'
+    : '提案を承認するまで実装は始まりません。未決の質問と提案は show で確認できます。';
+}
+
 export function conditionLines(value: DevelopmentConditions, previous?: DevelopmentConditions): string[] {
+  const alerts = (value.notices ?? []).map((text) => row('注意', text));
+  if (value.implementation_stop) alerts.unshift(row('実装の保留', value.implementation_stop));
+  else if (previous?.implementation_stop) alerts.unshift('規約による実装の保留は解消されます。');
   const next = conditionRows(value);
-  if (!previous) return [...next].map(([name, item]) => row(name, item));
+  if (!previous) return [...alerts, ...[...next].map(([name, item]) => row(name, item))];
   const past = conditionRows(previous);
-  return [...new Set([...past.keys(), ...next.keys()])]
+  const changes = [...new Set([...past.keys(), ...next.keys()])]
     .filter((name) => past.get(name) !== next.get(name))
     .map((name) => row(name, past.get(name) ?? 'なし', '→', next.get(name) ?? 'なし'));
+  return [...alerts, ...changes];
 }
 
 function conditionRows(value: DevelopmentConditions): Map<string, string> {

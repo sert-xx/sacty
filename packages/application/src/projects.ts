@@ -79,7 +79,7 @@ export async function previewProject(
     context: snapshot && describe(snapshot),
     context_fault: guidance.fault,
   });
-  return { preview, warnings: [...warnings, ...layerNotices(snapshot?.record, snapshot?.versions)] };
+  return { preview, warnings: [...layerNotices(snapshot?.record, snapshot?.versions), ...warnings] };
 }
 
 /** Has digests of its own, so that another image does not ask again about the whole project. */
@@ -130,16 +130,23 @@ function routesOf(
 }
 
 /**
- * The warnings about a whole layer instead of a file in it. Rules that somebody
- * relies on may be missing, so nobody should have to open the record to learn it.
+ * Guidance that may be missing or inapplicable. Show one early warning even if
+ * many rule files would be hidden behind the same disclosure.
  */
 export function layerNotices(
   record: ContextRecord | undefined,
   versions: readonly ContextVersion[] = [],
+  hadCommandRules = false,
 ): string[] {
   const layers = new Set(versions.map(({ name }) => name));
-  const whole = (record?.warnings ?? []).filter(({ source }) => layers.has(source));
-  return whole.map(({ message, source }) => `${source}: ${message}`);
+  const warnings = record?.warnings ?? [];
+  const notices = warnings
+    .filter(({ source, code }) => !code && layers.has(source))
+    .map(({ message, source }) => `${source}: ${message}`);
+  if (hadCommandRules || warnings.some(({ code }) => code === 'codex_commands_ignored')) {
+    notices.unshift('Sacty は Codex のコマンド禁止を適用しません。必要な制限は実行環境で設定してください');
+  }
+  return notices;
 }
 
 /**

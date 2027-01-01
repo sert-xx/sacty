@@ -7,9 +7,9 @@ interface Token {
 }
 
 export interface RuleFile {
-  /** The first words of each forbidden command. */
+  /** Prefixes in both forbidden and prompt rules, for reporting unused restrictions. */
   forbidden: string[][];
-  /** Whether the file also asks for a confirmation. Those commands are forbidden too. */
+  /** Whether any of these prefixes asks for confirmation. */
   asks: boolean;
   /** Whether the file holds something that only grants or describes. */
   grants: boolean;

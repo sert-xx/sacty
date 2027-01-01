@@ -75,6 +75,9 @@ test('a request is refused only if its own first stage cannot start', () => {
     assert.throws(() => confirmStart(fixed('codex', push, hooks), stage), /以前の依頼/);
   }
   assert.throws(() => confirmStart(fixed('claude', push, hooks), 'respond'), { message: /hooks は使えません/ });
+  assert.throws(() => confirmStart(fixed('claude', push, hooks), 'respond', 'recheck'), {
+    message: /hooks は使えません.*この依頼で作業条件を再確認/,
+  });
 });
 
 test('a proposal tells that it could not be carried out', () => {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { RequestOptions } from '@/lib/api';
+import { setLanguage } from '@/lib/locale';
 import { editOf, initialEditor, isDirty, reduceEditor } from '../src/features/contexts/editor-state';
 import {
   type ContextCatalog,
@@ -10,6 +11,7 @@ import {
   diffLines,
   draftProblem,
   type EditorData,
+  guidanceNotice,
   initialContext,
   type ProjectEntry,
   savedUrl,
@@ -240,4 +242,21 @@ test('空の層では新しいファイルから始め、既存のファイル�
   assert.ok(draftProblem(document, 'README.md', '旧', false));
   assert.equal(draftProblem(document, 'README.md', '新', false), '');
   assert.equal(draftProblem(document, 'rules/stock.md', '新', true), '');
+});
+
+test('command guidance is visible in either language while other diagnostic text is preserved', () => {
+  const advice = 'Sacty は Codex のコマンド禁止を適用しません。必要な制限は実行環境で設定してください';
+  const why =
+    '提案は作れますが、規約の禁止を守れないため、使う CLI（Claude Code）では実装を始められません。team/agents/claude/settings.json';
+  setLanguage('ja');
+  try {
+    assert.equal(guidanceNotice(advice), advice);
+    assert.equal(guidanceNotice(why), why);
+    setLanguage('en');
+    assert.match(guidanceNotice(advice), /does not enforce Codex command rules.*execution environment/);
+    assert.equal(guidanceNotice(why), why);
+    assert.equal(guidanceNotice('team: 補足'), 'team: 補足');
+  } finally {
+    setLanguage('ja');
+  }
 });

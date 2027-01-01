@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { isHeld } from '@/features/actions/available';
+import { guidanceNotice } from '@/features/contexts/model';
 import { messageOf } from '@/features/resources/model';
 import { ApiError, type Api } from '@/lib/api';
 import { say, text, type Text } from '@/lib/locale';
@@ -17,7 +18,14 @@ import type {
   DevelopmentResult,
   ProjectPreview,
 } from '@/lib/types';
-import { changedConditions, changesForReview, workConditions, workTargets } from './development-model';
+import {
+  changedConditions,
+  changesForReview,
+  previewHint,
+  restrictionSummary,
+  workConditions,
+  workTargets,
+} from './development-model';
 import { Facts, Hint, Section } from './parts';
 
 interface Props {
@@ -133,6 +141,8 @@ export function DevelopmentPanel({ detail, catalog, api, refresh, notify }: Prop
 
   const title = inspect ? say('点検の準備', 'Prepare the inspection') : say('開発の条件', 'Working conditions');
   const picked = preview?.conditions;
+  const shown = project ? picked : current;
+  const notices = shown?.notices;
   return (
     <Section title={title}>
       <div
@@ -143,6 +153,28 @@ export function DevelopmentPanel({ detail, catalog, api, refresh, notify }: Prop
         aria-busy={busy}
         className="scroll-mt-16 space-y-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
       >
+        {shown?.implementation_stop && (
+          <div role="note" className="space-y-1 border-l-2 border-warning pl-3 text-sm wrap-anywhere">
+            <p className="font-medium">
+              {say('規約のため実装を始められません', 'Project rules prevent implementation')}
+            </p>
+            <p>{restrictionSummary(shown.implementation_stop)}</p>
+            <details>
+              <summary className="cursor-pointer text-sm underline underline-offset-4">
+                {say('適用した規約と理由を見る', 'Show original diagnostic')}
+              </summary>
+              <p className="mt-2 text-muted-foreground">{shown.implementation_stop}</p>
+            </details>
+          </div>
+        )}
+        {!!notices?.length && (
+          <div role="note" className="space-y-1 border-l-2 border-warning pl-3 text-sm wrap-anywhere">
+            <p className="font-medium">{say('作業前の注意', 'Before you proceed')}</p>
+            {notices.map((notice, index) => (
+              <p key={index}>{guidanceNotice(notice)}</p>
+            ))}
+          </div>
+        )}
         {current && !project && <Facts rows={workConditions(current)} />}
         {!project && (
           <>
@@ -297,29 +329,7 @@ export function DevelopmentPanel({ detail, catalog, api, refresh, notify }: Prop
                 {say('提案の未決事項', 'Open question')} · {task.brief.question}
               </p>
             )}
-            <Hint>
-              {current && !preview.changed.length
-                ? task.state === 'blocked'
-                  ? say(
-                      '同じ条件で続けるには「この工程を再試行」を選びます。',
-                      'Choose “Retry this step” to continue under the same conditions.',
-                    )
-                  : say('このまま提案を確認できます。', 'You can continue reviewing the current plan.')
-                : inspect
-                  ? say(
-                      '確認すると、登録された点検だけを実行します。',
-                      'Confirm to run only the registered inspection.',
-                    )
-                  : preview.reread
-                    ? say(
-                        'コードを読み直します。新しい提案を承認するまで実装は始まりません。',
-                        'We will read the code again. Implementation waits for approval of the new plan.',
-                      )
-                    : say(
-                        'この提案を編集、差し戻し、承認できるようになります。',
-                        'You can then edit the plan, request changes, or approve it.',
-                      )}
-            </Hint>
+            <Hint>{previewHint(preview, task.state === 'blocked')}</Hint>
             <div className="flex flex-wrap gap-2">
               {(!current || preview.changed.length > 0) && (
                 <Button type="button" disabled={busy} onClick={() => void send('confirm')}>

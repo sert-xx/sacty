@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { TestContext } from 'node:test';
 
 import { openService, type OpenedService } from '../src/start.js';
@@ -51,7 +51,11 @@ exec '${real}' -c 'url.file://${served}/.insteadOf=https://github.com/' "$@"
     dir,
     async put(files, name) {
       const repository = locate(name ?? 'stock-context');
-      for (const [file, text] of Object.entries(files)) await writeFile(join(repository, file), text);
+      for (const [file, text] of Object.entries(files)) {
+        const path = join(repository, file);
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, text);
+      }
       git(repository, 'add', '--all');
       git(repository, 'commit', '-qm', 'fixture');
       return git(repository, 'rev-parse', 'HEAD');

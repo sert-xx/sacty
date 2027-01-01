@@ -201,3 +201,14 @@ export function diffLines(diff: string): DiffLine[] {
       return { kind: 'plain', text };
     });
 }
+
+const commandNotice = text(
+  'Sacty は Codex のコマンド禁止を適用しません。必要な制限は実行環境で設定してください',
+  'Sacty does not enforce Codex command rules. Set required restrictions in the execution environment.',
+);
+
+/** Translate the built-in advice. Keep operator text and server diagnostics intact. */
+export function guidanceNotice(message: string): string {
+  if (message === commandNotice.ja) return read(commandNotice);
+  return message;
+}

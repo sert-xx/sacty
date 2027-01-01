@@ -18,11 +18,13 @@ import { recordedCommand } from '@sacty/domain/project/inspection';
 import { recipientsOf } from '@sacty/domain/recipients';
 import { continuedPaths, developmentKind, developmentRequest } from '@sacty/domain/task/development';
 
+import { implementationNotice } from '../cli-fit.js';
 import { ApplicationError, callPort, checkInput } from '../errors.js';
 import { replacePin } from '../evidence.js';
 import { checkSources } from '../outputs.js';
 import { confirmPermission } from '../permission.js';
 import type { Settings } from '../ports.js';
+import { layerNotices } from '../projects.js';
 import type { Dependencies, Service } from '../service.js';
 import type { NewTask } from '../tasks.js';
 import { openRequest } from './open.js';
@@ -129,7 +131,13 @@ export function createDevelopment(deps: Ports): Pick<Service, 'develop'> & {
       source: ready.task.source_digest,
       context: ready.task.context_digest,
     });
+    // Refreshing an older consultation may retire a rule even if its source has since been deleted.
+    const hadCommandRules = Object.values(prior.context).some((stage) =>
+      stage?.denials?.some((rule) => rule.provider === 'codex' && 'command' in rule),
+    );
+    const notices = layerNotices(ready.pinned.context_record, ready.pinned.versions, hadCommandRules);
     const differences = changes(task, prior, ready, conditions);
+    if (hadCommandRules && !differences.includes('context')) differences.push('context');
     if (
       task.development &&
       task.development.proof !== proof &&
@@ -140,7 +148,8 @@ export function createDevelopment(deps: Ports): Pick<Service, 'develop'> & {
     // For remotely fetched code there is no local tree to compare, so an advanced base needs a new reading.
     const reread =
       kind === 'plan' &&
-      (task.state === 'blocked' ||
+      (hadCommandRules ||
+        task.state === 'blocked' ||
         !task.input.target ||
         differences.includes('scope') ||
         task.context_digest !== ready.task.context_digest ||
@@ -148,7 +157,17 @@ export function createDevelopment(deps: Ports): Pick<Service, 'develop'> & {
         task.source_digest !== ready.task.source_digest ||
         ((task.remote_source || ready.task.remote_source) && differences.includes('base')) ||
         (!!task.development && differences.includes('checks')));
-    const preview = digest({ id: task.id, revision: task.revision, proof, kind, reread, brief: task.brief });
+    // Bind advice to this confirmation. A one-time migration message must not invalidate
+    // the next approval once the old pin has been replaced. The proof covers the full new pin.
+    const preview = digest({
+      id: task.id,
+      revision: task.revision,
+      proof,
+      kind,
+      reread,
+      brief: task.brief,
+      notices,
+    });
     const prepared: Confirmation = {
       ready,
       proof,
@@ -156,7 +175,7 @@ export function createDevelopment(deps: Ports): Pick<Service, 'develop'> & {
         kind: 'preview',
         revision: task.revision,
         preview,
-        conditions,
+        conditions: notices.length ? { ...conditions, notices } : conditions,
         ...(task.development && { previous: task.development.conditions }),
         changed: differences,
         reread,
@@ -188,15 +207,18 @@ export function createDevelopment(deps: Ports): Pick<Service, 'develop'> & {
         throw new ApplicationError('action', '作業条件に変更はありません。現在の提案を確認してください');
       const next = continueTask(task, prepared);
       const objects = await continuationObjects(deps, next, ready);
+      const { implementation_stop: stop, notices = [] } = preview.conditions;
       const detail =
         preview.conditions.kind === 'inspect'
           ? '作業対象を確認し、登録済みの点検を依頼しました'
           : preview.reread
             ? '作業対象を確認しました。コードを読み直し、実装前に新しい提案を確認します'
-            : '作業条件を確認しました。実装は提案の承認を待ちます';
+            : stop
+              ? '作業条件を確認しました'
+              : '作業条件を確認しました。実装は提案の承認を待ちます';
       signal?.throwIfAborted();
       const saved = await deps.tasks.save(stored, next, {
-        event: { kind: 'work_prepared', detail },
+        event: { kind: 'work_prepared', detail: [detail, stop, ...notices].filter(Boolean).join('。') },
         by,
         objects,
         binding: true,
@@ -207,6 +229,8 @@ export function createDevelopment(deps: Ports): Pick<Service, 'develop'> & {
       if (!task.development) return;
       const current = await prepare(task, { revision: task.revision }, settings, signal);
       if (current.proof !== task.development.proof) throw new ApplicationError('scope', changed);
+      const stop = current.preview.conditions.implementation_stop;
+      if (stop) throw new ApplicationError('scope', stop);
     },
   };
 }
@@ -237,6 +261,7 @@ function describe(
     environment: environment.name,
     image: environment.image,
     checks,
+    implementation_stop: kind === 'plan' ? implementationNotice(pinned, 'recheck') : undefined,
     conditional: kind === 'inspect' ? 0 : (pinned.environment?.checks_on_change?.length ?? 0),
     comparison: kind === 'plan' && !!project.comparison,
     draft: task.pr_first ? task.github : undefined,

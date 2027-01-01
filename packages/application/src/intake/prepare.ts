@@ -98,7 +98,7 @@ export async function prepareTask(
   const pinned = fixSettings(config, based ? withBaseImage(config, place) : place, start, route, agent_names);
   const { image } = pinned.backend;
   // An inspection only runs commands. No CLI has to keep a prohibition there.
-  if (mode !== 'inspect') confirmStart(pinned, stage);
+  if (mode !== 'inspect') confirmStart(pinned, stage, continuation ? 'recheck' : 'new');
   // The registration selects the method, and only for work that can lead to a change. A question
   // about a registered project never gets the environment that a change would need.
   const code = source !== 'notes' && mode !== 'inspect' && mode !== 'prepare';

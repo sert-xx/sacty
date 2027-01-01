@@ -61,8 +61,8 @@ export class Findings {
     });
   }
 
-  warn(place: Place, text: string): void {
-    this.#warnings.push({ source: place.source, message: message(place, text) });
+  warn(place: Place, text: string, code?: ContextWarning['code']): void {
+    this.#warnings.push({ source: place.source, message: message(place, text), ...(code && { code }) });
   }
 
   result(): CliRules {

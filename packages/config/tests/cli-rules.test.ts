@@ -198,6 +198,10 @@ host_executable(name = "git", paths = ["/usr/bin/git"])
   assert.deepEqual(denials, []);
   assert.match(warnings[0].message, /コマンド禁止を適用しません/);
   assert.deepEqual(
+    warnings.map((entry) => entry.code),
+    ['codex_commands_ignored', undefined],
+  );
+  assert.deepEqual(
     warnings.map((warning) => warning.source),
     [source, source],
   );
@@ -212,6 +216,12 @@ test('a rule file replaces the one with the same name and reports lost denials',
   assert.equal(lost.warnings.length, 1);
   assert.equal(lost.warnings[0].source, `2/${ruleFile}`);
   assert.match(lost.warnings[0].message, /コマンド禁止を適用しません/);
+  assert.equal(lost.warnings[0].code, 'codex_commands_ignored');
+  const asked = read({ [ruleFile]: 'prefix_rule(["ls"], "prompt")' }, { [ruleFile]: allowed });
+  assert.equal(asked.warnings[0].code, 'codex_commands_ignored');
+  assert.ok(read({ [ruleFile]: allowed }).warnings.every((item) => !item.code));
+  const replacedHook = read({ [hooksFile]: '{}' }, { [hooksFile]: '{}' });
+  assert.ok(replacedHook.warnings.every((item) => !item.code && !item.message.includes('コマンド禁止')));
 
   assert.equal(read({ [ruleFile]: forbidden }, { [ruleFile]: `# same\n${forbidden}` }).warnings.length, 1);
   const added = read({ [ruleFile]: forbidden }, { 'agents/codex/rules/other.rules': allowed });

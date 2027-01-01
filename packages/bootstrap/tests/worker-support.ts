@@ -160,7 +160,7 @@ export async function storeAsBefore({ state }: StartOptions, id: string): Promis
   }
 }
 
-type Outside = Partial<Pick<Ports, 'github' | 'now' | 'sources'>>;
+type Outside = Partial<Pick<Ports, 'github' | 'now' | 'sources' | 'projects'>>;
 
 /** Like `openService`, but with a worker that needs neither Docker nor a login. */
 export async function openWith(

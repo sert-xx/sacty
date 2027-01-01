@@ -76,6 +76,7 @@ const codes = Object.keys({
   question: true,
   unmet: true,
   proposal: true,
+  work_conditions: true,
   proposal_only: true,
   change_ready: true,
   needs_check: true,

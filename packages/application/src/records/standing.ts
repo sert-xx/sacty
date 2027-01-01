@@ -1,6 +1,6 @@
 import type { PullFeed, PullReview, Standing, StandingCode, Task } from '@sacty/contracts/task';
 import { actions, isRefused, mergedMeanwhile, overtaken, publishesItself, stopped } from '@sacty/domain/task';
-import { stoppedProposal } from '@sacty/domain/task/development';
+import { developmentKind, stoppedProposal } from '@sacty/domain/task/development';
 
 import { reconcileAfter } from '../decisions/publication.js';
 import { concerns, findEarlier, keyOf } from '../pulls/posts.js';
@@ -31,7 +31,8 @@ export function standingOf(task: Task, now: number): Standing {
       return attention(stopOf(task));
     case 'proposal':
       if (task.unmet !== undefined) return attention('unmet');
-      return attention(actions(task).includes('approve') ? 'proposal' : 'proposal_only');
+      if (actions(task).includes('approve')) return attention('proposal');
+      return attention(developmentKind(task) ? 'work_conditions' : 'proposal_only');
     case 'ready':
     case 'approved':
       return whenVerified(task);

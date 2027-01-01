@@ -8,6 +8,8 @@ import { TaskDetail } from '@/features/detail';
 import {
   workConditions,
   workTargets,
+  previewHint,
+  restrictionSummary,
   changesForReview,
   changedConditions,
 } from '@/features/detail/development-model';
@@ -438,12 +440,31 @@ test('同じ依頼で準備できるときは、対象選択と、選択済み�
       development: { revision: 5, base_revision: 0, proof: 'a', conditions, origins: [], changed: ['target'] },
     },
   });
+  const diagnostic = 'team/agents/claude/settings.json: この工程に必要な道具（Glob、Edit）が禁止されています。';
+  const blocked = { ...conditions, implementation_stop: diagnostic };
+  assert.match(restrictionSummary(diagnostic), /Glob、Edit.*作業条件を再確認/);
+  const lifted = {
+    kind: 'preview' as const,
+    revision: 6,
+    preview: 'token',
+    changed: ['context' as const],
+    conditions,
+    previous: blocked,
+    reread: true,
+  };
+  assert.match(previewHint(lifted, false), /保留は解消.*読み直し/);
+  assert.match(previewHint({ ...lifted, conditions: blocked }, false), /承認はできません/);
   assert.match(render(bound), /作業条件を再確認/);
   assert.match(render(bound), /example\/shop でドラフト PR/);
   setLanguage('en');
   try {
     assert.match(render(view), /Choose repository and environment/);
     assert.match(render(bound), /Recheck conditions/);
+    assert.match(previewHint(lifted, false), /will be lifted.*read the code/);
+    assert.match(previewHint({ ...lifted, conditions: blocked }, false), /cannot approve/);
+    assert.match(restrictionSummary(diagnostic), /Claude Code needs Glob, Edit.*recheck/);
+    assert.doesNotMatch(restrictionSummary(diagnostic), /[ぁ-んァ-ン一-龠]/u);
+    assert.match(restrictionSummary('other'), /Review the rules in Git/);
     assert.match(render(bound), /Draft PR in example\/shop/);
     assert.deepEqual(changesForReview(['context', 'base']), 'Project definition or guidance, Base code');
     assert.deepEqual(changedConditions(conditions, conditions), []);

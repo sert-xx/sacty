@@ -30,7 +30,15 @@ export function createDecisions(deps: DecisionDependencies): Decisions {
       const stored = await deps.tasks.get(id);
       const { task } = stored;
       if (action.revision !== task.revision) throw new ApplicationError('conflict');
-      if (!actions(task).includes(action.kind)) throw new ApplicationError('action');
+      if (!actions(task).includes(action.kind)) {
+        if (
+          action.kind === 'approve' &&
+          task.state === 'proposal' &&
+          task.development?.conditions.implementation_stop
+        )
+          throw new ApplicationError('scope', task.development.conditions.implementation_stop);
+        throw new ApplicationError('action');
+      }
       if (action.kind === 'publish' || action.kind === 'reconcile') {
         if (task.state !== 'published') return publish(deps, stored, by, signal);
         return (await followUp(deps, stored, by, signal)).task;

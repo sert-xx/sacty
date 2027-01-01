@@ -31,6 +31,8 @@ export interface LayerItem {
 /** Something that a person should know although it does not stop the work. */
 export interface ContextWarning {
   source: string;
+  /** A file-level warning that also needs to be shown before choosing this project. */
+  code?: 'codex_commands_ignored';
   /** Contains neither a value of a setting nor a path on the host. */
   message: string;
 }

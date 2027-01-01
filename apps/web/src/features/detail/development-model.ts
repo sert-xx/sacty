@@ -1,6 +1,12 @@
 import { read, say, text, type Text } from '@/lib/locale';
 import { lookup } from '@/lib/lookup';
-import type { ChangedCondition, DevelopmentConditions, Detail, ProjectPreview } from '@/lib/types';
+import type {
+  ChangedCondition,
+  DevelopmentConditions,
+  DevelopmentPreview,
+  Detail,
+  ProjectPreview,
+} from '@/lib/types';
 import type { Fact } from './model';
 
 const labels: Record<ChangedCondition, Text> = {
@@ -17,6 +23,61 @@ const labels: Record<ChangedCondition, Text> = {
 
 export function changesForReview(fields: ChangedCondition[]): string {
   return fields.map((field) => read(labels[field])).join(say('、', ', '));
+}
+
+/** Summarize known diagnostic labels only. The server supplies the decision and the original explanation. */
+export function restrictionSummary(diagnostic: string): string {
+  const tools = /この工程に必要な道具（((?:Edit|Glob|Grep)(?:、(?:Edit|Glob|Grep))*)）が禁止されています/u.exec(
+    diagnostic,
+  )?.[1];
+  if (tools)
+    return say(
+      `Claude Code に必要な ${tools} が禁止されています。Git の規約を直し、作業条件を再確認してください。`,
+      `Claude Code needs ${tools.replaceAll('、', ', ')}. Update the rules in Git, then recheck the working conditions.`,
+    );
+  return say(
+    'Git の規約を見直し、作業条件を再確認してください。',
+    'Review the rules in Git, then recheck the working conditions.',
+  );
+}
+
+/** Explain the next action without promising that a blocked plan can be approved. */
+export function previewHint(
+  { conditions, previous, changed, reread }: DevelopmentPreview,
+  stopped: boolean,
+): string {
+  if (conditions.implementation_stop)
+    return say(
+      '提案は確認できますが、今の条件では承認はできません。',
+      'You can review the plan, but you cannot approve it under these conditions.',
+    );
+  if (previous && !changed.length)
+    return stopped
+      ? say(
+          '同じ条件で続けるには「この工程を再試行」を選びます。',
+          'Choose “Retry this step” to continue under the same conditions.',
+        )
+      : say('このまま提案を確認できます。', 'You can continue reviewing the current plan.');
+  if (conditions.kind === 'inspect')
+    return say(
+      '確認すると、登録された点検だけを実行します。',
+      'Confirm to run only the registered inspection.',
+    );
+  const action = reread
+    ? say(
+        'コードを読み直します。新しい提案を承認するまで実装は始まりません。',
+        'We will read the code again. Implementation waits for approval of the new plan.',
+      )
+    : say(
+        'この提案を編集、差し戻し、承認できるようになります。',
+        'You can then edit the plan, request changes, or approve it.',
+      );
+  return previous?.implementation_stop
+    ? say(
+        `規約による実装の保留は解消されます。${action}`,
+        `The restriction preventing implementation will be lifted. ${action}`,
+      )
+    : action;
 }
 
 export function workConditions(item: DevelopmentConditions): Fact[] {

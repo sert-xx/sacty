@@ -163,6 +163,20 @@ export function attention(view: DetailView): Notice | null {
 /** 問題がないときに、人が今決めること。決める操作が示されていなければ、決められるようには書かない。 */
 export function decisionLead(view: DetailView): (Notice & { held?: true }) | null {
   const { task: t } = view;
+  if (
+    t.state === 'proposal' &&
+    view.develop &&
+    t.development?.conditions.implementation_stop &&
+    !isHeld(view)
+  ) {
+    return {
+      title: say('提案は届いています。実装は保留中です', 'The plan is ready. Implementation is on hold.'),
+      body: say(
+        '規約を見直し、この依頼で作業条件を再確認してください。',
+        'Update the project rules, then recheck the working conditions here.',
+      ),
+    };
+  }
   if (view.develop && !t.development && !isHeld(view)) {
     return view.develop === 'inspect'
       ? {

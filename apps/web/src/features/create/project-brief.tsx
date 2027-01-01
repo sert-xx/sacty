@@ -1,7 +1,7 @@
 import { CircleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
-import { joined } from '@/features/contexts/model';
+import { guidanceNotice, joined } from '@/features/contexts/model';
 import { say } from '@/lib/locale';
 import type { ProjectPreview, RegisteredProject, TaskRow } from '@/lib/types';
 import { describeRef, type LostChoice } from './draft';
@@ -212,7 +212,7 @@ function Checked({ look, preview, unfit, onChooseBackend, orchestrated }: Checke
         </Notice>
       ) : null}
       {stops.length ? <Stops look={look} stops={stops} /> : null}
-      {warnings.length ? <Cautions warnings={warnings} /> : null}
+      {warnings.length ? <Cautions warnings={warnings.map(guidanceNotice)} /> : null}
       {usable.length || readable.length || broken.length ? null : (
         <p className="text-sm text-muted-foreground">
           {say(
