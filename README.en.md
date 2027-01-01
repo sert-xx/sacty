@@ -114,6 +114,8 @@ sh scripts/images.sh build base nodejs
 
 The example below uses `nodejs`. There are also images for Playwright, Java, Go and Python. If your tests need dependencies, add them to an image beforehand.
 
+Some engines, including Docker Engine 28.0.4, reject direct read-only mounts of anonymous volumes. For GitHub checkouts Sacty then uses a temporary offline container to keep the mount read-only. Custom images on those engines need `/bin/sleep` and must not declare additional volumes with `VOLUME`.
+
 ### 2. Write the registration and settings
 
 Replace the URLs with your own. The same files are in [examples/git-project](examples/git-project/sacty-v2.yaml).

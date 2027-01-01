@@ -113,6 +113,8 @@ sh scripts/images.sh build base nodejs
 
 `nodejs` は下の例で使う環境です。[ほかの言語](docker/images/README.md)と、[依存を入れたイメージ](docs/environments.md#作業イメージを事前に用意する)も用意できます。
 
+Docker Engine 28.0.4 などで匿名ボリュームを直接読み取り専用にできない場合、GitHub からの取得時に、通信できない一時コンテナを使って同じ保護を維持します。この場合の独自イメージには `/bin/sleep` が必要です。追加の `VOLUME` 宣言があると取得を開始しません。[認証の扱い](SECURITY.md)を確認してください。
+
 ### 2. 登録と設定を書く
 
 URL は自分のものに直します。同じ内容のファイルが [examples/git-project](examples/git-project/sacty-v2.yaml) にあります。

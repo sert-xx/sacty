@@ -7,6 +7,7 @@ import { lifetime, name, owner } from '@sacty/domain/job';
 import { outputText, requireOutput, systemRunner, withDeadline } from './cli.js';
 import type { CallOptions, CallResult, Runner } from './cli.js';
 import { containerId, withCredential } from './credentials.js';
+import { authMount, needsVolumeSource, startWithAuthSource } from './docker-auth.js';
 import { commandError, ExecutionError, hasCode } from './errors.js';
 import {
   attemptLabel,
@@ -36,22 +37,16 @@ const inspectFormat = [
   '{{json .Config.Cmd}}',
 ].join('|');
 
-// A tmpfs volume of its own, removed with the container. The runtime can read
-// the login while it fetches the source, but can never write or restore one.
-const authMount =
-  'type=volume,dst=/auth,volume-nocopy,readonly,volume-driver=local,volume-opt=type=tmpfs,volume-opt=device=tmpfs,"volume-opt=o=size=1m,uid=1000,gid=1000,mode=0700"';
-
 function containerArgs(spec: Spec): string[] {
   return runtimeArgs(spec, lifetime(spec), 'github');
 }
 
-export function createArgs(config: BackendConfig, spec: Spec): string[] {
+export function createArgs(config: BackendConfig, spec: Spec, source?: string): string[] {
   const offline = spec.stage === 'verify' && spec.runtime === undefined;
   // An empty setting counts as omitted. It must not reopen the network.
   const network = config.network || (offline ? 'none' : undefined);
   return [
-    'container',
-    'create',
+    ...(source ? ['run', '--detach'] : ['container', 'create']),
     '--pull=never',
     '--name',
     name(spec),
@@ -79,7 +74,7 @@ export function createArgs(config: BackendConfig, spec: Spec): string[] {
     runtimeCommand,
     ...(network === undefined ? [] : ['--network', network]),
     ...(spec.runtime === undefined ? [] : ['--rm']),
-    ...(spec.remote === true ? ['--mount', authMount] : []),
+    ...(spec.remote === true ? (source ? ['--volumes-from', `${source}:ro`] : ['--mount', authMount]) : []),
     spec.image,
     ...containerArgs(spec),
   ];
@@ -189,7 +184,18 @@ export class DockerBackend implements Backend {
     // An observed environment is never replaced. Its base and results are gone.
     if (spec.instance !== undefined) throw new ExecutionError('missing');
     try {
-      const id = await requireOutput(this.#docker(createArgs(this.#config, spec), { signal }));
+      const result = await this.#docker(createArgs(this.#config, spec), { signal });
+      if (spec.remote && needsVolumeSource(result)) {
+        const id = await startWithAuthSource(
+          this.#docker,
+          spec.image,
+          (source) => createArgs(this.#config, spec, source),
+          signal,
+        );
+        return { id, state: 'running' };
+      }
+      if (result.code !== 0) throw commandError(result.stderr);
+      const id = outputText(result);
       if (!containerId.test(id)) throw new ExecutionError('invalid');
       return { id, state: 'created' };
     } catch (error) {

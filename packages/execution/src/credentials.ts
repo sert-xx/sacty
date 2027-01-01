@@ -1,5 +1,7 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 import { githubSite } from '@sacty/contracts/github';
-import { outputText } from './cli.js';
+import { outputText, requireOutput, withDeadline } from './cli.js';
 import type { CallOptions, CallResult, Runner } from './cli.js';
 import { ExecutionError } from './errors.js';
 
@@ -97,13 +99,14 @@ async function inspectVolume(
   signal: AbortSignal | undefined,
 ): Promise<{ image: string; volume: string }> {
   const format =
-    '{{.Image}}|{{range .Mounts}}{{if eq .Destination "/auth"}}{{.Name}}|{{.RW}}|{{.Driver}}{{end}}{{end}}';
+    '{{.Image}}|{{range .Mounts}}{{if eq .Destination "/auth"}}{{.Name}}|{{.RW}}|{{.Driver}}{{end}}{{end}}' +
+    '{{range .HostConfig.VolumesFrom}}|{{.}}{{end}}';
   const result = await docker(['container', 'inspect', '--format', format, id], { signal });
   const fields = outputText(result).split('|');
-  const [image = '', volume = '', writable, driver] = fields;
+  const [image = '', volume = '', writable, driver, source] = fields;
   if (
     result.code !== 0 ||
-    fields.length !== 4 ||
+    (fields.length !== 4 && fields.length !== 5) ||
     !imageId.test(image) ||
     !containerId.test(volume) ||
     writable !== 'false' ||
@@ -111,7 +114,35 @@ async function inspectVolume(
   ) {
     throw new ExecutionError('conflict');
   }
+  if (source !== undefined) await confirmRemoval(docker, source, signal);
   return { image, volume };
+}
+
+// A concurrent ensure or a lost removal reply can leave the temporary holder
+// attached. Never request a login until Docker confirms the holder is gone.
+async function confirmRemoval(docker: LocalDocker, source: string, signal?: AbortSignal): Promise<void> {
+  if (!/^[a-f0-9]{64}:ro$/.test(source)) throw new ExecutionError('conflict');
+  const holder = source.slice(0, -3);
+  const limit = withDeadline(signal, 50_000);
+  const present = () =>
+    requireOutput(
+      docker(['container', 'ls', '--all', '--quiet', '--filter', `id=${holder}`], { signal: limit }),
+    );
+  if (!(await present())) return;
+  // A holder expires after 45s. Docker wait observes exit, before --rm finishes.
+  // Check absence, as list and inspect can report different states while removing.
+  const result = await docker(['container', 'wait', holder], { signal: limit });
+  if (result.code === 0) {
+    for (const ms of [40, 120, 360, 1000]) {
+      if (!(await present())) return;
+      try {
+        await delay(ms, undefined, { signal: limit });
+      } catch {
+        throw new ExecutionError('unavailable');
+      }
+    }
+  }
+  if (await present()) throw new ExecutionError('unavailable');
 }
 
 function writerArgs(image: string, volume: string, script: string): string[] {
