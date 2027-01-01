@@ -200,8 +200,17 @@ test('資料が使うコマンドと、目印にする名前が製品と一致�
     ['--filter volume=/auth', 'packages/execution/src/docker-publisher.ts', /src=\$\{volume\},dst=\/auth,/],
     ['--filter volume=/auth', 'apps/cli/src/outstanding.ts', /docker ps -a --filter volume=\/auth /],
     ['/usr/local/bin/sacty-github', 'packages/execution/src/protocol.ts', /'\/usr\/local\/bin\/sacty-github'/],
-    ['「GitHub での確認が必要な依頼」', 'apps/cli/src/outstanding.ts', /`GitHub での確認が必要な依頼が \$/],
+    [
+      '「GitHub か外部の接続先での確認が必要な依頼」',
+      'apps/cli/src/outstanding.ts',
+      /`GitHub か外部の接続先での確認が必要な依頼が \$/,
+    ],
     ['「片付けた後は queued」', 'apps/cli/src/outstanding.ts', /`片付けた後は \$\{after\}`/],
+    [
+      './v2 intake-action ID -rev N -action pause',
+      'apps/cli/src/usage.ts',
+      /intake-action ID -rev N -action pause/,
+    ],
     ['./v2 check -outstanding', 'apps/cli/src/usage.ts', /^ {2}check -outstanding /m],
     ['新しい 200 件', 'apps/cli/src/tasks.ts', /^const maxTasks = 200;$/m],
     ['`4780`', 'apps/control/src/startup/arguments.ts', /'127\.0\.0\.1:4780'/],

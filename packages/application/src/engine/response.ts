@@ -38,7 +38,7 @@ export async function acceptResponse(
   const { spec } = activeAttempt(task);
   const { candidate, notes_only: notes = false } = task;
   const consulting = orchestrated(task) && candidate === undefined;
-  if (!consulting || notes !== (pinned.project.source === 'notes')) {
+  if (!consulting || notes !== (pinned.project.source === 'notes' || !!task.audit_of)) {
     throw new ApplicationError('invalid', '相談の成果を確認できません');
   }
   // A person can have stopped a source since the request was sent.
@@ -50,6 +50,12 @@ export async function acceptResponse(
   next.retries = 0;
   delete next.guidance;
 
+  if (
+    task.audit_of &&
+    (content.proposal || content.inspect || content.use_inspection || content.page || content.epic)
+  ) {
+    throw new ApplicationError('invalid');
+  }
   if (task.operation) return interpretation(next, content);
 
   const { use_inspection: requested, proposal, evidence: citations, reason } = content;

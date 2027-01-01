@@ -104,6 +104,8 @@ const unexpected: Service = {
   retryIssue: refuse,
   importTicket: refuse,
   confirmReport: refuse,
+  audit: refuse,
+  assess: refuse,
   operations: refuse,
   startOperation: refuse,
   decideOperation: refuse,

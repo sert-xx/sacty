@@ -193,10 +193,18 @@ test('a pull request without the published version is changed, also after its me
       Object.assign(remote.pull, pull);
       change(remote);
       const { draft } = pull;
-      assert.deepEqual(await remote.inspect(), { head, status: 'changed', draft }, name);
+      assert.deepEqual(
+        await remote.inspect(),
+        { head, status: 'changed', draft, ...(pull.merged === true && { foreign_merge: true }) },
+        name,
+      );
       // The commit that was stored earlier does not replace the comparison.
       const stored = await remote.inspect(createRelease({ pr_head: head }));
-      assert.deepEqual(stored, { head, status: 'changed', draft }, name);
+      assert.deepEqual(
+        stored,
+        { head, status: 'changed', draft, ...(pull.merged === true && { foreign_merge: true }) },
+        name,
+      );
     }
   }
 });
@@ -207,7 +215,12 @@ test('a commit other than the published one is changed, although its content is 
     Object.assign(remote.pull, pull);
     remote.from.sha = other;
     const release = createRelease({ pr_head: head });
-    assert.deepEqual(await remote.inspect(release), { head: other, status: 'changed', draft: pull.draft });
+    assert.deepEqual(await remote.inspect(release), {
+      head: other,
+      status: 'changed',
+      draft: pull.draft,
+      ...(pull.merged === true && { foreign_merge: true }),
+    });
   }
 });
 

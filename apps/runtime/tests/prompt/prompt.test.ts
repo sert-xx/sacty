@@ -71,6 +71,27 @@ test('answers keep their question and follow the order of revisions', () => {
   assert.equal(count(text, '上位へ伝える'), 1);
 });
 
+test('a result named by a person can require a change even when phrased as a check', () => {
+  const note = '順番を保てているか確認してください。';
+  const input = {
+    patch: '+changed\n',
+    human_direction: note,
+    answers: { a: { question: '修正の依頼', answer: note, revision: 4 } },
+  };
+  const author = prompt(sample('implement', input), '', '');
+  const decision = prompt(sample('decide', input), '', '');
+  const review = prompt(sample('review', { ...input, lens: 'acceptance' }), '', '');
+  for (const message of [author, review, decision]) {
+    assert.equal(count(message, '確認の依頼は条件を変更する指示ではありません'), 1);
+    assert.match(message, /直接定めた条件や契約があれば守り/);
+    assert.match(message, /防ぎたい事象/);
+    assert.match(message, /同じ条件の他の入力/);
+    assert.doesNotMatch(message, /有効な条件や契約があれば人に尋ねます/);
+  }
+  assert.match(author, /事実はコードや利用例で確かめます/);
+  assert.match(decision, /例になくても範囲内です/);
+});
+
 // People may only ask what happens now. An author who answers them on existing
 // code must be free to leave it as it is.
 test('a direction separates facts from requested changes', () => {

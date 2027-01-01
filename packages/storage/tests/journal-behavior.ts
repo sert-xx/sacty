@@ -232,6 +232,49 @@ export async function checkJournal(t: TestContext, open: () => Promise<OpenedSto
         await assert.rejects(b.get(id), { code: 'not_found' });
     });
 
+    await t.test(
+      'delivery and queue are atomic and exactly one inspector can finish each receipt',
+      async () => {
+        const tasks = ['7'.repeat(32), '8'.repeat(32)];
+        const [left, right] = tasks.map((id) =>
+          sampleDraft(id, {
+            deferred: {
+              kind: 'audit',
+              id: id + '@1',
+              revision: 0,
+              notice: 'enqueue',
+              body: { task: id, delivery: { version: 'a'.repeat(64), revision: 1 } },
+            },
+          }),
+        );
+        const receipt = left.deferred!;
+        assert.equal(receipt.kind, 'audit');
+        await a.save(left, created);
+        await assert.rejects(b.save({ ...right, deferred: receipt }, created), { code: 'conflict' });
+        await assert.rejects(a.get(right.id), { code: 'not_found' });
+        await b.save(right, created);
+        const one = await a.registers.pending!(1);
+        const two = await b.registers.pending!(1, one[0].cursor);
+        assert.deepEqual(
+          [...one, ...two].map((item) => item.id).sort(),
+          tasks.map((id) => id + '@1'),
+        );
+        assert.deepEqual(await b.registers.pending!(1, two[0].cursor), []);
+        const written = await Promise.allSettled(
+          stores.map((db) => db.registers.commit([{ ...receipt, revision: 1, notice: 'finish' }])),
+        );
+        assert.equal(written.filter((r) => r.status === 'fulfilled').length, 1);
+        assert.deepEqual(
+          (await a.registers.pending!(2)).map((item) => item.id),
+          [right.id + '@1'],
+        );
+        assert.equal((await b.registers.read('audit', receipt.id))?.revision, 2);
+        const again = right.deferred!;
+        assert.equal(again.kind, 'audit');
+        await b.registers.commit([{ ...again, revision: 1, notice: 'finish' }]);
+        assert.deepEqual(await a.registers.pending!(1), []);
+      },
+    );
     await t.test('a page slot changes only together with its task', () => checkPages(a, b));
 
     await t.test('everybody who confirms a change is recorded once', async () => {

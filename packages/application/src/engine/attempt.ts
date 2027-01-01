@@ -241,6 +241,11 @@ async function sourceOf(
   { context, project }: Pinned,
 ): Promise<Source> {
   const { base, branch, github, remote_source: remote = false, source_digest, stage } = task;
+  if (task.audit_of) {
+    if (remote || github || task.notes_only !== true || stage !== 'respond')
+      throw new ApplicationError('snapshot');
+    return { commit: base, files: {} };
+  }
   if (remote !== (project.source === 'github')) throw new ApplicationError('snapshot');
   // The choice can still lead to other rules, so it gets no skills either.
   if (stage === 'choose') return { commit: base, files: {} };

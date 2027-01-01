@@ -211,7 +211,8 @@ export async function followUp(
   const next = structuredClone(task);
   const status = note(next, found);
   // Looking twice is no news.
-  if (status === task.pr_status && next.pr_head === task.pr_head) return stored;
+  if (status === task.pr_status && next.pr_head === task.pr_head && next.foreign_merge === task.foreign_merge)
+    return stored;
   signal?.throwIfAborted();
   const event = describe(by === undefined ? 'pr_watched' : 'pr_checked', status);
   if (by === undefined && status === 'merged') event.detail = mergedUnattended;
@@ -281,10 +282,11 @@ function inspector(github: GitHub): Inspect {
 }
 
 /** The commit that was published stays on record. Any other one is another version, even if it is merged. */
-function note(next: Task, { head, status }: Found): PullRequestStatus {
+function note(next: Task, { head, status, foreign_merge }: Found): PullRequestStatus {
   const { pr_head: published = head } = next;
   const current = head === published ? status : 'changed';
   next.pr_status = current;
+  if (current === 'changed' && (foreign_merge || status === 'merged')) next.foreign_merge = head;
   if (current !== 'changed') next.pr_head = head;
   return current;
 }

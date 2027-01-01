@@ -152,6 +152,10 @@ test('日英の入口と図版は、すぐ使える配布物とソースの配�
     'docs/spec/README.en.md',
     'docs/user/README.md',
     'docs/user/README.en.md',
+    ...['pr-review', 'automation', 'bundles', 'operations', 'audit'].flatMap((topic) => [
+      `docs/${topic}.md`,
+      `docs/${topic}.en.md`,
+    ]),
   ];
   for (const name of entries) assert.ok(documents.includes(name), name);
   for (const file of [...entries, 'docs/images/list.en.png', 'docs/user/list.webp']) {

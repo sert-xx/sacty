@@ -219,6 +219,10 @@ Neither approving nor saving applies the patch to your repository. After you app
 
 GitHub comments are hints for the review, not instructions that are always followed. Write anything that must be fixed in **Request changes**. Approving the review on GitHub does not complete the task until you merge. For details, see [receiving a PR](../guide.md#pr-方式で受け取る) (Japanese).
 
+## Report a problem after delivery
+
+Open the audit on the original task and check the evidence for the affected delivery. Describe how to reproduce the problem and what happened. Keep the suggestion to draft a follow-up for review. See [Report a defect and review the evidence](../audit.en.md).
+
 ## Continue from a result
 
 Research and planning do not create a PR. The result arrives on the screen. For research, read **Evidence** and **Unverified or undecided** as well as **Research findings**.

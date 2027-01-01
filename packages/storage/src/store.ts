@@ -67,6 +67,7 @@ export class SqlStore implements OpenedStore {
     this.shared = db.shared;
     this.#db = db;
     this.registers = {
+      pending: (limit, after) => db.read(pending(limit, after)),
       read: async <K extends keyof Registers>(kind: K, id: string) => {
         const data = await db.read(findSlot<RegisterBody>(registerKey(kind, id)));
         if (!data) return;
@@ -402,10 +403,31 @@ function registerKey(kind: keyof Registers, id: string): string {
   if (!id) throw new TypeError('管理記録には識別子が必要です');
   return digest({ kind: 'control', type: kind, id });
 }
+/** All other slots are hex digests. This sparse range makes a sweep independent of task history. */
+function* pending(limit: number, after = 'q'): Script<{ cursor: string; id: string }[]> {
+  if (!/^q(?:[0-9a-f]{63})?$/.test(after)) throw new TypeError('監査待ちの読み取り位置が不正です');
+  const { rows } = yield* run(
+    `SELECT slot_key,body FROM page_slots WHERE slot_key>? AND slot_key<'r' ORDER BY slot_key ${limited(limit)}`,
+    after,
+  );
+  return rows.map((row) => ({ cursor: text(row, 'slot_key'), id: text(row, 'body') }));
+}
+
 function* writeRegisters(writes: RegisterWrite[]): Script<void> {
-  for (const { kind, id, body, revision } of writes) {
+  for (const write of writes) {
+    const { kind, id, body, revision } = write;
     if (!Number.isSafeInteger(revision) || revision < 0) throw new TypeError('管理記録の版が不正です');
-    yield* writeSlot({ key: registerKey(kind, id), revision, body: { kind, id, value: body } });
+    const key = registerKey(kind, id);
+    yield* writeSlot({ key, revision, body: { kind, id, value: body } });
+    if (write.kind === 'audit' && write.notice) {
+      const cursor = 'q' + key.slice(1);
+      if (write.notice === 'enqueue') {
+        yield* orReject('conflict', run('INSERT INTO page_slots(slot_key,rev,body) VALUES(?,1,?)', cursor, id));
+      } else {
+        const { changes } = yield* run('DELETE FROM page_slots WHERE slot_key=? AND body=?', cursor, id);
+        if (changes !== 1) throw new StoreError('conflict');
+      }
+    }
   }
 }
 
@@ -494,6 +516,7 @@ function* write({ draft, body, event, objects, page, now }: Change): Script<Task
     created = integer(rows[0], 'created');
   }
   if (page !== undefined) yield* writeSlot(page);
+  if (draft.deferred) yield* writeRegisters([draft.deferred]);
   // PostgreSQL cannot store NUL in text. The detail is for people, unlike the JSON, which escapes it.
   const detail = event.detail.replaceAll('\0', '\uFFFD');
   yield* run(

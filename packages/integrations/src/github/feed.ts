@@ -92,6 +92,7 @@ export async function readFeed(gh: Gh, task: Task, signal?: AbortSignal): Promis
   return {
     head,
     status: unchanged ? state : 'changed',
+    ...(!unchanged && state === 'merged' && { foreign_merge: true as const }),
     draft: pull.isDraft === true,
     ci: readChecks(pull.commits, head),
     comments: posts.map(({ comment }) => comment),

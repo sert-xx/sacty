@@ -238,9 +238,19 @@ function FeedbackForm({
   );
 }
 
-function StudyForm({ api, records, recipients, notify, refresh, select, journal, entry }: Shared & Opened) {
+export function StudyForm({
+  api,
+  records,
+  recipients,
+  notify,
+  refresh,
+  select,
+  journal,
+  entry,
+  initialNote = '',
+}: Shared & Opened & { initialNote?: string }) {
   const operation = useOperation();
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(initialNote);
   // 知識案は今の設定で動く。元の依頼がデモでも、実際の AI に送ることがある。
   const receiving = recipientNote(recipients);
   const submit = (event: FormEvent) => {

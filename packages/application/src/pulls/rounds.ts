@@ -52,7 +52,7 @@ const watchedStates: readonly State[] = ['published', 'ready', 'blocked', 'pause
  */
 export function isWatched(task: Task): boolean {
   const { pr_first: first, pr_status: status, published_url: url, state } = task;
-  if (task.group_stopped || first !== true || url === undefined) return false;
+  if (task.group_stopped || task.foreign_merge || first !== true || url === undefined) return false;
   if (state === 'published') return status !== 'merged';
   return hasStopped(task) && !mergedMeanwhile(task);
 }

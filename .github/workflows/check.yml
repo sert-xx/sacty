@@ -19,7 +19,7 @@ jobs:
   checks:
     runs-on: ubuntu-24.04
     # Most of this is make ui-test, which covers Japanese and English.
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       # Sacty v1 is updated with git pull origin main. With v2 on main, that would
       # replace v1 without a question.
@@ -65,6 +65,11 @@ jobs:
             run: SACTY_TEST_OOM=1 make integration
           - name: handover
             run: make handover-test
+          # Three credential routes. An isolated network and a private cluster with synthetic endpoints only.
+          - name: connections
+            run: |
+              docker pull --quiet node:24-bookworm-slim
+              make proxy-console-test proxy-kubernetes-test
           # The first use from the ready archive alone. Then a recipient of the
           # source, who has no Git history, checks it and packs it again. The
           # folder is deeper than the longest path of a Unix socket.

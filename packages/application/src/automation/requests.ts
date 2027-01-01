@@ -1,3 +1,4 @@
+import { completed } from '@sacty/domain/audit/delivery';
 import type { Destination, Origin, Rule, Schedule } from '@sacty/contracts/automation';
 import type { Creator, NewInput, Task } from '@sacty/contracts/task';
 import { digest } from '@sacty/contracts/digest';
@@ -24,14 +25,8 @@ export function scheduleRequest(rule: Schedule): NewInput {
   const { title, request, mode } = rule;
   return { ...destination(rule), title, request, mode };
 }
-export function completed(task: Task): boolean {
-  return (
-    task.state === 'delivered' ||
-    (task.state === 'approved' && !task.github && !task.problem) ||
-    (task.state === 'published' &&
-      (task.pr_status === 'merged' || (task.pr_first !== true && task.pr_status !== 'closed')))
-  );
-}
+export { completed } from '@sacty/domain/audit/delivery';
+
 export function finished(task: Task): boolean {
   return (
     completed(task) || task.state === 'canceled' || (task.state === 'published' && task.pr_status === 'closed')

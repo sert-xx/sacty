@@ -1,6 +1,8 @@
 // サーバーと画面で共用する JSON の型。形は @sacty/contracts が決め、画面では型だけを参照する。
 //
 //   GET  /api/me                               Creator（サーバーが確認した今の利用者）
+//   GET  /api/tasks/{id}/audit?delivery=N      AuditView | null
+//   POST /api/tasks/{id}/audit                 AuditAction → AuditView
 //   GET  /api/catalog                          Catalog
 //   GET  /api/tasks                            (TaskRow | DamagedTask)[]（splitTasks で分ける）
 //   GET  /api/older-tasks?updated=&id=         OlderTasks（人が求めたときだけ。olderPath で作る）

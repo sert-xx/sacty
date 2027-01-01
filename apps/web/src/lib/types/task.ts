@@ -134,6 +134,7 @@ type TaskFields = Pick<
   | 'member'
   | 'bundle'
   | 'operation'
+  | 'delivery'
   | 'origin'
   | 'jira_report'
   | 'external_review'

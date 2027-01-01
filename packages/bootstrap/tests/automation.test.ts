@@ -1,3 +1,4 @@
+import { inspectOutstanding } from '../src/start.js';
 import test from 'node:test';
 import { createSources } from '../src/sources.js';
 import { createGitHub } from '@sacty/integrations/github';
@@ -41,6 +42,10 @@ test('a calendar catches up only once across processes and never turns a proposa
     await b.close();
   });
   const first = await subscribe(a.service, daily);
+  const inspect = () => inspectOutstanding(paths, new AbortController().signal);
+  assert.deepEqual((await inspect()).activeRules, [
+    { id: first.id, revision: first.revision, kind: 'schedule' },
+  ]);
   assert.equal(first.upcoming.length, 3);
   await assert.rejects(a.service.previewSubscription({ ...daily, mode: 'quick' } as unknown as Schedule));
   await assert.rejects(
@@ -76,6 +81,7 @@ test('a calendar catches up only once across processes and never turns a proposa
     { id: first.id, action: 'pause', revision: skipped.revision },
     visitor,
   );
+  assert.equal((await inspect()).activeRules, undefined);
   now += 10 * 86400000;
   await b.service.poll();
   const resumed = await b.service.changeRule(

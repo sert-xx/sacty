@@ -45,6 +45,13 @@ export async function consultationInput(
     source_paths: task.source_paths,
     can_split: orchestrated(task),
   };
+  if (task.audit_of) {
+    // The controller checks the original scope. A notes-only worker has no paths at all.
+    delete input.allowed_paths;
+    delete input.can_split;
+    delete input.environment;
+    delete input.target_pending;
+  }
   if (task.operation) {
     input.request = instruction(task);
     delete input.can_split;

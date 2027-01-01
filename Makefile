@@ -150,6 +150,7 @@ ui-test: demo-setup web-tools
 	node .tools/web/automation.mjs
 	node .tools/web/bundles.mjs
 	node .tools/web/staffing.mjs
+	node .tools/web/audit.mjs
 
 # A person answers, sends back, approves again and applies the patch. The agent
 # is synthetic and nothing is published.

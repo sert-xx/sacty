@@ -25,7 +25,7 @@ backends:
 const id = 'a'.repeat(32);
 /** Parts of the two conclusions. They must never appear together. */
 const clear = '結果の分からない公開、処理中、実行待ち、読めないものはありません';
-const unconfirmed = 'GitHub での確認が必要な依頼が';
+const unconfirmed = 'GitHub か外部の接続先での確認が必要な依頼が';
 
 async function createPlace(t: TestContext): Promise<{ config: string; state: string; args: string[] }> {
   const path = await directory(t);
@@ -89,7 +89,10 @@ test('a success still ends with the publications that only GitHub can confirm', 
   const text = start(args);
   await text.done;
   includes(text.output, ['PR の作成を始めたが、確定せずに終わった　1 件', 'example/app']);
-  assert.match(text.output.trimEnd().split('\n').at(-1) ?? '', /^GitHub での確認が必要な依頼が 1 件あります/);
+  assert.match(
+    text.output.trimEnd().split('\n').at(-1) ?? '',
+    /^GitHub か外部の接続先での確認が必要な依頼が 1 件あります/,
+  );
   assert.ok(!text.output.includes(clear));
 
   const json = start(['-json', ...args]);
@@ -170,4 +173,22 @@ test('a shared journal cannot tell whether another host still waits', () => {
   const waiting = '順番を待っている serve';
   assert.ok(!outstandingLines(report([])).join('\n').includes(waiting));
   includes(outstandingLines(report([], { place: '共有 DB（postgres）', shared: true })).join('\n'), [waiting]);
+});
+
+test('active schedules and unresolved effects never get a clean bill of health', () => {
+  const activeRules = [{ kind: 'schedule' as const, id: 'r1', revision: 4 }];
+  const rule = outstandingLines(report([], { activeRules })).join('\n');
+  includes(rule, ['有効な自動受付・定期予定', 'intake-action', 'r1', 'r4']);
+  assert.ok(!rule.includes(clear));
+  const tasks = [open({ concerns: ['review', 'append', 'operation', 'notify', 'notification', 'unchecked'] })];
+  const advice = outstandingLines(report(tasks, { unverified: 1 })).join('\n');
+  includes(advice, [
+    'review-reconcile',
+    'repair-append',
+    'operation-decision',
+    '送信待ち',
+    'jira-report',
+    'GitHub か外部の接続先',
+  ]);
+  assert.ok(!advice.includes(clear));
 });

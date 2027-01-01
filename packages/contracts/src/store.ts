@@ -21,7 +21,10 @@ export interface TaskRecord {
 }
 
 /** What a caller provides. The store determines the times. */
-export type TaskDraft = Omit<TaskRecord, 'created' | 'updated'>;
+export type TaskDraft = Omit<TaskRecord, 'created' | 'updated'> & {
+  /** A durable hand-off written with the matching event. No background work runs in save. */
+  deferred?: RegisterWrite;
+};
 
 export interface Event {
   /** The revision of the task that this event produced. */
@@ -121,15 +124,20 @@ export function isStoreError(error: unknown, code?: StoreErrorCode): error is St
  */
 /** Operational records, outside the task journal and under distinct key domains. */
 export interface Registers {
+  audit: import('./audit.js').AuditRecord;
   index: { ids: string[] };
   drift: { change?: import('./automation.js').TextChange };
   rule: import('./automation.js').Rule;
   choice: import('./automation.js').PendingChoice;
 }
 export type RegisterWrite = {
-  [K in keyof Registers]: { kind: K; id: string; revision: number; body: Registers[K] };
+  [K in keyof Registers]: { kind: K; id: string; revision: number; body: Registers[K] } & (K extends 'audit'
+    ? { notice?: 'enqueue' | 'finish' }
+    : unknown);
 }[keyof Registers];
 export interface RegisterBook {
+  /** Only unfinished delivery records. The opaque cursor can be dropped on restart. */
+  pending?(limit: number, after?: string): Promise<{ cursor: string; id: string }[]>;
   read<K extends keyof Registers>(
     kind: K,
     id: string,

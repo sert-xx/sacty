@@ -71,7 +71,7 @@ export async function work(
   findLeft: FindLeft = async () => [],
   startRounds?: () => Rounds,
   collect?: (signal: AbortSignal) => Promise<void>,
-  reconcile?: (signal: AbortSignal, damaged: Damaged) => Promise<boolean>,
+  reconcile?: (signal: AbortSignal, damaged: Damaged, idle: boolean) => Promise<boolean>,
 ): Promise<void> {
   const { store } = deps;
   for (;;) {
@@ -130,7 +130,7 @@ async function schedule(
   signal: AbortSignal,
   findLeft: FindLeft,
   rounds: Rounds | undefined,
-  reconcile?: (signal: AbortSignal, damaged: Damaged) => Promise<boolean>,
+  reconcile?: (signal: AbortSignal, damaged: Damaged, idle: boolean) => Promise<boolean>,
 ): Promise<void> {
   let nextSweep = 0;
   const stop = new AbortController();
@@ -190,7 +190,7 @@ async function schedule(
       }
       if (reconcile && ((untilIdle && idle && !running.size) || Date.now() >= nextSweep)) {
         nextSweep = Date.now() + 1500;
-        if (await reconcile(active, damaged)) continue;
+        if (await reconcile(active, damaged, idle && running.size === 0)) continue;
       }
       if (untilIdle && idle && running.size === 0) {
         const [first] = [...damaged.values()];

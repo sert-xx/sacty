@@ -88,7 +88,12 @@ function createRemote(): Remote {
         const { head, status, draft = true } = pull;
         // Like the adapter, it can only miss another commit if the caller leaves out the published one.
         const intact = task.pr_head === undefined || task.pr_head === head;
-        return { head, status: intact ? status : 'changed', draft };
+        return {
+          head,
+          status: intact ? status : 'changed',
+          draft,
+          ...(!intact && status === 'merged' && { foreign_merge: true as const }),
+        };
       },
     },
   };
@@ -371,6 +376,14 @@ test('a published request follows its pull request, and only its own merge count
     remote.pulls.set(url, { head, status });
     const seen = await reconcile(opened, open);
     assert.deepEqual([seen.state, seen.pr_status], ['published', expected], name);
+    if (head === foreign && status === 'merged') {
+      assert.equal(seen.foreign_merge, foreign);
+      await service.work(true, t.signal);
+      const audit = await service.audit(id);
+      assert.equal(audit?.delivery.head, foreign);
+      assert.ok(audit.scan?.findings.some((f) => f.code === 'changed'));
+      assert.equal((await service.get(id)).pr_status, 'changed');
+    }
     // The commit stays the published one, so that a later look still compares with it.
     assert.deepEqual([seen.published_url, seen.pr_head], [url, issued], name);
     assert.equal(remote.sent.length, calls, 'a look never publishes');

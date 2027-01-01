@@ -150,6 +150,26 @@ test('whatever differs is compared strictly and never attributed to a person', a
   }
 });
 
+test('a different head can later be merged, but the feed alone cannot establish this', async () => {
+  const { current, judged, outside, remote, watch } = createWatch();
+  await judged(published);
+  const changed = { ...feed, status: 'changed' as const, head: foreign };
+  remote.read = async () => changed;
+  outside.inspect = async () => ({ ...changed, draft: false });
+  await watch();
+  const before = await current();
+  remote.read = async () => ({ ...changed, foreign_merge: true });
+  await watch();
+  assert.deepEqual(await current(), before);
+  outside.inspect = async () => ({ ...changed, draft: false, foreign_merge: true });
+  await watch();
+  const task = await current();
+  assert.deepEqual([task.pr_status, task.pr_head, task.foreign_merge], ['changed', draftHead, foreign]);
+  remote.read = async () => assert.fail('do not poll a merged request');
+  await watch();
+  assert.deepEqual(await current(), task);
+});
+
 test('the feed alone neither approves a version nor makes a foreign commit the published one', async () => {
   for (const [head, status] of [
     [draftHead, 'merged'],
@@ -648,4 +668,20 @@ test('neither a merge nor its feed overwrites a person who was faster', async ()
   await assert.rejects(watch(), { code: 'conflict' });
   const revised = await current();
   assert.deepEqual([revised.state, revised.pr_status, revised.pr_feed], ['queued', undefined, undefined]);
+});
+
+test('a confirmed different merge is recorded while a revision is stopped, without accepting that revision', async () => {
+  const { current, judged, remote, watch, considered } = createWatch();
+  const task = await judged({ ...revising, state: 'blocked', problem: limited });
+  remote.read = async () => ({ ...merged, head: foreign, status: 'changed', foreign_merge: true });
+  await watch();
+  const seen = await current();
+  assert.equal(seen.foreign_merge, foreign);
+  assert.deepEqual(
+    [seen.candidate, seen.state, seen.problem, seen.acts],
+    [task.candidate, task.state, task.problem, task.acts],
+  );
+  assert.equal(considered.length, 0);
+  remote.read = async () => assert.fail('a confirmed merge ends polling');
+  await watch();
 });

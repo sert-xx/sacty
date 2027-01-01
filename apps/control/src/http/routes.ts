@@ -1,3 +1,5 @@
+import { isAuditAction } from '@sacty/domain/audit/input';
+import { RequestError } from './reply.js';
 import { isReassignment } from '@sacty/domain/staffing';
 import { isOperationRequest, isOperationDecision } from '@sacty/domain/operations';
 import { bundleRoutes } from './bundles.js';
@@ -44,6 +46,14 @@ export function createRoutes(service: ConsoleService, manage: boolean): Routes {
     ...reviewRoutes(service),
     ...automationRoutes(service),
     ...bundleRoutes(service),
+    'GET /api/tasks/{}/audit': async ({ name, query, signal }) => {
+      const value = queryValue(query, 'delivery');
+      if (query.has('delivery') && !/^[1-9][0-9]{0,14}$/.test(value))
+        throw new RequestError(400, '確認する納品版を指定してください');
+      return json(200, (await service.audit(name, value ? Number(value) : undefined, signal)) ?? null);
+    },
+    'POST /api/tasks/{}/audit': async ({ name, request, creator, signal }) =>
+      json(200, await service.assess(name, await readJson(request, isAuditAction), creator, signal)),
     'GET /api/operations': async ({ signal }) => json(200, await service.operations(signal)),
     'POST /api/operations': async ({ request, creator, signal }) => {
       const key = requestKey(request, true);

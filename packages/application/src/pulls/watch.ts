@@ -95,7 +95,8 @@ async function look(
   const { task } = stored;
   const limit = AbortSignal.any([signal, AbortSignal.timeout(readTimeout)]);
   const feed = await callPort(() => read(task, limit), signal);
-  if (isNews(task, feed)) stored = await followUp(confirmed, stored, undefined, signal, feed);
+  if (isNews(task, feed) || feed.foreign_merge)
+    stored = await followUp(confirmed, stored, undefined, signal, feed);
 
   const { pr_head: head, pr_status: status } = stored.task;
   // A merge has already taken the feed with it, and another version never gets one.
@@ -126,11 +127,15 @@ async function lookBehind(
   const limit = AbortSignal.any([signal, AbortSignal.timeout(readTimeout)]);
   // The pull request can only have the version before, so the feed is compared with that one.
   const feed = await callPort(() => read({ ...task, pr_head: previous }, limit), signal);
-  if (feed.status !== 'merged' || feed.head !== previous) return;
+  const other = feed.foreign_merge === true && feed.status === 'changed' && feed.head !== previous;
+  if (!other && (feed.status !== 'merged' || feed.head !== previous)) return;
 
   const next = structuredClone(task);
   next.pr_feed = feed;
-  let detail = mergedBehind;
+  if (other) next.foreign_merge = feed.head;
+  let detail = other
+    ? '修正前に公開した版と異なる版がマージされました。途中の修正を承認・納品した扱いにはしません'
+    : mergedBehind;
   if (state === 'ready' || state === 'publishing') {
     const message = await findRefusal(deps, task, limit, signal);
     if (message === undefined) return;

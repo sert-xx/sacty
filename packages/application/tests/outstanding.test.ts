@@ -8,7 +8,7 @@ import { findOutstanding, type Concern } from '../src/outstanding.js';
 import { attempt } from './engine/step-support.js';
 import { newTask } from './support.js';
 
-type Journal = Pick<OpenedStore, 'shared' | 'withLease' | 'scan' | 'saves'>;
+type Journal = Pick<OpenedStore, 'shared' | 'withLease' | 'scan' | 'saves' | 'registers'>;
 type Entry = TaskRecord | DamagedTask;
 
 const { signal } = new AbortController();
@@ -29,6 +29,7 @@ function journal(entries: readonly Entry[], changes: Partial<Journal> = {}): Jou
   return {
     parts,
     shared: false,
+    registers: { read: async () => undefined, commit: async () => assert.fail('read only') },
     withLease: (signal, work) => work(signal),
     saves: async () => entries.length,
     scan: async (after, limit) => {
@@ -178,4 +179,62 @@ test('whatever hides a part of the journal is an error and never a result', asyn
     await assert.rejects(findOutstanding(journal(entries, changes), signal), expected);
   }
   await assert.rejects(findOutstanding(journal(entries), AbortSignal.abort()), { name: 'AbortError' });
+});
+
+test('a remote write can still be pending after delivery, or need checking after a manual stop', async () => {
+  const ticket = { ticket: { report: true } };
+  const rounds = (...states: string[]) => ({ rounds: states.map((status) => ({ publication: { status } })) });
+  const cases: [object, Concern[]][] = [
+    [{ external_review: rounds('posted', 'pending') }, ['review']],
+    [{ external_review: rounds('unresolved', 'posted') }, ['unchecked']],
+    [{ external_review: rounds('posted', 'refused') }, []],
+    [{ repair_pull: { confirmed: {} } }, ['append']],
+    [{ repair_pull: { confirmed: {}, applied: 'abc' } }, []],
+    [{ repair_pull: { confirmed: {}, rejected: {} } }, ['unchecked']],
+    [{ repair_pull: { rejected: {} } }, []],
+    [{ operation: { step: 'pending' } }, ['operation']],
+    [{ operation: { step: 'done', unresolved: true } }, ['unchecked']],
+    [{ operation: { step: 'done' } }, []],
+    [{ origin: ticket }, ['notify']],
+    [{ origin: ticket, jira_report: { status: 'sending' } }, ['notification']],
+    [{ origin: ticket, jira_report: { status: 'unknown' } }, ['notification']],
+    [{ origin: ticket, jira_report: { status: 'deferred' } }, ['notify']],
+    [{ origin: ticket, jira_report: { status: 'sent' } }, []],
+    [{ origin: ticket, jira_report: { status: 'refused' } }, []],
+    [{ origin: ticket, state: 'proposal' }, ['waiting']],
+    [{ state: 'coordinating', bundle: { pending: { spec: attempt('b').spec } } }, ['environment', 'queued']],
+  ];
+  for (const [parts, expected] of cases) {
+    const found = await findOutstanding(journal([record(1, parts)]), signal);
+    assert.deepEqual(found.tasks[0]?.concerns ?? [], expected, JSON.stringify(parts));
+    assert.equal(found.unverified, expected.includes('unchecked') ? 1 : 0);
+    assert.equal(found.unsettled, expected.some((x) => x !== 'unchecked' && x !== 'waiting') ? 1 : 0);
+    if (expected.includes('environment'))
+      assert.deepEqual(found.tasks[0].containers, ['sacty-v2-' + 'b'.repeat(32)]);
+  }
+});
+
+test('automation has its own revisions outside the task journal', async () => {
+  const rule = { id: 'r1', subscription: { kind: 'github', match: 'not shown' } };
+  const store = (rows: unknown[]) =>
+    journal([record(1)], {
+      registers: {
+        read: async (kind: string) =>
+          kind === 'index' ? { revision: 1, body: { ids: ['r1'] } } : rows.shift(),
+        commit: async () => assert.fail('read only'),
+      } as Journal['registers'],
+    });
+  const on = { revision: 1, body: rule },
+    off = { revision: 2, body: { ...rule, paused: 10 } };
+  const found = await findOutstanding(store([on, on]), signal);
+  assert.deepEqual(found.activeRules, [{ id: 'r1', revision: 1, kind: 'github' }]);
+  assert.equal((await findOutstanding(store([off, off]), signal)).activeRules, undefined);
+  await assert.rejects(findOutstanding(store([on, off]), signal), { code: 'conflict' });
+  await assert.rejects(findOutstanding(store([off, { ...on, revision: 3 }]), signal), { code: 'conflict' });
+  for (const bad of [
+    undefined,
+    { revision: 1, body: { ...rule, id: 'r2' } },
+    { revision: 1, body: { ...rule, paused: null } },
+  ])
+    await assert.rejects(findOutstanding(store([bad]), signal), { code: 'action' });
 });

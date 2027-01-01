@@ -1,3 +1,4 @@
+import { auditing } from './audit/service.js';
 import { staffing } from './decisions/staffing.js';
 import { bundles } from './bundles/approval.js';
 import { createAutomation } from './automation/service.js';
@@ -26,6 +27,7 @@ export function createService(ports: Ports): ConsoleService {
     develop,
     ...bundles(deps),
     ...staffing(deps),
+    ...auditing(deps),
     ...operations(deps),
     ...reviewIntake(deps),
     ...reviewPosting(deps),
@@ -37,6 +39,6 @@ export function createService(ports: Ports): ConsoleService {
     ...createProjectEditing(deps),
     ...createPagePublishing(deps),
     ...automation.service,
-    ...createEngine(deps, automation.check),
+    ...createEngine(deps, automation.check, { ...deps, tasks: openTasks(ports.store, true) }),
   };
 }

@@ -23,9 +23,18 @@ test('v2 を公開するコマンドは、Latest にしないことを毎回明�
   for (const line of releases) assert.match(line, /\s--latest=false(\s|$)/, line);
 });
 
-test('公開の手順は、main と既存のタグを書き換えない', () => {
+test('公開の手順は、候補の履歴を上書きせず、main と既存のタグを書き換えない', () => {
   const pushes = capture(commands, /^git push (.+)$/gm);
-  assert.deepEqual(pushes, ['origin "+$COMMIT:refs/heads/v2-candidate"', 'origin "refs/tags/v$VERSION"']);
+  assert.deepEqual(pushes, ['origin "$COMMIT:refs/heads/v2-candidate"', 'origin "refs/tags/v$VERSION"']);
+});
+
+test('取り下げでは版と下書きを先に確認し、タグも取得済みの版も差し替えない', () => {
+  const withdrawal = releasing.split('## 候補を取り下げるとき')[1]?.split('## 間違えたとき')[0];
+  assert.ok(withdrawal);
+  assert.match(withdrawal, /--json tagName,isDraft,url/);
+  assert.match(withdrawal, /下書きだけを削除.*タグは残します/);
+  assert.match(withdrawal, /公開済み.*切り戻し/);
+  assert.doesNotMatch(withdrawal, /--cleanup-tag|--clobber|git tag -[df]/);
 });
 
 test('候補のブランチへの push で、時間のかかる試験が始まる', () => {

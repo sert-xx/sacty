@@ -7,7 +7,17 @@ import { blank, type Draft, type Dropped, edited, modeLabels, type Plan, titleOf
 import type { Shown } from './use-shown';
 
 /** 画面を開くときの指定。 */
+export interface FollowUp {
+  source: string;
+  project: string;
+  target?: string;
+  title: string;
+  request: string;
+}
+
 export interface Seed {
+  /** Kept in this tab only. Passing a seed never submits a request. */
+  follow?: FollowUp;
   /** 引き継ぐ成果の版。 */
   refs: string[];
   /** 画面で選んでいたプロジェクト。決まっていなければ空。成果を引き継ぐときは使わない。 */
@@ -17,6 +27,7 @@ export interface Seed {
 }
 
 export interface Unfinished {
+  followSource?: string;
   id: number;
   /** 引き継ぐ成果の版。ある間は、その成果と同じプロジェクトに固定する。 */
   origin: string[];
@@ -49,8 +60,16 @@ export function recordOf({ input }: Sent, current: NewTaskInput): NewTaskInput |
   return JSON.stringify(input) === JSON.stringify(current) ? null : input;
 }
 
-export function seedDraft({ mode, project, refs }: Seed): Draft {
-  return { ...blank(refs), project: refs.length ? '' : project, mode };
+export function seedDraft({ mode, project, refs, follow }: Seed): Draft {
+  const blankDraft = { ...blank(refs), project: refs.length ? '' : project, mode };
+  if (!follow || refs.length) return blankDraft;
+  return {
+    ...blankDraft,
+    project: follow.project,
+    target: follow.target ?? '',
+    title: follow.title,
+    request: follow.request,
+  };
 }
 
 const same = (left: string[], right: string[]): boolean =>
@@ -79,7 +98,8 @@ export function rewritten(draft: Draft, example: Draft): boolean {
 }
 
 /** 開こうとしている依頼の続きか。参照する版、プロジェクト、明示した開発のどれかが違えば、別の依頼とする。 */
-function continues({ draft, origin, project }: Unfinished, seed: Seed): boolean {
+function continues({ draft, origin, project, followSource }: Unfinished, seed: Seed): boolean {
+  if (followSource !== seed.follow?.source) return false;
   if (!same(origin, seed.refs) || !seed.refs.every((ref) => draft.refs.includes(ref))) return false;
   if (!seed.refs.length && seed.project && project !== seed.project) return false;
   return !seed.mode || draft.mode === seed.mode;
@@ -135,7 +155,13 @@ export class UnfinishedStore {
   }
 
   fresh(seed: Seed): Unfinished {
-    return { id: this.#next(), origin: [...seed.refs], project: '', draft: seedDraft(seed) };
+    return {
+      id: this.#next(),
+      origin: [...seed.refs],
+      project: '',
+      draft: seedDraft(seed),
+      ...(seed.follow && { followSource: seed.follow.source }),
+    };
   }
 
   has(id: number): boolean {

@@ -6,7 +6,7 @@ export type Route =
   | { name: 'home' }
   | { name: 'task'; id: string }
   // 引用する版と、開発へ進むと明示したこと。推測できる値ではないので、アドレスからは読まない。
-  | { name: 'new'; refs: string[]; mode?: 'plan' };
+  | { name: 'new'; refs: string[]; mode?: 'plan'; follow?: import('../create/unfinished').FollowUp };
 
 /** この画面が履歴の何番目か。home は直近の一覧の位置で、手前に一覧がなければ -1。 */
 export type Place = { depth: number; home: number };

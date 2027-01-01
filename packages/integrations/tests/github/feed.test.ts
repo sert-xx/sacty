@@ -187,6 +187,7 @@ test('only the recorded commit from the branch of the task keeps its state', asy
       Object.assign(remote.pull, { state, isDraft: false }, change);
       const feed = await remote.read();
       assert.equal(feed.status, intact ? status : 'changed', JSON.stringify(change));
+      assert.equal(feed.foreign_merge, !intact && status === 'merged' ? true : undefined);
       assert.deepEqual([feed.head, feed.draft], [change.headRefOid ?? head, false]);
     }
   }

@@ -6,7 +6,7 @@ import { test, type TestContext } from 'node:test';
 import type { Ports } from '@sacty/application/ports';
 import type { Service } from '@sacty/application/service';
 import type { NewInput, Task } from '@sacty/contracts/task';
-import type { Instructions } from '@sacty/contracts/job';
+import type { Instructions, Manifest } from '@sacty/contracts/job';
 import { digest } from '@sacty/contracts/digest';
 
 import { ExecutionFailure } from '@sacty/application/engine/connection';
@@ -740,4 +740,60 @@ test('a pinned legacy command requires one fresh reading even when the file has 
   assert.deepEqual((await preview(service, renewed.task)).changed, []);
   await service.act(task.id, { kind: 'approve', revision: renewed.task.revision }, editor);
   assert.equal((await service.get(task.id)).stage, 'implement');
+});
+
+test('a delivery from a GitHub workspace can be analyzed without loading the source or its context again', async (t) => {
+  const { start, settings, worker, reads } = await fixture(t);
+  const sources = createSources({
+    resolve: async () => '1'.repeat(40),
+    inventory: async () => [{ path: 'src/stock.mjs', oid: 'a'.repeat(40), size: 2 }],
+    manifestFile: async () => assert.fail('unexpected download'),
+  });
+  const { service } = await start(
+    settings.replace(/^ {2}checkouts: .*\n/m, '').replace('kind: docker,', 'kind: docker, workspace: task,'),
+    sources,
+  );
+  const loads: string[] = [];
+  worker.backend.load = async (_spec, source): Promise<Manifest> => {
+    if (source.github) {
+      loads.push(source.github);
+      assert.equal(source.files, null);
+      return {
+        commit: source.commit,
+        entries: { 'src/stock.mjs': { digest: 'a'.repeat(64), bytes: 2, lines: 1 } },
+      };
+    }
+    loads.push('empty');
+    assert.deepEqual(source.files, {});
+    assert.equal(source.pack, undefined);
+    return { commit: source.commit, entries: {} };
+  };
+  const original = worker.answer;
+  worker.answer = (job) =>
+    job.input.notes_only
+      ? {
+          response: {
+            ...empty,
+            reason: '根拠は不明です',
+            answer: '再現条件を確認してください',
+            unknowns: ['理由は未確定です'],
+          },
+        }
+      : original?.(job);
+  const task = await answer(service, { ...input, title: '調査', target: 'web', mode: 'research' });
+  assert.equal(task.remote_source, true);
+  assert.equal(reads.length, 1);
+  const audit = await service.audit(task.id);
+  assert.ok(audit?.scan);
+  assert.deepEqual(audit.scan.gaps, []);
+  await service.assess(
+    task.id,
+    { kind: 'report', delivery: audit.delivery.revision, revision: audit.revision, note: '件数が違います' },
+    visitor,
+  );
+  await service.work(true, t.signal);
+  const done = await service.audit(task.id);
+  assert.equal(done?.advice?.state, 'received', JSON.stringify(done));
+  assert.deepEqual(loads, ['example/shop', 'empty']);
+  assert.equal((await service.get(task.id)).state, 'delivered');
 });

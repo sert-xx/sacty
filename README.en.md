@@ -204,9 +204,12 @@ Read [where pull requests go and what to consider](docs/settings.md#pr-を作る
 
 This is a separate program from v1.31.0. The command is `sacty-v2`, the data is in `~/.sacty-v2`, and neither settings nor history are carried over. The product is called Sacty, and the `v2` in the names of the command, the archives and the data directory keeps the two apart. Keep the settings, data and database of v1.31.0 as they are, and never point `sacty-v2` at them. The guide to [running both, switching and going back](docs/coexist-v1.md) (Japanese) also lists what cannot move yet.
 
+Before switching back, stop every `serve` and `work` process that shares the journal. Use `inbox` and `intake-action ID -rev N -action pause` to pause [automatic intake and schedules](docs/automation.en.md). Run `check -outstanding` before using `work -drain`. Draining can still post a review, update an external service or notify Jira. Resolve uncertain writes at their destinations without resending them. Check the outstanding list again, back up the v2 journal, and remove the target from v2 before restoring v1 intake. Clear labels and review requests already handled by one version before resuming the other.
+
 ## Documentation
 
 - [User guide](docs/user/README.en.md): submit tasks, review and receive results, and recover when something stops
+- [After delivery](docs/audit.en.md) explains how to check the original evidence, report a problem and draft a follow-up.
 - [Product specification](docs/spec/README.en.md): what Sacty does, and what it leaves to you
 - [All documents](docs/README.md#english): setup, operation and internals, mostly in Japanese
 

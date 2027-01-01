@@ -2,6 +2,7 @@
 
 import { type KeyboardEvent, type Ref, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { OperationPanel } from '../operations/panel';
+import { AuditPanel } from '../audit/panel';
 import { StaffingPanel } from './staffing';
 import { BundleLink, BundlePanel } from '../bundles/panel';
 import { SourcePanel } from '@/features/automation/source';
@@ -33,7 +34,7 @@ export interface TaskDetailProps {
   refresh: () => void;
   select: (id: string) => void;
   /** 'plan' は、成果から開発へ進むと人が選んだときだけ渡す。新しい依頼を開くだけで、送信しない。 */
-  onNew: (refs?: string[], mode?: 'plan') => void;
+  onNew: (refs?: string[], mode?: 'plan', follow?: import('../create/unfinished').FollowUp) => void;
   /** 詳細の外にある操作から、タブと記録を開くための入口。 */
   handle?: Ref<Navigation>;
 }
@@ -144,6 +145,7 @@ export function TaskDetail(props: TaskDetailProps) {
         <Header view={view} />
         <BundleLink {...props} />
         <StaffingPanel key={t.id} {...props} />
+        {t.delivery && <AuditPanel key={t.id + '@' + t.delivery.revision} {...props} delivery={t.delivery} />}
         <SourcePanel key={detail.task.id + '-' + detail.task.revision + '-source'} {...props} />
         <ReviewPanel key={detail.task.id + '-' + detail.task.revision} {...props} />
         {/* 狭い幅では文字と余白を段階的に詰めて 1 行に収める。それでも入らなければ、隠さずに折り返す。 */}

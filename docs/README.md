@@ -30,6 +30,7 @@
 | 自動受付・予定・Jira | [受付方法と API](automation.md) · [English](automation.en.md) |
 | PR レビューと引き継ぎ修正 | [操作・CLI・Enterprise 設定](pr-review.md) · [English](pr-review.en.md) |
 | 指摘した後に確かめる | [戻ってきた差分と再承認](guide.md#戻ってきた差分を確かめる) |
+| 納品後の不具合を報告し、当時の資料を確認する | [完了監査と次の依頼](audit.md) · [English](audit.en.md) |
 | 修正の往復を減らす | [修正の引き継ぎ](corrections.md)（Git の URL で登録したプロジェクトでは既定で有効） · [操作の比較](comparison.md)と[対の操作の規約](paired-operations.md)（既定は無効） |
 | 開発の成果を GitHub の PR で受け取る | [PR 方式の使い方](guide.md#pr-方式で受け取る) · [PR を作る先と止め方](settings.md#pr-を作る先と止め方) |
 | 作成後の PR をレビューする | [自動レビュー](guide.md#pr-を作った後の自動レビュー) · [観点別レビューの試験版](viewpoint-review.md)（自分で起動したときだけ動く） |
@@ -58,4 +59,5 @@ The documents below are in Japanese only.
 | Operation | [Operation, CLI and recovery](guide.md) · [login with OIDC](oidc.md) · [trust boundaries](../SECURITY.md) |
 | Setup | [Git projects and rules](git-project.md) · [a repository on your machine](local-project.md) · [operator settings](settings.md) · [credentials, rules and checks](configuration.md) · [environments and images](environments.md) |
 | Coming from v1.31.0 | [Run both, switch and go back](coexist-v1.md) · [draft the definition files](convert-v1.md) |
+| After delivery | [Report a defect, review the evidence and draft a follow-up](audit.en.md) |
 | Internals | [Design](architecture.md) · [Agent Manager v2](manager.md) · [External actions](operations.en.md) · [Credential Proxy tests](credential-proxy.md) |

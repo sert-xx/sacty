@@ -17,12 +17,12 @@ Sacty v2 の候補と正式版を、v1 の利用者に影響を与えずに公�
 1. 版を `package.json`、`package-lock.json`、`apps/cli/src/usage.ts`、`apps/cli/tests/program.test.ts`、`README.md`、`README.en.md` でそろえる。
 2. README の公開状態の説明を、公開した後に読んでも正しい文にする。配布物に入るため、後から直せない。
 3. `v2` への PR をマージし、`checks` の成功を確かめる。
-4. 同じコミットで、時間のかかる試験（`extended`）も動かす。`v2-candidate` は検査を始めるためだけのブランチなので、上書きしてよい。
+4. 同じコミットで、時間のかかる試験（`extended`）も動かす。手動起動が使えない場合は、検査用の `v2-candidate` を作成するか、同じ履歴の先に進める。すでに同じ版なら既存の実行を確認する。履歴が分かれていたら、上書きせず管理者に確認する。
 
 ```sh
 git fetch origin
 COMMIT=$(git rev-parse origin/v2)
-git push origin "+$COMMIT:refs/heads/v2-candidate"
+git push origin "$COMMIT:refs/heads/v2-candidate"
 ```
 
 失敗と、飛ばされた試験の名前を記録します。CI は Linux だけで動き、実際の AI、GitHub への投稿、クラウドは試しません。別に確かめた範囲と、確かめていない範囲を分けておきます。
@@ -111,6 +111,15 @@ test "$(git ls-remote origin refs/heads/main)" = "$MAIN" && echo 'main は同じ
 ## v1 の修正版を公開するとき
 
 `main` だけで直し、v1 の版のタグで公開します。`gh release create` には `--latest` を明示します。v2 の公開は v1 の画面には出ないため、知らせる場合は v1 の修正版の説明文に書きます。
+
+## 候補を取り下げるとき
+
+`gh release view "v$VERSION" --repo "$REPO" --json tagName,isDraft,url` で対象と公開状態を確認します。リポジトリ、版、タグのコミットが想定と違えば操作を止めます。
+
+- **下書き**　公開を中止します。ほかの保守者が公開しないよう知らせ、画面で対象を再確認して下書きだけを削除します。タグは残します。
+- **公開済み**　説明文の冒頭に取り下げた日、影響と回避策、代わりに使う版を書きます。すでに取得した配布物は回収できません。移行を始めた人には [v1 への切り戻し](docs/coexist-v1.md) を案内します。認証情報が含まれていた場合は先に失効させます。
+
+`main`、Latest、タグが変わっていないことを再確認します。修正は新しい版で検査し、元のタグや配布物は再利用しません。
 
 ## 間違えたとき
 

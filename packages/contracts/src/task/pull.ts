@@ -48,6 +48,8 @@ export interface PullFeed {
   /** The commit at the head when it was read. With the status `changed`, it is not the published one. */
   head: string;
   status: PullRequestStatus;
+  /** Signals a possible merge of a different version. Still requires a full comparison. */
+  foreign_merge?: true;
   draft: boolean;
   /** The checks of exactly this head. `none` if it has none, and `unknown` if they could not be read. */
   ci: 'none' | 'pending' | 'success' | 'failure' | 'unknown';

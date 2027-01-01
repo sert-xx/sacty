@@ -88,6 +88,7 @@ export interface NewTaskProps {
   initialProject?: string;
   /** 成果から開発へ進むと明示した操作のときだけ渡す。種類の初期値になるだけで、送信はしない。 */
   initialMode?: 'plan';
+  follow?: Seed['follow'];
   /** 画面が残っている間に登録できたときだけ呼ぶ。 */
   onCreated: (id: string) => void;
   onCancel?: () => void;
@@ -167,9 +168,10 @@ export function NewTask(props: NewTaskProps) {
     refs: catalog.orchestrator ? initialRefs : noRefs,
     project: initialProject,
     mode: initialMode,
+    follow: props.follow,
   };
   // 設定の読み直しだけで、書いている依頼を別のものに切り替えない。
-  const wanted = JSON.stringify([initialRefs, initialProject, initialMode]);
+  const wanted = JSON.stringify([initialRefs, initialProject, initialMode, props.follow?.source]);
   const show = (unfinished: Unfinished, switched: boolean): Opened => {
     return { store, wanted, unfinished, resumed: store.has(unfinished.id), switched };
   };

@@ -7,6 +7,7 @@ import { type Progress, step } from './engine/step.js';
 import { createRounds } from './pulls/rounds.js';
 import { type PullDependencies, watchPull } from './pulls/watch.js';
 import type { Engine } from './service.js';
+import { auditQueue } from './audit/queue.js';
 import { readEntry } from './tasks.js';
 
 /** The body of a task can be large, so only a few are held at a time. */
@@ -17,7 +18,11 @@ const batch = 50;
  * no two processes ever advance the same attempt. Only `work` publishes, and only
  * `work` looks at what has been published.
  */
-export function createEngine(deps: PullDependencies, collect?: (signal: AbortSignal) => Promise<void>): Engine {
+export function createEngine(
+  deps: PullDependencies,
+  collect?: (signal: AbortSignal) => Promise<void>,
+  worker = deps,
+): Engine {
   return {
     async step(id, signal = new AbortController().signal) {
       await deps.store.withLease(signal, async (active) => {
@@ -29,15 +34,27 @@ export function createEngine(deps: PullDependencies, collect?: (signal: AbortSig
       });
     },
     async work(untilIdle, signal = new AbortController().signal) {
+      const audits = auditQueue(worker);
       const next = (id: string, slots: number, active: AbortSignal): Promise<Progress> =>
-        advance(deps, id, slots, active);
+        advance(worker, id, slots, active);
       const findLeft = (active: AbortSignal): Promise<string[]> => findUnpublished(deps, active);
       const look = (id: string, active: AbortSignal): Promise<void> => watchPull(deps, id, active);
       // An earlier connection to GitHub cannot read a feed. There, only a person looks.
       const watching = deps.github.readPullFeed !== undefined;
-      const startRounds = watching ? () => createRounds(deps, look, untilIdle) : undefined;
-      await work(deps, next, untilIdle, signal, findLeft, startRounds, collect, (active, damaged) =>
-        coordinate(deps, active, undefined, damaged),
+      const startRounds = watching ? () => createRounds(worker, look, untilIdle) : undefined;
+      await work(
+        worker,
+        next,
+        untilIdle,
+        signal,
+        findLeft,
+        startRounds,
+        collect,
+        async (active, damaged, idle) => {
+          const changed = await coordinate(deps, active, undefined, damaged);
+          const advanced = await audits(active, idle && !changed);
+          return changed || advanced;
+        },
       );
     },
   };

@@ -1,3 +1,4 @@
+import type { AuditView } from '@sacty/contracts/audit';
 import type { Service } from '@sacty/application/service';
 
 import { invalid } from '../extra/arguments.js';
@@ -10,6 +11,13 @@ import type { RemoteClient } from './client.js';
  */
 export function createRemoteService(client: RemoteClient): Service {
   return {
+    audit: async (id, delivery, signal) =>
+      (await client.call<AuditView | null>(
+        'tasks/' + segment(id) + '/audit' + (delivery === undefined ? '' : '?delivery=' + delivery),
+        signal,
+      )) ?? undefined,
+    assess: async (id, body, _creator, signal) =>
+      client.call('tasks/' + segment(id) + '/audit', signal, { body }),
     operations: async (signal) => client.call('operations', signal),
     startOperation: async (body, key, _creator, signal) => client.call('operations', signal, { body, key }),
     decideOperation: async (id, body, _creator, signal) =>

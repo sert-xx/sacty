@@ -152,6 +152,10 @@ There are two separate approvals. Approving a plan permits the implementation. I
 
 Tasks accepted under the earlier method still [create the pull request after the approval](../guide.md#以前の方式で受け付けた依頼) (Japanese).
 
+## After delivery
+
+Sacty checks the records for each delivery in the background. The check and optional analysis leave the delivery status unchanged. Reports and decisions must identify the delivery and the current audit revision. See [Coverage and API](../audit.en.md).
+
 ## What happens to results
 
 | Result | What you do |

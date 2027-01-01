@@ -451,7 +451,35 @@ test('one Jira selection owns the group and only reports both links after the la
   assert.equal(posts.length, 1);
   for (const target of ['api', 'web'])
     assert.ok(posts[0]!.includes('https://github.com/example/' + target + '/pull/1'));
-  assert.equal((await s.get(root.id)).jira_report?.status, 'sent');
+  const delivered = await s.get(root.id);
+  assert.equal(delivered.jira_report?.status, 'sent');
+  // Follow one UI defect back to the checks for that member, without reopening either pull or posting again.
+  const audit = await s.audit(root.id);
+  assert.ok(audit?.current);
+  assert.deepEqual(audit.scan?.findings, []);
+  const target = root.bundle!.members.find((m) => m.target === 'web')!;
+  const check = audit.scan?.evidence.find((e) => e.task === target.id && e.ref?.startsWith('check-'));
+  assert.ok(check?.ref);
+  await s.assess(
+    root.id,
+    {
+      kind: 'report',
+      task: target.id,
+      ref: check.ref,
+      note: '一覧で端数が見えない',
+      delivery: audit.delivery.revision,
+      revision: audit.revision,
+    },
+    visitor,
+  );
+  await s.work(true);
+  await s.poll();
+  const checked = await s.audit(root.id);
+  assert.equal(checked?.advice?.state, 'received', JSON.stringify(checked?.advice));
+  assert.equal(checked.reports?.at(-1)?.task, target.id);
+  assert.equal(await s.audit(target.id), undefined);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(await s.get(root.id), delivered);
   ticket.id = '124';
   ticket.key = 'SHOP-8';
   ticket.url = 'https://tracker.example.test/browse/SHOP-8';

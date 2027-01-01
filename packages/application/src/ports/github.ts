@@ -112,7 +112,7 @@ export interface GitHub {
     release: Release,
     url: string,
     signal?: AbortSignal,
-  ): Promise<{ head: string; status: PullRequestStatus; draft: boolean }>;
+  ): Promise<{ head: string; status: PullRequestStatus; foreign_merge?: true; draft: boolean }>;
   /**
    * Reads the posts and the checks of the pull request that the task has published.
    * It writes nothing to GitHub or to the task. An earlier connection lacks it,

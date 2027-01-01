@@ -103,8 +103,8 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
   const refresh = useCallback(() => void store.sync(true), [store]);
   const select = useCallback((id: string) => open({ name: 'task', id }), [open]);
   const create = useCallback(
-    (refs: string[] = noRefs, mode?: 'plan') =>
-      open(mode ? { name: 'new', refs, mode } : { name: 'new', refs }),
+    (refs: string[] = noRefs, mode?: 'plan', follow?: import('../create/unfinished').FollowUp) =>
+      open({ name: 'new', refs, ...(mode && { mode }), ...(follow && { follow }) }),
     [open],
   );
   // 登録できた依頼に置き換え、「戻る」で空の作成画面に戻さない。
@@ -291,6 +291,7 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
                 initialRefs={route.name === 'new' ? route.refs : noRefs}
                 initialProject={query.project || undefined}
                 initialMode={route.name === 'new' ? route.mode : undefined}
+                follow={route.name === 'new' ? route.follow : undefined}
                 onCreated={created}
                 // 依頼が 1 件もない一覧で出したときは、戻る先がない。
                 onCancel={route.name === 'new' || rows.length ? cancel : undefined}

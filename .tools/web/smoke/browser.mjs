@@ -102,7 +102,9 @@ export async function openBrowser({ origin, out, secrets }) {
     until(`「${name}」を操作できません。`, () => run('locate', kind, name, within));
   async function press(kind, name, within) {
     await mark(kind, name, within);
-    await call('click', { target });
+    // A refresh can move a task into another group between locating and clicking.
+    // An unscoped CSS locator survives replacement of the marked DOM node.
+    await call('click', { target: kind === 'css' && !within ? name : target });
   }
   const capture = (name) => call('take_screenshot', { filename: name + '.png', type: 'png' });
   const all = (parts) => (Array.isArray(parts) ? parts : [parts]);

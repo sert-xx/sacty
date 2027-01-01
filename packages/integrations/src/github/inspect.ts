@@ -9,6 +9,7 @@ export interface PullRequest {
   /** The present commit. With the status `changed`, it is not the published one. */
   head: string;
   status: PullRequestStatus;
+  foreign_merge?: true;
   /** Whether GitHub shows it as a draft now. The status does not depend on it. */
   draft: boolean;
 }
@@ -35,5 +36,10 @@ export async function inspectPull(
     intact &&
     (published === undefined || published === head) &&
     (await holdsVersion(gh, target, release.version, head, signal));
-  return { head, status: unchanged ? state : 'changed', draft };
+  return {
+    head,
+    status: unchanged ? state : 'changed',
+    draft,
+    ...(!unchanged && state === 'merged' && { foreign_merge: true as const }),
+  };
 }

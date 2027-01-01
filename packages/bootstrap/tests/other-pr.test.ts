@@ -233,6 +233,15 @@ test('a selected repair starts at the author head, waits for the digest and veri
   await advance(open, done.id);
   const result = await using((s) => s.get(repair.id));
   assert.equal(result.repair_pull?.resolution, 'fixed', JSON.stringify(result.problem));
+  assert.equal(result.release_basis?.digest, hash);
+  await using(async (s) => {
+    await s.work(true, t.signal);
+    const audit = await s.audit(repair.id);
+    assert.equal(audit?.delivery.head, packet.head);
+    assert.equal(audit?.delivery.digest, hash);
+    assert.deepEqual(audit?.scan?.findings, []);
+    assert.deepEqual(audit?.scan?.gaps, []);
+  });
   assert.equal(result.state, 'delivered');
   assert.equal(receipts.writes, 1);
 });
@@ -317,6 +326,15 @@ test('an author push before confirmation leaves a patch and does not push', asyn
   assert.ok(fallback.repair_pull?.rejected);
   assert.equal(fallback.repair_pull?.writable, false);
   assert.equal(fallback.candidate?.digest, ready.candidate?.digest);
+  await using(async (s) => {
+    const approved = await s.act(ready.id, { kind: 'accept', revision: fallback.revision }, visitor);
+    assert.equal(approved.state, 'approved');
+    await s.work(true, t.signal);
+    const audit = await s.audit(ready.id);
+    assert.equal(audit?.delivery.digest, ready.candidate?.digest);
+    assert.deepEqual(audit?.scan?.findings, []);
+    assert.equal(receipts.writes, 0);
+  });
 });
 
 test('a backend image rotation preserves the review and validates the new execution grant', async (t) => {

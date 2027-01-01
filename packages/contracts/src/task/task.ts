@@ -72,6 +72,13 @@ export interface Act {
  * Times are in milliseconds since the Unix epoch.
  */
 export interface Task {
+  /** Immutable reference to the last completed edition, including during a revision. */
+  delivery?: import('../audit.js').Delivery;
+  /** Version actually approved for export, or first published for GitHub review. */
+  release_basis?: { digest: string; revision: number; head?: string };
+  /** Private, evidence-only analysis. It cannot itself generate another audit. */
+  audit_of?: { task: string; delivery: number; reports?: number };
+  audit_cleanup?: number;
   operation?: import('../operations.js').Operation;
   preferences?: import('../staffing.js').Preferences;
   bundle?: import('../bundles.js').Bundle;
@@ -244,6 +251,8 @@ export interface Task {
   published_url?: string;
   /** The commit at the head of the draft as it was published. Only with `pr_first`, like the status below. */
   pr_head?: string;
+  /** A different delivery on the same PR. Never confirms Sacty's patch. */
+  foreign_merge?: string;
   /** What the last look at the pull request has shown. Absent until then. */
   pr_status?: PullRequestStatus;
   /**

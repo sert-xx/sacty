@@ -60,6 +60,8 @@ export function service(operations: Partial<ConsoleService>): ConsoleService {
     retryIssue: unexpected,
     importTicket: unexpected,
     confirmReport: unexpected,
+    audit: unexpected,
+    assess: unexpected,
     operations: unexpected,
     startOperation: unexpected,
     decideOperation: unexpected,

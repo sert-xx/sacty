@@ -493,13 +493,20 @@ test('an inspection compares a revision with the commit before it and with the b
     assert.deepEqual(seen, { head: revised, status, draft: true });
     // The first version has the base as its parent. A revision never has.
     const unrelated = await published.inspect({ pr_previous: undefined });
-    assert.deepEqual(unrelated, { head: revised, status: 'changed', draft: true });
+    // A merge is still observable for an unrelated version, without ever treating it as ours.
+    const evidence = status === 'merged' ? { foreign_merge: true } : {};
+    assert.deepEqual(unrelated, { head: revised, status: 'changed', draft: true, ...evidence });
 
     // Somebody has set the branch back to the earlier version, which is not this one.
     const former = new Remote();
     change(former);
     for (const task of [{}, { pr_head: revised }]) {
-      assert.deepEqual(await former.inspect(task), { head: previous, status: 'changed', draft: true });
+      assert.deepEqual(await former.inspect(task), {
+        head: previous,
+        status: 'changed',
+        draft: true,
+        ...evidence,
+      });
     }
   }
 });

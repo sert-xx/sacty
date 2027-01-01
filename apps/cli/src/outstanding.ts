@@ -41,6 +41,42 @@ const sections: readonly Section[] = [
     traces: ({ page }) => (page === undefined ? [] : [page.target, `資料版 ${page.edition}`]),
   },
   {
+    concern: 'review',
+    heading: 'レビュー投稿の結果が不明',
+    advice: ['review-reconcile ID -rev N で既存の投稿を照合します。再投稿はしません'],
+    traces: () => [],
+  },
+  {
+    concern: 'append',
+    heading: 'PR への追記の結果が不明',
+    advice: [
+      'GitHub の先端を確認し、確認済みのままの版だけを repair-append ID -rev N -digest 確認済みの値 で照合します。未反映が確定した後は再実行すると追記するため止めます',
+    ],
+    traces: () => [],
+  },
+  {
+    concern: 'operation',
+    heading: '外部更新の結果が不明',
+    advice: [
+      'blocked は operation-decision ID で action に reconcile と現在の revision を渡し、queued はそのままにします。ほかの依頼や通知を確認後、work -drain で再送せずに照合します',
+    ],
+    traces: () => [],
+  },
+  {
+    concern: 'notification',
+    heading: 'Jira 通知の結果が不明',
+    advice: ['sending または unknown の版だけを jira-report ID -rev N で照合します。-missing は付けません'],
+    traces: () => [],
+  },
+  {
+    concern: 'notify',
+    heading: 'Jira 通知の送信待ち',
+    advice: [
+      '受付を休止しても work や serve、poll で送信することがあります。元の依頼とチケットを確認し、通知の扱いを決めます',
+    ],
+    traces: () => [],
+  },
+  {
     concern: 'damaged',
     heading: '保存内容を読めない',
     advice: [
@@ -52,7 +88,7 @@ const sections: readonly Section[] = [
     concern: 'environment',
     heading: '処理中か、片付けが終わっていない',
     advice: [
-      'work -drain で片付けます。running と queued で続けないものは先に pause ID、blocked は先に cleanup ID を使います。止めていない依頼では AI も呼びます',
+      'work -drain は自動受付、PR の投稿、外部更新、Jira 通知も進め得ます。先に受付を休止し、送信待ちの扱いを決めます。running と queued で続けないものは先に pause ID、blocked は先に cleanup ID を使います。止めていない依頼では AI も呼びます',
       'cleaning と stopping には pause を使えません。「片付けた後は queued」の依頼は、片付けに続けて次の工程で AI を呼ぶことがあります。続けないなら、work -drain の間に別のターミナルで show ID を見て、queued か running に変わったら pause ID で止めます',
     ],
     traces: ({ after, backend = '-', containers = [] }) => [
@@ -65,7 +101,7 @@ const sections: readonly Section[] = [
     concern: 'queued',
     heading: '実行待ち',
     advice: [
-      'serve か work を起動すると、AI を使う工程にも進みます。続けない依頼は、起動する前に pause ID か cancel ID で止めます',
+      'serve か work の起動で AI や外部更新が進みます。続けない通常の依頼は先に pause ID か cancel ID、一括依頼は親の cancel、外部作業は operation-decision で止めます',
     ],
     traces: () => [],
   },
@@ -80,10 +116,18 @@ const sections: readonly Section[] = [
     traces: branchTraces,
   },
   {
+    concern: 'unchecked',
+    heading: '反映が不明なまま照合を終えた',
+    advice: [
+      'レビューや追記は GitHub、外部更新は接続先で最後の状態を確認し、結果を控えます。新たに送信しません',
+    ],
+    traces: () => [],
+  },
+  {
     concern: 'waiting',
     heading: '人の判断待ち',
     advice: [
-      'この依頼の PR の作成は始めていません。ほかでやり直す依頼は cancel ID、後で続ける依頼はそのまま残します',
+      'ほかでやり直す依頼は cancel ID、一括依頼は親の cancel、外部作業は operation-decision で取り消します。後で続ける依頼は残します',
       'ready で PR 方式の依頼は、serve か work を起動するとドラフト PR を自動で作成します。方式は show ID で確かめ、作成しないものは起動する前に cancel ID で止めます',
     ],
     traces: () => [],
@@ -111,6 +155,9 @@ export async function checkOutstanding(
 ): Promise<void> {
   const report = await inspectOutstanding(paths, signal, env);
   write(json ? formatJson(report) : terminalText(`${outstandingLines(report).join('\n')}\n`));
+  if (report.activeRules?.length) {
+    throw invalid('自動受付か定期予定が有効です。inbox で確認し、休止後にもう一度実行してください');
+  }
   if (report.total === 0) {
     throw invalid(
       'この保存先には依頼が 1 件もないため、終わっていないものがないとは言えません。serve を動かしたときと同じ保存先か確かめてください',
@@ -133,8 +180,16 @@ export function outstandingLines(report: OutstandingReport): string[] {
     row('依頼', `${total} 件`, ...(updated === undefined ? [] : [`最後の更新 ${dateOf(updated)}`])),
   ];
   if (counts.length > 0) lines.push(row('内訳', counts.join(' / ')));
+  if (report.activeRules?.length) {
+    lines.push(
+      '',
+      row('有効な自動受付・定期予定', report.activeRules.length + ' 件'),
+      '  intake-action ID -rev N -action pause で休止します。既存の依頼と通知は別に確認します',
+    );
+    for (const rule of report.activeRules) lines.push('  ' + row(rule.id, 'r' + rule.revision, rule.kind));
+  }
   for (const section of sections) lines.push(...sectionLines(section, tasks));
-  if (total > 0 && unsettled === 0 && unverified === 0) {
+  if (total > 0 && !report.activeRules?.length && unsettled === 0 && unverified === 0) {
     lines.push(
       '',
       `全 ${total} 件の記録に、結果の分からない公開、処理中、実行待ち、読めないものはありません。次のものは人が確かめます。`,
@@ -146,7 +201,7 @@ export function outstandingLines(report: OutstandingReport): string[] {
   if (unverified > 0) {
     lines.push(
       '',
-      `GitHub での確認が必要な依頼が ${unverified} 件あります。PR が残っているかは記録から分かりません。確かめるまで、片付いたとは扱わないでください。`,
+      `GitHub か外部の接続先での確認が必要な依頼が ${unverified} 件あります。反映の有無は記録から分かりません。確かめるまで、片付いたとは扱わないでください。`,
     );
   }
   return lines;

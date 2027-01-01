@@ -8,9 +8,12 @@ import {
   type PageSlot,
   type Store,
   type TaskRecord,
+  type TaskDraft,
+  StoreError,
 } from '@sacty/contracts/store';
 import type { Creator, DamagedTask, Pinned, Task } from '@sacty/contracts/task';
 import { amendmentRevision, applyAmendments } from '@sacty/domain/policy';
+import { anchor, auditKey, deliveryOf, edition, reviewable } from '@sacty/domain/audit/delivery';
 import { canBind } from '@sacty/domain/task/development';
 
 import { ApplicationError } from './errors.js';
@@ -94,7 +97,12 @@ export function issueKey(repository: string, issue: number, canceled?: string): 
   return canceled === undefined ? key : `${key}/after/${canceled}`;
 }
 
-export function openTasks(store: TaskStore): Tasks {
+export function openTasks(store: TaskStore & Pick<Store, 'registers'>, internal = false): Tasks {
+  function exposed(row: TaskRecord): StoredTask {
+    const loaded = restore(row);
+    if (loaded.task.audit_of && !internal) throw new StoreError('not_found');
+    return loaded;
+  }
   async function load(task: Task, name: string, expected: string | undefined): Promise<Uint8Array> {
     let data: Uint8Array;
     try {
@@ -120,12 +128,12 @@ export function openTasks(store: TaskStore): Tasks {
 
   return {
     async get(id) {
-      return restore(await store.get(id));
+      return exposed(await store.get(id));
     },
 
     async find(key) {
       try {
-        return restore(await store.byKey(key));
+        return exposed(await store.byKey(key));
       } catch (error) {
         if (isStoreError(error, 'not_found')) return undefined;
         throw error;
@@ -142,7 +150,9 @@ export function openTasks(store: TaskStore): Tasks {
       }
       const { id, state } = task;
       const body: Task = { ...task, revision: 0, created: 0, updated: 0 };
-      return restore(await store.save({ id, key, input_hash, state, revision: 0, body }, event, objects, page));
+      const draft: TaskDraft = { id, key, input_hash, state, revision: 0, body };
+      if (store.registers?.pending) attachDelivery(undefined, draft);
+      return restore(await store.save(draft, event, objects, page));
     },
 
     async save({ task, key, input_hash }, next, { event, by, objects, page, binding }) {
@@ -161,7 +171,8 @@ export function openTasks(store: TaskStore): Tasks {
       const { id, state, revision } = next;
       const body: Task = { ...next };
       if (by !== undefined) body.acts = [...(task.acts ?? []), { revision: revision + 1, by: identified(by) }];
-      const draft = { id, key, input_hash, state, revision, body };
+      const draft: TaskDraft = { id, key, input_hash, state, revision, body };
+      if (store.registers?.pending) attachDelivery(task, draft);
       const evidence = objects?.map((item) => ({ ...item, name: sourceName(next, item.name) }));
       return restore(await store.save(draft, event, evidence, page));
     },
@@ -173,6 +184,39 @@ export function openTasks(store: TaskStore): Tasks {
     },
 
     pinned: (task) => read(task, pinName(task), task.pin_digest),
+  };
+}
+
+/** Persist only the receipt and a queue marker. Inspection and AI never run on the delivery path. */
+function attachDelivery(before: Task | undefined, draft: TaskDraft): void {
+  const { body: next, revision, id } = draft;
+  if (next.audit_of) return;
+  if (before?.release_basis) next.release_basis = before.release_basis;
+  const repair = next.repair_pull;
+  if (repair?.confirmed && !before?.repair_pull?.confirmed && repair.writable)
+    next.release_basis = { digest: repair.confirmed.digest, revision: revision + 1 };
+  const approved = next.state === 'approved' && before?.state !== 'approved' && before?.state !== 'publishing';
+  const published = next.state === 'published' && before?.state !== 'published';
+  if (next.candidate && (approved || published)) {
+    const basis = published && next.pr_first !== true ? before?.release_basis : undefined;
+    next.release_basis = {
+      digest: basis?.digest ?? next.candidate.digest,
+      revision: basis?.revision ?? revision + 1,
+      head: next.pr_head,
+    };
+  }
+  if (before?.delivery) next.delivery = before.delivery;
+  // Resuming local work cannot deliver another change to an already merged pull request.
+  if (next.foreign_merge && next.foreign_merge === before?.foreign_merge) return;
+  if (!reviewable(next) || (before && reviewable(before) && edition(before) === edition(next))) return;
+  const delivery = deliveryOf(next, revision + 1, before?.delivery?.revision);
+  next.delivery = delivery;
+  draft.deferred = {
+    kind: 'audit',
+    id: auditKey(id, delivery.revision),
+    revision: 0,
+    body: { task: id, delivery, anchor: anchor(next) },
+    notice: 'enqueue',
   };
 }
 
@@ -199,6 +243,7 @@ function identity(task: Task, binding = false): string {
     acts,
     project,
     issue,
+    audit_of: task.audit_of,
     requested_paths: task.requested_paths,
     member: task.member,
     members: task.bundle?.members,
