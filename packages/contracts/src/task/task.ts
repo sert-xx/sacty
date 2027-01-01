@@ -97,6 +97,8 @@ export interface Task {
   // The base and the settings, fixed at intake.
   /** Only for a registered project. */
   definition?: DefinitionVersion;
+  /** Names selected by the accepted Git definition. No destination data. */
+  page_targets?: string[];
   base: string;
   /** The number of files left out of the base. */
   excluded: number;

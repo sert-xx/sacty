@@ -286,7 +286,7 @@ describe('ページの反映', () => {
     assert.equal(pageState(detail({ outputs: [output({ withdrawn: true })] }), catalog()).kind, 'blocked');
   });
 
-  it('反映できない理由として、公開先の不足、未対応、設定から消えたことを分ける', () => {
+  it('Git で選んだ反映先と運用設定の共通部分だけを使い、登録変更時は止める', () => {
     const outputs = [output()];
     const reason = (task: Partial<Task>, settings: Catalog) => {
       const state = pageState(detail({ outputs, ...task }), settings);
@@ -295,14 +295,26 @@ describe('ページの反映', () => {
     const absent = catalog({ projects: {} });
     const definition = { url: 'https://github.com/example/stock', commit: 'c'.repeat(40), digest: 'e' };
     assert.match(reason({}, catalog({}, [])), /運用者が公開先を設定します/);
-    // 登録を足しても使えるようにならないので、運用者への依頼を勧めない。
-    for (const unsupported of [
-      reason({ definition }, absent),
-      reason({}, catalog({ projects: {}, registered: { stock: {} } })),
-    ]) {
-      assert.match(unsupported, /対応していません.*「成果」で読めます/);
-      assert.doesNotMatch(unsupported, /運用者/);
-    }
+    const registered = catalog({
+      projects: {},
+      registered: { stock: { url: definition.url, pages: ['guide', 'extra'] } },
+    });
+    assert.match(reason({ definition }, absent), /今の設定にない/);
+    assert.match(reason({ definition }, registered), /sacty.project.yaml/);
+    const selected = { outputs, definition, page_targets: ['old', 'guide'] };
+    assert.deepEqual(pageState(detail(selected), registered), { kind: 'ready', targets: ['guide'] });
+    const old = { ...selected, definition: { ...definition, url: 'git@github.com:example/stock.git' } };
+    assert.deepEqual(pageState(detail(old, { page_registration: definition.url }), registered), {
+      kind: 'ready',
+      targets: ['guide'],
+    });
+    assert.match(
+      reason(
+        { ...selected, definition: { ...definition, url: 'https://github.com/example/other' } },
+        registered,
+      ),
+      /今の設定にない/,
+    );
     assert.match(reason({}, absent), /今の設定にない/);
   });
 

@@ -2,7 +2,8 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/;
+export { validRepository } from '@sacty/contracts/git-url';
+
 const branchPattern = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,149}$/;
 
 // A full reference and a commit would be further ways to name one branch.
@@ -11,11 +12,6 @@ const otherRevision = /^(?:refs\/|HEAD$|[0-9a-f]{40}$|[0-9a-f]{64}$)/i;
 /** Relative paths start at the directory of the settings file. */
 export function resolvePath(baseDir: string, path: string): string {
   return path.startsWith('~/') ? join(homedir(), path.slice(2)) : resolve(baseDir, path);
-}
-
-/** Accepts owner/name on GitHub. */
-export function validRepository(name: string): boolean {
-  return repositoryPattern.test(name) && !name.includes('..') && !name.endsWith('/.');
 }
 
 /** Stricter than Git. The name can never be taken for an option or a range. */

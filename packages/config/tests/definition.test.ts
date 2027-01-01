@@ -287,3 +287,17 @@ test('source paths tell targets apart, and stand for the paths to change if thos
     lib: { repository: url, allowed_paths: ['lib'] },
   });
 });
+
+test('a Git definition can select names only', () => {
+  const selected = define(
+    project + 'pages: [guide, operator]\n',
+    `repositories: {web: {repository: "${url}", features: qa}}\n`,
+  );
+  assert.deepEqual(selected.pages, ['guide', 'operator']);
+  assert.equal(selected.targets.web.features, 'qa');
+  for (const invalid of ['[guide, guide]', '[https://elsewhere.test]', '{guide: {secret: synthetic}}']) {
+    refuses(project + 'pages: ' + invalid, /pages/);
+  }
+  const bad = define(project, `repositories: {web: {repository: "${url}", features: {command: [sh]}}}\n`);
+  assert.equal(bad.faults?.web.code, 'invalid');
+});

@@ -1,6 +1,8 @@
 import type { Config } from '@sacty/contracts/config';
 import type { PendingPage, Task } from '@sacty/contracts/task';
 
+import { pageTargets } from '@sacty/domain/project/features';
+
 import { row } from '../extra/output.js';
 
 /** A second write could create the page twice, so none is offered. */
@@ -20,13 +22,13 @@ export function pendingLines({ id, revision }: Task, { target, edition, id: know
 
 /** Where the draft of a page has been published, and how to continue. */
 export function pageLines(task: Task, config: Config | undefined): string[] {
-  const { id, input, page_pending: pending, page_results: results = [] } = task;
+  const { id, page_pending: pending, page_results: results = [] } = task;
   if (pending !== undefined) return pendingLines(task, pending);
   const lines = results.flatMap(({ ref, target, edition, url }) => [
     '',
     row('照合済み', ref, target, `資料版 ${edition}`, url),
   ]);
-  const targets = Object.keys(config?.projects[input.project]?.pages ?? {}).sort();
+  const targets = config ? Object.keys(pageTargets(config, task)).sort() : [];
   if (targets.length === 0) return lines;
   return [
     ...lines,

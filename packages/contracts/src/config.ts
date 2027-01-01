@@ -90,6 +90,25 @@ export interface GitAccess {
    * every task needs belongs in the definition instead.
    */
   added_checks?: Record<string, Record<string, AddedChecks>>;
+  /** Only the project registered at this URL may select these names. */
+  features?: Record<string, GitFeatures>;
+}
+
+export interface GitFeatures {
+  url: string;
+  profiles?: Record<string, TargetFeatures>;
+  pages?: Record<string, PageTarget>;
+}
+
+export interface TargetFeatures {
+  repository: string;
+  comparison?: Comparison;
+  inspections?: NamedInspection[];
+}
+
+/** The position of a Git check may change. Only an exact argument list identifies the check. */
+export interface NamedInspection extends Omit<Inspection, 'check'> {
+  command: string[];
 }
 
 /**

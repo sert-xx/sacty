@@ -103,8 +103,9 @@ function validateDefaults({ backends = {}, contexts = {}, defaults }: Config): v
 }
 
 /** Two targets with one destination would overwrite the page of each other. */
-function validateDestinations({ projects }: Config): void {
-  const targets = Object.values(projects).flatMap(({ pages = {} }) => Object.values(pages));
+function validateDestinations({ projects, git_access }: Config): void {
+  const all = [...Object.values(projects), ...Object.values(git_access?.features ?? {})];
+  const targets = all.flatMap(({ pages = {} }) => Object.values(pages));
   if (new Set(targets.map(destination)).size !== targets.length) {
     throw new Error('同じ親の下に同じ題名の公開先が複数あります');
   }

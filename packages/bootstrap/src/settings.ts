@@ -55,6 +55,7 @@ export async function loadSettings(
       ...registry.warnings,
       ...describeUnusedGuidance(config),
       ...describeUnusedChecks(config),
+      ...describeUnusedFeatures(config),
       ...describeUnusedProposals(config),
       ...describeBaseImage(config),
       ...describeReplacedPrices(config.pricing),
@@ -142,6 +143,20 @@ function describeUnusedChecks(config: Config): string[] {
         ([target]) =>
           `${name}: 運用設定の git_access.added_checks にある対象 ${target} の url が、登録した Git と違うため使いません`,
       );
+  });
+}
+
+function describeUnusedFeatures(config: Config): string[] {
+  const rules = gitRules(config);
+  const { registrations = {}, registration_faults: faults = {} } = config;
+  return Object.entries(config.git_access?.features ?? {}).flatMap(([name, { url }]) => {
+    if (Object.hasOwn(faults, name)) return [];
+    if (!Object.hasOwn(registrations, name) || !rules.sameRepository(url, registrations[name])) {
+      return [
+        `${name}: 運用設定の git_access.features と一致する Git 登録がないため使いません。登録名と url を確認してください`,
+      ];
+    }
+    return [];
   });
 }
 

@@ -1,5 +1,6 @@
 import type { PageTarget } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
+import { sameRepository } from '@sacty/contracts/git-url';
 import type { PageSlot, Store } from '@sacty/contracts/store';
 import type {
   Creator,
@@ -11,7 +12,7 @@ import type {
   Task,
 } from '@sacty/contracts/task';
 import { lookup } from '@sacty/domain/policy/shape';
-import { settingsProject } from '@sacty/domain/project';
+import { pageTargets } from '@sacty/domain/project/features';
 import { latest } from '@sacty/domain/task';
 
 import { ApplicationError, callPort } from './errors.js';
@@ -98,8 +99,8 @@ export function createPagePublishing(
         : await callPort(() => settings(signal), signal);
 
     const { project } = task.input;
-    const targets = settingsProject(config, project)?.pages;
-    const target = targets && lookup(targets, name);
+    const targets = pageTargets(config, task);
+    const target = lookup(targets, name);
     if (target === undefined) {
       if (pending !== undefined) throw new ApplicationError('conflict', messages.altered);
       throw new ApplicationError('scope', messages.target);
@@ -109,9 +110,20 @@ export function createPagePublishing(
     if (page === undefined) throw new ApplicationError('snapshot');
 
     const key = pages.destination(target);
-    const slot: PageSlot = (await store.page(key)) ?? { key, revision: 0, body: { project } };
+    const origin = task.definition?.url;
+    const slot: PageSlot = (await store.page(key)) ?? {
+      key,
+      revision: 0,
+      body: { project, ...(origin && { origin }) },
+    };
     const ledger = slot.body;
     if (ledger.project !== project) throw new ApplicationError('scope', messages.occupied);
+    if (ledger.origin !== origin) {
+      // A direct registration can migrate once. Persist its Git origin only with the confirmed claim.
+      if (!origin || (ledger.origin ? !sameRepository(ledger.origin, origin) : ledger.pending !== undefined))
+        throw new ApplicationError('scope', messages.occupied);
+      slot.body = { ...ledger, origin };
+    }
 
     let { revision } = task;
     let slotRevision = slot.revision;
@@ -148,7 +160,8 @@ export function createPagePublishing(
     const next = structuredClone(stored.task);
     delete next.page_pending;
     next.page_results = [...(next.page_results ?? []), { ...receipt, target, ref }];
-    const body: PageLedger = { project: next.input.project, last: receipt };
+    const { origin } = slot.body;
+    const body: PageLedger = { project: next.input.project, ...(origin && { origin }), last: receipt };
     const event = {
       kind: 'page_verified',
       detail: `${target} の資料版 ${receipt.edition} を照合しました`,

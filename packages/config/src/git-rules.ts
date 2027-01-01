@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path';
 
 import type { GitAccess } from '@sacty/contracts/config';
 import type { GitRules } from '@sacty/domain/project';
+import { sameRepository } from '@sacty/contracts/git-url';
 import { within } from '@sacty/system/worktree/paths';
 
 import { onGitHub, parseGitUrl } from './git-url.js';
@@ -17,10 +18,7 @@ import { findCheckouts, repositoryPermission } from './permit.js';
  */
 export function createGitRules(access: GitAccess | undefined, shared: boolean): GitRules {
   return {
-    sameRepository(a, b) {
-      const key = keyOf(a);
-      return key !== undefined && key === keyOf(b);
-    },
+    sameRepository,
 
     onGitHub(repository) {
       const url = read(repository);

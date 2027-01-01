@@ -7,6 +7,9 @@ import type {
   DefaultsInput,
   Environment,
   GitAccess,
+  GitFeatures,
+  NamedInspection,
+  TargetFeatures,
   GitLayer,
   Inspection,
   LocalGuidance,
@@ -134,6 +137,19 @@ const localGuidance = explicit(
   'path',
 );
 
+const namedInspection = complete(
+  fields<NamedInspection>({ command: texts, title: text, scope: text, impact: text }),
+  { command: [], title: '', scope: '', impact: '' },
+);
+const targetFeatures = complete(
+  fields<TargetFeatures>({ repository: text, comparison, inspections: list(namedInspection) }),
+  { repository: '' },
+);
+const gitFeatures = complete(
+  fields<GitFeatures>({ url: text, profiles: named(targetFeatures), pages: named(page) }),
+  { url: '' },
+);
+
 const addedChecks = complete(fields<AddedChecks>({ url: text, repository: text, checks: commands }), {
   url: '',
   repository: '',
@@ -151,6 +167,7 @@ const gitAccess = explicit(
     checkouts: addressed,
     guidance: named(localGuidance),
     added_checks: named(named(addedChecks)),
+    features: named(gitFeatures),
   }),
   'repositories',
   'guidance',

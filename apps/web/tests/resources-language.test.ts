@@ -255,7 +255,16 @@ test('反映できない理由を英語でも分け、反映できる条件は�
   const states = () => [
     pageState(view, catalog),
     pageState(view, { ...catalog, projects: {} }),
-    pageState(view, { ...catalog, projects: {}, registered: { stock: {} } }),
+    pageState(
+      {
+        ...view,
+        task: {
+          ...view.task,
+          definition: { url: 'git@github.com:example/stock.git', commit: 'a', digest: 'b' },
+        },
+      },
+      { ...catalog, projects: {}, registered: { stock: { url: 'git@github.com:example/stock.git' } } },
+    ),
     pageState({ ...view, source_warning: 'check' }, catalog),
     pageState({ ...view, task: { ...view.task, page_pending: pending } }, catalog),
   ];

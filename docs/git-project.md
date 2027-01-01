@@ -311,6 +311,62 @@ git_access:
 
 **複数人で使う場合**　画面や遠隔 CLI から場所は指定できず、依頼する人の端末も読みません。規約が Git にあるなら、[`context.repo` に URL を書く方法](#規約がルートにないとき)を勧めます。手元の写しを使うなら、統括を動かすすべての環境で、同じ絶対パスに同じ内容を置き、運用設定もそろえてください。
 
+### 点検・操作比較・ページ反映を選ぶ
+
+「プロジェクト」を開くか `projects stock` を実行すると、使える機能、反映先、利用できない理由を確認できます。統括を有効にした Git 登録の開発では、[修正の引き継ぎ](corrections.md)が既定で有効です。ほかの機能は次のように選びます。
+
+運用者は `sacty-v2.yaml` の既存の `git_access` に `features` を足します。次は登録名が `stock` の例です。規約と作業対象の URL は既存の登録に合わせます。`features` は Git を読む許可や実行環境の設定を追加しません。
+
+```yaml
+git_access:
+  features:
+    stock:
+      url: https://github.com/example/stock-context.git
+      profiles:
+        stock-qa:
+          repository: https://github.com/example/warehouse.git
+          inspections:
+            - command: [node, --test]
+              title: 在庫テスト
+              scope: 出庫後の残数
+              impact: 利用者に誤った残数が表示されます
+          comparison:
+            command: [/opt/checks/stock]
+            input: 出庫数を受け取り、残数を返します
+      pages:
+        guide:
+          provider: confluence
+          title: ご利用ガイド
+          space: "7"
+          parent: "42"
+          mock_url: http://127.0.0.1:8080
+```
+
+編集者は Git 側に登録名だけを指定します。画面で編集した変更は、既存の[定義変更の PR](project-edit.md)で確認できます。
+
+```yaml
+# sacty.project.yaml
+version: 1
+name: 在庫管理
+context: {format: sacty-v1, path: .}
+pages: [guide]
+```
+
+```yaml
+# repositories.yaml
+repositories:
+  web:
+    repository: https://github.com/example/warehouse.git
+    branch: main
+    environments: [nodejs]
+    features: stock-qa
+```
+
+- [点検](inspections.md)のコマンドは、作業環境の `checks` か `selectable_checks` と引数まで一致させます。既存の検証と同じなら重複させません。点検から作った修正も同じ検査で確かめます。点検が未登録なら「未実施」です。
+- [操作比較](comparison.md)のコマンドは運用者がイメージに用意した絶対パスを指定します。Git から任意のコマンドや接続先を追加することはできません。選択した機能が登録と一致しない場合、開発と点検を止め、調査を受け付けます。運用者が機能の許可を取り消すと、既に受け付けた作業もその機能を使えません。
+- [ページの反映](pages.md)は作業対象のないプロジェクトでも使えます。例の `mock_url` は手元の模擬 API 専用です。依頼の受付時に選んだ名前のうち、今も同じ登録に許可された反映先だけが候補です。Git の `pages` を変えた場合は次の依頼から反映されます。受付済みの依頼でも使用を取り消すには、運用設定の `git_access.features` から反映先を外してください。同名の直書き設定から移行した場合は、保留中の書き込みがなければ同じページを引き継げます。移行後は別の規約リポジトリに差し替えても既存のページを更新できません。本文と反映先を確認してから反映します。
+- 古い版は新しい設定項目を受け付けません。先に制御、Manager、CLI、画面を更新してください。戻す場合は新しい設定項目も戻し、対象の依頼は対応版で完了してください。
+
 ### 受付済みの依頼に検証を追加する
 
 開発の依頼が「検証の追加待ち」で止まったら、運用者がその対象の検証を運用設定に追加し、同じ差分で再検証できます。書く場所は、検証を使う依頼で決まります。対象 `web` の統合テスト `[npm, run, test:integration]` なら、次のとおりです。

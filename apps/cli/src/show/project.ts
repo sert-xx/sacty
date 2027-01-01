@@ -67,6 +67,7 @@ export function previewLines(name: string, preview: ProjectPreview): string[] {
     row('定義の Git の版', `${url}@${shortDigest(commit)}`),
     '',
     ...targetLines(targets),
+    ...featureLines(preview),
     ...(shortened ? [row('範囲の全件', `-json projects ${name} の definition.targets`)] : []),
     ...draftLines('PR 方式の作業対象', Object.entries(preview.pr_first ?? {})),
     row('コードを変えない依頼の作業環境', definition.base_environment),
@@ -77,6 +78,27 @@ export function previewLines(name: string, preview: ProjectPreview): string[] {
     ...stopLines(preview),
     ...requestLines(name, preview, targets),
   ];
+}
+
+function featureLines({ definition, features, pages = [], read_only, faults }: ProjectPreview): string[] {
+  const lines = Object.entries(definition.targets).map(([name, target]) => {
+    const enabled = features && Object.hasOwn(features, name) ? features[name] : undefined;
+    const blocked = Object.hasOwn(read_only ?? {}, name) || Object.hasOwn(faults ?? {}, name);
+    if (blocked) return row(name, '開発と点検は利用不可。対象の要対応を確認してください');
+    if (!enabled)
+      return row(name, '点検・操作比較は未設定。repositories.yaml の features で運用者の登録名を選びます');
+    return row(
+      name,
+      `機能 ${target.features}`,
+      `点検 ${enabled.inspections.join('、') || '未設定'}`,
+      `操作比較 ${enabled.comparison ? 'あり' : '未設定'}`,
+      '修正を引き継ぐ',
+    );
+  });
+  lines.push(row('ページの反映先', pages.join('、') || '未設定', 'sacty.project.yaml の pages で選択'));
+  if (definition.pages?.some((name) => !pages.includes(name)))
+    lines.push(row('注意', '選択した反映先の一部は運用設定にありません'));
+  return [...lines, row('機能と反映先の登録', '運用設定の git_access.features')];
 }
 
 /** Beside the request, because the end of a long output is what a person sees first. */

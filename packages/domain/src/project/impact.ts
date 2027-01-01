@@ -55,11 +55,36 @@ export function judgeChange(
   const impacts = [
     ...intake.impacts,
     ...targets.impacts,
+    ...compareFeatureNames(before, next),
     ...compareGuidance(before, next, sameRepository),
     ...compareRest(before, next, config),
   ];
   const stops = [...intake.stops, ...targets.stops];
   return stops.length === 0 ? { impacts } : { impacts, refusal: refuse(stops) };
+}
+
+/** The commands and connections behind names belong to the operator and never enter a change. */
+function compareFeatureNames(before: DefinitionOutlook, after: DefinitionOutlook): SettingsImpact[] {
+  const previous = definitionOf(before);
+  const next = definitionOf(after);
+  const impacts: SettingsImpact[] = [];
+  const list = (names: string[] = []) => names.join('、') || 'なし';
+  if (!same(previous.pages ?? [], next.pages ?? [])) {
+    impacts.push(
+      impact(
+        'changed',
+        `ページの反映先の選択が ${list(previous.pages)} から ${list(next.pages)} に変わります。運用者が登録した名前だけを使えます`,
+      ),
+    );
+  }
+  for (const [target, item] of Object.entries(next.targets)) {
+    const old = Object.hasOwn(previous.targets, target) ? previous.targets[target].features : undefined;
+    if (old !== item.features) {
+      const effect = `点検・操作比較の選択が ${old ?? 'なし'} から ${item.features ?? 'なし'} に変わります。運用設定の git_access.features と照合してください`;
+      impacts.push(impact(old ? 'loosened' : 'gained', effect, { target }));
+    }
+  }
+  return impacts;
 }
 
 function refuse(stops: readonly string[]): string {

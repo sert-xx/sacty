@@ -187,6 +187,7 @@ type TaskFields = Pick<
   | 'outputs'
   | 'study'
   | 'knowledge_prs'
+  | 'page_targets'
   | 'page_pending'
   | 'page_results'
 >;

@@ -85,11 +85,20 @@ export function pageState(detail: Detail, catalog: Catalog): PageState {
   if (detail.source_warning) return { kind: 'blocked', reason: read(UNCHECKED_SOURCES) };
   const { project } = task.input;
   const configured = lookup(catalog.projects, project);
-  // 登録を足しても使えるようにならないものを、登録の不足に見せない。
-  if (!configured) {
-    const unsupported = task.definition || registration(catalog, project);
-    return { kind: 'blocked', reason: read(unsupported ? UNSUPPORTED_PAGES : MISSING_PROJECT) };
+  const entry = registration(catalog, project);
+  if (task.definition || entry) {
+    if (
+      !task.definition ||
+      !entry ||
+      (detail.page_registration ?? task.definition.url) !== entry.url ||
+      entry.fault
+    )
+      return { kind: 'blocked', reason: read(MISSING_PROJECT) };
+    const targets = (task.page_targets ?? []).filter((name) => entry.pages?.includes(name));
+    if (!targets.length) return { kind: 'blocked', reason: read(GIT_PAGES) };
+    return { kind: 'ready', targets };
   }
+  if (!configured) return { kind: 'blocked', reason: read(MISSING_PROJECT) };
   const targets = configured.pages;
   if (!targets.length) return { kind: 'blocked', reason: read(NO_PAGES) };
   return { kind: 'ready', targets };
@@ -103,9 +112,9 @@ const UNCHECKED_SOURCES = text(
   '参照元の確認が必要なため、反映できません。',
   'This draft cannot be published because its sources need checking.',
 );
-const UNSUPPORTED_PAGES = text(
-  'Git で登録したプロジェクトの下書きは、この画面からの反映に対応していません。本文は「成果」で読めます。',
-  'Drafts from projects registered through Git cannot be published from this screen. You can read the text under “Result”.',
+const GIT_PAGES = text(
+  'この依頼で使える反映先がありません。sacty.project.yaml の pages と運用設定の git_access.features を確認してください。Git に反映先を追加した後は、新しい依頼で選べます。本文は「成果」で読めます。',
+  'No page destination is available for this task. Check pages in sacty.project.yaml and git_access.features in the operator settings. Start a new task to use destinations added to Git later. The draft is available under Result.',
 );
 const MISSING_PROJECT = text(
   'このプロジェクトが今の設定にないため、反映できません。本文は「成果」で読めます。',

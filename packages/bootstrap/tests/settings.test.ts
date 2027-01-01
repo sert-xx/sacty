@@ -102,6 +102,23 @@ test('guidance for a name that nobody registered is reported and stops nothing',
   assert.match(own.notices[0], /^shop: /);
 });
 
+test('feature grants use the registered repository identity and report unused entries', async (t) => {
+  const { env, select } = await place(t);
+  const entry = (origin: string) =>
+    `{url: "${origin}",profiles: {qa: {repository: "${url}", comparison: {command: [/opt/probe], input: 残数}}}}`;
+  const options = await select(
+    `${connected}git_access: {features: {sacty: ${entry(url)}, moved: ${entry(url)}, typo: ${entry(url)}}}\n`,
+  );
+  const loaded = await loadSettings(options, {
+    ...env,
+    ...json({ sacty: url, moved: 'https://github.com/example/other.git' }),
+  });
+  assert.equal(loaded.notices.length, 2);
+  assert.match(loaded.notices[0], /^moved: .*git_access\.features/);
+  assert.match(loaded.notices[1], /^typo: .*git_access\.features/);
+  assert.doesNotMatch(loaded.notices.join('\n'), /probe/);
+});
+
 test('added checks that no task can use are reported and stop nothing', async (t) => {
   const { env, select } = await place(t);
   const entry = (origin: string): string =>

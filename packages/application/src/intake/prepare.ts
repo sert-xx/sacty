@@ -112,6 +112,7 @@ export async function prepareTask(
     issue_url,
     study,
     definition: registered && versionOf(registered.definition),
+    page_targets: registered?.definition.definition.pages,
     input: compact<Input>({
       project: input.project,
       target: input.target,
@@ -157,7 +158,7 @@ export async function prepareTask(
   });
   const { task, detail, objects } =
     mode === 'inspect'
-      ? acceptInspection(accepted, project)
+      ? acceptInspection(accepted, pinned.project)
       : { task: accepted, detail: describeStart(accepted, pinned), objects: [] };
   if (registered !== undefined) confirmAccepted(task, pinned, settings);
   const packs = registered === undefined ? {} : packsOf(registered);

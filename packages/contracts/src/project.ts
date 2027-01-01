@@ -46,6 +46,8 @@ export interface TargetDefinition {
   allowed_paths?: string[];
   /** Selects from the checks that the operator has registered. It cannot introduce a command. */
   checks?: string[][];
+  /** Operator profile. Never a command or a URL. */
+  features?: string;
 }
 
 export const ProjectFaultCode = {
@@ -89,6 +91,8 @@ export interface ProjectDefinition {
   context: ContextLocation;
   /** The environment for work that changes no code. */
   base_environment: string;
+  /** Destination names only. A missing list grants no page operation. */
+  pages?: string[];
   /** By the name that a request selects. Empty if the project has no code. */
   targets: Record<string, TargetDefinition>;
   /**

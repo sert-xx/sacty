@@ -217,6 +217,8 @@ export interface Detail {
   comparisons?: Comparison[];
   source_changes?: SourceChange[];
   source_warning?: string;
+  /** Equivalent spelling in the current registration when different from the pinned Git URL. */
+  page_registration?: string;
   decision_notice?: string;
   current_behavior_id?: string;
   /** Changed fields by the identifier of the measurement. */

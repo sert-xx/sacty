@@ -12,6 +12,7 @@ import type {
 import { compact } from '@sacty/domain/input/fields';
 import { chooseMode } from '@sacty/domain/intake';
 import { lookup } from '@sacty/domain/policy/shape';
+import { featureNames, gitFeatures, targetOptions } from '@sacty/domain/project/features';
 import { recipientsOf } from '@sacty/domain/recipients';
 
 import { ApplicationError, callPort } from './errors.js';
@@ -60,10 +61,16 @@ export async function previewProject(
   const snapshot = guidance.fault === undefined ? guidance.snapshot : undefined;
   const routes = routesOf(config, reading, snapshot);
   const recipients = recipientsOf(config);
+  const { features, pages, proof } = capabilities(config, name, definition);
+  const enabled = Object.entries(features).filter(
+    ([target]) => !Object.hasOwn(faults, target) && !Object.hasOwn(read_only, target),
+  );
   const preview = compact<ProjectPreview>({
+    features: enabled.length ? Object.fromEntries(enabled) : undefined,
+    pages: pages.length ? pages : undefined,
     ...definition,
     ...routes,
-    preview: identify(definition, snapshot, recipients, routes),
+    preview: identify(definition, snapshot, recipients, routes, proof),
     recipients,
     faults: Object.keys(faults).length === 0 ? undefined : faults,
     read_only: Object.keys(read_only).length === 0 ? undefined : read_only,
@@ -160,7 +167,10 @@ export async function openProject(
   const { access = {}, definition, guidance } = resolved;
   const { snapshot } = guidance;
   const routes = routesOf(config, access, snapshot);
-  if (preview !== identify(definition, snapshot, recipientsOf(config), routes)) {
+  if (
+    preview !==
+    identify(definition, snapshot, recipientsOf(config), routes, capabilities(config, name, definition).proof)
+  ) {
     throw new ApplicationError('conflict', messages.changed);
   }
   return resolved;
@@ -209,14 +219,30 @@ export function refusal({ code, message }: ProjectFault): ApplicationError {
  * guidance, who can receive the work, where the code is read and where a change goes
  * by itself. An unrelated commit of the same repository does not change it.
  */
+function capabilities(config: Config, name: string, { url, definition }: FixedDefinition) {
+  const grant = gitFeatures(config, name, url);
+  const pages = (definition.pages ?? []).filter((page) => Object.hasOwn(grant?.pages ?? {}, page));
+  const enabled = Object.entries(definition.targets).filter(([, target]) => target.features);
+  const options = enabled.map(([key, target]) => [key, targetOptions(config, name, url, target)] as const);
+  const features = Object.fromEntries(
+    options.flatMap(([key, value]) =>
+      value.options ? [[key, featureNames({ ...value.options, carry_corrections: true })]] : [],
+    ),
+  );
+  // Never include the destination credentials. A page write has a separate preview for the exact destination.
+  const proof = options.length || pages.length ? digest({ pages, options }) : undefined;
+  return { features, pages, proof };
+}
+
 function identify(
   { digest: definition, url }: FixedDefinition,
   guidance: ContextSnapshot | undefined,
   recipients: readonly CatalogRecipient[],
   { local, pr_first }: Routes,
+  proof?: string,
 ): string {
   const { digest: context, record } = guidance ?? {};
-  return digest({ url, definition, context, record, recipients, local, pr_first });
+  return digest({ url, definition, context, record, recipients, local, pr_first, proof });
 }
 
 /** Leaves out the origins, which can name places that only the operator may see. */

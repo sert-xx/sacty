@@ -54,6 +54,8 @@ export interface PageResult extends PageReceipt {
 /** The stored state of one destination, which every task shares. */
 export interface PageLedger {
   project: string;
+  /** A registration must never inherit another repository's pages by reusing its name. */
+  origin?: string;
   last?: PageReceipt;
   /** The preview of an unconfirmed write. It blocks any other write. */
   pending?: string;

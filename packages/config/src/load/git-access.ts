@@ -1,7 +1,15 @@
 import { isAbsolute } from 'node:path';
 
-import type { AddedChecks, GitAccess, LocalGuidance } from '@sacty/contracts/config';
-import { validateChecks } from '@sacty/domain/job';
+import type {
+  AddedChecks,
+  GitAccess,
+  GitFeatures,
+  LocalGuidance,
+  TargetFeatures,
+} from '@sacty/contracts/config';
+import { comparisonCommand, validateChecks } from '@sacty/domain/job';
+import { short } from '@sacty/domain/policy';
+import { validateInspections } from '@sacty/domain/project';
 import { includes } from '@sacty/domain/project/compare';
 import { excluded, safePath } from '@sacty/system/worktree';
 
@@ -9,6 +17,7 @@ import { parseGitProposal, parseGitScope, parseGitUrl } from '../git-url.js';
 import { validRef } from '../secrets.js';
 import { each } from './decode.js';
 import { checkRevision, resolvePath } from './location.js';
+import { validatePageTarget } from './page.js';
 
 /**
  * Checks what registered projects may use from Git and from this host. Hosts and
@@ -74,6 +83,9 @@ export function resolveGitAccess(access: Readonly<GitAccess>, baseDir: string): 
   if (guidance !== undefined) {
     resolved.guidance = each('git_access.guidance', guidance, (place) => resolveGuidance(place, baseDir));
   }
+  if (access.features !== undefined) {
+    resolved.features = each('git_access.features', access.features, resolveFeatures);
+  }
   if (added !== undefined) {
     resolved.added_checks = Object.fromEntries(
       Object.entries(added).map(([project, targets]) => [
@@ -96,6 +108,36 @@ function resolveAddedChecks({ checks, repository, url }: AddedChecks): AddedChec
     throw new Error('checks に同じ検証が複数あります。1件にまとめてください');
   }
   return { ...urls, checks };
+}
+
+function resolveFeatures(features: GitFeatures): GitFeatures {
+  const { pages, profiles } = features;
+  if (pages) each('pages', pages, validatePageTarget);
+  return {
+    ...features,
+    url: readUrl('url', features.url),
+    ...(profiles && { profiles: each('profiles', profiles, resolveProfile) }),
+  };
+}
+
+function resolveProfile(profile: TargetFeatures): TargetFeatures {
+  const { comparison, inspections = [] } = profile;
+  if (comparison && (!comparisonCommand(comparison.command) || !short(comparison.input, 1600))) {
+    throw new Error('comparison には固定した実行コマンドと入力の説明が必要です');
+  }
+  if (!comparison && !inspections.length) throw new Error('点検または操作比較を登録してください');
+  if (inspections.length) {
+    const checks = inspections.map((item) => item.command);
+    validateChecks(checks);
+    validateInspections({
+      checks,
+      inspections: inspections.map(({ command, ...details }) => ({
+        ...details,
+        check: checks.findIndex((item) => includes([item], command)) + 1,
+      })),
+    });
+  }
+  return { ...profile, repository: readUrl('repository', profile.repository) };
 }
 
 function readUrl(field: string, text: string): string {

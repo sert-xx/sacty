@@ -212,7 +212,8 @@ export function currentGrant(task: Task, pinned: Pinned, settings: CurrentSettin
   if (stage === 'choose' && baseImage(pinned, input.backend, backend, config) !== preparation.image) {
     return undefined;
   }
-  const checks = target === undefined ? project.checks : selectedChecks(target, environment);
+  const selected = target?.features ? { ...target, checks: project.checks } : target;
+  const checks = selected === undefined ? project.checks : selectedChecks(selected, environment);
   if (checks === undefined) return undefined;
   const offered = applyEnvironment({ ...project, checks }, environment);
   return {

@@ -110,6 +110,10 @@ function Direct({ catalog, project }: { catalog: Catalog; project: CatalogProjec
         />
         {demo === 'some' ? <Hint>{demoNote(Boolean(project.pr_first))}</Hint> : null}
       </Section>
+      <Section title={say('利用できる機能', 'Available features')}>
+        <Facts values={featureFacts(project.features)} />
+        <Hint>{say('運用設定の projects で変更できます。', 'Edit projects in the operator settings.')}</Hint>
+      </Section>
       <Section title={read(labels.using)}>
         <Facts
           values={[
@@ -192,6 +196,65 @@ function Registered({ catalog, entry, look }: RegisteredProps) {
   );
 }
 
+function featureFacts(features: CatalogProject['features']) {
+  const unavailable = say('未設定', 'Not configured');
+  const enabled = say('有効', 'Enabled');
+  return [
+    [say('点検', 'Inspections'), joined(features?.inspections ?? []) || unavailable],
+    [say('操作比較', 'Behavior comparison'), features?.comparison ? enabled : unavailable],
+    [say('修正の引き継ぎ', 'Carry corrections forward'), features?.carry_corrections ? enabled : unavailable],
+  ] as const;
+}
+
+function RegisteredFeatures({ preview, orchestrated }: { preview: ProjectPreview; orchestrated: boolean }) {
+  const { definition, features = {}, pages = [], faults = {}, read_only = {} } = preview;
+  const missing = (definition.pages ?? []).filter((name) => !pages.includes(name));
+  return (
+    <Section title={say('利用できる機能', 'Available features')}>
+      <Facts
+        values={[
+          [say('ページの反映先', 'Page destinations'), joined(pages) || say('未設定', 'Not configured')],
+        ]}
+      />
+      {missing.length ? (
+        <Hint>
+          {say(
+            `運用設定にない反映先　${joined(missing)}`,
+            `Destinations missing from operator settings — ${joined(missing)}`,
+          )}
+        </Hint>
+      ) : null}
+      {Object.entries(definition.targets).map(([name, target]) => {
+        const granted = lookup(features, name);
+        const blocked = lookup(faults, name) ?? lookup(read_only, name);
+        return (
+          <div key={name} className="grid min-w-0 gap-2 border-t pt-3">
+            <div className="break-words text-sm font-medium">
+              {name}
+              {target.features ? ` · ${target.features}` : ''}
+            </div>
+            {blocked ? (
+              <Hint>{blocked.message}</Hint>
+            ) : (
+              <Facts
+                values={featureFacts(
+                  granted ?? { inspections: [], comparison: false, carry_corrections: orchestrated },
+                )}
+              />
+            )}
+          </div>
+        );
+      })}
+      <Hint>
+        {say(
+          'Git の repositories.yaml で対象ごとの features、sacty.project.yaml で pages を選びます。選べる名前と接続先は運用設定の git_access.features で管理します。',
+          'Choose features per repository in repositories.yaml and pages in sacty.project.yaml. The operator manages names and destinations under git_access.features.',
+        )}
+      </Hint>
+    </Section>
+  );
+}
+
 function Checked({ catalog, preview }: { catalog: Catalog; preview: ProjectPreview }) {
   const { commit, context, context_fault, definition, recipients, stops = [], url, warnings = [] } = preview;
   const orchestrated = Boolean(catalog.orchestrator);
@@ -241,6 +304,7 @@ function Checked({ catalog, preview }: { catalog: Catalog; preview: ProjectPrevi
           </p>
         )}
       </Section>
+      <RegisteredFeatures preview={preview} orchestrated={orchestrated} />
       <Section title={read(labels.sending)}>
         <Facts
           values={[

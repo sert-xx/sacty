@@ -43,6 +43,7 @@ interface ProjectFile {
   name: string;
   context: Partial<ContextLocation>;
   base_environment: string;
+  pages?: string[];
 }
 
 const maxFile = 512 * 1024;
@@ -65,11 +66,18 @@ const contextFields = explicit(
 );
 
 const projectFields = explicit(
-  fields<ProjectFile>({ version: integer, name: text, context: contextFields, base_environment: text }),
+  fields<ProjectFile>({
+    version: integer,
+    name: text,
+    context: contextFields,
+    base_environment: text,
+    pages: unique(bounded(text, maxItems)),
+  }),
   'version',
   'name',
   'context',
   'base_environment',
+  'pages',
 );
 
 const repositoriesFields = explicit(
@@ -80,6 +88,7 @@ const repositoriesFields = explicit(
 const targetFields = explicit(
   fields<TargetDefinition>({
     repository: text,
+    features: text,
     branch: text,
     environments: unique(bounded(text, maxItems)),
     source_paths: unique(bounded(text, maxItems)),
@@ -87,6 +96,7 @@ const targetFields = explicit(
     checks: unique(bounded(bounded(text, maxItems), maxChecks)),
   }),
   'repository',
+  'features',
   'branch',
   'environments',
   'source_paths',
@@ -178,7 +188,15 @@ function readProject(data: Uint8Array): Omit<ProjectDefinition, 'targets' | 'fau
   if (!namePattern.test(base_environment)) {
     throw new Error('base_environment には運用者が登録した作業環境の名前を指定してください');
   }
-  return { name, context: resolveContext(context ?? {}), base_environment };
+  if (written.pages?.some((page) => !namePattern.test(page))) {
+    throw new Error('pages には運用者が登録した反映先の名前を指定してください');
+  }
+  return {
+    name,
+    context: resolveContext(context ?? {}),
+    base_environment,
+    ...(written.pages && { pages: written.pages }),
+  };
 }
 
 function resolveContext({ format, repo, ref, path = '.' }: Partial<ContextLocation>): ContextLocation {
@@ -242,6 +260,9 @@ function readTarget(node: Node, path: string): TargetDefinition {
   const written = targetFields(node, path);
   const { repository, branch, environments = [], checks } = written;
   if (repository === undefined) throw new Error(`${path}.repository に Git の URL を指定してください`);
+  if (written.features !== undefined && !namePattern.test(written.features)) {
+    throw new Error(`${path}.features には運用者が登録した機能の名前を指定してください`);
+  }
   if (branch !== undefined) checkRevision(branch, `${path}.branch`, 'ブランチ名');
   if (!environments.every((name) => namePattern.test(name))) {
     throw new Error(`${path}.environments には運用者が登録した作業環境の名前を指定してください`);

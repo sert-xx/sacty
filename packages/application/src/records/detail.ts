@@ -1,3 +1,4 @@
+import { sameRepository } from '@sacty/contracts/git-url';
 import type { Artifact, CostSummary, Detail, Task } from '@sacty/contracts/task';
 import { differences, reconsideration, watchedValues } from '@sacty/domain/behavior';
 import { compact } from '@sacty/domain/input/fields';
@@ -48,6 +49,7 @@ export async function readDetail(
     judgment: currentJudgment(task),
     criteria: some(criteria(task)),
     artifact,
+    page_registration: await equivalentPageRegistration(deps, task, signal),
     withdrawn: some(withdrawals(task)),
     comparisons: some(await compareExamples(deps, task)),
     test_edits: some(await findTestEdits(deps, task)),
@@ -61,6 +63,23 @@ export async function readDetail(
   });
   signal?.throwIfAborted();
   return detail;
+}
+
+/** The browser must not guess whether different Git URLs still describe the same registered project. */
+async function equivalentPageRegistration(
+  { settings }: Pick<Dependencies, 'settings'>,
+  task: Task,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  if (!task.definition || task.state !== 'delivered' || latest(task)?.kind !== 'page') return undefined;
+  try {
+    const { config } = await callPort(() => settings(signal), signal);
+    const url = config.registrations?.[task.input.project];
+    return url && url !== task.definition.url && sameRepository(task.definition.url, url) ? url : undefined;
+  } catch (error) {
+    if (isApplicationError(error)) return undefined;
+    throw error;
+  }
 }
 
 /** The owner may always read the result. Stopping its use only concerns later tasks. */

@@ -138,7 +138,7 @@ export function findCheckouts(repository: string, access: GitAccess | undefined)
  * whether the environment suits the code are separate questions.
  */
 export function matchEnvironments(
-  { checks = [], environments: wanted }: TargetDefinition,
+  { checks = [], environments: wanted, features }: TargetDefinition,
   registered: Config['environments'] = {},
 ): EnvironmentCandidates {
   const environments: string[] = [];
@@ -154,8 +154,10 @@ export function matchEnvironments(
     .map(([reason, group]) => `${group.map(([name]) => name).join('、')} は${reason}`)
     .join('。');
   const advice =
-    adviseSelection({ checks, environments: wanted }, registered) ??
-    '運用者が運用設定の environments を確認するか、プロジェクトの編集者が対象の environments と checks を直してください';
+    features && excluded.some(([, error]) => error === '選んだ検証が未登録')
+      ? '運用者が git_access.features の点検コマンドと、作業環境の checks、selectable_checks を確認してください。対象の checks もこの作業環境に登録した検証だけを指定できます'
+      : (adviseSelection({ checks, environments: wanted }, registered) ??
+        '運用者が運用設定の environments を確認するか、プロジェクトの編集者が対象の environments と checks を直してください');
   return forbidden(`使える作業環境がありません${reasons === '' ? '' : `（${reasons}）`}。${advice}`);
 }
 

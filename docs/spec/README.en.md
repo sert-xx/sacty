@@ -97,7 +97,7 @@ Images are compared by the last part of their name, their tag and their digest. 
 | Choose automatically from the request | AI chooses research, planning, a draft, an inspection or a development plan. It never chooses direct implementation | Depends on the choice |
 
 - In a project registered by Git URL, a plan that comes from the automatic choice cannot be approved. To go on to development, start a [new task](../guide.md#提案を直して承認する) (Japanese) that refers to it.
-- An inspection runs every registered inspection. You cannot select one in the text. If none is registered, nothing is inspected, and the task ends with a result that says so. [Inspections can be registered](../inspections.md) (Japanese) only for projects written directly in the operator settings.
+- An inspection runs every registered inspection. You cannot select one in the text. If none is registered, nothing is inspected, and the task ends with a result that says so. Both forms of registration support inspections, behavior comparison and publishing a page. In a Git project, select an operator-defined profile with `features` in `repositories.yaml` and destinations with `pages` in `sacty.project.yaml`. The operator binds these names to the registration and repository under [git_access.features](../git-project.md#点検操作比較ページ反映を選ぶ) (Japanese).
 - Some steps of development run only when they are needed, such as the choice of an environment by AI, dividing the work and automatic corrections.
 - Changes are handed over only if every registered check succeeds and the review of the same version passes. This cannot be skipped.
 - If the operator turns the orchestrator off, only development and environment checks are available. See [agents and models](../configuration.md#担当とモデル) (Japanese).

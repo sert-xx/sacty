@@ -1,5 +1,7 @@
 import type { PagePreview, Task } from '@sacty/contracts/task';
 
+import { pageTargets } from '@sacty/domain/project/features';
+
 import { pendingLines } from '../show/page.js';
 import { invalid, Options, splitTask } from './arguments.js';
 import type { Command, ExtraContext } from './command.js';
@@ -127,7 +129,7 @@ async function statusLines(context: ExtraContext, task: Task): Promise<string[]>
     '',
     row('照合済み', ref, target, `資料版 ${edition}`, url),
   ]);
-  const targets = await targetNames(context, task.input.project);
+  const targets = await targetNames(context, task);
   const first = targets.at(0);
   if (first !== undefined) {
     lines.push('', row('公開先', targets.join('、')), row('事前確認', `page-preview ${id} -target ${first}`));
@@ -136,10 +138,10 @@ async function statusLines(context: ExtraContext, task: Task): Promise<string[]>
 }
 
 /** The page has already been written. Settings that cannot be read must not hide that. */
-async function targetNames({ service, signal }: ExtraContext, project: string): Promise<string[]> {
+async function targetNames({ service, signal }: ExtraContext, task: Task): Promise<string[]> {
   try {
     const { config } = await service.current(signal);
-    return Object.keys(config.projects[project]?.pages ?? {}).sort();
+    return Object.keys(pageTargets(config, task)).sort();
   } catch {
     return [];
   }

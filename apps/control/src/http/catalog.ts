@@ -11,6 +11,7 @@ import type {
   RegisteredProject,
 } from '@sacty/contracts/task';
 import { demoImage, type GitRules, resolveEnvironment } from '@sacty/domain/project';
+import { featureNames, gitFeatures } from '@sacty/domain/project/features';
 import { recipientsOf } from '@sacty/domain/recipients';
 
 /** What is known about registered projects besides their URL. */
@@ -45,12 +46,12 @@ export function createCatalog(config: Config, manage: boolean, known: Known = {}
 }
 
 /** What is known without Git, so that a slow repository never delays the list. */
-function describeRegistrations(
-  { registration_faults: faults = {}, registrations = {} }: Config,
-  { checks, git }: Known,
-): Record<string, RegisteredProject> {
+function describeRegistrations(config: Config, { checks, git }: Known): Record<string, RegisteredProject> {
+  const { registration_faults: faults = {}, registrations = {} } = config;
   const usable = Object.entries(registrations).map(([name, url]): [string, RegisteredProject] => {
     const project: RegisteredProject = { url };
+    const pages = names(gitFeatures(config, name, url)?.pages ?? {});
+    if (pages.length) project.pages = pages;
     const checked = checks?.get(name);
     if (git?.permission(url, url) === 'denied') project.fault = { code: 'forbidden', message: forbidden };
     if (checked !== undefined) project.checked = checked;
@@ -70,6 +71,9 @@ function describeProject(name: string, project: Project, config: Config): Catalo
     preview: identifyDirect(config, name, project),
     environments: project.environments ?? [],
     pages: names(project.pages ?? {}),
+    ...((project.inspections?.length || project.comparison || project.carry_corrections) && {
+      features: featureNames(project),
+    }),
     source: source === 'local' ? '' : source,
     branch: project.branch,
     github: project.github ?? '',

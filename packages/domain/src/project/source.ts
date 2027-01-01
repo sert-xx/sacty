@@ -4,6 +4,7 @@ import type { Pinned, PinnedProject, Task } from '@sacty/contracts/task';
 
 import { lookup } from '../policy/shape.js';
 import { same } from './compare.js';
+import { retainedChecks } from './features.js';
 import { readable } from './scope.js';
 
 /**
@@ -13,8 +14,8 @@ import { readable } from './scope.js';
 export type RepositoryPermission = 'granted' | 'anonymous' | 'denied';
 
 /**
- * What the operator permits of Git and of this host. Only the settings package
- * reads a URL, so that a connection and every later confirmation use one rule.
+ * What the operator permits of Git and of this host. The shared Git URL reader keeps
+ * connections and later confirmations on the same definition of a repository.
  */
 export interface GitRules {
   /** Whether two URLs count as one for a permission. Different ones can still lead to one repository. */
@@ -128,7 +129,18 @@ export function currentProject(
 ): PinnedProject | undefined {
   if (sourceWithdrawal(task, pinned, settings) !== undefined) return undefined;
   if (pinned.definition !== undefined) {
-    return keepsPlace(task, pinned, settings.git) ? { ...pinned.project, checks: [] } : undefined;
+    if (!keepsPlace(task, pinned, settings.git)) return undefined;
+    const target = fixedTarget(task, pinned);
+    // A question only uses its base image, never a development profile.
+    if (!target?.features || !pinned.environment) return { ...pinned.project, checks: [] };
+    const checks = retainedChecks(
+      settings.config,
+      task.input.project,
+      pinned.definition.url,
+      target,
+      pinned.project,
+    );
+    return checks ? { ...pinned.project, checks } : undefined;
   }
   const project = settingsProject(settings.config, task.input.project);
   return project && { ...project, pages: undefined };

@@ -146,7 +146,14 @@ export type RunChoice =
       missing?: never;
     };
 
+export interface ProjectFeatures {
+  inspections: string[];
+  comparison: boolean;
+  carry_corrections: boolean;
+}
+
 export interface CatalogProject {
+  features?: ProjectFeatures;
   /**
    * Covers where the code is read, which parts may be read and changed, and where a
    * change goes by itself. A new request can repeat it. It never depends on a path of
@@ -209,6 +216,8 @@ export interface ProjectCheck {
 
 /** A project that Git defines. The list shows it without waiting for Git. */
 export interface RegisteredProject {
+  /** Names only, before the intersection with a task's fixed selection. */
+  pages?: string[];
   /** Without credentials. Absent if the name cannot be used at all. */
   url?: string;
   /** Why the registration itself cannot be used. */
@@ -227,6 +236,9 @@ export interface ProjectStop {
 
 /** What a registered project defines now, always read for this response. */
 export interface ProjectPreview extends FixedDefinition {
+  /** Effective, public names. No commands, destination URLs or credentials. */
+  pages?: string[];
+  features?: Record<string, ProjectFeatures>;
   /**
    * Covers the definition, the guidance, the recipients and the fields `local` and
    * `pr_first`. A new request can repeat it.

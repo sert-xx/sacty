@@ -15,6 +15,8 @@ import type { Creator, PageReleaseRequest, Task } from '@sacty/contracts/task';
 import { openStore } from '@sacty/storage/index';
 
 import { createPorts } from '../src/ports.js';
+import { loadSettings } from '../src/settings.js';
+import { definition, place as registration, url as registeredUrl } from './registered-support.js';
 import { images, tempDir } from './support.js';
 
 const pagesPath = '/wiki/api/v2/pages';
@@ -52,7 +54,7 @@ interface Site {
   answers: boolean;
   /** Every write that was sent, carried out or not. */
   writes: number;
-  page?: { title: string; text: string };
+  page?: { title: string; text: string; version?: number };
 }
 
 /** Undefined if the service does not find anything that the account may see. */
@@ -73,7 +75,7 @@ function find({ access, page }: Site, { pathname, searchParams }: URL): unknown 
     spaceId: space,
     parentId: parent,
     parentType: 'page',
-    version: { number: 1 },
+    version: { number: visible.version ?? 1 },
     body: { storage: { value: visible.text } },
   };
 }
@@ -83,14 +85,21 @@ async function answer(site: Site, request: IncomingMessage, response: ServerResp
   if (request.method === 'GET') {
     found = find(site, new URL(request.url ?? '', site.url));
   } else {
-    assert.equal(request.method, 'POST');
-    const { title, body } = (await json(request)) as { title: string; body: { value: string } };
+    const update = request.method === 'PUT';
+    if (update) assert.equal(request.url, `${pagesPath}/${place.created}`);
+    else assert.equal(request.method, 'POST');
+    const { title, body, version } = (await json(request)) as {
+      title: string;
+      body: { value: string };
+      version?: { number: number };
+    };
+    if (update) assert.equal(version?.number, (site.page?.version ?? 1) + 1);
     site.writes += 1;
     if (!site.arrives) {
       request.socket.destroy();
       return;
     }
-    site.page = { title, text: body.value };
+    site.page = { title, text: body.value, ...(version && { version: version.number }) };
     if (!site.answers) {
       request.socket.destroy();
       return;
@@ -151,11 +160,24 @@ function createWorker(): Backend {
   };
 }
 
-async function createWorld(t: TestContext) {
+async function createWorld(t: TestContext, throughGit = false) {
   const site = await startSite(t);
   const dir = await tempDir(t);
   const config = join(dir, 'sacty-v2.yaml');
-  await writeFile(config, settings(site.url));
+  let source = settings(site.url);
+  if (throughGit) {
+    const { put } = await registration(t);
+    await put({
+      'sacty.project.yaml': definition + 'pages: [guide, not-granted]\n',
+      'rules.md': '読者向けに書く',
+    });
+    source = source
+      .replace(
+        'projects:\n  manual:\n    source: notes\n    pages:',
+        `git_access:\n  features:\n    manual:\n      url: "${registeredUrl}"\n      pages:`,
+      )
+      .replace(/^( {6}guide:| {8}.+)$/gm, '  $1');
+  }
   const backend = createWorker();
   let close = async (): Promise<void> => undefined;
   t.after(() => close());
@@ -165,11 +187,20 @@ async function createWorld(t: TestContext) {
     /** How far the clock of the application is ahead of the journal. */
     ahead: 0,
     /** Ends the current service. Only the journal carries over to the next one. */
-    restart: async (): Promise<Service> => {
+    restart: async (useGit = throughGit): Promise<Service> => {
       await close();
+      await writeFile(config, useGit ? source : settings(site.url));
       const store = await openStore({ driver: 'sqlite', directory: join(dir, 'state') });
       close = () => store.close();
-      const ports = createPorts(await loadConfig(config), store);
+      const loaded = useGit
+        ? (
+            await loadSettings(
+              { config, state: join(dir, 'state') },
+              { HOME: dir, SACTY_PROJECTS_JSON: JSON.stringify({ manual: registeredUrl }) },
+            )
+          ).config
+        : await loadConfig(config);
+      const ports = createPorts(loaded, store);
       return createService({
         ...ports,
         images,
@@ -199,6 +230,45 @@ function releaseOf({ revision, page_pending: pending }: Task): PageReleaseReques
   assert.ok(pending);
   return { revision, edition: pending.edition, stopped: true, absent: true };
 }
+
+for (const throughGit of [false, true]) {
+  test(`${throughGit ? 'Git' : 'settings'}: create, update and do not overwrite a later human edit`, async (t) => {
+    const world = await createWorld(t, throughGit);
+    let service = await world.restart();
+    if (throughGit) {
+      const shown = await service.previewProject('manual');
+      assert.deepEqual(shown.pages, ['guide']);
+      assert.ok(!JSON.stringify(shown).includes(world.site.url));
+    }
+    const id = await deliver(service, '操作の手順');
+    await assert.rejects(service.previewPage(id, 'not-granted'), { code: 'scope' });
+    assert.equal((await publish(service, id)).page_results?.[0].version, '1');
+    service = await world.restart();
+    const next = await deliver(service, '操作の手順を更新');
+    assert.equal((await publish(service, next)).page_results?.[0].version, '2');
+    const last = await deliver(service, '説明を追加');
+    const { revision, preview } = await service.previewPage(last, 'guide');
+    assert.ok(world.site.page);
+    world.site.page.text = 'human edit';
+    world.site.page.version = 3;
+    await assert.rejects(service.publishPage(last, revision, 'guide', preview, person));
+    assert.equal(world.site.writes, 2);
+    assert.equal(world.site.page.text, 'human edit');
+  });
+}
+
+test('a confirmed page can migrate once from a direct project to its Git registration', async (t) => {
+  const world = await createWorld(t, true);
+  const direct = await world.restart(false);
+  const original = await deliver(direct, '案内');
+  assert.equal((await publish(direct, original)).page_results?.[0].version, '1');
+  const git = await world.restart();
+  const update = await deliver(git, '案内の更新');
+  assert.equal((await publish(git, update)).page_results?.[0].version, '2');
+  const back = await world.restart(false);
+  await assert.rejects(back.previewPage(await deliver(back, '別の案内'), 'guide'), { code: 'scope' });
+  assert.equal(world.site.writes, 2);
+});
 
 test('a lost write stays on hold without access, and only a new confirmation writes again', async (t) => {
   const world = await createWorld(t);

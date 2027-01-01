@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { test, type TestContext } from 'node:test';
+import { test } from 'node:test';
 
 import { ApplicationError } from '@sacty/application/errors';
 import type { Ports } from '@sacty/application/ports';
@@ -10,13 +9,11 @@ import { digest } from '@sacty/contracts/digest';
 import type { Creator, NewInput } from '@sacty/contracts/task';
 
 import { loadSettings } from '../src/settings.js';
-import { openService, type OpenedService } from '../src/start.js';
-import { git, tempDir } from './support.js';
+import type { OpenedService } from '../src/start.js';
+import { definition, place, url } from './registered-support.js';
+import { git } from './support.js';
 import { advance, commitStock, connect, createWorker, criterion } from './worker-support.js';
 
-const url = 'https://github.com/example/stock-context.git';
-const definition = 'version: 1\nname: 在庫管理\ncontext: {format: sacty-v1, path: .}\n';
-const connected = 'version: 1\nproviders: {codex: {auth: {mode: subscription}}}\n';
 const creator: Creator = { id: 'local', name: 'ローカル利用者', source: 'local' };
 const input: NewInput = {
   project: 'stock',
@@ -24,61 +21,6 @@ const input: NewInput = {
   title: '在庫の数え方',
   request: '規約に沿った数え方を教えてください。',
 };
-
-interface Place {
-  dir: string;
-  /** Commits files to the repository behind the registered URL, or to the one that others share. */
-  put(files: Readonly<Record<string, string>>, name?: 'shared-rules'): Promise<string>;
-  /** Replaces what the settings file says besides the connection to an AI. */
-  configure(text: string): Promise<void>;
-  /** Starts the product with these registrations. Without an AI, there is no settings file either. */
-  open(registrations?: Readonly<Record<string, string>>, ai?: boolean): Promise<OpenedService>;
-}
-
-/** Git itself runs. Only the host of the URL is replaced by a directory of the test. */
-async function place(t: TestContext): Promise<Place> {
-  const dir = await tempDir(t);
-  const [bin, served] = [join(dir, 'bin'), join(dir, 'served')];
-  const locate = (name: string): string => join(served, 'example', `${name}.git`);
-  await mkdir(bin);
-  for (const repository of ['stock-context', 'shared-rules'].map(locate)) {
-    await mkdir(repository, { recursive: true });
-    git(repository, 'init', '-q', '--template=', '--initial-branch=main');
-    git(repository, 'config', 'uploadpack.allowFilter', 'true');
-  }
-
-  const real = execFileSync('sh', ['-c', 'command -v git']).toString().trim();
-  const script = `#!/bin/sh
-if test "$GIT_ALLOW_PROTOCOL" = https; then export GIT_ALLOW_PROTOCOL=file; fi
-exec '${real}' -c 'url.file://${served}/.insteadOf=https://github.com/' "$@"
-`;
-  await writeFile(join(bin, 'git'), script, { mode: 0o755 });
-  const { PATH = '' } = process.env;
-  process.env.PATH = `${bin}:${PATH}`;
-  t.after(() => {
-    process.env.PATH = PATH;
-  });
-
-  const config = join(dir, 'operation.yaml');
-  await writeFile(config, connected);
-  const state = join(dir, 'state');
-  return {
-    dir,
-    async put(files, name) {
-      const repository = locate(name ?? 'stock-context');
-      for (const [file, text] of Object.entries(files)) await writeFile(join(repository, file), text);
-      git(repository, 'add', '--all');
-      git(repository, 'commit', '-qm', 'fixture');
-      return git(repository, 'rev-parse', 'HEAD');
-    },
-    configure: (text) => writeFile(config, connected + text),
-    open(registrations = { stock: url }, ai = true) {
-      const env = { HOME: dir, SACTY_PROJECTS_JSON: JSON.stringify(registrations) };
-      const missing = { config: join(dir, 'sacty-v2.yaml'), optionalConfig: true, state } as const;
-      return openService(ai ? { config, state } : missing, undefined, env);
-    },
-  };
-}
 
 /** What is left of a value after it was stored or sent. */
 const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));

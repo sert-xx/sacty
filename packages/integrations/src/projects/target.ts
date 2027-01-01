@@ -9,11 +9,25 @@ import { definitionFiles } from '@sacty/contracts/project';
 import type { ProjectFault, TargetDefinition } from '@sacty/contracts/project';
 import { compact } from '@sacty/domain/input/fields';
 import { questionMode } from '@sacty/domain/policy';
+import { targetOptions, type SelectionResult } from '@sacty/domain/project/features';
 
 import { GitSourceError } from '../gitsource.js';
 import { unify } from './access.js';
 import type { OpenedProject } from './access.js';
 import { faultOf } from './fault.js';
+
+function featureFault(issue: NonNullable<SelectionResult['issue']>): ProjectFault {
+  const reasons = {
+    missing: '登録名と規約の URL に対応する機能がありません',
+    repository: '機能の対象リポジトリが一致しません',
+    checks: '機能の点検を合わせると検証件数が多すぎます',
+    orchestrator: '統括が無効になっています',
+  };
+  return {
+    code: 'forbidden',
+    message: `${reasons[issue]}。運用者は git_access.features、編集者は repositories.yaml の features を確認してください`,
+  };
+}
 
 type ResolvedTarget = Omit<ResolvedProject, 'definition' | 'guidance'>;
 
@@ -24,6 +38,7 @@ type ResolvedTarget = Omit<ResolvedProject, 'definition' | 'guidance'>;
  * about them.
  */
 export function judgeTargets({
+  name: projectName,
   config,
   definition,
   policy,
@@ -38,10 +53,15 @@ export function judgeTargets({
   const local: string[] = [];
   for (const [name, target] of Object.entries(definition.targets)) {
     const { checkout, fault } = permitTarget(target, policy);
-    const matched = matchEnvironments(target, config.environments);
+    const granted = targetOptions(config, projectName, policy.registered, target);
+    const matched = matchEnvironments(
+      { ...target, checks: granted.options?.checks ?? [] },
+      config.environments,
+    );
     // A question reads the copy as well, so this does not depend on an environment.
     if (checkout !== undefined) local.push(name);
     if (fault !== undefined) faults[name] = fault;
+    else if (granted.issue) read_only[name] = featureFault(granted.issue);
     else if (matched.fault !== undefined) read_only[name] = matched.fault;
     else {
       environments[name] = matched.environments;
@@ -71,7 +91,11 @@ export async function resolveTarget(
   // An answer only needs the base environment and runs no check. An inspection does.
   const questions = questionMode(request.mode);
   const asks = questions && request.mode !== 'inspect';
-  const matched = asks ? undefined : matchEnvironments(target, config.environments);
+  const granted = asks ? undefined : targetOptions(config, opened.name, policy.registered, target);
+  if (granted?.issue) return { fault: featureFault(granted.issue) };
+  const matched = asks
+    ? undefined
+    : matchEnvironments({ ...target, checks: granted?.options.checks ?? [] }, config.environments);
   if (matched?.fault !== undefined) return { fault: matched.fault };
 
   const { checkout } = permitted;
@@ -86,7 +110,7 @@ export async function resolveTarget(
     path: checkout,
     branch: version.branch,
     github: parseGitUrl(target.repository).github,
-    checks: asks ? undefined : target.checks,
+    ...granted?.options,
     source_paths: target.source_paths,
     allowed_paths: target.allowed_paths,
     environments: matched?.environments,
