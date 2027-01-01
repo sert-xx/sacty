@@ -33,3 +33,12 @@ docker/*
 !docker/review/
 docker/review/*
 !docker/review/*.mjs
+!assets/
+assets/*
+!assets/review/
+assets/review/**
+!assets/review/review-dispatch/references/aggregation.md
+!assets/review/review-dispatch/references/viewpoints.md
+!assets/review/review-execution/SKILL.md
+!assets/review/review-execution/references/[CUX]-[1-9].md
+!assets/review/review-execution/references/[CUX]-[1-9][0-9].md

@@ -79,8 +79,20 @@ export const programType: Entry = {
 
 // 1 つでも欠けると、ビルド、最初のデモ、作業イメージの準備、OIDC の配置のどれかが途中で止まる。
 // licenses の原文は画面のビルドが読む。すぐ使える配布物では、全文が THIRD_PARTY_NOTICES.txt に入っている。
+const reviewReferences = [
+  'assets/review/review-dispatch/references/aggregation.md',
+  'assets/review/review-dispatch/references/viewpoints.md',
+  'assets/review/review-execution/SKILL.md',
+  ...Object.entries({ C: 18, U: 6, X: 3 }).flatMap(([kind, count]) =>
+    Array.from(
+      { length: count },
+      (_, index) => `assets/review/review-execution/references/${kind}-${index + 1}.md`,
+    ),
+  ),
+];
 const required: Record<Kind, readonly string[]> = {
   source: [
+    ...reviewReferences,
     'LICENSE',
     'LICENSE.Kouba',
     'Makefile',
@@ -94,6 +106,7 @@ const required: Record<Kind, readonly string[]> = {
     'scripts/release/pack.ts',
   ],
   ready: [
+    ...reviewReferences,
     'LICENSE',
     'LICENSE.Kouba',
     'START.md',

@@ -87,7 +87,10 @@ RUN --mount=type=cache,target=/root/.npm \
   npm install --global --no-fund --no-audit --cache=/root/.npm \
     "@openai/codex@${CODEX_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_VERSION}"
 COPY --from=github-cli --chmod=0755 /tmp/gh /usr/local/bin/gh
+# A private extraction (umask 077) leaves the modules and their references owner-only.
 COPY docker/review/*.mjs /usr/local/lib/sacty/review/
+COPY assets/review/ /usr/local/lib/assets/review/
+RUN chmod -R a+rX /usr/local/lib/sacty/review /usr/local/lib/assets/review
 USER 1000:1000
 # Native builds exercise all executables. A cross-build can install a
 # working CLI that cannot start under the builder's user-mode emulator.
@@ -97,6 +100,8 @@ RUN set -eu; \
   test -x /usr/local/bin/codex; test -x /usr/local/bin/claude; test -x /usr/bin/tini; \
   if [ "$BUILDARCH" = "$TARGETARCH" ]; then \
     codex --version; claude --version; gh --version; \
+    node /usr/local/lib/sacty/review/cli.mjs --help >/dev/null; \
+    node --input-type=module -e "import { skills } from '/usr/local/lib/sacty/review/viewpoints.mjs'; skills(undefined, ['C-1'])"; \
   else \
     npm ls --global --offline --depth=0 "@openai/codex@${CODEX_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_VERSION}"; \
     echo "Cross-built for $TARGETARCH. Run the CLI smoke tests on the target host." >&2; \

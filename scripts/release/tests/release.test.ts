@@ -127,6 +127,18 @@ test('すぐ使える配布物には、起動とデモに使うファイルだ�
   }
 });
 
+test('作業イメージが読む観点の資料を、ソースと配布版の両方で検査する', () => {
+  const references = globSync('assets/review/review-*/**/*.md', { cwd: root }).sort();
+  assert.ok(references.length > 0);
+  for (const kind of kinds) {
+    const required = findMissing([], kind)
+      .filter((path) => path.startsWith('assets/review/'))
+      .sort();
+    assert.deepEqual(required, references);
+    assert.ok(required.every(isReadyFile));
+  }
+});
+
 test('画面のビルドが読む利用条件の原文は、すべてソースの配布物に必須とする', () => {
   const originals = globSync('licenses/*.txt', { cwd: root }).sort();
   assert.ok(originals.length > 0);
