@@ -119,7 +119,8 @@ export function pullLines(detail: Detail): string[] {
   }
   if (first === true && state === State.ready && actions.includes(ActionKind.publish)) {
     // Only a failure leaves the draft to a person.
-    if (problem === undefined) return ['ドラフト PR は、稼働中の serve か work が自動で作成します。'];
+    if (problem === undefined)
+      return ['up、serve、work のいずれかが動いていると、ドラフト PR を自動で作成します。'];
     return [row('PR の作成', `publish ${id} -rev ${revision}`, '上の理由を解消してから、もう一度作成します')];
   }
   const result = pullStatus(task);
@@ -219,7 +220,7 @@ function updateLines({ actions, task }: Pick<Detail, 'actions' | 'task'>): strin
   const lines = [...keptLines(task), ...watchLines(task)];
   if (state !== State.ready || !actions.includes(ActionKind.publish) || mergedMeanwhile(task)) return lines;
   if (problem === undefined) {
-    return [...lines, '同じドラフト PR を、稼働中の serve か work が自動で更新します。'];
+    return [...lines, 'up、serve、work のいずれかが動いていると、同じドラフト PR を自動で更新します。'];
   }
   return [
     ...lines,

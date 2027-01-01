@@ -22,7 +22,7 @@ import { createRemoteService } from './remote/service.js';
 import { checkSettings, showGuidance } from './settings.js';
 import { show } from './show.js';
 import { diff, history, list, logs, patch, survey, work } from './tasks.js';
-import { productVersion, usage } from './usage.js';
+import { productVersion, upUsage, usage } from './usage.js';
 
 /** Everything outside this program that a command can reach. */
 export interface Host {
@@ -138,6 +138,7 @@ export async function runProgram(args: readonly string[], host: Host): Promise<v
       throw retiredSettings();
     }
     const command = name === 'convert-v1' ? convert : commands.get(name);
+    if (name === 'up') usageText = upUsage;
     if (command !== undefined) usageText = `${command.usage}\n`;
     // Before anything is opened, because a person may still have to set it up.
     if (/^--?(?:h|help)$/.test(rest[0] ?? '') && !continuesElsewhere(name)) throw new HelpRequest();
@@ -186,10 +187,11 @@ function readGlobals(args: readonly string[]): Globals {
 
 async function runLocal(name: string, args: readonly string[], globals: Globals, host: Host): Promise<void> {
   const { config, state, driver, dsn, adminRef } = globals;
-  if (name === 'serve') {
+  if (name === 'serve' || name === 'up') {
     // The other program applies the environment and the defaults itself.
     const common = { config, state, driver, 'dsn-ref': dsn, 'admin-ref': adminRef };
-    await host.launch('sacty-control', [...given(common), name, ...args]);
+    const options = name === 'up' ? localConsole(args, host.env) : args;
+    await host.launch('sacty-control', [...given(common), 'serve', ...options]);
     return;
   }
   if (name === 'manager' || name === 'bridge') {
@@ -220,6 +222,24 @@ async function runLocal(name: string, args: readonly string[], globals: Globals,
   } finally {
     await close();
   }
+}
+
+/** The local entry point uses one port for both the UI and the API. */
+function localConsole(args: readonly string[], env: NodeJS.ProcessEnv): string[] {
+  if (args.some((arg) => /^--?daemon-port(?:=|$)/.test(arg))) {
+    throw invalid('画面と API は同じポートを使います。--daemon-port を外し、--port だけを指定してください');
+  }
+  const options = new CommandOptions();
+  const ports = options.list('port');
+  options.parse(args);
+  const port = ports.value[0] ?? '4700';
+  if (ports.value.length > 1 || !/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+    throw invalid('--port には 1 から 65535 までの整数を1回だけ指定してください');
+  }
+  if (env.SACTY_V2_PUBLIC_ORIGIN || env.SACTY_AUTH_MODE) {
+    throw invalid('up はローカル専用です。共有用の設定では serve を使ってください');
+  }
+  return [`-listen=127.0.0.1:${Number(port)}`];
 }
 
 async function runRemote(

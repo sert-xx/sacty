@@ -1,5 +1,6 @@
 import { once } from 'node:events';
 import { createServer, type RequestListener } from 'node:http';
+import { connect } from 'node:net';
 
 import { ApplicationError } from '@sacty/application/errors';
 
@@ -52,12 +53,15 @@ export function createListener(handler: RequestListener): Listener {
     failed: failure.promise,
     async listen({ host, port }) {
       try {
+        if (process.platform === 'darwin' && host === '127.0.0.1' && port !== 0) {
+          await checkLoopbackPort(port);
+        }
         server.listen({ host, port });
         await once(server, 'listening');
       } catch {
         throw new ApplicationError(
           'invalid',
-          `待ち受け先のポート ${port} を使えません。ほかの Sacty が起動していないか確認するか、-listen で別のポートを指定してください`,
+          `待ち受け先のポート ${port} を使えません。ほかの Sacty が起動していないか確認するか、up は --port、serve は -listen で別のポートを指定してください`,
         );
       }
       server.on('error', () => failure.reject(stopped()));
@@ -81,6 +85,21 @@ export function createListener(handler: RequestListener): Listener {
       await closed;
     },
   };
+}
+
+// On macOS a successful loopback bind can shadow an existing wildcard listener.
+// Check just this local endpoint, without sending a request or the access key.
+async function checkLoopbackPort(port: number): Promise<void> {
+  const socket = connect(port, '127.0.0.1');
+  try {
+    await once(socket, 'connect', { signal: AbortSignal.timeout(1_000) });
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ECONNREFUSED') return;
+    throw error;
+  } finally {
+    socket.destroy();
+  }
+  throw new Error('port in use');
 }
 
 function stopped(): ApplicationError {

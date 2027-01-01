@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { RequestListener, ServerResponse } from 'node:http';
-import { connect, type Socket } from 'node:net';
+import { connect, createServer, type Socket } from 'node:net';
 import { test, type TestContext } from 'node:test';
 
 import { createListener, type Listener } from '../../src/startup/listener.js';
@@ -61,6 +61,21 @@ test('neither an unused connection nor an endless reply prevents the end', async
   await open(t, unused.port);
   await unused.listener.close(8_000);
   assert.ok(performance.now() - begin < 4_000);
+});
+
+test('a local start cannot take over another program listening on every IPv4 address', async (t) => {
+  const owner = createServer((socket) => socket.destroy());
+  t.after(() => {
+    owner.close();
+  });
+  owner.listen(0, '0.0.0.0');
+  await once(owner, 'listening');
+  const address = owner.address();
+  assert.ok(address && typeof address !== 'string');
+  const second = createListener(() => assert.fail());
+  t.after(() => second.close(0));
+  await assert.rejects(second.listen({ ...anyPort, port: address.port }), /--port/);
+  assert.ok(owner.listening);
 });
 
 test('a port in use is an error that names a way out', async (t) => {

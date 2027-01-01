@@ -21,6 +21,7 @@ interface Setup {
   service?: Partial<Service>;
   createHandler?: Parts['createHandler'];
   notices?: string[];
+  automaticWork?: boolean;
   /** Runs while the journal is being opened. */
   open?: (stop: AbortController) => void;
 }
@@ -100,6 +101,7 @@ function start(t: TestContext, setup: Setup = {}): Running {
       setup.open?.(stop);
       return {
         service: members as ConsoleService,
+        automaticWork: setup.automaticWork ?? true,
         ...(setup.notices && { notices: setup.notices }),
         close: async () => void events.push('close'),
       };
@@ -142,6 +144,18 @@ test('the startup URL works until the process is stopped in order', async (t) =>
   await running.done;
   assert.deepEqual(running.events, ['open', 'work recorded', 'close']);
   await assert.rejects(ask(url));
+});
+
+test('a preview without operational settings does not run the saved queue', async (t) => {
+  const running = start(t, {
+    automaticWork: false,
+    service: { work: async () => assert.fail('the queue would run with missing settings') },
+  });
+  assert.equal(await (await ask(await running.url)).text(), 'local true');
+  assert.match(running.lines.join('\n'), /自動処理.*-config/);
+  running.stop.abort();
+  await running.done;
+  assert.deepEqual(running.events, ['open', 'close']);
 });
 
 test('a registration that cannot be used is explained, but the console starts', async (t) => {

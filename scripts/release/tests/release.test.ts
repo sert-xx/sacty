@@ -238,7 +238,7 @@ test('CommonJS を指定した package.json の下に展開しても、プログ
     `if (process.argv[2] === 'version') console.log('sacty-v2 ${origin.version}');`,
     'process.exitCode = process.argv.length > 2 ? 0 : 2;',
   ].join('\n');
-  const names = ['bin/sacty-v2', 'bin/sacty-runtime'];
+  const names = ['bin/sacty', 'bin/sacty-v2', 'bin/sacty-runtime'];
   await save(directory, [programType, ...names.map((name) => entry(name, program))]);
   for (const name of names) await chmod(path.join(directory, name), 0o755);
 
@@ -291,6 +291,12 @@ const broken: { name: string; kind: Kind; change: Changes; reason: RegExp }[] = 
     kind: 'ready',
     change: { entries: [entry('LICENSE', 'old'), ...without('ready', 'LICENSE')] },
     reason: /内容が違います:\nLICENSE/,
+  },
+  {
+    name: 'ローカル起動の入口がない',
+    kind: 'ready',
+    change: { entries: without('ready', 'bin/sacty') },
+    reason: /必要なファイルがありません: bin\/sacty$/,
   },
   {
     name: '足りないプログラム',

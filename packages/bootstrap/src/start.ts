@@ -25,6 +25,7 @@ export interface OpenedService {
 /** What the control process needs for the console. */
 export interface OpenedConsole extends OpenedService {
   service: ConsoleService;
+  automaticWork: boolean;
 }
 
 /** What only a person at the command line of this host can use. Never connect it to HTTP. */
@@ -46,7 +47,7 @@ export async function openService(
   signal?: AbortSignal,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<OperatorService & OpenedConsole> {
-  const { config, notices, problems } = await callPort(() => loadSettings(options, env), signal);
+  const { config, automaticWork, notices, problems } = await callPort(() => loadSettings(options, env), signal);
   signal?.throwIfAborted();
   const store = await callPort(() => openJournal(config.database, options.state), signal);
   try {
@@ -54,6 +55,7 @@ export async function openService(
     const ports = createPorts(config, store);
     return {
       service: createService(ports),
+      automaticWork,
       notices: [...problems, ...notices],
       publishFrom: async (image, signal) =>
         createService(publishTo(await callPort(() => confirmRecipient(image, signal), signal), ports)),

@@ -170,7 +170,7 @@ test('whatever hides a part of the journal is an error and never a result', asyn
   const cases: [Partial<Journal>, object][] = [
     [
       { withLease: () => Promise.reject(new StoreError('lease')) },
-      { code: 'action', message: /serve か work がまだ動いています/ },
+      { code: 'action', message: /up、serve、work のいずれかがまだ動いています/ },
     ],
     [{ saves: async () => saves++ }, { code: 'conflict', message: /更新された/ }],
     [{ scan: () => Promise.reject(new StoreError('database')) }, { code: 'database' }],

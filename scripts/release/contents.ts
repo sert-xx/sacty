@@ -115,6 +115,7 @@ const required: Record<Kind, readonly string[]> = {
     'apps/web/out/THIRD_PARTY_NOTICES.txt',
     'apps/web/out/index.html',
     programType.path,
+    'bin/sacty',
     'bin/sacty-control',
     'bin/sacty-manager',
     'bin/sacty-runtime',

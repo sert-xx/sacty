@@ -51,7 +51,7 @@ export function isInterruption(error: unknown, signal: AbortSignal): boolean {
 }
 
 async function serve(
-  { notices = [], service }: OpenedConsole,
+  { notices = [], service, automaticWork }: OpenedConsole,
   access: Access,
   webRoot: string,
   signal: AbortSignal,
@@ -76,6 +76,13 @@ async function serve(
     if (access.mode !== 'service') checkLoopback(bound.host);
     info(`Sacty ${access.url(bound)}`);
     for (const notice of [...notices, ...drafts]) info(notice);
+    if (!automaticWork) {
+      info(
+        '運用設定がないためタスクの自動処理は停止しています。sacty-v2.yaml がある場所で起動するか、-config で指定してください',
+      );
+      await Promise.race([listener.failed, aborted(stop)]);
+      return;
+    }
     working = work(service, stop);
     await Promise.race([working, listener.failed, aborted(stop)]);
   } finally {

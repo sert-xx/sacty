@@ -30,7 +30,7 @@ test('the help names the product without a release, but keeps the name of the co
 
 test('the help covers every command and nothing that was retired', async () => {
   const names =
-    'check projects project-edit convert-v1 survey prepare context context-edit serve work bridge manager catalog version create list show artifact sharing redirect page-preview page-publish page-reconcile page-release decisions logs recall feedback learn knowledge history diff patch approve revise replan amend recheck answer pause resume retry cleanup cancel accept publish reconcile';
+    'check projects project-edit convert-v1 survey prepare context context-edit up serve work bridge manager catalog version create list show artifact sharing redirect page-preview page-publish page-reconcile page-release decisions logs recall feedback learn knowledge history diff patch approve revise replan amend recheck answer pause resume retry cleanup cancel accept publish reconcile';
   // A longer name, as in context-edit, does not stand for the shorter one.
   for (const name of names.split(' ')) assert.match(usage, new RegExp(`(^|[ |])${name}(?![\\w-])`, 'm'), name);
   for (const name of ['publish', 'reconcile']) {
@@ -115,6 +115,59 @@ test('the journal is closed after a failure as well', async () => {
   const started = start(['list'], { list: () => Promise.reject(new ApplicationError('snapshot')) });
   await refused(started.done, /復元できません/);
   assert.equal(started.closed, 1);
+});
+
+test('up uses the local console and keeps the chosen settings', async () => {
+  for (const [args, expected] of [
+    [['up'], ['sacty-control', 'serve', '-listen=127.0.0.1:4700']],
+    [
+      ['up', '--port=65535'],
+      ['sacty-control', 'serve', '-listen=127.0.0.1:65535'],
+    ],
+    [
+      ['-config', 'local.yaml', '-state', 'local state', 'up', '--port', '4790'],
+      ['sacty-control', '-config=local.yaml', '-state=local state', 'serve', '-listen=127.0.0.1:4790'],
+    ],
+  ] as const) {
+    const started = start([...args]);
+    await started.done;
+    assert.deepEqual(started.launched, [expected]);
+    assert.equal(started.opened.length, 0);
+  }
+});
+
+test('up explains the local workflow and never sends the request to a remote server', async () => {
+  const env = { SACTY_V2_SERVER: 'https://service.invalid' };
+  const help = start(['up', '--help'], {}, { env });
+  await help.done;
+  assert.match(help.output, /sacty up .*--port/);
+  assert.match(help.output, /Ctrl\+C/);
+  assert.equal(help.launched.length + help.opened.length, 0);
+  await refused(start(['up'], {}, { env }).done, /遠隔 CLI/);
+  for (const settings of [
+    { SACTY_V2_PUBLIC_ORIGIN: 'https://example.org' },
+    { SACTY_AUTH_MODE: 'oidc-proxy' },
+  ]) {
+    const started = start(['up'], {}, { env: settings });
+    await refused(started.done, /serve/);
+    assert.equal(started.launched.length + started.opened.length, 0);
+  }
+});
+
+test('up refuses invalid or ambiguous ports before opening anything', async () => {
+  for (const args of [
+    ...['', '0', '-1', '65536', '2.5', '0x10', '127.0.0.1:8000'].map((port) => ['--port', port]),
+    ['--port'],
+    ['--port=4700', '--port', '4800'],
+    ['--listen', '0.0.0.0:4700'],
+    ['--daemon-port'],
+    ['--daemon-port', '4710'],
+    ['extra'],
+  ]) {
+    const started = start(['up', ...args]);
+    await refused(started.done, /port|指定|引数/, args.join(' '));
+    assert.equal(started.launched.length + started.opened.length, 0);
+  }
 });
 
 test('serve, manager and bridge continue as the installed programs', async () => {

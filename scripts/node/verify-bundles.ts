@@ -24,6 +24,15 @@ try {
     await copyFile(path.join(root, 'bin', name), copy);
     runNode(name, ['--check', copy]);
   }
+  // Exercise npm's resolution of the local command from the built source tree.
+  const up = spawnSync('npx', ['--offline', '--no-install', 'sacty', 'up', '--help'], {
+    cwd: root,
+    env: { HOME: directory, PATH: process.env.PATH },
+    encoding: 'utf8',
+  });
+  if (up.status !== 0 || !/^sacty up .*--port/m.test(up.stdout)) {
+    throw new Error('npx sacty up からビルドした CLI を起動できません');
+  }
   const probe = path.join(directory, 'driver-probe');
   await writeFile(probe, await bundle(path.join(import.meta.dirname, 'driver-probe.ts')));
   runNode('ドライバ', [probe]);

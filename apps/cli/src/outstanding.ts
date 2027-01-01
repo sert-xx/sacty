@@ -101,7 +101,7 @@ const sections: readonly Section[] = [
     concern: 'queued',
     heading: '実行待ち',
     advice: [
-      'serve か work の起動で AI や外部更新が進みます。続けない通常の依頼は先に pause ID か cancel ID、一括依頼は親の cancel、外部作業は operation-decision で止めます',
+      'up、serve、work のいずれかを起動すると AI や外部更新が進みます。続けない通常の依頼は先に pause ID か cancel ID、一括依頼は親の cancel、外部作業は operation-decision で止めます',
     ],
     traces: () => [],
   },
@@ -128,7 +128,7 @@ const sections: readonly Section[] = [
     heading: '人の判断待ち',
     advice: [
       'ほかでやり直す依頼は cancel ID、一括依頼は親の cancel、外部作業は operation-decision で取り消します。後で続ける依頼は残します',
-      'ready で PR 方式の依頼は、serve か work を起動するとドラフト PR を自動で作成します。方式は show ID で確かめ、作成しないものは起動する前に cancel ID で止めます',
+      'ready で PR 方式の依頼は、up、serve、work のいずれかを起動するとドラフト PR を自動で作成します。方式は show ID で確かめ、作成しないものは起動する前に cancel ID で止めます',
     ],
     traces: () => [],
   },

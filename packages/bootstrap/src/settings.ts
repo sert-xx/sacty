@@ -12,13 +12,15 @@ import type { StartOptions } from './paths.js';
 
 const messages = {
   missing:
-    'プロジェクトの登録がありません。~/.sacty/config.yaml に projects: {名前: "Git の URL"} の形で書き、起動し直してください。運用設定に projects を書いている場合は、そのファイルを -config で指定してください。登録をすべて消して履歴だけを使う場合は、projects: {} と書いてください',
+    'プロジェクトの登録がありません。~/.sacty/config.yaml に projects: {名前: "Git の URL"} の形で書き、起動し直してください。運用設定に projects を書いている場合は、そのファイルを -config で指定してください。登録をすべて消して履歴だけを使う場合は、projects: {} と書いてください。登録せずに試すには配布物かビルド済みソースのルートで sh demo.sh を実行してください',
   cleared:
     'プロジェクトの登録がすべて消されています。履歴は見られますが、新しい依頼は作れず、終わっていない依頼は保留になります。続けるには、管理者が同じ名前と Git の URL の登録を戻し、再起動してから再試行してください',
 } as const;
 
 export interface LoadedSettings {
   config: Config;
+  /** Whether a console may start processing the journal in the background. */
+  automaticWork: boolean;
   /** Why a registered name cannot be used. The other ones still work. */
   problems: string[];
   /** What else the operator should know. Like the problems, it can be shown and stops nothing. */
@@ -49,6 +51,9 @@ export async function loadSettings(
   config.pricing = await readPricing({ env, backends: Object.keys(config.backends ?? {}) });
   return {
     config,
+    // Opening a preview in another directory must not treat missing settings
+    // as a withdrawal. An explicitly cleared registry is still an operator action.
+    automaticWork: file !== undefined || empty,
     problems: findProblems(config),
     notices: [
       ...(empty ? [messages.cleared] : []),

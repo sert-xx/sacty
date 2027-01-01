@@ -55,8 +55,9 @@ test('a name and a URL are enough to start and to look around', async (t) => {
   const { dir, env, options, register } = await place(t);
   const text = `projects:\n  sacty: ${url}\n`;
   const file = await register(text);
-  const { close, notices = [], service } = await openService(options, undefined, env);
+  const { close, notices = [], service, automaticWork } = await openService(options, undefined, env);
   try {
+    assert.equal(automaticWork, false);
     const { config } = await service.current();
     assert.deepEqual([config.projects, config.registrations], [{}, { sacty: url }]);
     assert.equal(config.backends?.[config.defaults.backend].kind, 'docker');
@@ -78,6 +79,7 @@ test('settings without projects are shared by everything that is registered', as
   const { env, register, select } = await place(t);
   await register(`projects: {sacty: "${url}", other: "https://github.com/example/other.git"}\n`);
   const loaded = await loadSettings(await select(connected), env);
+  assert.equal(loaded.automaticWork, true);
   assert.deepEqual(names(loaded), [[], ['sacty', 'other'], []]);
   assert.equal(loaded.config.agents['lead'].provider, 'codex');
   assert.deepEqual([loaded.problems, loaded.notices], [[], []]);
@@ -210,8 +212,9 @@ test('a name in both places is unusable, and the others still work', async (t) =
 test('the history stays available even if no registration can be used', async (t) => {
   const { env, options, register } = await place(t);
   await register('projects: {first: /srv/git/app, second: "http://git.example.org/team/app"}\n');
-  const { close, notices = [], service } = await openService(options, undefined, env);
+  const { close, notices = [], service, automaticWork } = await openService(options, undefined, env);
   t.after(close);
+  assert.equal(automaticWork, false);
   assert.deepEqual(await service.list(10), []);
   assert.deepEqual(
     notices.slice(0, 2).map((notice) => notice.split(':')[0]),
@@ -222,8 +225,9 @@ test('the history stays available even if no registration can be used', async (t
 test('a list that was cleared on purpose leaves the history', async (t) => {
   const { env, options, register, select } = await place(t);
   await register('projects: {}\n');
-  const { close, notices = [], service } = await openService(options, undefined, env);
+  const { close, notices = [], service, automaticWork } = await openService(options, undefined, env);
   t.after(close);
+  assert.equal(automaticWork, true);
   assert.deepEqual(await service.list(10), []);
   assert.match(notices[0], /登録がすべて消されています.*履歴/);
 
@@ -310,6 +314,18 @@ test('an installation for several people needs a list of repositories', async (t
   assert.deepEqual(await denied({ ...listed, database }), ['other']);
   // The list also decides for a single person.
   assert.deepEqual(await denied(listed), ['other']);
+});
+
+test('selecting a shared database does not authorize automatic work without the settings file', async (t) => {
+  const { env, options, register, select } = await place(t);
+  await register(`projects: {sacty: "${url}"}\n`);
+  for (const driver of ['postgres', 'mysql'] as const) {
+    const database = { driver, dsn: 'env:SACTY_TEST_UNSET_DSN' };
+    assert.equal((await loadSettings({ ...options, database }, env)).automaticWork, false);
+  }
+  const configured = await select(connected);
+  const database = { driver: 'postgres', dsn: 'env:SACTY_TEST_UNSET_DSN' } as const;
+  assert.equal((await loadSettings({ ...configured, database }, env)).automaticWork, true);
 });
 
 test('only a journal on this host belongs to a single person', () => {

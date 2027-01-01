@@ -13,6 +13,8 @@ sh demo.sh
 
 初回だけ、Node.js のベースイメージを取得してデモ用の作業イメージを作ります。表示された URL を開いた後の操作は [README](README.md#まず試す) にあります。画面の言語は、上部の **表示言語** で日本語と英語から選べます。Ctrl+C で止め、同じコマンドで続きから再開します。
 
+[実プロジェクトの登録と設定](README.md#実プロジェクトで使う)を済ませたら、`sacty-v2.yaml` を置いた展開先で `bin/sacty up` を実行します。`bin` にパスが通っていれば `sacty up` でも起動できます。
+
 デモの後は、[利用者ガイド](docs/user/README.md)か[資料の目次](docs/README.md)に進んでください。
 
 - **中身を確かめる**　`RELEASE.json` に、版、元のコミット、全ファイルの SHA-256 があります。
@@ -45,6 +47,8 @@ sh demo.sh
 ```
 
 The first start downloads the Node.js base image and builds the demo work image. Open the printed URL and follow the [README](README.en.md#try-the-demo). You can switch the console between English and Japanese under **Display language** at the top. The messages in the terminal are in Japanese. Stop with Ctrl+C, and run the same command to continue.
+
+After [setting up a real project](README.en.md#use-a-real-project), run `bin/sacty up` from the extracted directory where you put `sacty-v2.yaml`. If `bin` is on your `PATH`, run `sacty up`.
 
 After the demo, go on to the [user guide](docs/user/README.en.md) or the [list of documents](docs/README.md#english).
 

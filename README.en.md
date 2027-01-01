@@ -165,17 +165,21 @@ git_access:
 
 ### 3. Check and request
 
+After registration and setup, run `sacty up` in the directory containing `sacty-v2.yaml`. It starts the console, API and task processing together. This example puts `bin` first for this command only, keeping other versions of `sacty` in place.
+
 ```sh
 bin/sacty-v2 check
 bin/sacty-v2 projects stock
-bin/sacty-v2 serve
+PATH="$PWD/bin:$PATH" sacty up
 ```
+
+You can also run `bin/sacty up` or `bin/sacty-v2 up`. In a built source tree, `npx sacty up` works too. The default address is `127.0.0.1:4700`. If that port is in use, select another with `bin/sacty up --port 4790`. Keep the printed URL private. Press Ctrl+C to stop. Start with the same settings to continue with the same history.
 
 1. The CLI answers in Japanese. In the output of `projects stock`, fix everything listed under "要対応" (action needed). Make sure that "AI の送信先" (AI recipients) names only providers that may receive your code. No AI has been called so far.
 2. Open the URL that the last command prints, press **New task** if the form is not open yet, and write what you want to know in the text box at the top. Choose `stock` under **Project** and `web` under **Repository**. Research without a repository does not read any code. For the type of task, select the last one in the list and then **Research only**. Press **Submit task**.
 3. When the research arrives, press **Prepare development task** above it. This opens a form that refers to the research and has the type **Development · approve the plan first**. Nothing is sent until you describe the change and press **Submit task**. To start with development, choose this type yourself. **Environment (image)** shows what the work will run in. It is selected automatically unless you choose one, and `nodejs` is the only candidate in this example.
 4. After you edit and approve the plan, the work goes on to implementation, checks and review. If it passes, you get a draft pull request.
-5. Press **Open PR on GitHub**, and read the diff and the CI results there. Send changes back with **Request changes** in Sacty or with a comment on GitHub. When you are satisfied, mark the pull request as ready and merge it. While `serve` is running, it finds the merge and completes the task.
+5. Press **Open PR on GitHub**, and read the diff and the CI results there. Send changes back with **Request changes** in Sacty or with a comment on GitHub. When you are satisfied, mark the pull request as ready and merge it. While `up` is running, it finds the merge and completes the task.
 
 When you come back, start with the tasks under **Needs attention** in the list. The list first loads the 500 tasks that changed last, and search and filters cover only what is loaded. **Load older tasks** above the list adds more. Text that you have not sent is lost when you reload the page or connect with another token. If the console cannot tell whether a task was registered, look for it in the list first. If it is not there, go back to **New task** and send the same content again with the button below the form. That never creates a second task.
 
@@ -192,7 +196,7 @@ If the code is on GitHub, as in the example above, the result of development arr
 | A repository without a destination on GitHub, and the demo | Patch |
 
 - The draft pull request is created as soon as the checks and the review pass. **CI can run on the change before anyone has read it.** You still approve plans in Sacty, but a direct implementation has none.
-- **As long as the pull request is a draft, `serve` or `work` also reads its CI and comments while running, and reviews it.** Only corrections that prove necessary are made. They are checked again and added to the same pull request. This costs AI usage and starts the CI again. Both `show ID` and the **Overview** tab show what was read, what was found and what is left to you. See [what is reviewed and corrected](docs/guide.md#pr-を作った後の自動レビュー) (Japanese).
+- **While `up`, `serve` or `work` is running, Sacty reads CI results and comments and reviews the draft pull request.** Only corrections that prove necessary are made. They are checked again and added to the same pull request. This costs AI usage and starts the CI again. Both `show ID` and the **Overview** tab show what was read, what was found and what is left to you. See [what is reviewed and corrected](docs/guide.md#pr-を作った後の自動レビュー) (Japanese).
 - Only comments on the current version by people who can write to the repository are used, and only as information. If something has to change, write it in **Request changes**.
 - Only the merge of the published version counts as the approval. An approving review does not. The merge is found automatically. To check at once, or if nothing was running, press **Check merge status** or run `reconcile ID -rev N`. On a narrow screen, the button can be under **More actions**. **Open PR on GitHub** only opens the page.
 - While you see **Proposed fix · not applied**, **a merge completes the task without that correction.** Wait for the automatic correction, or read the reasons in the **Overview** tab and decide.
@@ -204,9 +208,11 @@ Read [where pull requests go and what to consider](docs/settings.md#pr-を作る
 
 ## Coming from v1.31.0
 
-This is a separate program from v1.31.0. The command is `sacty-v2`, the data is in `~/.sacty-v2`, and neither settings nor history are carried over. The product is called Sacty, and the `v2` in the names of the command, the archives and the data directory keeps the two apart. Keep the settings, data and database of v1.31.0 as they are, and never point `sacty-v2` at them. The guide to [running both, switching and going back](docs/coexist-v1.md) (Japanese) also lists what cannot move yet.
+This is a separate program from v1.31.0. The commands `sacty` and `sacty-v2` run the same CLI. Data lives in `~/.sacty-v2`. Neither settings nor history are carried over. The product is called Sacty, and the `v2` in the names of the command, the archives and the data directory keeps the two apart. Keep the settings, data and database of v1.31.0 as they are, and never point `sacty-v2` at them. The guide to [running both, switching and going back](docs/coexist-v1.md) (Japanese) also lists what cannot move yet.
 
-Before switching back, stop every `serve` and `work` process that shares the journal. Use `inbox` and `intake-action ID -rev N -action pause` to pause [automatic intake and schedules](docs/automation.en.md). Run `check -outstanding` before using `work -drain`. Draining can still post a review, update an external service or notify Jira. Resolve uncertain writes at their destinations without resending them. Check the outstanding list again, back up the v2 journal, and remove the target from v2 before restoring v1 intake. Clear labels and review requests already handled by one version before resuming the other.
+To use both versions at once, set `SACTY_CONFIG` to a separate v2 registration file for that command and choose another port, for example `SACTY_CONFIG="$PWD/projects.yaml" bin/sacty-v2 up --port 4790`. The UI and API share one port, so omit `--daemon-port`. The same stop and restart instructions apply to `up` and `serve`.
+
+Before switching back, stop every `up`, `serve` and `work` process that shares the journal. Use `inbox` and `intake-action ID -rev N -action pause` to pause [automatic intake and schedules](docs/automation.en.md). Run `check -outstanding` before using `work -drain`. Draining can still post a review, update an external service or notify Jira. Resolve uncertain writes at their destinations without resending them. Check the outstanding list again, back up the v2 journal, and remove the target from v2 before restoring v1 intake. Clear labels and review requests already handled by one version before resuming the other.
 
 ## Documentation
 

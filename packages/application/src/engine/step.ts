@@ -26,7 +26,7 @@ export type Progress = 'stored' | 'waiting' | 'spare' | 'idle' | 'publish';
 
 /** Follows the message of the store, which names the limit. */
 const tooLarge =
-  'この依頼だけを止めました。今回の結果は採用せず、保存済みの成果は残しています。管理者が保存先の上限を見直し、serve と work を再起動してから再試行してください。';
+  'この依頼だけを止めました。今回の結果は採用せず、保存済みの成果は残しています。管理者が保存先の上限を見直し、起動中の up、serve、work を再起動してから再試行してください。';
 
 /** The number of attempts that may exist at the same time, over all tasks. */
 export function concurrency({ config }: Settings): number {

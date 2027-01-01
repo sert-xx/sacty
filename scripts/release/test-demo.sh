@@ -59,17 +59,18 @@ demo() { (as_recipient sh scripts/demo.sh "$@"); }
 start() {
   : >"$lab/start.log"
   # Every step replaces the one before, so that the signal reaches the program.
-  (as_recipient sh demo.sh) >"$lab/start.log" 2>&1 &
+  (as_recipient "$@") >"$lab/start.log" 2>&1 &
   server=$!
   n=0
   until url=$(grep -o 'http://127\.0\.0\.1:[0-9]*/#key=[^ ]*' "$lab/start.log"); do
     n=$((n+1))
     if [ "$n" -gt 600 ] || ! kill -0 "$server" 2>/dev/null; then
-      cat "$lab/start.log" >&2
+      sed 's/#key=.*/#key=.../' "$lab/start.log" >&2
       fail 'デモを起動できません。'
     fi
     sleep 1
   done
+  [ "${url%%#*}" = "http://127.0.0.1:$port/" ] || fail '指定したポートで起動していません。'
 }
 stop() {
   kill -TERM "$server"
@@ -79,16 +80,16 @@ stop() {
 tests_pass() { (cd "$repo" && node --test) >"$lab/test.log" 2>&1; }
 
 echo '1/3　配布物だけでデモを起動し、依頼の途中で止める'
-start
+start sh demo.sh
 node -e 'fetch(process.argv[1]).then(async (page) => process.exit(page.ok && (await page.text()).includes("<html") ? 0 : 1))' \
   "${url%%#*}" || fail '画面を開けません。'
 id=$(demo create -mode quick -title '残数が負になる' -criterion '出庫数が在庫を超えたら 0 を返す' | awk 'NR==1{print $1}')
 [ -n "$id" ] || fail '依頼できません。'
 stop
 
-echo '2/3　同じコマンドで再開し、受け取ったパッチを適用する'
-start
-if grep -Fq '作業イメージを準備します' "$lab/start.log"; then fail '再開のたびにイメージを作り直しています。'; fi
+echo '2/3　sacty up で同じ依頼を再開し、受け取ったパッチを適用する'
+start DEMO_API_KEY=synthetic-offline-demo-value bin/sacty -config examples/sacty-v2.demo.yaml \
+  -state .local/demo/sacty-v2 up --port "$port"
 n=0
 until demo -json show "$id" >"$lab/now" && jq -e '.task.state=="ready"' "$lab/now" >/dev/null; do
   n=$((n+1))
@@ -104,6 +105,26 @@ git -C "$repo" apply --check "$lab/change.patch"
 git -C "$repo" apply "$lab/change.patch"
 tests_pass || fail "パッチを当てた後のテストが失敗しました。$(cat "$lab/test.log")"
 git -C "$repo" apply -R "$lab/change.patch"
+
+# Read the access URL from the private log, never from the process arguments.
+node --input-type=module - "$lab/start.log" "$port" "$id" <<'JS'
+import { readFileSync } from 'node:fs';
+const [, , log, port, id] = process.argv;
+const key = readFileSync(log, 'utf8').match(/#key=([a-f0-9]+)/)?.[1];
+if (!key) process.exit(1);
+const response = await fetch(`http://127.0.0.1:${port}/api/tasks/${encodeURIComponent(id)}`, {
+  redirect: 'error',
+  signal: AbortSignal.timeout(10_000),
+  headers: { Authorization: `Bearer ${key}` },
+});
+if (!response.ok || (await response.json()).task.id !== id) process.exit(1);
+JS
+stop
+
+# Starting the demo again must still reuse its image and the same journal.
+start sh demo.sh
+if grep -Fq '作業イメージを準備します' "$lab/start.log"; then fail '再開のたびにイメージを作り直しています。'; fi
+demo -json show "$id" | jq -e '.task.state=="ready"' >/dev/null || fail '再開した依頼が見つかりません。'
 stop
 
 echo '3/3　質問、修正、再承認、パッチの適用を確かめる'

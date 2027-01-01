@@ -1,8 +1,19 @@
 /** The same as in the package.json of the root, which names the release. */
 export const productVersion = '2.0.0-rc.1';
 
+export const upUsage = `sacty up [--port PORT]
+
+  ローカルの画面、API、タスク処理を起動します。既定は 127.0.0.1:4700 です。
+  先にプロジェクトを登録してください。設定前に試すには sh demo.sh を使います。
+  表示された URL は共有しないでください。Ctrl+C で停止します。
+  SACTY_V2_ACCESS_REF がある場合、固定トークンは URL に含まれません。
+  設定を指定する場合は sacty -config FILE -state DIR up の順に書きます。
+  画面と API は同じポートを使います。共有環境では serve を使ってください。
+`;
+
 export const usage = `Sacty  調査・企画・開発を依頼し、成果を受け取る
 
+  sacty up [--port PORT]    ローカルで起動（既定は 127.0.0.1:4700）。Ctrl+C で停止
   sacty-v2 [-config sacty-v2.yaml] [-state DIR] [-driver sqlite|postgres|mysql] [-dsn-ref env:NAME] [-json] <command>
   sacty-v2 -server URL -access-ref env:NAME [-admin-ref env:NAME] <command>
 
@@ -17,7 +28,7 @@ export const usage = `Sacty  調査・企画・開発を依頼し、成果を受
 
 準備と運用
   check                     設定、登録、規約を検査し、AI の送信先とドラフト PR の自動作成先を表示（秘密は取得しない）
-  check -outstanding        serve と work を止めた後に、片付いていない依頼と結果の分からない公開を全件から探す
+  check -outstanding        up、serve、work を止めた後に、片付いていない依頼と結果の分からない公開を全件から探す
                             （依頼は変えず、履歴がなければ作らない。AI、GitHub、公開先、実行先には接続しない。
                               正常に終わっても、PR やコンテナが残っていないことの確認にはならない）
   projects                  選べるプロジェクトと、使えない登録の理由、AI の送信先

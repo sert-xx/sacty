@@ -122,6 +122,8 @@ export function checkPrograms({ directory, manifest }: Unpacked, home: string): 
   const shown = run('sacty-v2', ['version'], 0).trimEnd();
   const expected = `sacty-v2 ${manifest.version}`;
   if (shown !== expected) throw new Error(`CLI の版が配布物と違います: ${shown}（配布物は ${expected}）`);
+  if (run('sacty', ['version'], 0).trimEnd() !== expected) throw new Error('sacty の版が一致しません');
+  run('sacty', ['up', '--help'], 0);
   // どちらも sacty-v2 から、隣のプログラムに引き継がれる。
   run('sacty-v2', ['serve', '-help'], 0);
   run('sacty-v2', ['manager', '-help'], 0);
