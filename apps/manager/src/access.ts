@@ -1,3 +1,4 @@
+import { githubSite, validGithubId } from '@sacty/contracts/github';
 import { createGitRules } from '@sacty/config/git-rules';
 import { registeredImages } from '@sacty/config/images';
 import type { Config, Project } from '@sacty/contracts/config';
@@ -28,7 +29,8 @@ export function managerAccess(config: Config, name: string): ManagerAccess {
   if (git?.repositories === undefined) return { projects, images };
   // A manager serves whoever holds its token, so nothing follows from a registration.
   const rules = createGitRules(git, true);
-  const listed = (github: string): boolean => rules.permission(`https://github.com/${github}`) === 'granted';
+  const listed = (github: string): boolean =>
+    validGithubId(github, git.github_hosts ?? []) && rules.permission(githubSite(github).url) === 'granted';
   // A definition names no backend, so its targets only run on the default one.
   if (defaults.backend !== name) return { projects, images, listed };
   // Every project of the settings counts, also one of another manager or with a local source.

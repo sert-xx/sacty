@@ -26,7 +26,7 @@ interface ProjectsPort {
 }
 
 /** Where the code of each target is read, and where its changes go by themselves. */
-type Routes = Pick<ProjectPreview, 'local' | 'pr_first'>;
+type Routes = Pick<ProjectPreview, 'local' | 'pr_first' | 'enterprise'>;
 
 const messages = {
   context:
@@ -123,7 +123,9 @@ function routesOf(
       },
     );
   });
+  const enterprise = Object.entries(github).filter(([, repo]) => repo.split('/').length === 3);
   return compact<Routes>({
+    enterprise: enterprise.length ? Object.fromEntries(enterprise) : undefined,
     local: local.length === 0 ? undefined : local,
     pr_first: drafts.length === 0 ? undefined : Object.fromEntries(drafts),
   });

@@ -141,7 +141,7 @@ bin/sacty-v2 create -project stock -target web -mode plan \
 
 GitHub で改名・移管した Git は、登録と対象の URL が違うと、承認までは同じ Git だと分かりません。この 2 つのファイルを変えた差分では、PR を新しく作る直前に、登録した Git の今の名前を GitHub で確かめます。対象と同じ Git なら PR を作りません。確かめられないときも作りません。パッチは受け取れるので、反映する前に 2 つのファイルの変更がないか確認してください。
 
-github.com 以外の対象は、手元に複製した Git を `git_access.checkouts` で割り当てます。`repositories` の許可も必要です。
+github.com と[登録した GitHub Enterprise Server](pr-review.md#github-enterprise-server)以外の対象は、手元に複製した Git を `git_access.checkouts` で割り当てます。`repositories` の許可も必要です。
 
 ```yaml
 git_access:

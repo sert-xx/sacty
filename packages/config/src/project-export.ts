@@ -275,7 +275,7 @@ function placeTargets(targets: readonly Target[]) {
   const elsewhere = entries.filter(([, { url }]) => url.github === undefined).map(([name]) => name);
   if (elsewhere.length > 0) {
     notes.push(
-      `${elsewhere.join('、')} は github.com の外にあります。運用者が手元の複製を git_access.checkouts に割り当てるまで使えず、ドラフト PR は作れません`,
+      `${elsewhere.join('、')} は github.com の外にあります。GitHub Enterprise Server は運用者が git_access.github_hosts でホストを登録します。それ以外は手元の複製を git_access.checkouts に割り当て、パッチで受け取ります`,
     );
   }
   return { entries, notes, open };

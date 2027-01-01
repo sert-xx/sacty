@@ -1,3 +1,5 @@
+import { enterpriseHost } from '@sacty/contracts/github';
+import { githubTrust } from '@sacty/system/github-trust';
 import type { GitUrl } from '@sacty/config/git-url';
 import { ProcessError, run } from '@sacty/system/process';
 import type { ProcessFailure, RunResult } from '@sacty/system/process';
@@ -89,7 +91,12 @@ export function offlineEnvironment(): NodeJS.ProcessEnv {
  * "user:secret" and only for HTTPS. It is bound to the URL, not to the command.
  */
 export function remoteEnvironment(url: GitUrl, home: string, login?: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...commonEnvironment(), HOME: home, GIT_ALLOW_PROTOCOL: url.transport };
+  const env: NodeJS.ProcessEnv = {
+    ...commonEnvironment(),
+    ...(url.transport === 'https' && enterpriseHost(url.host) ? githubTrust(url.host) : {}),
+    HOME: home,
+    GIT_ALLOW_PROTOCOL: url.transport,
+  };
   if (url.transport === 'ssh') {
     return {
       ...env,

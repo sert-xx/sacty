@@ -161,6 +161,7 @@ const addedChecks = complete(fields<AddedChecks>({ url: text, repository: text, 
 const gitAccess = explicit(
   fields<GitAccess>({
     repositories: texts,
+    github_hosts: texts,
     proposals: texts,
     directories: texts,
     credentials: addressed,

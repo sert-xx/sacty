@@ -1,3 +1,4 @@
+import { acceptReviewAnalysis } from '../reviews/round.js';
 import type { Material } from '@sacty/contracts/config';
 import type { Instructions, Result } from '@sacty/contracts/job';
 import type { Deliverable } from '@sacty/contracts/policy';
@@ -28,10 +29,11 @@ type ResponseDependencies = Pick<Dependencies, 'tasks' | 'settings'> & {
 export async function acceptResponse(
   deps: ResponseDependencies,
   turn: Turn,
-  { response }: Result,
+  { response, analysis }: Result,
   signal?: AbortSignal,
 ): Promise<Transition> {
   const { task, pinned } = turn;
+  if (task.external_review) return acceptReviewAnalysis(deps.tasks, task, analysis);
   const { spec } = activeAttempt(task);
   const { candidate, notes_only: notes = false } = task;
   const consulting = orchestrated(task) && candidate === undefined;

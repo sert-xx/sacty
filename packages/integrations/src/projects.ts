@@ -35,8 +35,13 @@ export function createProjects(options: ProjectOptions): Projects {
         if (target.fault !== undefined) return { fault: target.fault };
         const guidance = await readGuidance(project);
         if (guidance.fault !== undefined) return { fault: guidance.fault };
-        const { environments, fetched, github, local } = judgeTargets(project);
-        return { ...target, access: { environments, fetched, github, local }, definition, guidance };
+        const { environments, fetched, github, local, inspect_only } = judgeTargets(project);
+        return {
+          ...target,
+          access: { environments, fetched, github, local, ...(inspect_only && { inspect_only }) },
+          definition,
+          guidance,
+        };
       }),
   };
 }

@@ -125,7 +125,7 @@ function projectNames({ projects, registrations, registration_faults }: Config):
 function selectIssue(values: readonly string[]): Pick<NewInput, 'issue' | 'issue_url'> {
   if (values.some((value) => value.includes('/'))) {
     const issue_url = stated('issue', values);
-    checkInput(() => parseIssueUrl(issue_url ?? ''));
+    checkInput(() => parseIssueUrl(issue_url ?? '', 'syntax'));
     return { issue_url };
   }
   const text = values.at(-1);

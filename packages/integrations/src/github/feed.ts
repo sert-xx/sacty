@@ -1,3 +1,5 @@
+import { githubSite } from '@sacty/contracts/github';
+import { endpoint, repoRoute } from './gh.js';
 import { maxPullCommentLength } from '@sacty/contracts/job';
 import type { PullComment, PullFeed, PullRequestStatus, Task } from '@sacty/contracts/task';
 
@@ -83,7 +85,7 @@ export async function readFeed(gh: Gh, task: Task, signal?: AbortSignal): Promis
     pull.headRefName === headBranch({ id, issue: input.issue ?? 0 }) &&
     // Anyone can use the same branch name in a fork. The fork is null after it was deleted.
     from !== null &&
-    sameUrl(fields(from).url, `https://github.com/${github}`);
+    sameUrl(fields(from).url, githubSite(github).url);
 
   const { posts, complete } = readPosts(pull, github, head);
   const verified = await verifyAuthors(gh, github, posts, task.pr_feed, signal);
@@ -98,10 +100,10 @@ export async function readFeed(gh: Gh, task: Task, signal?: AbortSignal): Promis
 }
 
 async function queryPull(gh: Gh, github: string, number: number, signal?: AbortSignal): Promise<Fields> {
-  const [owner, name] = github.split('/');
+  const [owner, name] = githubSite(github).name.split('/');
   const ask = async (ci: boolean): Promise<Fields> => {
     const payload = { query: feedQuery, variables: { owner, name, number, ci } };
-    const reply = fields(await callApi(gh, 'graphql', signal, payload));
+    const reply = fields(await callApi(gh, endpoint(github, 'graphql'), signal, payload));
     // Such an answer can lack posts and look like a pull request without them.
     if (reply.errors !== undefined) throw new GitHubError('unavailable');
     return fields(fields(fields(reply.data).repository).pullRequest);
@@ -244,7 +246,7 @@ function readPost(
 ): Post {
   const { id, author, url } = node;
   const link = readText(url);
-  if (!link.toLowerCase().startsWith(`https://github.com/${github}/`.toLowerCase())) {
+  if (!link.toLowerCase().startsWith(`${githubSite(github).url}/`.toLowerCase())) {
     throw new GitHubError('unavailable');
   }
   const { name, person } = readAuthor(author);
@@ -352,7 +354,7 @@ function isSame(before: PullComment, now: PullComment): boolean {
 /** GitHub reports the role `maintain` as `write` here, and `triage` as `read`. */
 async function mayWrite(gh: Gh, github: string, person: Person, signal?: AbortSignal): Promise<boolean> {
   const { id, login } = person;
-  const path = `repos/${github}/collaborators/${encodeURIComponent(login)}/permission`;
+  const path = repoRoute(github, `/collaborators/${encodeURIComponent(login)}/permission`);
   const { permission, user } = fields(await callApi(gh, path, signal));
   if (typeof permission !== 'string') throw new GitHubError('unavailable');
   if (permission !== 'admin' && permission !== 'write') return false;

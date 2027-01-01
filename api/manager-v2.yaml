@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Sacty v2 Agent Manager
-  version: 2.3.0
+  version: 2.4.0
   description: |
     同一運用者の非公開ソケット、または同一 Pod の専用ループバックで使う HTTP API。実行の判断と成果の採否は統括が管理する。
     要求と応答の Content-Type は application/json だけで、charset などの引数を付けない。未知の項目と重複キーは不正とする。
@@ -156,7 +156,11 @@ components:
     Sha: { type: string, pattern: '^[a-f0-9]{40}$' }
     Digest: { type: string, pattern: '^[a-f0-9]{64}$' }
     Instance: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
-    Repository: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+$', example: 'owner/repository' }
+    Repository:
+      type: string
+      description: github.com では owner/name のまま。登録した Enterprise Server は host/owner/name。ホストを除いて認証や許可を照合しない。
+      pattern: '^(?:[a-z0-9.-]+\.[a-z0-9-]+/)?[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+$'
+      example: 'owner/repository'
     Stage:
       type: string
       description: Runtime が解釈する。Manager は実行工程を選ばない。標準 Manager は同じ版が知る工程だけを受け付ける。
@@ -329,6 +333,16 @@ components:
                   properties:
                     name: { type: string, minLength: 1, maxLength: 63 }
                     tools: { type: object, additionalProperties: { type: string, maxLength: 100 }, description: 道具の名前と版。版が不明なら空文字。登録がなければ省略 }
+                inspect_pull:
+                  type: object
+                  additionalProperties: false
+                  required: [pass, context]
+                  description: >-
+                    他者 PR の差分レビューを行う respond だけ。patch が対象差分。
+                    context は対象版、返信、観点、指摘候補などを含む JSON の文字列。信頼できない資料として読み、実行しない。
+                  properties:
+                    pass: { type: string, enum: [overview, specialist, decision] }
+                    context: { type: string }
                 pull_review:
                   type: object
                   additionalProperties: false
@@ -492,7 +506,7 @@ components:
             previous:
               type: object
               description: >-
-                任意。公開済みのドラフト PR に修正版を足す場合だけ付ける。base に patch を適用した内容を、head の子のコミットとして足す。
+                任意。append がなければ、公開済みのドラフト PR に修正版を足す場合だけ付ける。base に patch を適用した内容を、head の子のコミットとして足す。
                 github の number 番の PR が開いたドラフトで、基準ブランチが branch、専用ブランチと PR の先端が head の場合だけ書き込む。
                 強制の上書き、消えたブランチの再作成、別の PR の作成はしない。同じ内容が反映済みなら、書き込まずに照合する。
                 対応していない実装は、この項目を落とさず 400 invalid を返す
@@ -501,6 +515,17 @@ components:
               properties:
                 head: { $ref: '#/components/schemas/Sha' }
                 number: { type: integer, minimum: 1 }
+                append:
+                  type: object
+                  additionalProperties: false
+                  required: [ref, comparison]
+                  description: >-
+                    人が確認した既存 PR への追記専用。base と head は同じ。ref は同じリポジトリの作業ブランチで、
+                    branch および既定ブランチと異なる。開いた PR の比較元が comparison で、先端が head の場合だけ
+                    head の子を条件付きで追加する。新規 PR、ブランチ作成、上書きは禁止。未対応時は 400 invalid。
+                  properties:
+                    ref: { type: string, minLength: 1 }
+                    comparison: { $ref: '#/components/schemas/Sha' }
     Ack: { type: object, maxProperties: 0 }
     Published:
       type: object
@@ -538,6 +563,50 @@ components:
                     details: { $ref: '#/components/schemas/UsageDetails' }
                 sample: { $ref: '#/components/schemas/Sample' }
                 choice: { $ref: '#/components/schemas/Choice' }
+                analysis:
+                  type: object
+                  description: inspect_pull に対する観測または統合結果。失敗時に空の成功結果を合成しない
+                  required: [summary, perspectives, observations, decisions, risk]
+                  additionalProperties: false
+                  properties:
+                    summary: { type: string }
+                    perspectives:
+                      type: array
+                      items:
+                        type: object
+                        required: [name, reason]
+                        properties:
+                          name: { type: string, enum: [permissions, persistence, concurrency, compatibility, security, usability, performance, operations] }
+                          reason: { type: string }
+                    observations:
+                      type: array
+                      items:
+                        type: object
+                        required: [path, line, quote, fact, impact]
+                        properties:
+                          path: { type: string }
+                          line: { type: integer, minimum: 1 }
+                          quote: { type: string }
+                          fact: { type: string }
+                          impact: { type: string }
+                    decisions:
+                      type: array
+                      items:
+                        type: object
+                        required: [id, state, why]
+                        properties:
+                          id: { type: string }
+                          state: { type: string, enum: [open, fixed, withdrawn, waiting, duplicate, outside, unsupported] }
+                          why: { type: string }
+                    risk:
+                      type: object
+                      required: [level, evidence, impact, gaps, check]
+                      properties:
+                        level: { type: string, enum: [low, medium, high, unknown] }
+                        evidence: { type: string }
+                        impact: { type: string }
+                        gaps: { type: array, items: { type: string } }
+                        check: { type: string }
                 unmet:
                   type: array
                   description: >-

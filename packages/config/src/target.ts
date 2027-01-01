@@ -1,3 +1,4 @@
+import { configuredGithub } from '@sacty/contracts/github';
 import { definitionFiles } from '@sacty/contracts/project';
 import type {
   ProjectDefinition,
@@ -51,13 +52,17 @@ const needsCode: Readonly<Record<TaskMode, boolean>> = {
   prepare: true,
 };
 
-const issuePattern = /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/issues\/([1-9][0-9]*)$/;
+const issuePattern = /^(https:\/\/[^/]+\/[^/]+\/[^/]+)\/issues\/([1-9][0-9]*)$/;
 
 /**
  * Selects the repository of a request. It never picks one of several. A target
  * with an error counts as well, since it could be the one that was meant.
  */
-export function chooseTarget(definition: ProjectDefinition, request: TargetRequest): TargetChoice {
+export function chooseTarget(
+  definition: ProjectDefinition,
+  request: TargetRequest,
+  hosts: readonly string[] = [],
+): TargetChoice {
   const { targets, faults = {} } = definition;
   const { issue, issue_url: url, mode, target } = request;
   const names = Object.keys(targets);
@@ -69,7 +74,7 @@ export function chooseTarget(definition: ProjectDefinition, request: TargetReque
   if (url !== undefined && issue !== undefined) {
     return refuse('invalid', 'Issue は番号か URL のどちらか一方で指定してください');
   }
-  const link = url === undefined ? undefined : readIssueUrl(url);
+  const link = url === undefined ? undefined : readIssueUrl(url, hosts);
   if (url !== undefined && link === undefined) {
     return refuse(
       'invalid',
@@ -78,7 +83,8 @@ export function chooseTarget(definition: ProjectDefinition, request: TargetReque
   }
 
   const accept = (name: string, { repository }: TargetDefinition): TargetChoice => {
-    const { github, key } = parseGitUrl(repository);
+    const { key } = parseGitUrl(repository);
+    const github = configuredGithub(repository, hosts);
     if (link !== undefined && link.key !== key) {
       return refuse('invalid', `Issue は対象 ${name} とは別のリポジトリのものです。どちらかを直してください`);
     }
@@ -135,12 +141,13 @@ function listed(names: readonly string[]): string {
   return names.length === 0 ? '選べる対象はありません' : `選べる対象: ${names.join('、')}`;
 }
 
-function readIssueUrl(text: string): IssueLink | undefined {
+function readIssueUrl(text: string, hosts: readonly string[]): IssueLink | undefined {
   const [, repository, digits] = issuePattern.exec(text) ?? [];
   if (repository === undefined || digits === undefined) return undefined;
   const number = Number(digits);
   try {
     checkIssue(number);
+    if (!configuredGithub(repository, hosts)) return undefined;
     return { key: parseGitUrl(repository).key, number };
   } catch {
     return undefined;

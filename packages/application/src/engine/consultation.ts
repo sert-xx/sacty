@@ -1,3 +1,5 @@
+import { reviewInput, reviewPatch } from '@sacty/domain/reviews/assessment';
+import { reviewPacket } from '../reviews/round.js';
 import type { Instructions } from '@sacty/contracts/job';
 import type { Task } from '@sacty/contracts/task';
 import { supportsEnvironment } from '@sacty/domain/job';
@@ -40,6 +42,13 @@ export async function consultationInput(
     source_paths: task.source_paths,
     can_split: orchestrated(task),
   };
+  if (task.external_review) {
+    const packet = await reviewPacket(deps.tasks, task);
+    input.inspect_pull = reviewInput(task.external_review, packet);
+    input.patch = reviewPatch(packet.files);
+    delete input.target_pending;
+    delete input.can_split;
+  }
   return { input, sources };
 }
 

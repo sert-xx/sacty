@@ -21,6 +21,8 @@ export type Factory = (config: BackendConfig) => Promise<Backend>;
 
 /** The draft that a revised version continues, as it was last published. */
 export interface PreviousPublication {
+  /** Existing PR handover only. The previous head is also the patch base. */
+  append?: { ref: string; comparison: string };
   /** The branch must still hold exactly this commit. The revision becomes its child. */
   head: string;
   /** The number of the pull request in the repository of the publication. */

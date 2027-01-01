@@ -1,3 +1,4 @@
+import { githubTrust } from '@sacty/system/github-trust';
 import { maxResponse } from '@sacty/contracts/job';
 import { ProcessError, run } from '@sacty/system/process';
 
@@ -51,14 +52,20 @@ const inherited: Record<Program, readonly string[]> = {
 };
 
 /** Only the listed variables reach a program. The others may hold secrets. */
-function environment(program: Program): NodeJS.ProcessEnv {
+function environment(program: Program, args: readonly string[]): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const name of inherited[program]) {
     const value = process.env[name];
     if (value !== undefined) env[name] = value;
   }
   if (program === 'gh') {
-    return { ...env, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' };
+    const at = args.indexOf('--hostname'),
+      host = at < 0 ? 'github.com' : args[at + 1];
+    if (host !== 'github.com') {
+      delete env.GH_TOKEN;
+      delete env.GITHUB_TOKEN;
+    }
+    return { ...env, ...githubTrust(host), GH_HOST: host, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' };
   }
   // The diagnostics are matched in English.
   return { ...env, LC_ALL: 'C', LANG: 'C' };
@@ -67,7 +74,7 @@ function environment(program: Program): NodeJS.ProcessEnv {
 export const systemRunner: Runner = async (program, args, { input, signal, onStdout } = {}) => {
   try {
     const { stdout, stderr, code } = await run(program, args, {
-      env: environment(program),
+      env: environment(program, args),
       maxBytes: program === 'gh' ? 4096 : maxResponse,
       timeoutMs,
       input,

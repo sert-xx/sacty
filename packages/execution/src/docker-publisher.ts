@@ -2,7 +2,7 @@ import type { Publisher } from '@sacty/contracts/backend';
 
 import { requireOutput, systemRunner } from './cli.js';
 import type { CallOptions, Runner } from './cli.js';
-import { containerId, gitToken, imageId, localDocker, prepareScript } from './credentials.js';
+import { containerId, gitToken, imageId, localDocker, loginScript } from './credentials.js';
 import { ExecutionError } from './errors.js';
 import { encodeMessage, publishedHead, publisherCommand } from './protocol.js';
 
@@ -66,8 +66,8 @@ export function dockerPublisher(image: string, run: Runner = systemRunner): Publ
         ]),
       );
       try {
-        const token = await gitToken(run, signal);
-        await output(['exec', '-i', keeper, 'node', '-e', prepareScript], { input: token });
+        const token = await gitToken(run, signal, publication.github);
+        await output(['exec', '-i', keeper, 'node', '-e', loginScript(publication.github)], { input: token });
         const args = [
           'run',
           ...isolation,

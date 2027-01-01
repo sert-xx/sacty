@@ -1,3 +1,4 @@
+import { settleRepair } from '../reviews/resolution.js';
 import { isStoreError, type StoreError } from '@sacty/contracts/store';
 import type { Pinned, Task } from '@sacty/contracts/task';
 import { runningSettings } from '@sacty/domain/project';
@@ -53,6 +54,7 @@ export async function step(
   try {
     const { task } = await deps.tasks.save(stored, outcome.next, outcome.change);
     if (publishesItself(task)) return 'publish';
+    if (task.external_review && task.state === 'delivered') await settleRepair(deps.tasks, task);
   } catch (error) {
     // A removal adds no more than short records, and what follows it is already decided.
     if (!isStoreError(error, 'too_large') || stored.task.after !== undefined) throw error;

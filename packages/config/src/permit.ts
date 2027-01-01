@@ -1,3 +1,4 @@
+import { configuredGithub } from '@sacty/contracts/github';
 import { maxChecks } from '@sacty/contracts/config';
 import type { Config, Environment, GitAccess } from '@sacty/contracts/config';
 import type { ProjectFault, ProposalPermission, TargetDefinition } from '@sacty/contracts/project';
@@ -74,7 +75,8 @@ export function checkGitAccess({ checkouts = {}, proposals = [], repositories = 
  */
 export function permitProposal(policy: RepositoryPolicy): ProposalPermission {
   const { access, registered } = policy;
-  const { github, key } = parseGitUrl(registered);
+  const { key } = parseGitUrl(registered);
+  const github = configuredGithub(registered, access?.github_hosts);
   if (repositoryPermission(registered, policy) !== 'granted') {
     return forbidden(
       `登録した Git ${registered} の利用が許可されていません。運用者が運用設定の git_access.repositories に URL を追加し、再起動してください`,
@@ -99,7 +101,7 @@ export function permitProposal(policy: RepositoryPolicy): ProposalPermission {
  * enough that everyone can read the repository.
  */
 export function permitTarget({ repository }: TargetDefinition, policy: RepositoryPolicy): TargetPermission {
-  const { github } = parseGitUrl(repository);
+  const github = configuredGithub(repository, policy.access?.github_hosts);
   if (repositoryPermission(repository, policy) !== 'granted') {
     const advice =
       policy.access?.repositories === undefined

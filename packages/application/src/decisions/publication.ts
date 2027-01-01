@@ -1,3 +1,5 @@
+import { digest } from '@sacty/contracts/digest';
+import { evidence } from '../evidence.js';
 import { type EventDraft, isStoreError } from '@sacty/contracts/store';
 import type { Creator, Pinned, PullFeed, PullRequestStatus, Task, Version } from '@sacty/contracts/task';
 import { caption } from '@sacty/domain/behavior';
@@ -143,7 +145,9 @@ export async function publish(
       event.detail = 'PR を確認しましたが、今の状態と先端は未確認です。照合してください';
     }
   }
-  return (await tasks.save(claimed, next, { event, by })).task;
+  const objects =
+    task.published_url === undefined ? [evidence(`pull-owner/${digest(url.toLowerCase())}`, next.id)] : [];
+  return (await tasks.save(claimed, next, { event, by, objects })).task;
 }
 
 /**
@@ -349,7 +353,7 @@ async function confirmReading(
  * in force. The method that was fixed at intake does not replace the permission: the
  * project still has to be registered with the same repository, and its Git permitted.
  */
-async function confirmRelease(
+export async function confirmRelease(
   deps: PublicationDependencies,
   task: Task,
   signal: AbortSignal | undefined,

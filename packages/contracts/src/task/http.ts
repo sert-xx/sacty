@@ -271,6 +271,8 @@ export interface ProjectPreview extends FixedDefinition {
    * and the repository that receives it, as owner/name. Absent without any.
    */
   pr_first?: Record<string, string>;
+  /** Registered Enterprise Server repositories, by target. */
+  enterprise?: Record<string, string>;
   /**
    * The targets whose code is read from a copy that the operator has placed on the
    * host of the service, instead of from their repository. Only their names, never

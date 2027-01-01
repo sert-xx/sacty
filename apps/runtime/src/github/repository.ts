@@ -1,3 +1,7 @@
+import { PublicationError } from '@sacty/contracts/backend';
+import { rejectedAppend } from '@sacty/system/github-append';
+import { githubSite } from '@sacty/contracts/github';
+import { githubTrust } from '@sacty/system/github-trust';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -35,25 +39,28 @@ export const fetchArgs = ['fetch', '--quiet', '--no-tags', '--no-recurse-submodu
 
 const tokenPattern = /^[A-Za-z0-9_.-]{1,4096}$/;
 
-const gitConfig = [
-  'core.hooksPath=/dev/null',
-  // The login is never offered to another host, not even after a redirect.
-  'credential.https://github.com.helper=!gh auth git-credential',
-  'http.followRedirects=false',
-  'protocol.allow=never',
-  'protocol.https.allow=always',
-  // Maintenance could outlive the command and the directory.
-  'maintenance.auto=false',
-  'user.name=Sacty',
-  'user.email=sacty-v2@example.invalid',
-].flatMap((setting) => ['-c', setting]);
+const configFor = (host: string) =>
+  [
+    'core.hooksPath=/dev/null',
+    // The login is never offered to another host, not even after a redirect.
+    `credential.https://${host}.helper=!gh auth git-credential`,
+    'http.followRedirects=false',
+    'protocol.allow=never',
+    'protocol.https.allow=always',
+    // Maintenance could outlive the command and the directory.
+    'maintenance.auto=false',
+    'user.name=Sacty',
+    'user.email=sacty-v2@example.invalid',
+  ].flatMap((setting) => ['-c', setting]);
 
 export function validToken(token: string): boolean {
   return tokenPattern.test(token);
 }
 
-function environment(home: string, token: string): NodeJS.ProcessEnv {
+function environment(home: string, token: string, host: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
+    ...githubTrust(host),
+    GH_HOST: host,
     HOME: home,
     GH_CONFIG_DIR: token === '' ? loginDirectory : home,
     GH_PROMPT_DISABLED: '1',
@@ -65,7 +72,7 @@ function environment(home: string, token: string): NodeJS.ProcessEnv {
     GIT_TERMINAL_PROMPT: '0',
     LC_ALL: 'C',
   };
-  if (token !== '') env.GH_TOKEN = token;
+  if (token !== '') env[host === 'github.com' ? 'GH_TOKEN' : 'GH_ENTERPRISE_TOKEN'] = token;
   for (const name of ['PATH', 'TMPDIR']) {
     const value = process.env[name];
     if (value !== undefined) env[name] = value;
@@ -89,13 +96,23 @@ export async function withRepository<T>(
     await mkdir(home);
     await mkdir(dir);
 
-    const env = environment(home, token);
+    const { host, url } = githubSite(github);
+    const gitConfig = configFor(host);
+    const env = environment(home, token, host);
     const attempt: Repository['attempt'] = (command, args, input) => {
       if (command === 'gh') return run(command, args, { cwd: home, env, input, signal });
       return run(command, [...gitConfig, ...args], { cwd: dir, env, input, signal });
     };
     const call = async (command: 'git' | 'gh', args: readonly string[], input?: string): Promise<string> => {
       const { stdout, code } = await attempt(command, args, input);
+      if (
+        code !== 0 &&
+        command === 'gh' &&
+        args.includes('graphql') &&
+        input &&
+        rejectedAppend(stdout.toString())
+      )
+        throw new PublicationError('refused');
       if (code !== 0) throw new Error(`${command} ${args[0] ?? ''} が失敗しました (${code})`);
       return stdout.toString();
     };
@@ -106,7 +123,7 @@ export async function withRepository<T>(
     };
 
     await git(['init', '--quiet', '--bare', '--template=', '--initial-branch=main']);
-    await git(['remote', 'add', 'origin', `https://github.com/${github}.git`]);
+    await git(['remote', 'add', 'origin', `${url}.git`]);
     return await use({ dir, git, gh, attempt, fetchCommit });
   } finally {
     await rm(root, { recursive: true, force: true });

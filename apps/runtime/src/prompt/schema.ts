@@ -1,3 +1,4 @@
+import { specialties, dispositions, riskLevels } from '@sacty/contracts/reviews';
 import type { InstructionMode, Request } from '@sacty/contracts/job';
 import { counterexample } from '@sacty/contracts/policy';
 
@@ -150,12 +151,20 @@ function choice({ input }: Request): ObjectSchema {
   return object(input.places === undefined ? answer : { places: texts, ...answer });
 }
 
+const analysis = object({
+  summary: text,
+  perspectives: list(object({ name: oneOf(...specialties), reason: text })),
+  observations: list(object({ path: text, line: integer, quote: text, fact: text, impact: text })),
+  decisions: list(object({ id: text, state: oneOf(...dispositions), why: text })),
+  risk: object({ level: oneOf(...riskLevels), impact: text, evidence: text, gaps: texts, check: text }),
+});
+
 function schemaFor(request: Request): ObjectSchema {
   switch (request.stage) {
     case 'choose':
       return choice(request);
     case 'respond':
-      return deliverable(request.input.mode);
+      return request.input.inspect_pull ? analysis : deliverable(request.input.mode);
     case 'plan':
       return brief;
     case 'replan':

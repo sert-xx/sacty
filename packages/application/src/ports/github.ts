@@ -1,3 +1,11 @@
+import type {
+  PullAddress,
+  PullSnapshot,
+  RepositoryHealth,
+  ReviewDelivery,
+  ReviewMessage,
+  PullRevision,
+} from '@sacty/contracts/reviews';
 import type { Publisher } from '@sacty/contracts/backend';
 import type { ProviderName } from '@sacty/contracts/config';
 import type { DecisionRecord } from '@sacty/contracts/policy';
@@ -40,7 +48,30 @@ export interface Release {
   reserved?: readonly string[];
 }
 
+export interface ReviewGateway {
+  append(release: Release, signal?: AbortSignal): Promise<string>;
+  findAppend(release: Release, signal?: AbortSignal): Promise<string | undefined>;
+  diagnose(github: string, signal?: AbortSignal): Promise<RepositoryHealth>;
+  revision(address: PullAddress, signal?: AbortSignal): Promise<PullRevision>;
+  snapshot(
+    address: PullAddress,
+    paths: readonly string[] | undefined,
+    ignore: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<PullSnapshot>;
+  actor(github: string, signal?: AbortSignal): Promise<string>;
+  /** Only COMMENT. No permission to commit, approve or request changes. */
+  comment(address: PullRevision, message: ReviewMessage, signal?: AbortSignal): Promise<void>;
+  findComment(
+    address: PullRevision,
+    message: ReviewMessage,
+    actor: string,
+    signal?: AbortSignal,
+  ): Promise<ReviewDelivery | undefined>;
+}
+
 export interface GitHub {
+  reviews?: ReviewGateway;
   /** Reads an open issue. Its author is not the person who makes the request. */
   issue(repository: string, number: number, signal?: AbortSignal): Promise<Issue>;
   /**

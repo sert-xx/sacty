@@ -21,6 +21,26 @@ export function createRemoteService(client: RemoteClient): Service {
       return client.call(`projects/${segment(project)}/survey${query}`, signal);
     },
 
+    diagnoseRepository: async (project, target, signal) =>
+      client.call(
+        'projects/' + segment(project) + '/github' + (target ? '?target=' + segment(target) : ''),
+        signal,
+      ),
+    reviewPull: async (body, _by, signal) => client.call('reviews', signal, { body }),
+    refreshReview: async (id, revision, _by, signal) =>
+      client.call('tasks/' + segment(id) + '/review-refresh', signal, { body: { revision } }),
+    postReview: async (id, body, _by, signal) =>
+      client.call('tasks/' + segment(id) + '/review-post', signal, { body }),
+    reconcileReview: async (id, revision, _by, signal) =>
+      client.call('tasks/' + segment(id) + '/review-reconcile', signal, { body: { revision } }),
+    repairPull: async (id, body, _by, signal) =>
+      client.call('tasks/' + segment(id) + '/review-repair', signal, { body }),
+    stopReviewPost: async (id, revision) =>
+      client.call('tasks/' + segment(id) + '/review-stop', undefined, { body: { revision } }),
+    collectRepair: async (id, revision, digest) =>
+      client.call('tasks/' + segment(id) + '/repair-patch', undefined, { body: { revision, digest } }),
+    appendRepair: async (id, revision, digest, _by, signal) =>
+      client.call('tasks/' + segment(id) + '/repair-append', signal, { body: { revision, digest } }),
     develop: async (id, request, _by, signal) =>
       client.call(`tasks/${segment(id)}/develop`, signal, { body: request }),
     act: async (id, action, _by, signal) =>

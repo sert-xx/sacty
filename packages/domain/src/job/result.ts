@@ -180,7 +180,7 @@ function checkQuestion(result: Result, implementing: boolean): void {
 
 function checkProblem({ problem, summary = '', changes = {}, checks = [], ...result }: Result): void {
   const { choice, response, brief, opinion, observation, judgment } = result;
-  const outcomes = [choice, response, brief, opinion, observation, judgment];
+  const outcomes = [choice, response, brief, opinion, observation, judgment, result.analysis];
   if (
     outcomes.some((outcome) => outcome !== undefined) ||
     summary !== '' ||
@@ -217,8 +217,9 @@ function checkOutcome(result: Result, stage: Stage): void {
   if ((choice !== undefined) !== (stage === 'choose') || (choice !== undefined && !validChoice(choice))) {
     throw new Error('選択した環境か不足しているものと、短い理由が必要です');
   }
+  if (result.analysis && (result.response || unmet)) throw new Error('PRレビューに別の応答を含められません');
   const outcomes: [Stage, unknown][] = [
-    ['respond', result.response],
+    ['respond', result.analysis ?? result.response],
     ['plan', result.brief],
     ['review', result.opinion],
     ['observe', result.observation],

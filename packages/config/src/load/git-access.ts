@@ -1,3 +1,4 @@
+import { enterpriseHost } from '@sacty/contracts/github';
 import { isAbsolute } from 'node:path';
 
 import type {
@@ -35,6 +36,15 @@ export function resolveGitAccess(access: Readonly<GitAccess>, baseDir: string): 
     repositories,
   } = access;
   const resolved: GitAccess = {};
+  if (access.github_hosts) {
+    const names = access.github_hosts.map((host) => host.toLowerCase());
+    if (!names.every(enterpriseHost) || new Set(names).size !== names.length) {
+      throw new Error(
+        'git_access.github_hosts に GitHub Enterprise Server のホスト名を重複なく指定してください',
+      );
+    }
+    resolved.github_hosts = names;
+  }
   if (repositories !== undefined) {
     // An empty list could mean everything or nothing, so it must be explicit.
     if (repositories.length === 0) {

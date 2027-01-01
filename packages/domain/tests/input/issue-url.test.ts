@@ -43,3 +43,12 @@ test('an address that could mean something else is refused without repeating it'
   }
   assert.throws(() => parseIssueUrl(`${base}/issues/2147483648`), /Issue 番号/);
 });
+
+test('enterprise issues require their own configured host', () => {
+  const url = 'https://git.example.org/team/paper/issues/42';
+  assert.throws(() => parseIssueUrl(url, ['other.example.org']));
+  assert.deepEqual(parseIssueUrl(url, ['git.example.org']), {
+    github: 'git.example.org/team/paper',
+    number: 42,
+  });
+});

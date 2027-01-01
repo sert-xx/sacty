@@ -1,14 +1,14 @@
+import { githubSite, validGithubId } from '@sacty/contracts/github';
 import type { Creator, Issue } from '@sacty/contracts/task';
 import type { Entry } from '@sacty/contracts/worktree';
 import { short } from '@sacty/domain/policy';
 import { inSources, maxFile, validateSourcePaths } from '@sacty/system/worktree';
 
 import { GitHubError } from './error.js';
-import { callApi, fields, items } from './gh.js';
+import { callApi, fields, items, repoRoute } from './gh.js';
 import type { Gh } from './gh.js';
 
 const shaPattern = /^[0-9a-f]{40}$/;
-const repoPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/;
 /** GitHub shows this one account in place of every deleted one. */
 const ghostId = 10137;
 
@@ -22,7 +22,7 @@ export function readSha(value: unknown): string {
 }
 
 export function validRepo(repo: string): boolean {
-  return repoPattern.test(repo) && !repo.includes('..') && !repo.endsWith('/.');
+  return validGithubId(repo);
 }
 
 function requireRepo(repo: string): void {
@@ -41,7 +41,8 @@ export function sameUrl(value: unknown, expected: string): value is string {
  */
 export async function presentName(gh: Gh, repo: string, signal?: AbortSignal): Promise<string | undefined> {
   requireRepo(repo);
-  const args = ['api', '--hostname', 'github.com', `repos/${repo}`, '--include', '--jq', '.full_name'];
+  const { host, path } = repoRoute(repo);
+  const args = ['api', '--hostname', host, path, '--include', '--jq', '.full_name'];
   let output: string;
   try {
     output = await gh(args, { signal });
@@ -51,8 +52,9 @@ export async function presentName(gh: Gh, repo: string, signal?: AbortSignal): P
   }
   // The headers come first. Without them, a missing repository looks like a lost connection.
   const name = output.trimEnd().split('\n').at(-1) ?? '';
+  if (name.includes('/') && name.split('/').length !== 2) throw new GitHubError('unavailable');
   requireRepo(name);
-  return name;
+  return host === 'github.com' ? name : host + '/' + name;
 }
 
 /** The login can be changed and reused by someone else. Only the number is stable. */
@@ -68,11 +70,11 @@ function issueAuthor(user: unknown): Creator | undefined {
 export async function readIssue(gh: Gh, repo: string, number: number, signal?: AbortSignal): Promise<Issue> {
   requireRepo(repo);
   if (!Number.isSafeInteger(number) || number < 1) throw new GitHubError('issue');
-  const issue = fields(await callApi(gh, `repos/${repo}/issues/${number}`, signal));
+  const issue = fields(await callApi(gh, repoRoute(repo, `/issues/${number}`), signal));
   const { title, body, html_url: url, state, pull_request: pull, user } = issue;
   // The API also returns a pull request as an issue.
   const isPull = pull !== undefined && pull !== null;
-  const expected = `https://github.com/${repo}/issues/${number}`;
+  const expected = `${githubSite(repo).url}/issues/${number}`;
   if (isPull || issue.number !== number || state !== 'open' || !sameUrl(url, expected)) {
     throw new GitHubError('issue');
   }
@@ -91,7 +93,7 @@ export async function findBranch(
   signal?: AbortSignal,
 ): Promise<string | undefined> {
   // Unlike a missing branch, a failed request must not look like an empty result.
-  const path = `repos/${repo}/git/matching-refs/heads/${encodeURIComponent(branch)}`;
+  const path = repoRoute(repo, `/git/matching-refs/heads/${encodeURIComponent(branch)}`);
   const found = items(await callApi(gh, path, signal)).find(({ ref }) => ref === `refs/heads/${branch}`);
   return found === undefined ? undefined : readSha(fields(found.object).sha);
 }
@@ -115,7 +117,7 @@ export interface Commit {
 }
 
 export async function readCommit(gh: Gh, repo: string, sha: string, signal?: AbortSignal): Promise<Commit> {
-  const commit = fields(await callApi(gh, `repos/${repo}/git/commits/${sha}`, signal));
+  const commit = fields(await callApi(gh, repoRoute(repo, `/git/commits/${sha}`), signal));
   if (commit.sha !== sha) throw new GitHubError('unavailable');
   return {
     tree: readSha(fields(commit.tree).sha),
@@ -158,7 +160,7 @@ export async function readTree(
   signal: AbortSignal | undefined,
 ): Promise<{ items: Fields[]; truncated: boolean }> {
   const query = recursive ? '?recursive=1' : '';
-  const listing = fields(await callApi(gh, `repos/${repo}/git/trees/${tree}${query}`, signal));
+  const listing = fields(await callApi(gh, repoRoute(repo, `/git/trees/${tree}${query}`), signal));
   const { sha, truncated } = listing;
   if (sha !== tree || typeof truncated !== 'boolean') throw new GitHubError('unavailable');
   return { items: items(listing.tree), truncated };
@@ -211,7 +213,7 @@ export async function readFile(gh: Gh, repo: string, entry: Entry, signal?: Abor
   if (!inSources(entry.path) || !validSize(entry.size) || entry.size > maxFile) {
     throw new GitHubError('unavailable');
   }
-  const blob = fields(await callApi(gh, `repos/${repo}/git/blobs/${oid}`, signal));
+  const blob = fields(await callApi(gh, repoRoute(repo, `/git/blobs/${oid}`), signal));
   if (blob.sha !== oid || blob.encoding !== 'base64' || typeof blob.content !== 'string') {
     throw new GitHubError('unavailable');
   }

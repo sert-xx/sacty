@@ -4,7 +4,7 @@ v1.31.0 の画面でエクスポートしたプロジェクトから、v2 の定
 
 `convert-v1` は、標準入力で渡したファイルだけを読みます。保存、登録、Git や遠隔のサービスへの接続はしません。v1.31.0 の設定、保存先、DB も開きません。
 
-**GitHub Enterprise Server など、github.com 以外のコードを対象にしている場合は、先に確かめてください。** v2 では、運用者が手元に複製を用意して[割り当てる](git-project.md#コードを対象に加える)必要があり、ドラフト PR は作れません。
+**GitHub Enterprise Server を使う場合は、[ホスト単位の許可、認証と CA](pr-review.md#github-enterprise-server)を確認します。** 模擬 API での検証段階です。ほかの Git サーバーには[手元の複製](git-project.md#コードを対象に加える)を割り当て、パッチで受け取ります。
 
 ## 手順
 

@@ -1,3 +1,6 @@
+import { appendOnGitHub } from '@sacty/system/github-append';
+import { stagedFiles } from './append.js';
+import { githubSite } from '@sacty/contracts/github';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { type PreviousPublication, type Publication, PublicationError } from '@sacty/contracts/backend';
@@ -58,6 +61,14 @@ async function publishFrom(repository: Repository, publication: Publication, tra
   await repository.fetchCommit(publication.base);
   const tree = await applyPatch(repository, publication);
   const { previous } = publication;
+  if (previous?.append) {
+    const { ref } = previous.append;
+    if ((await repository.git(['check-ref-format', '--branch', ref])).trim() !== ref)
+      throw new PublicationError('unwritten');
+    return appendOnGitHub(repository.gh, publication, await stagedFiles(repository, publication.base), () => {
+      trace.visible = true;
+    });
+  }
   if (previous !== undefined) return updateDraft(repository, publication, previous, tree, trace);
 
   const name = headBranch(publication);
@@ -121,8 +132,15 @@ async function requireTarget({ git, gh }: Repository, { github, branch }: Public
   const checked = await git(['check-ref-format', '--branch', branch]);
   if (checked.trim() !== branch) throw new Error('基準ブランチの名前が不正です');
   // A renamed or transferred repository answers with its new name.
-  const name = await gh(['api', '--hostname', 'github.com', `repos/${github}`, '--jq', '.full_name']);
-  if (name.trim().toLowerCase() !== github.toLowerCase()) {
+  const name = await gh([
+    'api',
+    '--hostname',
+    githubSite(github).host,
+    `repos/${githubSite(github).name}`,
+    '--jq',
+    '.full_name',
+  ]);
+  if (name.trim().toLowerCase() !== githubSite(github).name.toLowerCase()) {
     throw new Error('公開先のリポジトリが設定と一致しません');
   }
 }
@@ -272,7 +290,13 @@ async function ensurePull(repository: Repository, publication: Publication, trac
   const payload = { title, body, head: headBranch(publication), base: branch, draft: true };
   // Only with the headers can a refusal of GitHub be told from a lost answer.
   const post = ['--include', '--method', 'POST', '--input', '-'];
-  const create = ['api', '--hostname', 'github.com', `repos/${github}/pulls`, ...post];
+  const create = [
+    'api',
+    '--hostname',
+    githubSite(github).host,
+    `repos/${githubSite(github).name}/pulls`,
+    ...post,
+  ];
   trace.visible = true;
   const { stdout, code } = await repository.attempt('gh', create, JSON.stringify(payload));
   if (code === 0) return;

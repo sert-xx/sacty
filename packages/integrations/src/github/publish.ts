@@ -1,3 +1,5 @@
+import { githubSite } from '@sacty/contracts/github';
+import { endpoint, repoRoute } from './gh.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { PublicationError } from '@sacty/contracts/backend';
@@ -69,6 +71,7 @@ interface Trace {
  * pull request was merged with exactly the version before this revision.
  */
 export async function publishDraft(gh: Gh, release: Release, signal?: AbortSignal): Promise<string> {
+  if (release.task.repair_pull || release.task.external_review) throw new GitHubError('target');
   const publication = createPublication(release);
   const { task, project, publisher } = release;
   // This process never writes to Git in place of a missing publisher.
@@ -254,7 +257,9 @@ async function moveBranch(
   const update = { name, beforeOid: previous.head, afterOid: commit, force: false };
   const input = { repositoryId, refUpdates: [update] };
   const payload = { query: moveMutation, variables: { input } };
-  const refused = await attempt(trace, () => createVisible(gh, 'graphql', payload, signal));
+  const refused = await attempt(trace, () =>
+    createVisible(gh, endpoint(publication.github, 'graphql'), payload, signal),
+  );
   return refused ? 'refused' : 'unavailable';
 }
 
@@ -325,7 +330,7 @@ async function findEarlier(gh: Gh, publication: Publication, signal?: AbortSigna
  * login does not find cannot be the destination, which it has just read. Without
  * an answer, nothing is known, so nothing is created.
  */
-async function requireUnreserved(
+export async function requireUnreserved(
   gh: Gh,
   { github }: Publication,
   reserved: readonly string[] = [],
@@ -334,6 +339,7 @@ async function requireUnreserved(
   const isDestination = (name: string | undefined): boolean => name?.toLowerCase() === github.toLowerCase();
   if (reserved.some(isDestination)) throw new GitHubError('settings');
   for (const name of reserved) {
+    if (githubSite(name).host !== githubSite(github).host) continue;
     if (isDestination(await presentName(gh, name, signal))) throw new GitHubError('settings');
   }
 }
@@ -546,7 +552,7 @@ async function createObject(
   payload: object,
   signal?: AbortSignal,
 ): Promise<string> {
-  return readSha(fields(await callApi(gh, `repos/${github}/git/${kind}`, signal, payload)).sha);
+  return readSha(fields(await callApi(gh, repoRoute(github, `/git/${kind}`), signal, payload)).sha);
 }
 
 /** Applies the change to the approved base, without a checkout. The same change always has the same tree. */
@@ -582,7 +588,7 @@ async function createBranch(
     await requireBase(gh, publication, signal);
     // This fails if the branch exists by now. It never moves a branch.
     const ref = { ref: `refs/heads/${name}`, sha: commit };
-    const refused = await attempt(trace, () => createVisible(gh, `repos/${github}/git/refs`, ref, signal));
+    const refused = await attempt(trace, () => createVisible(gh, repoRoute(github, `/git/refs`), ref, signal));
     head = await findBranch(gh, github, name, signal);
     if (head === undefined) throw new GitHubError(refused ? 'refused' : 'unavailable');
   }
@@ -630,7 +636,7 @@ function textContent(data: Buffer): string | undefined {
 function createPull(gh: Gh, publication: Publication, signal?: AbortSignal): Promise<void> {
   const { github, branch, title, body } = publication;
   const payload = { title, body, head: headBranch(publication), base: branch, draft: true };
-  return createVisible(gh, `repos/${github}/pulls`, payload, signal);
+  return createVisible(gh, repoRoute(github, `/pulls`), payload, signal);
 }
 
 const pullFields = [
@@ -679,11 +685,7 @@ async function findPull(
   const [pull] = pulls;
   if (pull === undefined) return undefined;
   const { url, number } = pull;
-  if (
-    typeof number !== 'number' ||
-    number < 1 ||
-    !sameUrl(url, `https://github.com/${github}/pull/${number}`)
-  ) {
+  if (typeof number !== 'number' || number < 1 || !sameUrl(url, `${githubSite(github).url}/pull/${number}`)) {
     throw new GitHubError('collision');
   }
   const intact = pull.baseRefName === branch && accepts(pull);

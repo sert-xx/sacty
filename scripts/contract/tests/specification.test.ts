@@ -85,7 +85,15 @@ test('今の仕様書の版で加わった項目と、切り替えるときの�
   const [, rest = ''] = read('docs/manager.md').split(`\n### 仕様書 ${release} の変更\n`);
   const [section = ''] = rest.split(/^#{2,3} /m);
   const protocol = `X-Kouba-Protocol: ${protocolVersion}`;
-  for (const text of ['`request.input.pull_review`', `\`${protocol}\``, '`400 invalid`', '「未完了」']) {
+  for (const text of [
+    '`request.input.inspect_pull`',
+    '`result.analysis`',
+    '`previous.append`',
+    '`request.input.pull_review`',
+    `\`${protocol}\``,
+    '`400 invalid`',
+    '「未完了」',
+  ]) {
     assert.ok(section.includes(text), `${release}: ${text}`);
   }
 });

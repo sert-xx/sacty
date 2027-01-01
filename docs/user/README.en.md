@@ -1,6 +1,6 @@
 # Getting started
 
-[日本語](README.md)
+[日本語](README.md) · [Review or repair another author's PR](../pr-review.en.md)
 
 With Sacty, you describe research or development work in writing, AI carries it out, and you check and receive the result. This guide covers submitting a task in the browser, sending it back for changes, and receiving the result.
 

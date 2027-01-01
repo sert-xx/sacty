@@ -64,6 +64,13 @@ export const usage = `Sacty  調査・企画・開発を依頼し、成果を受
   artifact ID@版           指定した成果と元の依頼・根拠
   sharing ID@版 -rev N -mode stop|resume    指定した版の引き継ぎを停止・再開
   redirect ID -rev N [-mode 種類] [-note 補足]    相談の種類や前提を訂正（種類の既定は ask）
+  github-check -project NAME [-target NAME]    GitHub の接続診断（書き込みなし）
+  review-pr -project NAME -url PR_URL [-target NAME] [-backend NAME]
+  review-refresh ID -rev N         現在の版・議論と照合して再レビュー
+  review-post ID -rev N -select ID,ID|none [-omit 見送り理由]
+  review-reconcile ID -rev N       投稿を再送せずに照合
+  review-repair ID -rev N -select ID,ID     選んだ指摘を別依頼で修正
+  repair-append ID -rev N -digest SHA256    差分を確認して同じ PR に追記、応答不明なら照合だけ
   page-preview ID -target 名前    公開先、外部に送る本文と照合用の値を表示
   page-publish ID -rev N -target 名前 -preview 照合値    確認した本文を反映
   page-reconcile ID -rev N [-page-id ID]    再送せず反映結果を照合

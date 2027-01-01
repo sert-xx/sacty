@@ -1,5 +1,5 @@
 import type { ProjectReading, ProjectRefusal, ProjectRequest, ResolvedProject } from '@sacty/application/ports';
-import { parseGitUrl } from '@sacty/config/git-url';
+import { configuredGithub } from '@sacty/contracts/github';
 import { validBranch } from '@sacty/config/load/location';
 import { resolveProject } from '@sacty/config/load/project';
 import { matchEnvironments, permitTarget } from '@sacty/config/permit';
@@ -44,11 +44,13 @@ export function judgeTargets({
   policy,
 }: OpenedProject): Required<
   Pick<ProjectReading, 'faults' | 'read_only' | 'environments' | 'github' | 'fetched' | 'local'>
-> {
+> &
+  Pick<ProjectReading, 'inspect_only'> {
   const faults = { ...definition.faults };
   const read_only: Record<string, ProjectFault> = {};
   const environments: Record<string, string[]> = {};
   const github: Record<string, string> = {};
+  const inspect_only: Record<string, string> = {};
   const fetched: string[] = [];
   const local: string[] = [];
   for (const [name, target] of Object.entries(definition.targets)) {
@@ -65,13 +67,22 @@ export function judgeTargets({
     else if (matched.fault !== undefined) read_only[name] = matched.fault;
     else {
       environments[name] = matched.environments;
-      // The same name as in `resolveTarget`, because the permission compares it exactly.
-      const repository = parseGitUrl(target.repository).github;
-      if (repository !== undefined) github[name] = repository;
       if (checkout === undefined) fetched.push(name);
     }
+    if (fault === undefined) {
+      const repository = configuredGithub(target.repository, config.git_access?.github_hosts);
+      if (repository !== undefined) (Object.hasOwn(read_only, name) ? inspect_only : github)[name] = repository;
+    }
   }
-  return { faults, read_only, environments, github, fetched, local };
+  return {
+    faults,
+    read_only,
+    environments,
+    github,
+    fetched,
+    local,
+    ...(Object.keys(inspect_only).length && { inspect_only }),
+  };
 }
 
 /** Decides what a request works on, in the form of a project in the settings. */
@@ -80,7 +91,7 @@ export async function resolveTarget(
   request: ProjectRequest,
 ): Promise<ResolvedTarget | ProjectRefusal> {
   const { config, definition, policy } = opened;
-  const choice = chooseTarget(definition, request);
+  const choice = chooseTarget(definition, request, config.git_access?.github_hosts);
   if (choice.fault !== undefined) return { fault: choice.fault };
   const { issue, target: name } = choice;
   if (name === undefined) return { project: resolveProject({ source: 'notes' }, config.defaults, '') };
@@ -109,7 +120,7 @@ export async function resolveTarget(
     source: checkout === undefined ? 'github' : 'local',
     path: checkout,
     branch: version.branch,
-    github: parseGitUrl(target.repository).github,
+    github: configuredGithub(target.repository, config.git_access?.github_hosts),
     ...granted?.options,
     source_paths: target.source_paths,
     allowed_paths: target.allowed_paths,

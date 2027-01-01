@@ -1,8 +1,9 @@
+import { githubSite } from '@sacty/contracts/github';
 import type { Publication } from '@sacty/contracts/backend';
 import type { PullRequestStatus } from '@sacty/contracts/task';
 
 import { GitHubError } from './error.js';
-import { callApi, fields } from './gh.js';
+import { callApi, fields, repoRoute } from './gh.js';
 import type { Gh } from './gh.js';
 import { readSha, sameUrl } from './repository.js';
 
@@ -12,7 +13,7 @@ export function headBranch({ id, issue }: Pick<Publication, 'id' | 'issue'>): st
 }
 
 export function pullUrl(github: string, number: number): string {
-  return `https://github.com/${github}/pull/${number}`;
+  return `${githubSite(github).url}/pull/${number}`;
 }
 
 /** Rejects anything but the address of a pull request in this repository. */
@@ -44,7 +45,7 @@ export async function readPull(
 ): Promise<Pull> {
   const { github, branch } = target;
   const url = pullUrl(github, number);
-  const pull = fields(await callApi(gh, `repos/${github}/pulls/${number}`, signal));
+  const pull = fields(await callApi(gh, repoRoute(github, `/pulls/${number}`), signal));
   if (pull.number !== number || typeof pull.html_url !== 'string') throw new GitHubError('unavailable');
   // GitHub leads a former name to the renamed or transferred repository.
   if (!sameUrl(pull.html_url, url)) throw new GitHubError('renamed', url);
@@ -59,7 +60,7 @@ export async function readPull(
       from.ref === headBranch(target) &&
       // Anyone can use the same branch name in a fork. The fork is null after it was deleted.
       from.repo !== null &&
-      sameUrl(fields(from.repo).html_url, `https://github.com/${github}`),
+      sameUrl(fields(from.repo).html_url, githubSite(github).url),
     repository: into.repo,
   };
 }

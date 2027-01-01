@@ -22,6 +22,8 @@ export interface TargetAccess {
   environments?: Record<string, string[]>;
   /** The repository of each of these targets that is on GitHub, as owner/name. */
   github?: Record<string, string>;
+  /** Additional repositories allowed only for diff-based inspection. Never a publication destination. */
+  inspect_only?: Record<string, string>;
   /** Those of them without a local copy. Their environment has to fetch the code by itself. */
   fetched?: string[];
   /** Every usable target with a local copy, also one that can only be read. Never the path. */

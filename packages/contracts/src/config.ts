@@ -58,6 +58,8 @@ export interface Database {
  * before any connection. Never return it from an API.
  */
 export interface GitAccess {
+  /** DNS names of GitHub Enterprise Server installations. Permissions still come from repositories. */
+  github_hosts?: string[];
   /**
    * URLs of repositories. One that ends with a slash permits everything below it.
    * If omitted, a registration only permits its own repository, and guidance on

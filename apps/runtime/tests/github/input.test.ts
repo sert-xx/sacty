@@ -97,3 +97,21 @@ test('a login is accepted from the input or from a read-only mount in memory', (
   assert.throws(() => checkLogin(table(prepared.replace('/auth ro', '/auth rw')), ''));
   assert.throws(() => checkLogin(table(prepared.replace('- tmpfs', '- ext4')), ''));
 });
+
+test('an append is an exact working branch contract and cannot be downgraded to a draft', () => {
+  const append = { ref: 'author/fix', comparison: 'd'.repeat(40) };
+  const previous = { head: publication.base, number: 7, append };
+  const input = { ...publication, github: 'code.example.org/test/example', previous };
+  assert.deepEqual(parseInput(encode(input)).publication, input);
+  for (const broken of [
+    { ...previous, head: 'd'.repeat(40) },
+    ...[
+      { ...append, force: true },
+      { ref: 'other' },
+      null,
+      { ...append, ref: publication.branch },
+      { ...append, comparison: 'x' },
+    ].map((value) => ({ ...previous, append: value })),
+  ])
+    assert.throws(() => parseInput(encode({ ...input, previous: broken })));
+});

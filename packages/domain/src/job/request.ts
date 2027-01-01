@@ -225,7 +225,7 @@ function checkConsultation({ stage, files, input }: Request): void {
   if (input.target_pending && (!notes || (mode !== 'ask' && mode !== 'plan')))
     throw new Error('対象の選択待ちはコードのない相談だけに指定できます');
   if (stage !== 'respond') {
-    if (mode !== undefined || notes) throw new Error('相談専用の入力です');
+    if (mode !== undefined || notes || input.inspect_pull !== undefined) throw new Error('相談専用の入力です');
     return;
   }
   validateSourcePaths(input.source_paths);
@@ -234,9 +234,14 @@ function checkConsultation({ stage, files, input }: Request): void {
     throw new Error('相談の資料が指定された範囲を超えています');
   }
   const { amendments = [], evidence = [], patch = '', allowed_paths: allowed = [] } = input;
+  if (input.inspect_pull && (mode !== 'ask' || !input.inspect_pull.context.trim()))
+    throw new Error('PRの調査入力が不正です');
   const consulting = mode !== undefined && (questionMode(mode) || mode === 'plan');
   const changing =
-    amendments.length > 0 || input.approved_brief !== undefined || patch !== '' || evidence.length > 0;
+    amendments.length > 0 ||
+    input.approved_brief !== undefined ||
+    (patch !== '' && !input.inspect_pull) ||
+    evidence.length > 0;
   if (!consulting || changing || (notes && (names.length > 0 || allowed.length > 0))) {
     throw new Error('相談の対象が不正です');
   }

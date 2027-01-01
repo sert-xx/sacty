@@ -1,3 +1,4 @@
+import { currentRisk, riskText } from '@sacty/domain/reviews/risk';
 import type { Check } from '@sacty/contracts/job';
 import { ControllerReport } from '@sacty/contracts/policy';
 import type { DecisionRecord, Response } from '@sacty/contracts/policy';
@@ -80,6 +81,8 @@ export function pullRequestBody(task: Task, candidate: Candidate, ruling: Ruling
   const criteria = applyAmendments(amendments, task.brief?.criteria ?? input.criteria ?? []);
   parts.push(...list(criteria.map(plain)));
   parts.push('## 検証コマンド', ...checkLines(task.checks ?? [], task.id));
+  const risk = currentRisk(task, candidate);
+  if (risk) parts.push('## 影響と未確認範囲', ...riskText(risk).split('\n').map(plain));
   parts.push(`## ${reviewLabel(task)}`);
   if (ruling !== undefined) parts.push(...rulingLines(ruling, task.id));
   else {

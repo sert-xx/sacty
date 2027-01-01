@@ -6,7 +6,8 @@ import type {
 } from '@sacty/application/ports';
 import { definitionDigest, readDefinition } from '@sacty/config/definition';
 import type { DefinitionContents } from '@sacty/config/definition';
-import { parseGitUrl } from '@sacty/config/git-url';
+import { configuredGithub } from '@sacty/contracts/github';
+import { hostedApi } from './contextgit/api.js';
 import { permitProposal } from '@sacty/config/permit';
 import { definitionFiles } from '@sacty/contracts/project';
 import type { DefinitionFile } from '@sacty/contracts/project-edit';
@@ -47,7 +48,8 @@ type JudgedVersion = CurrentVersion & {
  * The definitions in the registered repositories. Git is read like for a request,
  * with what the operator permits for it. GitHub is only asked about pull requests.
  */
-export function createDefinitions(options: ProjectOptions, api: GitHubApi = systemApi): Definitions {
+export function createDefinitions(options: ProjectOptions, connection: GitHubApi = systemApi): Definitions {
+  const api = hostedApi(connection);
   /** Outside of `read` and `prepare`, there is no one to explain a fault to but the caller. */
   async function latest(source: RegisteredSource, signal?: AbortSignal): Promise<CurrentVersion> {
     const current = await withRegistered(options, source, signal, readCurrent);
@@ -122,7 +124,7 @@ export function createDefinitions(options: ProjectOptions, api: GitHubApi = syst
     },
 
     async find(source, edit, reference, signal) {
-      const { github: repository } = parseGitUrl(source.url);
+      const repository = configuredGithub(source.url, policyOf(source, options.shared).access?.github_hosts);
       // No other host can have received a proposal.
       if (repository === undefined) return undefined;
       const { branch: target, version } = await latest(source, signal);

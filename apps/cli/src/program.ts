@@ -1,3 +1,4 @@
+import { reviewCommands } from './extra/reviews.js';
 import { type OperatorService, resolvePaths, type StartOptions } from '@sacty/bootstrap/start';
 import { ActionKind, type Catalog, type Creator } from '@sacty/contracts/task';
 
@@ -74,6 +75,7 @@ const extraCommands: ReadonlySet<string> = new Set([
   'feedback',
   'learn',
   'develop',
+  ...reviewCommands.keys(),
   'knowledge',
   'context-edit',
   'page-preview',
@@ -100,6 +102,7 @@ const remoteCommands: ReadonlySet<string> = new Set([
   'feedback',
   'learn',
   'develop',
+  ...reviewCommands.keys(),
   'knowledge',
   'context-edit',
   'sharing',

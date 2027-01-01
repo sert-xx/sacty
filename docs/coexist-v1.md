@@ -146,7 +146,7 @@ docker image inspect --format '{{.Id}}' sacty-base:v2
 | Issue、PR、チケットの自動の取り込みとスケジュールタスク | 人が依頼する。v2 が作った PR だけは[自動でレビュー](guide.md#pr-を作った後の自動レビュー)する | 人が始めるのでは間に合わない |
 | Gateway、MCP、外部 PF の API | 使わない。[人が調べて答える](git-project.md#以前の連携が必要なとき) | 毎回、自動の照会が必要 |
 | 共用の Compose、実行に合わせたイメージの構築 | 使わない。依存を入れたイメージを[先に用意する](environments.md#作業イメージを事前に用意する) | テストに Compose のサービスが必要 |
-| GitHub Enterprise Server の PR | [パッチまで](git-project.md#コードを対象に加える) | PR の作成まで任せたい |
+| GitHub Enterprise Server の PR | [ホスト別に設定](pr-review.md#github-enterprise-server)し、対象版で実機確認する | 実機で確認済みのバージョンが必要 |
 | Slack の通知、マージ後の監視 | ない | 通知か監視を前提に運用している |
 
 ## v2 を止めて v1.31.0 に戻す

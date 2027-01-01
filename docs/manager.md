@@ -32,6 +32,12 @@
 2. 旧版の CLI・サービス、設定とワーカーのイメージをダイジェストで保管します。旧サービスを停止して DB をバックアップし、制御側、Manager、Runtime・ワーカー、遠隔 CLI の版をそろえます。Manager を先に、`serve` か `work` を後に起動してから、新規受付を再開します。
 3. **「実行先の応答が契約に一致しません」で止まったら**、送信済みの処理と残っているリソースを先に照合します。必要なら旧版一式と更新直前のバックアップを隔離した環境に復元して調べます。新旧のサービスを同じ DB に同時接続しません。新環境でやり直す場合は、基準コミットと元の要求・訂正を確認したうえで新しい依頼として全検証を行います。過去の DB のイメージ参照や判断記録は書き換えません。
 
+### 仕様書 2.4.0 の変更
+
+他者 PR の差分レビューに `request.input.inspect_pull` と `result.analysis`、確認済み差分の追記に `previous.append` を追加しました。GitHub の識別子は明示したホストを含められます。既存の `request.input.pull_review` は自作 PR の見直し専用です。
+
+`X-Kouba-Protocol: 2` は変わりません。独自実装はホスト、先端、対象ブランチ、観測結果を欠落なく渡してください。未対応時は `400 invalid` を返します。観測できなかったレビューは「未完了」とし、新しい PR や別の書き込みに変換しません。統括より先に Manager と Runtime の対応を確認してください。
+
 ### 仕様書 2.3.0 の変更
 
 `submit` の要求に、任意の `request.input.pull_review` を加えました。公開した版の[自動レビュー](guide.md#pr-を作った後の自動レビュー)で、GitHub の CI の状態とコメントを担当に渡す項目です。`X-Kouba-Protocol: 2` と `request.version: 1` は変わらないので、通信の版では対応の有無を見分けられません。
@@ -78,7 +84,7 @@ node examples/manager/local.mjs .local/agent-manager/api.sock sacty-v2-demo:dev
 | Kubernetes | `kubectl` と、設定に明記した `kube_context`、専用の `namespace`。[権限と通信制限](runtime.md#kubernetes-の準備)を先に適用します。`-health-port 4783` を付けると、操作できない別ポートで `GET /readyz` にだけ 204 を返します |
 | GitHub | github.com にログイン済みの `gh`、または `GH_TOKEN`。取得には対象リポジトリの読み取り、公開には Contents と Pull requests の書き込みが必要です。ワーカーには github.com への通信と、`git` と `gh` の入ったイメージが必要です |
 
-標準のワーカーイメージ（`make image`）には `git` と `gh` が入っています。デモ用のイメージには入っていません。GitHub Enterprise Server には対応していません。
+標準のワーカーイメージ（`make image`）には `git` と `gh` が入っています。デモ用のイメージには入っていません。[GitHub Enterprise Server の接続](pr-review.md#github-enterprise-server)は模擬検証段階です。Manager は `host/owner/repo` を別のリポジトリとして扱い、ホスト名を落としてはいけません。`previous.append` は既存 PR への追記専用です。対応しない場合は `400 invalid` とし、新規 PR 作成や通常の更新として処理しません。
 
 ### 使える GitHub のリポジトリ
 

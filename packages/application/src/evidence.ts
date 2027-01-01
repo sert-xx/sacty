@@ -24,6 +24,8 @@ import type { Delta, Files } from '@sacty/contracts/worktree';
  * task keeps its digest, so that a replaced original is noticed.
  */
 export interface Evidence {
+  [owner: `pull-owner/${string}`]: string;
+  [snapshot: `external-review/${string}`]: import('@sacty/contracts/reviews').PullSnapshot;
   /** The settings fixed at intake, and those that replaced them, by task revision. */
   pin: Pinned;
   [pin: `pin/${number}`]: Pinned;

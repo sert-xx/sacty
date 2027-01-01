@@ -1,3 +1,4 @@
+import { reviewRoutes } from './reviews.js';
 import type { ConsoleService, Service } from '@sacty/application/service';
 
 import {
@@ -36,6 +37,7 @@ const maxDefinition = 2 * maxDocument;
 export function createRoutes(service: ConsoleService, manage: boolean): Routes {
   const checks = trackChecks(service);
   return {
+    ...reviewRoutes(service),
     'GET /api/me': async ({ creator }) => json(200, creator),
     'GET /api/catalog': async ({ signal }) => {
       const { config, git } = await service.current(signal);

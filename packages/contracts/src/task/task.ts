@@ -71,6 +71,10 @@ export interface Act {
  * Times are in milliseconds since the Unix epoch.
  */
 export interface Task {
+  /** A review of someone else's PR never authorizes an implementation or an approval. */
+  external_review?: import('../reviews.js').ExternalReview;
+  repair_pull?: import('../reviews.js').RepairLink;
+  change_risk?: import('../reviews.js').ChangeRisk & { id: string; digest: string; seal?: string };
   id: string;
   revision: number;
   created: number;

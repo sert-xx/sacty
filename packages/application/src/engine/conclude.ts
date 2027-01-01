@@ -1,3 +1,5 @@
+import { assessChange } from '@sacty/domain/reviews/risk';
+import { currentVersion } from '../versions.js';
 import type { EventDraft, Object as StoredObject } from '@sacty/contracts/store';
 import type { Pinned, Task, TrialStatus } from '@sacty/contracts/task';
 import { changeChecks } from '@sacty/domain/project';
@@ -62,6 +64,18 @@ export async function concludeTrial(
 ): Promise<Transition> {
   if (next.candidate === undefined || next.stage === 'implement' || (next.checks ?? []).length === 0) {
     return finish(next, after, event, [record]);
+  }
+  if (after === 'ready') {
+    const gaps = [...(next.check_notes ?? [])];
+    if (next.checks?.some((check) => check.exit !== 0)) gaps.push('検証が不成功です');
+    if (next.demo) gaps.push('デモのため AI 判定は模擬です');
+    const version = await currentVersion(deps, next);
+    next.change_risk = {
+      id: next.candidate.id,
+      digest: next.candidate.digest,
+      seal: next.check_seal,
+      ...assessChange(next.candidate.paths, version.patch, gaps),
+    };
   }
   const outcome = after === 'ready' ? event.detail : (next.repair ?? '');
   const trial = await addTrial(

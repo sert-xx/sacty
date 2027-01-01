@@ -46,17 +46,27 @@ export function parseInput(data: Uint8Array): PublishInput {
     ...(previous !== undefined && { previous: parsePrevious(previous) }),
   };
   const { id, github, base, patch } = publication;
+  if (
+    publication.previous?.append &&
+    (publication.previous.head !== base || publication.previous.append.ref === publication.branch)
+  )
+    throw invalid();
   if (!validId(id) || Buffer.byteLength(patch) > maxPatch) throw invalid();
   validateSource({ github, commit: base, files: null }, true);
   return { publication, token: bootstrap ?? '' };
 }
 
 function parsePrevious(value: unknown): PreviousPublication {
-  if (!isRecord(value) || Object.keys(value).length !== 2) throw invalid();
-  const { head, number } = value;
+  if (!isRecord(value) || Object.keys(value).some((k) => !['head', 'number', 'append'].includes(k)))
+    throw invalid();
+  const { head, number, append } = value;
   if (typeof head !== 'string' || !validCommit(head)) throw invalid();
   if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1) throw invalid();
-  return { head, number };
+  if (append === undefined) return { head, number };
+  if (!isRecord(append) || Object.keys(append).length !== 2) throw invalid();
+  const comparison = text(append.comparison);
+  if (!validCommit(comparison)) throw invalid();
+  return { head, number, append: { ref: text(append.ref), comparison } };
 }
 
 /**

@@ -1,3 +1,4 @@
+import { validGithubId } from '@sacty/contracts/github';
 import { namePattern, referenceFiles, referenceLines } from '@sacty/contracts/config';
 import type { Config, Defaults, Project } from '@sacty/contracts/config';
 import { comparisonCommand } from '@sacty/domain/job';
@@ -8,7 +9,7 @@ import { lookup } from '@sacty/system/worktree/files';
 
 import { each } from './decode.js';
 import { validateProjectEnvironments } from './environment.js';
-import { resolvePath, validBranch, validRepository } from './location.js';
+import { resolvePath, validBranch } from './location.js';
 import { validatePageTarget } from './page.js';
 
 /** Fills in the omitted fields. It does not judge the result. */
@@ -31,7 +32,7 @@ export function resolveProject(fields: Partial<Project>, defaults: Defaults, bas
 /** Checks a resolved project together with the settings that it refers to. */
 export function validateProject(project: Project, config: Config): void {
   checkSource(project, config);
-  if (project.github !== undefined && !validRepository(project.github)) {
+  if (project.github !== undefined && !validGithubId(project.github, config.git_access?.github_hosts ?? [])) {
     throw new Error('github は owner/repo で指定してください');
   }
   checkFeatures(project, config.defaults);

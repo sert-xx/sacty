@@ -11,6 +11,19 @@ import { criteria, orchestrated } from './version.js';
  * use this answer. An action can still fail on evidence outside of the task.
  */
 export function actions(task: Task): ActionKind[] {
+  if (task.repair_pull?.confirmed && task.repair_pull.writable) return [];
+  if (task.external_review)
+    return ordinaryActions(task).filter((kind) =>
+      ['cancel', 'cleanup', 'retry', 'pause', 'resume'].includes(kind),
+    );
+  if (task.repair_pull)
+    return ordinaryActions(task).filter(
+      (kind) =>
+        kind !== 'publish' && kind !== 'reconcile' && !(kind === 'accept' && task.repair_pull?.writable),
+    );
+  return ordinaryActions(task);
+}
+function ordinaryActions(task: Task): ActionKind[] {
   // Nobody knows yet what an interrupted write to a page has changed.
   if (task.page_pending !== undefined) return [];
   if (overtaken(task)) return ['cancel'];

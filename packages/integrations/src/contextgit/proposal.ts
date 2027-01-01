@@ -1,3 +1,4 @@
+import { githubSite } from '@sacty/contracts/github';
 import { fields, objectId, sameName } from './api.js';
 import type { GitHubApi } from './api.js';
 import { ContextGitError, expecting } from './error.js';
@@ -97,7 +98,7 @@ async function verifyTarget(
 ): Promise<void> {
   if (onlyDefault) {
     const found = fields(await expecting('read', () => api(`repos/${repository}`, signal)));
-    if (!sameName(found.full_name, repository)) throw new ContextGitError('read');
+    if (!sameName(found.full_name, githubSite(repository).name)) throw new ContextGitError('read');
     if (found.default_branch !== target) throw new ContextGitError('conflict');
   }
   // A branch that is gone has changed as well, but a failed request says nothing about it.

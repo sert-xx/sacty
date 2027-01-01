@@ -1,3 +1,4 @@
+import { reviewRole } from './external-review.js';
 import type { Instructions, Request } from '@sacty/contracts/job';
 import { counterexample } from '@sacty/contracts/policy';
 
@@ -111,7 +112,7 @@ function task(request: Request): string {
     case 'choose':
       return choice + (input.places === undefined ? '' : chosenPlaces) + chosenTools;
     case 'respond':
-      return consultation(input);
+      return input.inspect_pull ? reviewRole(input.inspect_pull.pass) : consultation(input);
     case 'plan':
       return plan + (input.can_split ? split : 'parallel は false とします。\n');
     case 'replan':

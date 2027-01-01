@@ -57,7 +57,7 @@ export function validateNewInput(value: unknown): NewInput {
   if (!namePattern.test(project)) throw new Error('対象のプロジェクトを登録済みの名前で指定してください');
   checkIssue(issue);
   const issue_url = (value.issue_url ?? '').trim();
-  if (issue_url !== '') parseIssueUrl(issue_url);
+  if (issue_url !== '') parseIssueUrl(issue_url, 'syntax');
   if (issue > 0 && issue_url !== '') throw new Error('Issue は番号か URL の一方だけを指定してください');
   const imported = issue > 0 || issue_url !== '';
   if (imported && (title !== '' || request !== '')) {

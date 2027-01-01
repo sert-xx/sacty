@@ -1,3 +1,4 @@
+import { validGithubId, githubSite } from '@sacty/contracts/github';
 import { namePattern } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import type { Entry, Manifest, Source } from '@sacty/contracts/job';
@@ -39,7 +40,7 @@ export function validateSource(value: unknown, remote: boolean): asserts value i
   validateSourcePaths(value.paths);
   if (pack !== undefined) checkPack(pack);
   if (remote) {
-    const repository = repositoryPattern.test(github) && !github.includes('..') && !github.endsWith('/.');
+    const repository = validGithubId(github) && repositoryPattern.test(githubSite(github).name);
     if (files !== null || !validCommit(commit) || !repository) throw invalid;
     return;
   }

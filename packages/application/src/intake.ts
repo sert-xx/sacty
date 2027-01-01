@@ -126,7 +126,9 @@ export function createIntake(deps: IntakeDependencies): Intake {
 
     // Only Git tells which repository the number of a registered project belongs to.
     if (issue_url !== undefined) {
-      const { github, number } = checkInput(() => parseIssueUrl(issue_url));
+      const { github, number } = checkInput(() =>
+        parseIssueUrl(issue_url, settings.config.git_access?.github_hosts),
+      );
       const known = currentTask((await findIssue(github, number)).last, input, settings);
       if (known !== undefined) return known;
     } else if (!registered && issue !== undefined) {

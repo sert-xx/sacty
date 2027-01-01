@@ -169,8 +169,10 @@ export interface IssueLink {
 
 /** サーバーと同じ形だけを読む。コメントへのリンクのような続きがある URL は受け取らない。 */
 export function readIssueUrl(url: string): IssueLink | null {
-  const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/([1-9]\d{0,9})$/.exec(url.trim());
-  const [, github, number] = match ?? [];
+  const match = /^https:\/\/([a-z0-9.-]+)\/([\w.-]+\/[\w.-]+)\/issues\/([1-9]\d{0,9})$/.exec(url.trim());
+  const [, host, name, number] = match ?? [];
+  const github = host === 'github.com' ? name : host + '/' + name;
+  if (!host || !name || !host.includes('.') || host.includes('..') || name.includes('..')) return null;
   if (!github || !number || Number(number) > 2147483647) return null;
   return { github: github.toLowerCase(), number: Number(number) };
 }
@@ -182,7 +184,10 @@ export function readIssueUrl(url: string): IssueLink | null {
 export function onlyTarget(preview: ProjectPreview, coding: boolean, github?: string): string {
   const { targets, faults = {} } = preview.definition;
   const matching = Object.keys(targets).filter(
-    (name) => github === undefined || githubName(targets[name].repository) === github,
+    (name) =>
+      github === undefined ||
+      (lookup(preview.enterprise ?? {}, name)?.toLowerCase() ?? githubName(targets[name].repository)) ===
+        github,
   );
   // 定義に不備がある対象は、どのリポジトリのものか分からないので、いつも候補に数える。
   if (matching.length + Object.keys(faults).length !== 1) return '';
@@ -193,7 +198,10 @@ export function onlyTarget(preview: ProjectPreview, coding: boolean, github?: st
 export function issueRepositories(preview: ProjectPreview, coding: boolean): Record<string, string> {
   const { targets } = preview.definition;
   const { usable } = targetsOf(preview, coding);
-  const names = usable.map((name) => [name, githubName(targets[name].repository)]);
+  const names = usable.map((name) => [
+    name,
+    lookup(preview.enterprise ?? {}, name)?.toLowerCase() ?? githubName(targets[name].repository),
+  ]);
   return Object.fromEntries(names.filter(([, repository]) => repository));
 }
 

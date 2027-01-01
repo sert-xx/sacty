@@ -1,3 +1,4 @@
+import { githubSite } from '@sacty/contracts/github';
 import { definitionFiles } from '@sacty/contracts/project';
 import type { Pinned, Task } from '@sacty/contracts/task';
 
@@ -49,7 +50,7 @@ function editedDefinitions(paths: readonly string[]): string[] {
 /** The URL of the repository that receives the change. Undefined if nobody has stated one. */
 function repositoryOf(task: Origin, pinned: Pinned): string | undefined {
   const { github } = pinned.project;
-  return fixedTarget(task, pinned)?.repository ?? (github ? `https://github.com/${github}` : undefined);
+  return fixedTarget(task, pinned)?.repository ?? (github ? githubSite(github).url : undefined);
 }
 
 /** Without the rules, no two spellings can be told apart, so any registration counts. */

@@ -1,3 +1,4 @@
+import type { ReviewOperations } from '@sacty/contracts/reviews';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -13,7 +14,17 @@ import type {
   Service,
 } from '../src/service.js';
 
-type Parts = [Intake, DevelopmentFlow, Decisions, Records, Guidance, ProjectEditing, PagePublishing, Engine];
+type Parts = [
+  ReviewOperations,
+  Intake,
+  DevelopmentFlow,
+  Decisions,
+  Records,
+  Guidance,
+  ProjectEditing,
+  PagePublishing,
+  Engine,
+];
 
 type Keys<Part> = Part extends unknown ? keyof Part : never;
 type Missing = Exclude<keyof Service, Keys<Parts[number]>>;

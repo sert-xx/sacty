@@ -143,7 +143,7 @@ export class KubernetesBackend implements Backend {
     const bound = bind(target, await this.#waitUntilReady(target, signal));
     const input: PublicationInput = {
       ...publication,
-      bootstrap: await gitToken(this.#run, signal),
+      bootstrap: await gitToken(this.#run, signal, publication.github),
     };
     // Obtaining the credential can take long enough for the Pod to change.
     await this.#findRunning(bound, signal);
@@ -207,7 +207,7 @@ export class KubernetesBackend implements Backend {
     const send = this.#sender(target, signal);
     if (target.spec.remote !== true) return loadSource(command, send);
     return loadSource(command, send, async () => {
-      const token = await gitToken(this.#run, signal);
+      const token = await gitToken(this.#run, signal, source.github);
       // Obtaining the credential can take long enough for the Pod to change.
       await this.#findRunning(bind(target, pod.uid), signal);
       return Buffer.from(token).toString('base64');

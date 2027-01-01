@@ -17,6 +17,8 @@ import {
 
 import { developmentKind } from '@sacty/domain/task/development';
 
+import { currentRisk } from '@sacty/domain/reviews/risk';
+import { reviewPacket } from '../reviews/round.js';
 import { decisionNotice } from '../decision-source.js';
 import { callPort, isApplicationError } from '../errors.js';
 import { loadArtifact } from '../outputs.js';
@@ -58,6 +60,8 @@ export async function readDetail(
     test_edits: some(await findTestEdits(deps, task)),
     exchange: lastExchange(history, task),
     pull_posts: pullPosts(task),
+    current_risk: currentRisk(task),
+    review_comments: task.external_review ? some((await reviewPacket(deps.tasks, task)).comments) : undefined,
     revised: await describeRevision(deps, task),
     decision_notice: decisionNotice(task),
     cost: await costOf(deps, task, signal),

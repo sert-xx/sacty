@@ -90,6 +90,7 @@ function outcome({ context, files, input, stage }: Request, answer: unknown, pac
     case 'choose':
       return { choice: selection(answer, input) };
     case 'respond':
+      if (input.inspect_pull) return { analysis: answer };
       return {
         response: locate(input, deliverable(answer), files, undefined, context.knowledge, true, pack),
       };

@@ -1,3 +1,4 @@
+import { reviewLines } from './extra/reviews.js';
 import type { Config } from '@sacty/contracts/config';
 
 import type { Command, CommandContext } from './command.js';
@@ -48,7 +49,7 @@ export const show: Command = {
     }
     const detail = await service.detail(id, signal);
     if (!context.json && !context.remote) {
-      printLines(context, detailLines(detail, await currentConfig(context)));
+      printLines(context, [...detailLines(detail, await currentConfig(context)), ...reviewLines(detail.task)]);
       return;
     }
     printJson(context, detail);
@@ -60,6 +61,7 @@ export const show: Command = {
       ...scopeLines(detail, '範囲は JSON の task.source_paths'),
       ...pullLines(detail),
       ...pullReviewLines(detail),
+      ...reviewLines(detail.task),
     ];
     if (notes.length > 0) printLines({ ...context, write: context.remark }, notes);
   },

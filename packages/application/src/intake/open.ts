@@ -72,7 +72,7 @@ function settingsInput(input: NewInput, project: Project): NewInput {
   if (target !== undefined) throw new ApplicationError('scope', messages.selector);
   const settled = compact<NewInput>({ ...input, preview: undefined, run: undefined });
   if (issue_url === undefined) return settled;
-  const { github, number } = checkInput(() => parseIssueUrl(issue_url));
+  const { github, number } = checkInput(() => parseIssueUrl(issue_url, 'syntax'));
   if (github.toLowerCase() !== issueRepository(project).toLowerCase()) {
     throw new ApplicationError('scope', messages.issue);
   }

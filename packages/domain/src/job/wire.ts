@@ -1,3 +1,14 @@
+import {
+  specialties,
+  dispositions,
+  riskLevels,
+  type ReviewAnalysis,
+  type ReviewAssignment,
+  type ChangeRisk,
+  type Perspective,
+  type CandidateFinding,
+  type Disposition,
+} from '@sacty/contracts/reviews';
 import type {
   Agent,
   ClaudeDenial,
@@ -240,6 +251,26 @@ const pullReview = exact<PullReviewInput>(
   {},
 );
 
+const assignment = exact<ReviewAssignment>(
+  { pass: oneOf('overview', 'specialist', 'decision'), context: text },
+  {},
+);
+const risk = exact<ChangeRisk>(
+  { level: oneOf(...riskLevels), impact: text, evidence: text, gaps: texts, check: text },
+  {},
+);
+const analysis = exact<ReviewAnalysis>(
+  {
+    summary: text,
+    perspectives: list(exact<Perspective>({ name: oneOf(...specialties), reason: text }, {})),
+    observations: list(
+      exact<CandidateFinding>({ path: text, line: integer, quote: text, fact: text, impact: text }, {}),
+    ),
+    decisions: list(exact<Disposition>({ id: text, state: oneOf(...dispositions), why: text }, {})),
+    risk,
+  },
+  {},
+);
 const instructions = exact<Instructions>(
   { title: text, request: text, criteria: texts },
   {
@@ -253,6 +284,7 @@ const instructions = exact<Instructions>(
     places: list(workPlace),
     environment: checkEnvironment,
     mode: oneOf(...Object.values(InstructionMode)),
+    inspect_pull: assignment,
     notes_only: flag,
     target_pending: flag,
     references: list(reference),
@@ -349,6 +381,7 @@ export const isResult = exact<Result>(
     question: text,
     formatting,
     choice,
+    analysis,
     response: deliverable,
     originals: files,
     problem,

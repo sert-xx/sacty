@@ -193,6 +193,7 @@ export const RepairBase = {
 export type RepairBase = (typeof RepairBase)[keyof typeof RepairBase];
 
 export interface Instructions {
+  inspect_pull?: import('./reviews.js').ReviewAssignment;
   repair_bases?: RepairBase[];
   repeated_sample?: boolean;
   probe_guide?: string;
@@ -389,6 +390,7 @@ export interface Unmet {
 
 /** A problem excludes every regular outcome. The stage determines which one is set. */
 export interface Result {
+  analysis?: import('./reviews.js').ReviewAnalysis;
   /**
    * Stops the task for a person. A regular outcome is then optional and counts as
    * unverified. Never from a choice or a verification.

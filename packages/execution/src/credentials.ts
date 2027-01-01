@@ -1,3 +1,4 @@
+import { githubSite } from '@sacty/contracts/github';
 import { outputText } from './cli.js';
 import type { CallOptions, CallResult, Runner } from './cli.js';
 import { ExecutionError } from './errors.js';
@@ -11,8 +12,9 @@ export const imageId = /^sha256:[0-9a-f]{64}$/;
 const tokenPattern = /^[A-Za-z0-9_.-]{1,4096}$/;
 
 /** Pass the result only through standard input. Arguments are visible to others. */
-export async function gitToken(run: Runner, signal?: AbortSignal): Promise<string> {
-  const result = await run('gh', ['auth', 'token', '--hostname', 'github.com'], { signal });
+export async function gitToken(run: Runner, signal?: AbortSignal, github?: string): Promise<string> {
+  const host = github ? githubSite(github).host : 'github.com';
+  const result = await run('gh', ['auth', 'token', '--hostname', host], { signal });
   const token = outputText(result);
   if (result.code !== 0 || !tokenPattern.test(token)) throw new ExecutionError('access');
   return token;
@@ -48,6 +50,12 @@ if(!fs.existsSync("/auth/sealed")&&!fs.existsSync("/auth/hosts.yml")){
 }
 `;
 
+export function loginScript(id: string | undefined): string {
+  if (!id) return prepareScript;
+  const { host } = githubSite(id);
+  return prepareScript.replace('github.com:', host + ':');
+}
+
 const sealScript = String.raw`${requireTmpfs}
 if(!fs.existsSync("/auth/sealed"))fs.writeFileSync("/auth/sealed","",{flag:"wx",mode:0o400});
 fs.rmSync("/auth/hosts.yml",{force:true});
@@ -63,6 +71,7 @@ export async function withCredential<T>(
   id: string,
   signal: AbortSignal | undefined,
   use: (docker: LocalDocker) => Promise<T>,
+  github?: string,
 ): Promise<T> {
   const docker = await localDocker(run, signal);
   const { image, volume } = await inspectVolume(docker, id, signal);
@@ -72,9 +81,9 @@ export async function withCredential<T>(
   };
   // After a lost response only the manifest is missing. That needs no login.
   const marker = await docker(['exec', id, 'test', '-f', '/auth/sealed'], { signal });
-  const token = marker.code === 0 ? undefined : await gitToken(run, signal);
+  const token = marker.code === 0 ? undefined : await gitToken(run, signal, github);
   try {
-    if (token !== undefined) await write(prepareScript, { input: token, signal });
+    if (token !== undefined) await write(loginScript(github), { input: token, signal });
     return await use(docker);
   } finally {
     // Even after a cancellation. A login that may remain fails the whole load.

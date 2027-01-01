@@ -1,3 +1,4 @@
+export type { ReviewGateway } from './ports/github.js';
 import type { Store } from '@sacty/contracts/store';
 
 import type { CompareDecisions, Contexts } from './ports/contexts.js';

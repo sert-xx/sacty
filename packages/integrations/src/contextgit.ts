@@ -6,7 +6,7 @@ import { digest } from '@sacty/contracts/digest';
 import type { ContextFiles, ContextSnapshot } from '@sacty/contracts/task';
 import { lookup } from '@sacty/system/worktree/files';
 
-import type { GitHubApi } from './contextgit/api.js';
+import { hostedApi, type GitHubApi } from './contextgit/api.js';
 import { editContext } from './contextgit/edit.js';
 import { ContextGitError } from './contextgit/error.js';
 import { ContextReader } from './contextgit/reader.js';
@@ -17,10 +17,12 @@ export { ContextGitError } from './contextgit/error.js';
 export type { ContextGitFailure } from './contextgit/error.js';
 
 /** Uses the login of the gh command on this host. */
-export const systemApi: GitHubApi = (path, signal, payload) => callApi(systemGh, path, signal, payload);
+export const systemApi: GitHubApi = (path, signal, payload, host) =>
+  callApi(systemGh, host ? { host, path } : path, signal, payload);
 
 /** Reads the rules at fixed commits, from local repositories or through GitHub. */
-export function createContexts(api: GitHubApi = systemApi): Contexts {
+export function createContexts(connection: GitHubApi = systemApi): Contexts {
+  const api = hostedApi(connection);
   return {
     layers: (config, name) => profile(config, name).git,
     load: (config, names, selection, signal) => loadContexts(api, config, names, selection, signal),

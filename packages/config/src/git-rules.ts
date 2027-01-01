@@ -6,6 +6,7 @@ import type { GitRules } from '@sacty/domain/project';
 import { sameRepository } from '@sacty/contracts/git-url';
 import { within } from '@sacty/system/worktree/paths';
 
+import { configuredGithub } from '@sacty/contracts/github';
 import { onGitHub, parseGitUrl } from './git-url.js';
 import type { GitUrl } from './git-url.js';
 import { sameTarget } from './load/location.js';
@@ -22,7 +23,7 @@ export function createGitRules(access: GitAccess | undefined, shared: boolean): 
 
     onGitHub(repository) {
       const url = read(repository);
-      return url && onGitHub(url);
+      return url && (onGitHub(url) ?? configuredGithub(repository, access?.github_hosts));
     },
 
     permission(repository, registered = '') {

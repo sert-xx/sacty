@@ -174,8 +174,13 @@ function approvedPublication(value: unknown): Publication {
 }
 
 function previousPublication(value: unknown): PreviousPublication {
-  const { head, number } = fields(value, ['head', 'number']);
-  return { head: text(head, validCommit), number: integer(number, 1) };
+  if (!isObject(value)) throw new ExecutionError('invalid');
+  const { append, ...rest } = value;
+  const { head, number } = fields(rest, ['head', 'number']);
+  const earlier = { head: text(head, validCommit), number: integer(number, 1) };
+  if (append === undefined) return earlier;
+  const { ref, comparison } = fields(append, ['ref', 'comparison']);
+  return { ...earlier, append: { ref: text(ref, filled), comparison: text(comparison, validCommit) } };
 }
 
 function integer(value: unknown, minimum: number): number {

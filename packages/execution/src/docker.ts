@@ -141,7 +141,13 @@ export class DockerBackend implements Backend {
     const command = loadCommand(spec, source);
     const { id } = await this.#findRunning(spec, signal);
     if (spec.remote !== true) return loadSource(command, sender(this.#docker, id, signal));
-    return withCredential(this.#run, id, signal, (docker) => loadSource(command, sender(docker, id, signal)));
+    return withCredential(
+      this.#run,
+      id,
+      signal,
+      (docker) => loadSource(command, sender(docker, id, signal)),
+      source.github,
+    );
   }
 
   readonly #docker: Call = (args, options) => this.#run('docker', args, options);

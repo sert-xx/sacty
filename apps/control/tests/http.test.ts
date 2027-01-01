@@ -43,6 +43,9 @@ const imported = {
   preview: 'c'.repeat(64),
 };
 const brief = { goal: '目的', criteria: ['条件'], approach: ['方針'], excludes: [], question: '' };
+const inspect = { project: 'stock', target: 'web', url: 'https://code.example.org/team/warehouse/pull/12' };
+const finding = { revision: 9, selected: ['verified'] };
+const append = { revision: 8, digest: 'a'.repeat(64) };
 const approve = { kind: 'approve', note: '', revision: 2, brief };
 const amend = { kind: 'amend', note: '', revision: 4, criterion: '条件', replace: 1, implement_now: true };
 const feedback = { revision: 4, ref: 'check-1', mode: 'watch', reason: '再発を確認' };
@@ -69,6 +72,13 @@ test('every operation of the console reaches the service with its input', async 
     ['GET /api/projects/stock/survey?backend=edge', undefined, 200, ['survey', 'stock', undefined, 'edge']],
     ['GET /api/contexts/team?project=stock', undefined, 200, ['projectContext', 'stock', 'team']],
     ['GET /api/contexts/team', undefined, 200, ['projectContext', '', 'team']],
+    ['GET /api/projects/stock/github?target=web', undefined, 200, ['diagnoseRepository', 'stock', 'web']],
+    ['POST /api/reviews', inspect, 200, ['reviewPull', inspect, creator]],
+    [`POST /api/tasks/${id}/review-post`, finding, 200, ['postReview', id, finding, creator]],
+    [`POST /api/tasks/${id}/review-refresh`, { revision: 6 }, 200, ['refreshReview', id, 6, creator]],
+    [`POST /api/tasks/${id}/review-reconcile`, { revision: 7 }, 200, ['reconcileReview', id, 7, creator]],
+    [`POST /api/tasks/${id}/review-repair`, finding, 200, ['repairPull', id, finding, creator]],
+    [`POST /api/tasks/${id}/repair-append`, append, 200, ['appendRepair', id, 8, append.digest, creator]],
     ['GET /api/tasks', undefined, 200, ['rows', 500]],
     ['GET /api/older-tasks', undefined, 200, ['olderRows', undefined, undefined]],
     [
@@ -128,6 +138,20 @@ test('every operation of the console reaches the service with its input', async 
     assert.equal(reply.headers['content-type'], 'application/json; charset=utf-8');
     assert.deepEqual(calls, [call]);
   }
+});
+
+test('a review request cannot claim a different creator, automatic posting or an arbitrary ref', async (t) => {
+  const { calls, service: recorded } = recorder({ id });
+  const send = await start(t, { service: recorded });
+  for (const [route, body] of [
+    ['reviews', { ...inspect, auto: true }],
+    ['reviews', { ...inspect, creator }],
+    ['tasks/' + id + '/review-post', { ...finding, actor: 'owner' }],
+    ['tasks/' + id + '/repair-append', { ...append, ref: 'main' }],
+    ['tasks/' + id + '/repair-append', { revision: 4 }],
+  ] as const)
+    assert.equal((await send({ line: 'POST /api/' + route, headers: localHeaders, body })).status, 400);
+  assert.deepEqual(calls, []);
 });
 
 test('a patch is text, and the displayed version can be requested', async (t) => {

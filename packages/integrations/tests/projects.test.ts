@@ -413,10 +413,12 @@ test('the preview and a request agree about every target with a local copy, also
   await host.create('stock-context', [definition('{format: sacty-v1}'), targets(rows), rules]);
   const look = async (checkouts?: Record<string, string>): Promise<string[] | undefined> => {
     const config = settings({ ...listed, checkouts });
-    const { environments, fetched, github, local } = accepted<ProjectReading>(await read(config));
+    const { environments, fetched, github, local, inspect_only } = accepted<ProjectReading>(await read(config));
+    assert.deepEqual(inspect_only, { docs: 'example/docs' });
+    assert.equal(github?.docs, undefined);
     // Even a request without a target compares all of them, because the preview has shown them.
     const { access } = accepted<ResolvedProject>(await resolve(config, { mode: 'research' }));
-    assert.deepEqual(access, { environments, fetched, github, local });
+    assert.deepEqual(access, { environments, fetched, github, local, inspect_only });
     assert.ok(!JSON.stringify(access).includes('synthetic'));
     return local;
   };

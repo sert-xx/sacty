@@ -1,3 +1,6 @@
+import { reviewIntake } from './reviews/intake.js';
+import { reviewPosting } from './reviews/post.js';
+import { repairs } from './reviews/repair.js';
 import { createDecisions } from './decisions.js';
 import { createEngine } from './engine.js';
 import { createGuidance } from './guidance.js';
@@ -16,6 +19,9 @@ export function createService(ports: Ports): ConsoleService {
   const { develop, confirmDevelopment } = createDevelopment(deps);
   return {
     develop,
+    ...reviewIntake(deps),
+    ...reviewPosting(deps),
+    ...repairs(deps),
     ...createIntake(deps),
     ...createDecisions({ ...deps, confirmDevelopment }),
     ...createRecords(deps),

@@ -1,3 +1,6 @@
+import { githubSite } from '@sacty/contracts/github';
+import { rejectedAppend } from '@sacty/system/github-append';
+import { githubTrust } from '@sacty/system/github-trust';
 import { parseJson } from '@sacty/contracts/json';
 import { run } from '@sacty/system/process';
 
@@ -28,15 +31,20 @@ const inherited = [
   'NO_PROXY',
 ];
 
-function environment(): NodeJS.ProcessEnv {
+function environment(args: readonly string[]): NodeJS.ProcessEnv {
+  const at = args.indexOf('--hostname'),
+    repo = args.indexOf('--repo');
+  const host = at >= 0 ? args[at + 1] : repo >= 0 ? githubSite(args[repo + 1]).host : 'github.com';
   const env: NodeJS.ProcessEnv = {};
   for (const name of inherited) {
+    if (host !== 'github.com' && (name === 'GH_TOKEN' || name === 'GITHUB_TOKEN')) continue;
     const value = process.env[name];
     if (value !== undefined) env[name] = value;
   }
   return {
     ...env,
-    GH_HOST: 'github.com',
+    ...githubTrust(host),
+    GH_HOST: host,
     GH_PROMPT_DISABLED: '1',
     GH_NO_UPDATE_NOTIFIER: '1',
     GIT_TERMINAL_PROMPT: '0',
@@ -71,7 +79,7 @@ export const systemGh: Gh = async (args, { input, signal } = {}) => {
   let refused: string | undefined;
   try {
     const { stdout, code } = await run('gh', args, {
-      env: environment(),
+      env: environment(args),
       input,
       signal,
       maxBytes,
@@ -79,6 +87,8 @@ export const systemGh: Gh = async (args, { input, signal } = {}) => {
     });
     if (code === 0) return new TextDecoder('utf-8', { fatal: true }).decode(stdout);
     refused = refusal.exec(stdout.toString('latin1', 0, 32))?.[1];
+    if (refused === undefined && args.includes('graphql') && input && rejectedAppend(stdout.toString()))
+      refused = '200';
     if (refused === undefined && rejectsMutation(stdout.toString())) refused = '200';
   } catch {
     // Reported below, without the cause.
@@ -87,17 +97,33 @@ export const systemGh: Gh = async (args, { input, signal } = {}) => {
   throw new GitHubError('refused', undefined, Number(refused));
 };
 
+export interface Route {
+  host: string;
+  path: string;
+}
+export function endpoint(id: string, path: string): Route {
+  return { host: githubSite(id).host, path };
+}
+export function repoRoute(id: string, suffix = ''): Route {
+  const { host, name } = githubSite(id);
+  return { host, path: 'repos/' + name + suffix };
+}
+function apiArgs(route: string | Route): string[] {
+  const { host, path } = typeof route === 'string' ? { host: 'github.com', path: route } : route;
+  return ['api', '--hostname', host, path];
+}
+
 /**
  * Calls the REST API. With a payload it creates something, otherwise it reads. The
  * path `graphql` always takes a payload, and there the query decides.
  */
 export async function callApi(
   gh: Gh,
-  path: string,
+  path: string | Route,
   signal: AbortSignal | undefined,
   payload?: object,
 ): Promise<unknown> {
-  const args = ['api', '--hostname', 'github.com', path];
+  const args = apiArgs(path);
   if (payload === undefined) return decode(await gh(args, { signal }));
   const input = JSON.stringify(payload);
   return decode(await gh([...args, '--method', 'POST', '--input', '-'], { input, signal }));
@@ -110,11 +136,11 @@ export async function callApi(
  */
 export async function createVisible(
   gh: Gh,
-  path: string,
+  path: string | Route,
   payload: object,
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  const args = ['api', '--hostname', 'github.com', path, '--include', '--method', 'POST', '--input', '-'];
+  const args = [...apiArgs(path), '--include', '--method', 'POST', '--input', '-'];
   await gh(args, { input: JSON.stringify(payload), signal });
 }
 

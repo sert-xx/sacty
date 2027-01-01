@@ -1,3 +1,4 @@
+import { githubSite } from '@sacty/contracts/github';
 import type { PullState } from '@sacty/contracts/task';
 
 import { fields, items, objectId, sameName, text } from './api.js';
@@ -6,7 +7,7 @@ import { ContextGitError, expecting } from './error.js';
 
 /** Where a proposal goes. Both branches are in the repository itself, never in a fork. */
 export interface Destination {
-  /** The owner and the name on github.com. */
+  /** The repository identifier including the host for Enterprise Server. */
   repository: string;
   /** The branch that receives the change after a review. */
   target: string;
@@ -32,7 +33,7 @@ export async function findPull(
   { repository, target, branch }: Destination,
   signal?: AbortSignal,
 ): Promise<ProposedPull | undefined> {
-  const owner = repository.split('/')[0];
+  const owner = githubSite(repository).name.split('/')[0];
   const query = `head=${encodeURIComponent(`${owner}:${branch}`)}`;
   const pulls = (await readPulls(api, repository, query, signal)).filter((pull) => pull.branch === branch);
   const own = pulls.filter((pull) => pull.target === target);
@@ -74,7 +75,7 @@ function isOwn(pull: Fields): boolean {
 }
 
 function parsePull(pull: Fields, repository: string): ProposedPull {
-  const url = `https://github.com/${repository}/pull/${String(pull.number)}`;
+  const url = `${githubSite(repository).url}/pull/${String(pull.number)}`;
   // A renamed or transferred repository answers with another address.
   if (!sameName(pull.html_url, url)) throw new ContextGitError('read');
   const head = fields(pull.head);

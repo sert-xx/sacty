@@ -161,3 +161,16 @@ test('an ambiguous reply is rejected', async () => {
     );
   }
 });
+
+test('an Enterprise request uses only its gh profile, not a token for another server', async (t) => {
+  setEnv('GH_TOKEN', 'sample-cloud');
+  setEnv('GITHUB_TOKEN', 'sample-cloud');
+  setEnv('GH_ENTERPRISE_TOKEN', 'sample-other');
+  await fakeGh(
+    t,
+    `[ "$GH_HOST" = code.example.org ] || exit 1
+[ -z "$GH_TOKEN$GITHUB_TOKEN$GH_ENTERPRISE_TOKEN" ] || exit 2
+printf '{}'`,
+  );
+  assert.deepEqual(await callApi(systemGh, { host: 'code.example.org', path: 'user' }, undefined), {});
+});

@@ -521,3 +521,65 @@ test('without a complete record of the draft, nothing reaches GitHub', async () 
     );
   }
 });
+
+function authorRepair(patch = version.patch) {
+  const fileVersion = { ...version, patch };
+  const task = createTask(fileVersion, { state: 'ready' });
+  assert.ok(task.candidate && task.created_by);
+  const repair = {
+    review: '9'.repeat(32),
+    round: 1,
+    selected: ['fact'],
+    github: repo,
+    number: 2,
+    url: link,
+    ref: 'work',
+    branch: 'main',
+    open: true,
+    writable: true,
+    fork: false,
+    head: base,
+    base: previous,
+    confirmed: { at: 1, by: task.created_by, digest: task.candidate.digest, head: base },
+  };
+  task.repair_pull = repair;
+  return {
+    repair,
+    release: { task, version: fileVersion, project: createProject({ allowed_paths: undefined }) },
+  };
+}
+test('repair lookup requires a direct child with the confirmed tree, including after a later author commit', async () => {
+  const { findRepair } = await import('../../src/github/repair.js');
+  const { repair, release } = authorRepair();
+  const remote = new Remote();
+  remote.commits[revised] = { tree: revisedTree, parents: [base], message };
+  remote.commits[foreign] = { tree: revisedTree, parents: [revised], message: 'author follow-up' };
+  let status = 'ahead';
+  const gh: Gh = async (args, opts) => {
+    if (args[3]?.includes('/compare/'))
+      return JSON.stringify({
+        status,
+        merge_base_commit: { sha: base },
+        commits: [{ sha: revised, parents: [{ sha: base }] }],
+      });
+    return remote.gh(args, opts);
+  };
+  const read = async () => ({ ...repair, head: foreign });
+  assert.equal(await findRepair(gh, release, read), revised);
+  remote.commits[revised].tree = previousTree;
+  await assert.rejects(findRepair(gh, release, read), failsWith('changed'));
+  status = 'diverged';
+  await assert.rejects(findRepair(gh, release, read), failsWith('unavailable'));
+  assert.deepEqual(remote.writes, []);
+});
+
+test('local append rejects a removed executable bit without writing', async () => {
+  const { appendRepair } = await import('../../src/github/repair.js');
+  const { repair, release } = authorRepair('diff --git a/a.ts b/a.ts\nold mode 100755\nnew mode 100644\n');
+  const remote = new Remote();
+  await assert.rejects(
+    appendRepair(remote.gh, release, async () => repair),
+    (error: unknown) => error instanceof PublicationError && error.code === 'unwritten',
+  );
+  assert.deepEqual(remote.writes, []);
+});

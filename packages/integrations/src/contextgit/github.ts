@@ -3,6 +3,7 @@ import { commitPattern } from '@sacty/config/context';
 import { fields, items, objectId, text } from './api.js';
 import type { Fields, GitHubApi } from './api.js';
 import { ContextGitError } from './error.js';
+import { githubSite } from '@sacty/contracts/github';
 import type { ContextRepository, ContextUpdate, SavedUpdate, TreeEntry } from './repository.js';
 
 // An annotated tag can point to another tag.
@@ -127,17 +128,24 @@ export async function saveDirectly(
 ): Promise<SavedUpdate> {
   const { ref, base, path, text: content, title } = update;
   const input = {
-    branch: { repositoryNameWithOwner: repository, branchName: branch },
+    branch: { repositoryNameWithOwner: githubSite(repository).name, branchName: branch },
     expectedHeadOid: base,
     message: { headline: title },
     fileChanges: { additions: [{ path, contents: Buffer.from(content).toString('base64') }] },
   };
   try {
-    const reply = fields(await api('graphql', signal, { query: commitMutation, variables: { input } }));
+    const reply = fields(
+      await api(
+        'graphql',
+        signal,
+        { query: commitMutation, variables: { input } },
+        githubSite(repository).host,
+      ),
+    );
     if (reply.errors !== undefined) throw new ContextGitError('write');
     const created = fields(fields(reply.data).createCommitOnBranch);
     const commit = objectId(fields(created.commit).oid);
-    return { commit, url: `https://github.com/${repository}/commit/${commit}` };
+    return { commit, url: `${githubSite(repository).url}/commit/${commit}` };
   } catch {
     const latest = await resolveRef(api, repository, ref, signal).catch(() => base);
     throw new ContextGitError(latest === base ? 'write' : 'conflict');

@@ -80,7 +80,7 @@ function gitScript(root: string, state: string): string {
 printf 'git %s\\n' "$*" >>'${state}/calls'
 if test -e '${state}/deny-push'; then case "$*" in *' push '*) cat '${state}/deny-push' >&2; exit 128 ;; esac; fi
 if test -e '${state}/race'; then case "$*" in *' push '*) sh '${state}/race' ;; esac; fi
-'${systemGit}' -c 'url.file://${root}/.insteadOf=https://github.com/' -c protocol.file.allow=always "$@"
+'${systemGit}' -c 'url.file://${root}/.insteadOf=https://github.com/' -c 'url.file://${root}/.insteadOf=https://code.example.org/' -c protocol.file.allow=always "$@"
 status=$?
 if test -e '${state}/lose-push'; then case "$*" in *' push '*) exit 1 ;; esac; fi
 exit $status
@@ -93,6 +93,14 @@ cd '${state}' || exit 1
 printf 'gh %s\\n' "$*" >>calls
 printf '%s|%s' "$GH_TOKEN" "$GH_CONFIG_DIR" >login
 case "$*" in
+  'api --hostname code.example.org '*)
+    test "$GH_ENTERPRISE_TOKEN" = 'synthetic-token' && test -z "$GH_TOKEN" || exit 1
+    case "$4" in
+      repos/test/example) if test "$5" = '--jq'; then cat name; else cat server; fi ;;
+      repos/test/example/pulls/13) cat existing ;;
+      graphql) cat > mutation; cat answer; test ! -e refuse ;;
+      *) exit 1 ;;
+    esac ;;
   'pr list '*) cat pulls ;;
   'pr view ${pull.number} --repo ${github} '*)
     shown=$(head -n 1 lag)
