@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { all, attribute } from './dom';
 import type { RequestOptions } from '@/lib/api';
 import { read } from '@/lib/locale';
 import type { ProjectChange, ProjectSettings, SettingsProposal } from '@/lib/types';
@@ -249,7 +250,10 @@ test('送った後に内容が変わった PR も見つけ、確認した内容�
     [undefined, '依頼した人は、このサービスの記録にありません'],
   ] as const) {
     const html = showProposal(proposalWith({ altered: { requested_by: people && [...people] } }));
-    assert.ok(html.includes(pull));
+    assert.deepEqual(
+      all(html, 'a').map((link) => attribute(link, 'href')),
+      [pull],
+    );
     assert.match(html, /内容が確認時と違う/);
     assert.deepEqual(requesterLines(html), [expected]);
   }

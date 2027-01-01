@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { all, textOf } from './dom';
 import {
   actionLabel,
   arrangeActions,
@@ -499,13 +500,9 @@ describe('使える操作', () => {
       );
     // 組ごとのボタンの名前。空の組も、余分な隙間になるので見逃さない。
     const groups = (view: Detail) => {
-      // 先頭の 2 つは、状態の説明と、全体を囲む枠の始まり。
-      const rows = footer(view)
-        .split(/<div[^>]*>/)
-        .slice(2);
-      return rows.map((row) =>
-        [...row.matchAll(/<button.*?<\/button>/g)].map(([button]) => button.replace(/<[^>]*>/g, '')),
-      );
+      const controls = all(footer(view), 'div')[0];
+      assert.ok(controls);
+      return all(controls, 'div').map((row) => all(row, 'button').map(textOf));
     };
     assert.deepEqual(groups(detail({}, { actions: ['accept', 'revise', 'cancel'] })), [
       ['取り消す'],

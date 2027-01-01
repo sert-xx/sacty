@@ -155,7 +155,7 @@ test('a body outside the contract starts nothing', async (t) => {
     `${spec}{}`,
     JSON.stringify({ ...attempt, ttl_seconds: 91 }),
     JSON.stringify({ ...attempt, runtime: '2'.repeat(32) }),
-    spec.replace('{', `{"id":"${attempt.id}",`),
+    `{"id":"${attempt.id}",${spec.slice(1)}`, // Duplicate the top-level key only.
     ' '.repeat(4096) + spec,
   ];
   for (const body of specs) {

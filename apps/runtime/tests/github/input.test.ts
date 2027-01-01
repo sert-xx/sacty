@@ -70,7 +70,7 @@ test('an unexpected input is rejected without repeating it', () => {
     Buffer.from(''),
     Buffer.from('synthetic-token'),
     Buffer.from([0xff]),
-    Buffer.from(encode(input).toString().replace('{', '{"id":"synthetic-token",')),
+    Buffer.from(`{"id":"synthetic-token",${JSON.stringify(input).slice(1)}`), // Duplicate the top-level key.
   ];
   for (const data of rejected) {
     const label = data.toString().slice(0, 400);

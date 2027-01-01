@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { all, attribute, textOf } from './dom';
 import { TaskActions } from '@/features/actions';
 import { arrangeActions, availableActions } from '@/features/actions/available';
 import type { ActionName } from '@/features/actions/contract';
@@ -85,9 +86,9 @@ const footer = (view: Detail) =>
 
 /** ボタンの名前と、狭い画面で最初は隠れるか。 */
 const buttons = (html: string): [label: string, hidden: boolean][] =>
-  [...html.matchAll(/<button([^>]*)>(.*?)<\/button>/g)].map(([, attributes, body]) => [
-    body.replace(/<[^>]*>/g, ''),
-    attributes.includes('max-sm:hidden'),
+  all(html, 'button').map((button) => [
+    textOf(button),
+    (attribute(button, 'class') ?? '').split(/\s+/).includes('max-sm:hidden'),
   ]);
 
 test('狭い画面では補助の操作だけをまとめ、次に進める操作と状況の説明は最初から見せる', () => {

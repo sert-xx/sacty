@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { all, textOf } from './dom';
 import { NewTask } from '@/features/create';
 import { blank, check, type Draft, edited, settle, toInput } from '@/features/create/draft';
 import { checkMode, lostMode } from '@/features/create/kinds';
@@ -128,14 +129,20 @@ function reopen(settings: Catalog, sending = true, draft = written) {
   };
 }
 
-/** 記録の行。名前と、タグを除いた内容。 */
-const rowsOf = (html: string): Record<string, string> =>
-  Object.fromEntries(
-    [...html.matchAll(/<dt[^>]*>(.*?)<\/dt><dd[^>]*>(.*?)<\/dd>/gs)].map(([, label, value]) => [
-      label,
-      value.replace(/<\/p><p[^>]*>/g, ' | ').replace(/<[^>]+>/g, ''),
-    ]),
+/** 表示する記録から見出しとその値を読み、複数の段落を区別する。 */
+function rowsOf(html: string): Record<string, string> {
+  const labels = all(html, 'dt').map(textOf);
+  assert.equal(new Set(labels).size, labels.length);
+  const values = all(html, 'dd');
+  assert.equal(values.length, labels.length);
+  return Object.fromEntries(
+    labels.map((label, index) => {
+      const value = values[index];
+      const paragraphs = all(value, 'p');
+      return [label, paragraphs.length ? paragraphs.map(textOf).join(' | ') : textOf(value)];
+    }),
   );
+}
 
 const recorded = {
   タイトル: '在庫を直す',

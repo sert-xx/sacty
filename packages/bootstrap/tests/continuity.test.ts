@@ -372,5 +372,5 @@ test('a reason that the publisher elsewhere has proven ends an open publication'
   publisher = () => Promise.reject(new PublicationError('collision'));
   const changed = await reconcile(other);
   assert.deepEqual([changed.state, changed.problem?.code], ['approved', 'publish']);
-  assert.ok(changed.problem?.message.includes(url));
+  assert.deepEqual(changed.problem?.message.match(/https:\/\/\S+/g), [url]);
 });

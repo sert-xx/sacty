@@ -106,9 +106,15 @@ test('patterns common in code searches work, and unsupported escapes fail', () =
   }
 });
 
-test('a pattern that never finishes is stopped and does not affect the next one', () => {
-  const endless = () => String(/^(a+)+$/.test(`${'a'.repeat(60)}!`));
-  assert.throws(() => limitTime(endless, 50), /too long/);
+test('a slow search is interrupted without affecting the next one', () => {
+  const slow = () => {
+    // Bound the work even if the timeout regresses.
+    const end = performance.now() + 500;
+    const pattern = compilePattern('^source');
+    while (performance.now() < end) pattern.test('source file');
+    return 'finished';
+  };
+  assert.throws(() => limitTime(slow, 50), /too long/);
   assert.equal(
     limitTime(() => 'ok'),
     'ok',

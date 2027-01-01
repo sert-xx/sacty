@@ -46,11 +46,17 @@ test('an enterprise repair turns the staged patch into one conditional commit us
   ]);
   const log = await calls();
   assert.equal(log.filter((line) => line.startsWith('gh api --hostname code.example.org graphql')).length, 1);
-  assert.ok(
-    log.every(
-      (line) => !line.includes(' push ') && !line.includes('github.com') && !line.includes(' pr create '),
-    ),
-  );
+  for (const line of log) {
+    assert.doesNotMatch(line, / push | pr create |github\.com/i);
+    if (line.startsWith('gh ')) {
+      assert.deepEqual(line.split(' ').slice(0, 4), [
+        'gh',
+        'api',
+        '--hostname',
+        new URL(server.html_url).hostname,
+      ]);
+    }
+  }
   await save('refuse', true);
   await save('answer', { errors: [{ type: 'FORBIDDEN' }] });
   await assert.rejects(publish(input, token), proves('refused'));
