@@ -10,6 +10,12 @@ Open **Review a PR** in the new request screen. Choose a project, select a repos
 2. Check the base and head, CI, review areas, remaining risk, evidence, gaps and suggested human checks. An incomplete review stays incomplete. A high risk, such as irreversible data loss, can remain even with no findings. The risk does not trigger approval or changes.
 3. Choose findings, explain any you skip and use **Post to GitHub**. This sends a single comment review with the summary and selected line comments. It neither approves nor requests changes. Use **Check updates and review again** after replies and pushes. Replies alone cannot prove that code changed. Posted findings are not sent again. After a partial fix, a finding can retain its identity and use evidence from the updated line. The repair covers only the remaining issue. An unclear match stays pending.
 
+## Recover after an image update
+
+Reusing a tag does not change the image ID pinned to the task. Restore the original image if possible. Otherwise, have an operator change only the image reference on the same backend, using a different local Docker tag or a new registry digest. Reload the settings. On the blocked review, choose **Check updates and review again** or run `review-refresh ID -rev N`.
+
+Once Sacty verifies the new image, the review starts a new round. Earlier posts remain on record. Observations from the interrupted round stay in its history. A completed review with unchanged inputs does not start a new round. Wait for any active execution and workspace cleanup to finish first.
+
 ## Continue the work
 
 1. To take over a fix, select open findings and request a repair. It starts at the author's head and runs the configured checks and review. Inspect the exact proposed commit, its destination and its digest. Only explicit confirmation can append to the same branch. A moved head or missing push access leaves a patch for inspection where implementation is available. An existing fork remains diff-only.

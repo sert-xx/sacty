@@ -160,7 +160,7 @@ export async function storeAsBefore({ state }: StartOptions, id: string): Promis
   }
 }
 
-type Outside = Partial<Pick<Ports, 'github' | 'now' | 'sources' | 'projects' | 'jira'>>;
+type Outside = Partial<Pick<Ports, 'github' | 'now' | 'sources' | 'projects' | 'jira' | 'images'>>;
 
 /** Like `openService`, but with a worker that needs neither Docker nor a login. */
 export async function openWith(
@@ -182,8 +182,8 @@ export async function connect(
   const ports = createPorts(loaded, store);
   const service = createService({
     ...ports,
-    ...outside,
     images,
+    ...outside,
     secrets: { ...ports.secrets, resolve: async () => 'synthetic' },
     execution: { ...ports.execution, open: async () => backend },
   });

@@ -4,7 +4,7 @@ import type { Creator, Task } from '@sacty/contracts/task';
 import { reviewKey, revisionOf, sameRevision } from '@sacty/domain/reviews/assessment';
 import { ApplicationError, callPort } from '../errors.js';
 import { confirmPermission, WithdrawnError } from '../permission.js';
-import { currentGrant, demoImage } from '@sacty/domain/project';
+import { currentGrant, demoImage, incompatibility } from '@sacty/domain/project';
 import { replacePin, evidence } from '../evidence.js';
 import { prepareTask } from '../intake/prepare.js';
 import type { Dependencies } from '../service.js';
@@ -84,13 +84,6 @@ export function reviewIntake(
       const latest = revisionOf(packet, deps.now());
       if (follow) latest.repair_id = follow;
       const known = review.rounds.some((previous) => previous.snapshot === latest.snapshot);
-      if (latest.snapshot === round.snapshot && !round.summary) {
-        // An interrupted synthesis resumes with its successful observations intact.
-        delete round.stale;
-      } else {
-        round.stale = true;
-        review.rounds.push(latest);
-      }
       next.stage = 'respond';
       next.state = 'queued';
       next.retries = 0;
@@ -101,12 +94,19 @@ export function reviewIntake(
       const pinned = await deps.tasks.pinned(next);
       const settings = await deps.settings(signal);
       const grant = currentGrant(next, pinned, settings);
+      const rotate = grant !== undefined && grant.backend.image !== pinned.backend.image;
       try {
-        if (grant && digest(grant.backend) !== digest(pinned.backend)) {
-          if (next.workspace || demoImage(grant.backend.image) !== next.demo)
+        if (rotate) {
+          const image = grant.backend.image;
+          if (next.workspace || demoImage(image) !== next.demo)
             throw new ApplicationError('scope', 'レビューの実行先と現在の設定を確認してください');
-          const revised = { ...pinned, backend: grant.backend };
+          // Reauthorize only the new image. Other settings must still match the original grant.
+          const backend = { ...pinned.backend, image };
+          const revised = { ...pinned, backend };
           await confirmPermission(deps, next, revised, signal);
+          const reason = incompatibility(backend, backend);
+          if (reason) throw new ApplicationError('scope', reason);
+          next.base_image = await callPort(() => deps.images.resolve(backend, { image }, signal), signal);
           next.settings_revision = settings.revision;
           objects.push(replacePin(next, revised));
         } else await confirmPermission(deps, next, pinned, signal);
@@ -118,9 +118,19 @@ export function reviewIntake(
           );
         throw error;
       }
+      if (!rotate && latest.snapshot === round.snapshot && !round.summary) {
+        // Resume observations only on the same image and snapshot.
+        delete round.stale;
+      } else {
+        round.stale = true;
+        review.rounds.push(latest);
+      }
+      const detail = rotate
+        ? '新しいイメージを固定し、差分と返信を最初から照合します'
+        : '最新の差分と返信を照合します';
       return (
         await deps.tasks.save(stored, next, {
-          event: { kind: 'review_refreshed', detail: '最新の差分と返信を照合します' },
+          event: { kind: 'review_refreshed', detail },
           by,
           objects,
         })

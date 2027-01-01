@@ -21,7 +21,7 @@ import {
 
 const url = 'https://github.com/example/shop/pull/72';
 const ask = { project: 'shop', url };
-async function setup(t: TestContext) {
+async function setup(t: TestContext, images?: Ports['images']) {
   const { shop, paths } = await createPlace(
     t,
     connectedSettings.replace('orchestration: false', 'concurrency: 1'),
@@ -143,7 +143,8 @@ async function setup(t: TestContext) {
     };
     return { analysis };
   };
-  const open = () => openWith(paths, worker.backend, { github, now: () => receipts.now });
+  const open = () =>
+    openWith(paths, worker.backend, { github, ...(images && { images }), now: () => receipts.now });
   const using = async <T>(run: (s: Awaited<ReturnType<typeof open>>['service']) => Promise<T>) => {
     const { service, close } = await open();
     try {
@@ -337,23 +338,101 @@ test('an author push before confirmation leaves a patch and does not push', asyn
   });
 });
 
-test('a backend image rotation preserves the review and validates the new execution grant', async (t) => {
-  const { using, first, open, paths, packet } = await setup(t);
+test('a backend image rotation preserves the review and pins a new id before launching', async (t) => {
+  const oldId = 'sha256:' + '1'.repeat(64);
+  const newId = 'sha256:' + '2'.repeat(64);
+  const launches: string[] = [];
+  let available = false;
+  const { using, first, packet, open, paths, worker } = await setup(t, {
+    resolve: async (_backend, { image }) => {
+      if (image === 'worker:next' && !available) throw new Error('not yet available');
+      return { reference: image, id: image === 'worker:next' ? newId : oldId };
+    },
+  });
+  const submit = worker.backend.submit;
+  worker.backend.submit = async (spec, request, signal) => {
+    launches.push(spec.image);
+    return submit(spec, request, signal);
+  };
   const { done, selection } = await first();
+  assert.deepEqual([...new Set(launches)], [oldId]);
+  launches.length = 0;
   await writeFile(
     paths.config,
     connectedSettings.replace('orchestration: false', 'concurrency: 1').replace('worker:test', 'worker:next'),
   );
   const posted = await using((s) => s.postReview(done.id, selection, visitor));
   packet.head = 'c'.repeat(40);
+  await assert.rejects(using((s) => s.refreshReview(done.id, posted.revision, visitor)));
+  const kept = await using((s) => s.get(done.id));
+  assert.equal(kept.revision, posted.revision);
+  assert.equal(kept.base_image?.id, oldId);
+  assert.equal(kept.external_review?.rounds.length, 1);
+  assert.deepEqual(launches, []);
+  available = true;
   await using((s) => s.refreshReview(done.id, posted.revision, visitor));
   const updated = await advance(open, done.id);
   assert.equal(updated.state, 'delivered', JSON.stringify(updated.problem));
   assert.equal(updated.external_review?.rounds.length, 2);
   assert.notEqual(updated.pin_digest, done.pin_digest);
+  assert.deepEqual([...new Set(launches)], [newId]);
+  assert.deepEqual(updated.base_image, { reference: 'worker:next', id: newId });
+  assert.equal(updated.external_review?.rounds[0].publication?.status, 'posted');
   await writeFile(paths.config, connectedSettings.replace('example/shop', 'another/shop'));
   await assert.rejects(using((s) => s.refreshReview(done.id, updated.revision, visitor)));
 });
+test('a tag is not resolved again mid-review, but an explicit image change starts with fresh observations', async (t) => {
+  let lookups = 0;
+  const { using, create, paths, open, phases } = await setup(t, {
+    resolve: async (_backend, { image }) => ({
+      reference: image,
+      id: 'sha256:' + String(++lookups).repeat(64),
+    }),
+  });
+  let task = await create();
+  for (
+    let i = 0;
+    i < 12 && (task.state !== 'queued' || !task.external_review?.rounds[0].observations.length);
+    i++
+  ) {
+    task = await using(async (s) => {
+      await s.step(task.id);
+      return s.get(task.id);
+    });
+  }
+  assert.equal(task.state, 'queued');
+  assert.equal(task.external_review?.rounds[0].observations.length, 1);
+  assert.equal(lookups, 1);
+  const halt = () => using((s) => s.act(task.id, { kind: 'cancel', revision: task.revision }, visitor));
+  const resume = () => using((s) => s.refreshReview(task.id, task.revision, visitor));
+  task = await halt();
+  const original = connectedSettings.replace('orchestration: false', 'concurrency: 1');
+  await writeFile(
+    paths.config,
+    original.replace("image: 'worker:test'", "image: 'worker:test', network: none"),
+  );
+  await assert.rejects(resume(), { code: 'scope' });
+  const rotated = original.replace('worker:test', 'worker:next');
+  await writeFile(paths.config, rotated.replace('SACTY_TEST_UNSET_KEY', 'SACTY_TEST_OTHER_KEY'));
+  await assert.rejects(resume(), { code: 'scope' });
+  assert.equal(lookups, 1);
+  await writeFile(paths.config, original);
+  task = await resume();
+  assert.equal(task.external_review?.rounds.length, 1);
+  assert.equal(task.external_review?.rounds[0].observations.length, 1);
+  assert.equal(lookups, 1);
+  task = await halt();
+  await writeFile(paths.config, rotated);
+  task = await resume();
+  assert.equal(lookups, 2);
+  assert.equal(task.external_review?.rounds[0].stale, true);
+  assert.equal(task.external_review?.rounds[1].observations.length, 0);
+  task = await advance(open, task.id);
+  assert.equal(task.state, 'delivered');
+  assert.deepEqual(phases, ['overview', 'overview', 'decision']);
+  assert.equal(lookups, 2);
+});
+
 test('a refused commit, a delayed read and a rewritten history all have a safe exit', async (t) => {
   for (const scenario of ['rejected', 'notSent', 'delayed'] as const) {
     const { using, first, open, receipts, packet } = await setup(t);
