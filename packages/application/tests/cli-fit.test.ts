@@ -7,7 +7,7 @@ import type { Assignment } from '@sacty/contracts/task';
 import { confirmStart, describeFit, type Fit, implementationNotice } from '../src/cli-fit.js';
 
 const push: Denial = { provider: 'codex', source: 'team/agents/codex/rules/a.rules', command: ['git', 'push'] };
-/** A form that the CLI was not seen to refuse. */
+/** A second pinned command prefix, also unsupported on a shell stage. */
 const force: Denial = { ...push, command: ['git', 'push', '--force'] };
 const hidden: Denial = {
   provider: 'claude',
@@ -70,7 +70,7 @@ test('a request is refused only if its own first stage cannot start', () => {
   for (const stage of ['plan', 'implement'] as const) {
     assert.throws(() => confirmStart(codex, stage), {
       code: 'scope',
-      message: /Codex.*始められません。team\/agents\/codex\/rules\/a\.rules: .*push し、もう一度依頼/,
+      message: /Codex.*始められません。team\/agents\/codex\/rules\/a\.rules: .*実行環境.*新しく依頼/,
     });
     assert.throws(() => confirmStart(fixed('codex', push, hooks), stage), /以前の依頼/);
   }
@@ -82,7 +82,9 @@ test('a proposal tells that it could not be carried out', () => {
   assert.doesNotThrow(() => confirmStart(claude, 'plan'));
   assert.match(implementationNotice(claude) ?? '', /提案は作れますが.*Claude Code.*実装を始められません/);
   assert.equal(implementationNotice(fixed('claude', push, hidden)), undefined);
-  assert.match(implementationNotice(fixed('codex', push)) ?? '', /以前の依頼/);
+  const legacy = implementationNotice(fixed('codex', push)) ?? '';
+  assert.match(legacy, /以前の依頼.*実行環境/);
+  assert.doesNotMatch(legacy, /push|規約の Git/);
   assert.match(implementationNotice(fixed('codex', force)) ?? '', /Codex.*実装を始められません/);
 });
 
@@ -102,7 +104,10 @@ test('a preview names the CLI in use and the prohibitions that it does not apply
 
 test('a preview tells what cannot start and what to do apart from the reasons', () => {
   const [{ message, reasons = [] }] = preview('codex', force).stops;
-  assert.match(message, /Codex.*開発の提案、実装を始められません。.*規約の Git で禁止を見直して push/);
+  assert.match(message, /Codex.*開発の提案、実装を始められません。/);
+  assert.doesNotMatch(message, /push/);
+  assert.match(reasons.join(''), /実行環境.*新しく依頼/);
+  assert.match(preview('claude', hooks).stops[0].message, /規約の Git で禁止を見直して push/);
   assert.doesNotMatch(message, /a\.rules/);
   assert.match(reasons.join('\n'), /^team\/agents\/codex\/rules\/a\.rules: [^\n]+$/);
 });

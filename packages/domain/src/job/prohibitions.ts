@@ -5,8 +5,8 @@
  * These are instructions of a project and no security boundary. The permission
  * system of a CLI misses some notations and everything that a started program
  * does. A prohibition of a file or a tool therefore only counts as kept if it is
- * not there, or if the result is checked afterwards. One of a command promises
- * less: Codex refuses its direct call, and people are told that this is all.
+ * not there, or if the result is checked afterwards. Pinned command rules in
+ * older tasks must stop shell work. The runtime never installs them.
  */
 import type { Denial, Material } from '@sacty/contracts/config';
 import type { Request } from '@sacty/contracts/job';
@@ -31,7 +31,7 @@ export interface Prohibitions {
   refusal?: string;
   /** Tools of Claude Code that must not be offered. */
   tools: Set<string>;
-  /** The first words of each command that Codex must refuse. Claude Code gets no tool for commands. */
+  /** Legacy command prefixes. Codex cannot start shell work with these in a pinned request. */
   commands: string[][];
   paths: PathRule[];
 }
@@ -55,6 +55,11 @@ export function readProhibitions({ agent, context }: Restricted): Prohibitions {
 /** Only requests accepted before the switch to image-provided rules carry these. */
 export const legacyCommands =
   '以前の依頼にあるコマンド禁止は再現できません。必要な制限を実行環境で設定し、新しく依頼してください。';
+
+/** The legacy explanation already contains its own remedy. This affects display only. */
+export function projectAdvice(reasons: readonly string[], advice: string): string {
+  return reasons.some((reason) => reason.endsWith(legacyCommands)) ? '' : advice;
+}
 
 /** The worker must not see the file of the project, wherever its content would come from. */
 export function hides({ paths }: Prohibitions, name: string): boolean {

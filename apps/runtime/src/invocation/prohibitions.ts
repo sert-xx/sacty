@@ -3,14 +3,13 @@
  * decided in the domain, because the controller has to judge a result alike.
  */
 import type { Request } from '@sacty/contracts/job';
-import { hides, readProhibitions } from '@sacty/domain/job/prohibitions';
+import { hides, projectAdvice, readProhibitions } from '@sacty/domain/job/prohibitions';
 
 /** The CLI must not start, because a prohibition would not hold. The message is shown to people. */
 export class ProhibitionError extends Error {
   constructor(reason: string) {
-    super(
-      `規約の禁止を守れないため、この CLI では工程を始めません。${reason}規約の Git で禁止を見直し、新しく依頼してください。`,
-    );
+    const advice = projectAdvice([reason], '規約の Git で禁止を見直し、新しく依頼してください。');
+    super(`規約の禁止を守れないため、この CLI では工程を始めません。${reason}${advice}`);
     this.name = 'ProhibitionError';
   }
 }

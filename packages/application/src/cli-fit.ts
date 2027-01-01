@@ -6,6 +6,7 @@
 import type { Agent, Bundle, Config, ProviderName } from '@sacty/contracts/config';
 import type { Stage } from '@sacty/contracts/policy';
 import type { Pinned, ProjectStop } from '@sacty/contracts/task';
+import { projectAdvice } from '@sacty/domain/job/prohibitions';
 import { startProblems } from '@sacty/domain/job/start';
 import { lookup } from '@sacty/domain/policy/shape';
 import { cliNames, guidanceOf, keepsProhibitions } from '@sacty/domain/switching';
@@ -33,10 +34,8 @@ export function confirmStart({ context, roles }: Fixed, stage: Stage): void {
   const agent = roles[stage]?.agent;
   const reasons = conflicts(context, stage, agent);
   if (name === undefined || agent === undefined || reasons === undefined) return;
-  throw new ApplicationError(
-    'scope',
-    `${refusal(agent, name)}。${reasons.join('')}規約の Git で禁止を見直して push し、もう一度依頼してください`,
-  );
+  const advice = projectAdvice(reasons, '規約の Git で禁止を見直して push し、もう一度依頼してください');
+  throw new ApplicationError('scope', `${refusal(agent, name)}。${reasons.join('')}${advice}`);
 }
 
 /** Tells that a proposal can be made, but not carried out with the rules that were fixed for it. */
@@ -44,7 +43,11 @@ export function implementationNotice({ context, roles }: Fixed): string | undefi
   const agent = roles.implement?.agent;
   const reasons = conflicts(context, 'implement', agent);
   if (agent === undefined || reasons === undefined) return undefined;
-  return `提案は作れますが、${refusal(agent, work.implement)}。${reasons.join('')}実装まで進めるには、規約の Git で禁止を見直して push し、新しく依頼してください`;
+  const advice = projectAdvice(
+    reasons,
+    '実装まで進めるには、規約の Git で禁止を見直して push し、新しく依頼してください',
+  );
+  return `提案は作れますが、${refusal(agent, work.implement)}。${reasons.join('')}${advice}`;
 }
 
 /** What a preview says about the CLIs that new requests would use. */
@@ -71,7 +74,7 @@ export function describeFit({ agents, alternates = {}, defaults }: Config, stage
     }
   }
   const stops = [...blocked.values()].map(({ names, reasons }) => ({
-    message: `${refusal(agent, names.join('、'))}。必要なら、規約の Git で禁止を見直して push してください`,
+    message: `${refusal(agent, names.join('、'))}。${projectAdvice(reasons, '必要なら、規約の Git で禁止を見直して push してください')}`,
     reasons,
   }));
 
@@ -107,8 +110,9 @@ function describeHolds(stages: Bundle, agent: Agent, successor: Agent): string[]
   const reasons = [...new Set(held.flatMap((stage) => conflicts(stages, stage, successor) ?? []))];
   const remedy =
     reasons.length > 0 ? `${other} 用の禁止を見直して` : `${used} 用と同じ禁止を ${other} 用にも書いて`;
+  const advice = projectAdvice(reasons, `引き継げるようにするには、規約の Git で ${remedy} push してください`);
   return [
-    `${where}では、${used} が利用上限や認証切れなどで使えなくなっても、${other} に引き継がず保留にします。規約の禁止を ${other} で同じように守れると確認できないためです。${reasons.join('')}引き継げるようにするには、規約の Git で ${remedy} push してください`,
+    `${where}では、${used} が利用上限や認証切れなどで使えなくなっても、${other} に引き継がず保留にします。規約の禁止を ${other} で同じように守れると確認できないためです。${reasons.join('')}${advice}`,
   ];
 }
 

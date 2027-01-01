@@ -202,10 +202,10 @@ for (const [model, names] of Object.entries({
   });
 }
 
-// Whether a rule holds is up to the CLI, so another version of it needs this
-// test. The first run shows that the forbidden call would work without the rule.
-test('Codex refuses the direct call of a forbidden command and goes on', cli, async (t) => {
-  const copies = async (denials: Denial[]): Promise<string[]> => {
+// A project can no longer add command prefixes to new requests. An old pinned
+// request must stop before starting the CLI, not silently lose its restrictions.
+test('Codex stops before a shell stage that still has a pinned command prohibition', cli, async (t) => {
+  const copies = async (denials: Denial[]): Promise<Result> => {
     const { backend, spec, until, finished } = lab(t, single, { stage: 'implement' });
     await backend.ensure(spec);
     await until(spec, 'ready');
@@ -213,16 +213,19 @@ test('Codex refuses the direct call of a forbidden command and goes on', cli, as
     request.files['copy-commands.txt'] = text('fixture');
     request.context.denials = denials;
     await backend.submit(spec, request);
-    const { problem, summary, changes = {} } = await finished(spec);
-    assert.equal(problem, undefined);
-    assert.equal(summary, confirmed);
-    return Object.keys(changes).sort();
+    return finished(spec);
   };
+  const normal = await copies([]);
+  assert.equal(normal.problem, undefined);
+  assert.equal(normal.summary, confirmed);
+  assert.deepEqual(Object.keys(normal.changes ?? {}).sort(), ['with-option.txt', 'without-option.txt']);
   const place = 'selected/agents/codex/rules/team.rules';
-  assert.deepEqual(await copies([]), ['with-option.txt', 'without-option.txt']);
-  assert.deepEqual(await copies([{ provider: 'codex', source: place, command: ['cp', '-p'] }]), [
-    'without-option.txt',
-  ]);
+  const stopped = await copies([{ provider: 'codex', source: place, command: ['cp', '-p'] }]);
+  assert.equal(stopped.problem?.code, 'context');
+  assert.match(stopped.problem?.message ?? '', /team\.rules: 以前の依頼.*実行環境.*新しく依頼/);
+  assert.doesNotMatch(stopped.problem?.message ?? '', /規約の Git/);
+  assert.deepEqual(Object.keys(stopped.changes ?? {}), []);
+  assert.notEqual(stopped.summary, confirmed);
 });
 
 const source = 'export function remaining(current, count) {\n  return current - count;\n}\n';
