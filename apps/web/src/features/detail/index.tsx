@@ -107,7 +107,7 @@ export function TaskDetail(props: TaskDetailProps) {
       case 'overview':
         if (t.operation)
           return <OperationPanel key={t.id + '-' + t.revision} {...props} operation={t.operation} />;
-        if (detail.coordination) return <BundlePanel key={t.revision} {...props} />;
+        if (detail.coordination) return <BundlePanel {...props} />;
         return (
           <Overview
             view={view}

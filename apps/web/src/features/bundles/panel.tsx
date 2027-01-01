@@ -401,7 +401,9 @@ export function BundlePanel({ api, detail: { task, coordination: group }, select
         {task.problem && <p role="alert">{task.problem.message}</p>}
       </div>
       {task.state === 'proposal' && task.brief && (
+        // Reset the editable draft for a new revision, not the progress people are reading.
         <Proposal
+          key={task.revision}
           brief={task.brief}
           group={group}
           busy={busy}

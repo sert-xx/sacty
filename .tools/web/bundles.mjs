@@ -89,7 +89,9 @@ exec '${real}' -c 'url.file://${registry}.insteadOf=${url}' "$@"
   });
   return `version: 1
 defaults: {backend: local, concurrency: 3, timeout_seconds: 80}
-providers: {claude: {auth: {mode: api-key, secret: 'env:DEMO_API_KEY'}}}
+providers:
+  claude: {auth: {mode: api-key, secret: 'env:DEMO_API_KEY'}}
+  codex: {auth: {mode: api-key, secret: 'env:DEMO_API_KEY'}}
 backends: {local: {kind: docker, image: 'sacty-v2-demo:dev', network: none, workspace: task}}
 environments:
   base: {image: 'sacty-v2-demo:dev'}
@@ -125,13 +127,39 @@ try {
   assert.equal(plan.coordination.targets.find((t) => t.target === 'spec').state, 'delivered');
   assert.equal(plan.coordination.targets.find((t) => t.target === 'web').after[0], 'api');
   assert.equal(app.tasks().length, 1);
+  // A second client changes the plan revision without leaving the proposal state.
+  // An unfinished edit must not be submitted under the new revision.
+  const original = (await ui.field('契約の変更')).value;
+  await ui.fill('契約の変更', '前の版だけのメモ');
+  const role = plan.staffing.find((item) => item.choices.length > 1);
+  assert.ok(role);
+  const next = app.cli(
+    'reassign',
+    id,
+    '-rev',
+    String(plan.task.revision),
+    '-stage',
+    role.stage,
+    '-provider',
+    role.choices[1].provider,
+  );
+  assert.equal(next.state, 'proposal');
+  assert.equal(next.revision, plan.task.revision + 1);
+  await ui.holds('契約の変更', original);
+
   await ui.fill('契約の変更', 'API と表示の残数の下限を 0 にします');
   await ui.fill('互換性と途中状態', '既存の戻り値の型を保ちます');
   await ui.fill('適用手順と切り戻し', 'API を先に適用し、必要なら逆順に戻します');
   await ui.clickOn('form details:first-of-type > summary');
   await ui.fill('api · 目的', 'API で負数を返さず、ゼロを保つ');
   await ui.screens('bundle-proposal', ['button', '全体の提案を承認して着手']);
+  // Reading a repository proposal should survive a new parent revision.
+  const reading = '[role="tabpanel"]:not([hidden]) section:first-of-type > details';
+  await ui.clickOn(reading + ' > summary');
+  assert.equal(await ui.count(reading + '[open]'), 1);
   await ui.click('全体の提案を承認して着手');
+  await ui.see('承認した提案');
+  assert.equal(await ui.count(reading + '[open]'), 1, '進捗の更新で対象の提案が閉じました');
   // Each unchanged repository already fails its overdraft assertion. Confirm the
   // pre-existing failures explicitly, then keep the successful candidate intact.
   for (const name of ['api', 'web']) {
@@ -158,6 +186,8 @@ try {
     await ui.click('全体の依頼を開く');
     await ui.see('対象別の状況');
   }
+  await ui.unfold('承認した提案');
+  await ui.focused('承認した提案');
   await ui.until(
     '組み合わせを検証できません',
     async () => {
@@ -182,6 +212,8 @@ try {
     240000,
   );
   await ui.see(['未確認', '合格']);
+  assert.equal(await ui.run('unfolded'), true, '組み合わせ検証の間に提案が閉じました');
+  await ui.focused('承認した提案');
   await ui.language('en');
   await ui.see(['Combined checks', 'Unverified', 'Rollout order']);
   await ui.screens('bundle-verified', ['button', 'api · Details']);
