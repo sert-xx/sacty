@@ -58,7 +58,7 @@ export async function connect(target: PageTarget, secrets: Secrets, signal?: Abo
       throw new PageError('unreadable');
     }
     if (answer.status === 404) return undefined;
-    if (!accepted(answer.status)) throw new PageError('unreadable');
+    if (!accepted(answer.status)) throw new PageError('unreadable', undefined, answer.status);
     return answer.body;
   }
 
@@ -81,7 +81,7 @@ export async function connect(target: PageTarget, secrets: Secrets, signal?: Abo
       }
       if (accepted(answer.status)) return answer.body;
       if (conflicts.has(answer.status)) throw new PageError('changed');
-      throw new PageError(rejections.has(answer.status) ? 'rejected' : 'unknown');
+      throw new PageError(rejections.has(answer.status) ? 'rejected' : 'unknown', undefined, answer.status);
     },
   };
 }

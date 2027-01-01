@@ -32,6 +32,7 @@
 | 過去の判断を調べ、次に生かす | [記録と参考知識](learning.md) |
 | チームで使う | [OIDC でのログイン](oidc.md) · [1 台の Linux で、ログインから成果まで](oidc-docker.md) · [プロジェクトの設定を変える](project-edit.md) · [Git のプロジェクト規約](context.md) |
 | 実行先をつなぐ | [Agent Manager v2](manager.md) · [OpenAPI](../api/manager-v2.yaml) · [工程別 v1](runtime.md) |
+| 外部連携の接続を試す | [Credential Proxy の実証](credential-proxy.md) · [試験用 OpenAPI](../api/credential-proxy-v1.yaml) |
 | 統括を複数台で動かす | [DB の切り替え](configuration.md#履歴と成果を保存する) · [Cloud Run サービスと GKE の雛形（クラウド上では未検証）](cloud.md) |
 | 仕組みを知る | [設計](architecture.md) |
 
@@ -53,4 +54,4 @@ The documents below are in Japanese only.
 | Operation | [Operation, CLI and recovery](guide.md) · [login with OIDC](oidc.md) · [trust boundaries](../SECURITY.md) |
 | Setup | [Git projects and rules](git-project.md) · [a repository on your machine](local-project.md) · [operator settings](settings.md) · [credentials, rules and checks](configuration.md) · [environments and images](environments.md) |
 | Coming from v1.31.0 | [Run both, switch and go back](coexist-v1.md) · [draft the definition files](convert-v1.md) |
-| Internals | [Design](architecture.md) · [Agent Manager v2](manager.md) |
+| Internals | [Design](architecture.md) · [Agent Manager v2](manager.md) · [Credential Proxy experiment](credential-proxy.md) |

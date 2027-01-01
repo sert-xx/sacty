@@ -14,7 +14,7 @@ WEB_SOURCES = $(WEB_JS) .tools/web/package.json
 .PHONY: build worker image images demo-image contract-image service-image service-test-image demo-setup demo fmt \
 	check test images-script-test oidc-script-test web-tools web-check ui-test review-cycle-test learning-test \
 	integration publisher-test discovery-test manager-test container-test handover-test storage-test socket-test \
-	npm-image-test dist dist-check dist-demo-test
+	npm-image-test dist dist-check dist-demo-test proxy-test proxy-docker-test proxy-kubernetes-test
 
 # The tests share Docker, bin and the demo repository.
 .NOTPARALLEL:
@@ -75,6 +75,16 @@ dist-demo-test:
 
 test: $(MODULES)
 	$(NPM) test
+
+# Credential Proxy experiment. Use synthetic data only, with an isolated test cluster for kind.
+proxy-test: $(MODULES)
+	node --import tsx --test scripts/credential-proxy/tests/*.test.ts
+
+proxy-docker-test: $(MODULES)
+	sh scripts/credential-proxy/demo/check.sh docker
+
+proxy-kubernetes-test: $(MODULES)
+	sh scripts/credential-proxy/demo/check.sh kind
 
 # None of these three needs a Docker daemon.
 images-script-test:

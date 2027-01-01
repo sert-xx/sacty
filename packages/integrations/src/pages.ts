@@ -23,11 +23,11 @@ export type { PageFailure } from './pages/error.js';
 const editionPattern = /^[0-9a-f]{20}$/;
 
 /** Reads a secret only to contact a real service, never for a preview or a mock. */
-export function createPages(secrets: Secrets): Pages {
+export function createPages(secrets: Secrets, openClient: typeof connect = connect): Pages {
   /** Connects only if the target would still produce exactly this preparation. */
   async function open(target: PageTarget, page: PreparedPage, signal?: AbortSignal): Promise<PageService> {
     if (!current(target, page)) throw new PageError('changed');
-    const client = await connect(target, secrets, signal);
+    const client = await openClient(target, secrets, signal);
     return page.provider === 'notion' ? notionPage(client, page) : confluencePage(client, page);
   }
 

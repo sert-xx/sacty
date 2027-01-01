@@ -16,10 +16,14 @@ export class PageError extends Error {
   /** The affected page, if an unconfirmed write is known to concern it. */
   readonly id?: string;
 
-  constructor(code: PageFailure, id?: string) {
+  /** A denied read is actionable without forwarding any upstream details. */
+  readonly accessDenied?: true;
+
+  constructor(code: PageFailure, id?: string, status?: number) {
     super(messages[code]);
     this.name = 'PageError';
     this.code = code;
     if (id !== undefined) this.id = id;
+    if (status === 401 || status === 403) this.accessDenied = true;
   }
 }

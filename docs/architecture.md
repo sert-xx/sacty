@@ -22,6 +22,8 @@
           sacty-runtime  実行環境の中で AI CLI と検証コマンドを動かす
 ```
 
+外部サービスの認証を実行先から分ける [Credential Proxy の接続試験](credential-proxy.md) は、模擬ページを使った独立の実証です。通常の公開や Manager の API、AI の認証経路は変更しません。
+
 ## ソースの分け方
 
 `apps/` は個別に配布するプログラム、`packages/` はそれらが共有する部品です。app は別の app に依存しません。
