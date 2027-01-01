@@ -66,13 +66,13 @@ test('Codex CLI uses the preconfigured connection and leaves task-owned rules al
     'name="Fixture"',
     'base_url="http://127.0.0.1:45819/v1"',
     'wire_api="responses"',
-    'env_key="SACTY_RUNTIME_FIXTURE_KEY"',
+    'env_key="TRIAL_CODEX_PROVIDER_KEY"',
     '',
   ].join('\n');
   await writeFile(config, contents, { mode: 0o400 });
   await writeFile(join(rules, 'managed.rules'), '# fixture\n', { mode: 0o400 });
   const key = 'synthetic-api-key-not-valid';
-  Object.assign(process.env, { HOME, CODEX_HOME, SACTY_RUNTIME_FIXTURE_KEY: key });
+  Object.assign(process.env, { HOME, CODEX_HOME, TRIAL_CODEX_PROVIDER_KEY: key });
   const run = await bindRuntimeConnection(execute, process.env);
   const custom = await run(request());
   assert.equal(custom.problem, undefined, JSON.stringify(custom.problem));
@@ -85,7 +85,7 @@ test('Codex CLI uses the preconfigured connection and leaves task-owned rules al
   // A separate task has its own home. The CLI uses its default connection in this one.
   process.env.HOME = await temporary(t);
   delete process.env.CODEX_HOME;
-  delete process.env.SACTY_RUNTIME_FIXTURE_KEY;
+  delete process.env.TRIAL_CODEX_PROVIDER_KEY;
   process.env.CODEX_API_KEY = key;
   const second = await bindRuntimeConnection(execute, process.env);
   const parallel = await Promise.all([second(request()), second(request())]);
