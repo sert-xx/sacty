@@ -124,6 +124,16 @@ try {
   assert.equal((await ui.field('繰り返し')).value, 'monthly');
   assert.equal((await ui.field('日にち')).value, '15');
   await ui.holds('開始時刻', '18:00');
+  // A read-only repository needs a replacement when switching to development.
+  await ui.choose('リポジトリ（作業対象）', 'spec');
+  await ui.choose('依頼の種類', 'plan');
+  await ui.see('上の欄で使えなくなった条件を選び直してください。');
+  await ui.absent('button', ['プレビュー', '予定を保存']);
+  await ui.choose('リポジトリ（作業対象）', 'api');
+  assert.equal((await ui.field('繰り返し')).value, 'monthly');
+  assert.equal((await ui.field('日にち')).value, '15');
+  await ui.holds('開始時刻', '18:00');
+  await ui.choose('依頼の種類', 'ask');
   await ui.choose('リポジトリ（作業対象）', '');
   await ui.toggle('今回のみ');
   await ui.unfold('タイトル・受け入れ条件');

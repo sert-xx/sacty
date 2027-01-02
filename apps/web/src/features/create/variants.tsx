@@ -154,24 +154,30 @@ export function VariantFields({ props, choice, draft, plan, preview, close, read
             }}
           />
         )
-      ) : !intake ? (
-        <p role="status" className="text-sm">
-          {say(
-            '上の欄で使えなくなった条件を選び直してください。',
-            'Choose a replacement for the unavailable option above.',
-          )}
-        </p>
       ) : (
-        <Automation
-          {...common}
-          mode={choice.kind}
-          shared={{
-            url: choice.kind === 'ticket' ? choice.url : '',
-            preview,
-            ...intake,
-            recurring: { request, title, mode: plan.mode },
-          }}
-        />
+        <>
+          {!intake && (
+            <p role="status" className="text-sm">
+              {say(
+                '上の欄で使えなくなった条件を選び直してください。',
+                'Choose a replacement for the unavailable option above.',
+              )}
+            </p>
+          )}
+          {/* Keep date and ticket inputs mounted while the user replaces an unavailable choice. */}
+          <fieldset className="min-w-0" hidden={!intake} disabled={!intake}>
+            <Automation
+              {...common}
+              mode={choice.kind}
+              shared={{
+                url: choice.kind === 'ticket' ? choice.url : '',
+                preview,
+                ...intake,
+                recurring: { request, title, mode: plan.mode },
+              }}
+            />
+          </fieldset>
+        </>
       )}
     </div>
   );
