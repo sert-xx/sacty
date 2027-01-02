@@ -260,7 +260,7 @@ projects:
 
 `projects.<名前>.max_files` や `max_lines` に正数を明示すると、統括を使ってもその値が上限になります。上限が不要な場合は項目を外して新たに依頼します。どちらの設定でも実行先の[転送容量](guide.md#対象リポジトリ)と変更許可は超えられません。
 
-Claude Code は 1 試行につき、実装は 24 ターン、ほかの工程は 12 ターンまでです。どちらの CLI にも、工程の制限時間 `defaults.timeout_seconds` と自動修正の回数 `defaults.max_reworks` が適用されます。
+Claude Code は 1 試行につき、実装と外部サービスの更新を許可した相談は 24 ターン、ほかの工程は 12 ターンまでです。どちらの CLI にも、工程の制限時間 `defaults.timeout_seconds` と自動修正の回数 `defaults.max_reworks` が適用されます。
 
 ### 規約の層
 

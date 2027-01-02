@@ -36,7 +36,9 @@ export async function claude(start: Start): Promise<Launch> {
   args.push('--restricted', '--strict-mcp-config', '--permission-mode', 'dontAsk');
   // An empty list disables every built-in tool. Leaving it out would allow all.
   args.push('--tools', tools.join(','));
-  args.push('--max-turns', String(turns || (authoring ? authorTurns : defaultTurns)));
+  // Service edits also need separate fetch, update and verification calls.
+  const editing = authoring || request.input.services?.some((service) => service.write);
+  args.push('--max-turns', String(turns || (editing ? authorTurns : defaultTurns)));
   args.push('--json-schema', requestSchema(request));
   const servers: Record<string, object> = {};
   if (request.input.services) {

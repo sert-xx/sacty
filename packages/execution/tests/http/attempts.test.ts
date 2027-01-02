@@ -1,12 +1,24 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { ServiceSetupError } from '@sacty/contracts/backend';
 import { SecretError } from '@sacty/config/secrets';
 import type { Secrets } from '@sacty/config/secrets';
 import type { Backend as BackendConfig } from '@sacty/contracts/config';
 
 import { HttpBackend } from '../../src/http.js';
-import { attempt, bound, commit, failure, image, json, recorder, request, serve } from './support.js';
+import {
+  apiRequest,
+  attempt,
+  bound,
+  commit,
+  failure,
+  image,
+  json,
+  recorder,
+  request,
+  serve,
+} from './support.js';
 import type { Received } from './support.js';
 
 const token = 'synthetic-token';
@@ -75,6 +87,7 @@ test('each status has one meaning, and remote text is never shown', async (t) =>
     ['access', 422, '{"code":"permission"}'],
     ['configuration', 422, '{"code":"configuration"}'],
     ['invalid', 422, '{"code":"unknown"}'],
+    ['invalid', 422, '{"code":"not_dispatched"}'],
     ['invalid', 422, '{"code":"image","message":"private"}'],
     ['invalid', 422, 'x'.repeat(1025)],
     ['unavailable', 429, 'private'],
@@ -146,4 +159,11 @@ test('a separate service neither shares an environment nor publishes', async () 
     backend.publish({ ...publication, issue: 0, title: 'a', message: 'a', patch: 'a', body: '' }),
     failure('configuration'),
   );
+});
+
+test('only start with services recognizes an explicit refusal before launch', async (t) => {
+  const url = await serve(t, (_req, res) => res.writeHead(422).end('{"code":"not_dispatched"}'));
+  const spec = { ...attempt, stage: 'respond' as const };
+  await assert.rejects(connect(url).submit(spec, apiRequest(spec)), ServiceSetupError);
+  await assert.rejects(connect(url).submit(attempt, request(attempt)), failure('invalid'));
 });

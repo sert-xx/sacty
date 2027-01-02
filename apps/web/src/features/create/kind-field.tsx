@@ -1,7 +1,7 @@
 import { say } from '@/lib/locale';
 import { modeLabels, type Plan } from './draft';
 import { SelectField, type Option } from './fields';
-import { kindNote } from './kinds';
+import { kindNote, supportsRepeat } from './kinds';
 import type { LinkKind } from './linked-services';
 
 interface KindFieldProps {
@@ -13,10 +13,23 @@ interface KindFieldProps {
   onChange: (mode: string) => void;
   linked?: LinkKind;
   extra?: boolean;
+  repeating?: boolean;
 }
-export function KindField({ id, plan, lost, invalid, describedBy, onChange, linked, extra }: KindFieldProps) {
-  const options: Option[] = plan.modes.map((m) => [m, modeLabels[m]]);
-  if (extra)
+export function KindField({
+  id,
+  plan,
+  lost,
+  invalid,
+  describedBy,
+  onChange,
+  linked,
+  extra,
+  repeating,
+}: KindFieldProps) {
+  const options: Option[] = plan.modes
+    .filter((m) => !repeating || supportsRepeat(m))
+    .map((m) => [m, modeLabels[m]]);
+  if (extra && !repeating)
     options.push(
       ['review', say('PR レビュー', 'Review a PR')],
       ['ticket', say('チケットから取り込む', 'Import from a ticket')],

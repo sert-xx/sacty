@@ -4,6 +4,10 @@ import { lookup } from '@/lib/lookup';
 import type { TaskMode } from '@/lib/types';
 import { type Draft, modeLabels, modeNotes, type Plan, type Problem } from './draft';
 
+export function supportsRepeat(mode: string) {
+  return ['ask', 'plan', 'epic', 'research', 'inspect'].includes(mode);
+}
+
 /** 選択の前後で同じ説明を示す。対象による注意は選択肢の外に置く。 */
 export function kindNote(plan: Plan, mode: TaskMode): string {
   if (!plan.registered || mode !== 'ask') return modeNotes[mode];

@@ -31,6 +31,21 @@ export function request(spec: Spec): Request {
   };
 }
 
+export function apiRequest(spec: Spec): Request {
+  const job = request(spec);
+  delete job.checks;
+  job.agent = { provider: 'codex' };
+  job.credential = { mode: 'api-key', value: 'synthetic' };
+  job.input = {
+    title: '更新',
+    request: '在庫の表示を変更してください',
+    criteria: [],
+    mode: 'ask',
+    services: [{ project: 'stock', name: 'wiki', url: 'https://wiki.example.invalid', write: true }],
+  };
+  return job;
+}
+
 export function failure(code: string): (error: unknown) => boolean {
   return (error) => error instanceof ExecutionError && error.code === code && error.cause === undefined;
 }

@@ -42,13 +42,13 @@ export function currentServices(config: Config, task: Task, mode: string | undef
       'sharing',
       '外部サービスの更新結果が不明です。再送せずに連携先を確認してください',
     );
-  const writable = mode === 'ask' && (!work.attempt || work.attempt === task.active?.spec.id);
+  const writable = !work.closed && mode === 'ask' && (!work.attempt || work.attempt === task.active?.spec.id);
   return resolve(config, task.input, work.grants, 'sharing').map((s) => ({ ...s, write: s.write && writable }));
 }
 
 export function recordCalls(task: Task, calls: ServiceReceipt[] | undefined) {
   const work = task.service_work;
-  if (!work || work.closed || task.active?.spec.stage !== 'respond') {
+  if (!work || task.active?.spec.stage !== 'respond') {
     if (calls) throw new ApplicationError('invalid');
     return;
   }
@@ -65,16 +65,19 @@ export function recordCalls(task: Task, calls: ServiceReceipt[] | undefined) {
     if (!grant || (call.status !== 0 && (call.status < 100 || call.status > 599)))
       throw new ApplicationError('invalid');
     try {
-      checkApiMethod(call.method, grant.write && task.active?.spec.id === work.attempt);
+      checkApiMethod(call.method, !work.closed && grant.write && task.active?.spec.id === work.attempt);
     } catch {
       throw new ApplicationError('invalid', '外部サービスの利用記録が今回の許可と一致しません');
     }
   }
+  const observed = calls.map((c) => (c.method !== 'GET' && c.status >= 500 ? { ...c, status: 0 } : c));
   work.calls =
-    work.attempt && work.attempt !== task.active?.spec.id ? [...(work.calls ?? []), ...calls] : calls;
-  if (calls.some((c) => c.method !== 'GET' && (c.status < 200 || c.status >= 300)))
+    work.attempt && work.attempt !== task.active?.spec.id ? [...(work.calls ?? []), ...observed] : observed;
+  // A definite rejection (for example 409) can be corrected within this attempt.
+  // A lost response cannot. Never discard a valid answer merely because an earlier version conflicted.
+  if (observed.some((c) => c.method !== 'GET' && c.status === 0))
     throw new ApplicationError(
       'sharing',
-      '外部サービスの変更に失敗したか、結果が不明です。再送せずに連携先を確認してください',
+      '外部サービスの更新結果が不明です。再送せずに連携先を確認してください',
     );
 }

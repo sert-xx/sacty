@@ -614,3 +614,20 @@ test('earlier corrections of internal work stay out of a text for other readers'
   const task = await world.keep({ state: 'delivered', stage: 'respond', preference: 'research', input: from });
   assert.equal((await world.act(task, { kind: 'redirect', mode: 'page' })).private_through, task.revision);
 });
+
+test('adding a read-only service preserves revision of a development proposal and its consultation', async () => {
+  const world = createWorld();
+  const task = await world.keep({
+    state: 'proposal',
+    stage: 'respond',
+    brief,
+    input: { ...newTask().input, mode: 'plan' },
+    service_work: { grants: [{ name: 'wiki', binding: 'pinned', write: false }], calls: [], closed: true },
+  });
+  assert.ok(actions(task).includes('revise'));
+  const next = await world.act(task, inputs.revise);
+  assert.equal(next.state, 'queued');
+  assert.equal(next.stage, 'respond');
+  assert.deepEqual(next.brief, brief);
+  assert.equal(next.guidance, inputs.revise.note);
+});

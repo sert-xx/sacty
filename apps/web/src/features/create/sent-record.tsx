@@ -45,7 +45,9 @@ export function SentRecord({ id, input, rows }: SentRecordProps) {
             (s) =>
               s.name +
               ' · ' +
-              (s.write ? say('作成・変更可', 'Can create and edit') : say('参照のみ', 'Read only')),
+              (s.write
+                ? say('作成・変更・削除可', 'Can create, edit and delete')
+                : say('参照のみ', 'Read only')),
           )}
         />
         <Values label="Issue" values={[input.issue_url ?? input.issue?.toString()]} />

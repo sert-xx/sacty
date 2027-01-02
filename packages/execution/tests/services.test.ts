@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { ServiceSetupError } from '@sacty/contracts/backend';
 import { test } from 'node:test';
 import type { ApiSession } from '@sacty/contracts/services';
 import { prepareServices, type Connections } from '../src/services.js';
@@ -53,7 +54,7 @@ test('missing and mismatched registrations cannot silently select a direct conne
     for (const sites of [setup, undefined])
       await assert.rejects(
         prepareServices(req, sites, async () => assert.fail('nothing may be installed')),
-        { code: 'configuration' },
+        ServiceSetupError,
       );
   }
 });
@@ -74,4 +75,19 @@ test('the Kubernetes sidecar and agent share only the Pod network', () => {
       assert.equal(matchesApiProxy(taskTarget(spec), parsePod(manifest)), false);
     }
   }
+});
+
+test('a missing credential fails before worker setup and never includes provider details', async () => {
+  const req = request(spec);
+  req.input.services = [{ name: 'wiki', project, url, write: true }];
+  const configured = {
+    ...setup,
+    secrets: async () => {
+      throw new Error('synthetic-private-error');
+    },
+  };
+  await assert.rejects(
+    prepareServices(req, configured, async () => assert.fail('no dispatch')),
+    (error) => error instanceof ServiceSetupError && !error.message.includes('synthetic-private-error'),
+  );
 });

@@ -55,7 +55,12 @@ function apiGuide(services: Instructions['services']) {
     ].join('\n') + '\n'
   );
 }
-export function consultation({ mode = 'ask', previous_proposal, services }: Instructions): string {
+export function consultation({
+  mode = 'ask',
+  previous_proposal,
+  services,
+  previous_service_calls,
+}: Instructions): string {
   const open = mode === 'ask';
   return [
     apiGuide(services),
@@ -68,8 +73,15 @@ export function consultation({ mode = 'ask', previous_proposal, services }: Inst
     ...deliverables.filter(({ modes }) => open || modes.includes(mode)).map(({ text }) => text),
     evidence,
     services
-      ? '外部サービスの読み取りは Runtime が別途記録します。API の応答や URL は evidence に入れません。外部の情報だけで回答する場合は、evidence は必ず [] にして、確認した事実やページへのリンクを answer に短く書きます。許可がなく更新できない場合は未実施を報告し、次回の依頼でそのサービスにチェックを入れるように伝えます。\n'
+      ? '外部サービスの読み取りは Runtime が別途記録します。API の応答や URL は evidence に入れません。外部の情報だけで回答・案内・企画を作る場合は、evidence は必ず [] にします。回答では確認した事実やリンクを answer に短く書きます。\n'
       : '',
+    previous_service_calls
+      ? '更新許可は前回の試行で終了しました。前回の GET 以外の実行記録（接続名・メソッド・HTTP ステータス）は ' +
+        JSON.stringify(previous_service_calls) +
+        ' です。今回は参照のみです。成功した更新を未実施と報告したり再依頼を促したりせず、GET で現状を確認して完了分と未完了分を区別してください。記録が空なら更新の送信はありません。\n'
+      : services
+        ? '許可がなく更新できない場合は未実施を報告し、次回の依頼でそのサービスにチェックを入れるように伝えます。\n'
+        : '',
   ].join('');
 }
 

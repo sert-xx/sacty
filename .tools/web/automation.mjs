@@ -212,6 +212,9 @@ try {
   await ui.fill('何を実現したいですか', daily);
   await ui.choose('依頼の種類', 'research');
   await ui.toggle('繰り返す');
+  await ui.choose('依頼の種類', 'epic');
+  await ui.see('繰り返せる種類だけを表示しています。');
+  await ui.choose('依頼の種類', 'research');
   await ui.click('プレビュー');
   await ui.see('予定を保存');
   await ui.fill('何を実現したいですか', daily + '。倉庫別に。');

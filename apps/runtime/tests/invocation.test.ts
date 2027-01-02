@@ -398,6 +398,18 @@ test('an approved API uses the runtime CLI on both providers without enabling a 
     else {
       assert.equal(option(run, '--tools'), '');
       assert.match(option(run, '--allowedTools') ?? '', /mcp__sacty_api__request/);
+      assert.equal(option(run, '--max-turns'), '24');
+      const again = await start(t, {
+        ...request,
+        input: {
+          ...request.input,
+          services: request.input.services!.map((s) => ({ ...s, write: false })),
+          previous_service_calls: [{ name: 'confluence-api', method: 'PUT', status: 200 }],
+        },
+      });
+      assert.equal(option(again, '--max-turns'), '12');
+      assert.ok(again.input.includes('更新許可は前回の試行で終了') && again.input.includes('PUT'));
+      assert.ok(!again.input.includes('次回の依頼でそのサービスにチェック'));
     }
   }
 });

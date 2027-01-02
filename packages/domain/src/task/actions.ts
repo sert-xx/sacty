@@ -140,6 +140,8 @@ function actionsByState(task: Task): ActionKind[] {
       if (task.development?.conditions.implementation_stop) return ['revise', 'cancel'];
       if (task.stage !== 'respond' || task.development?.conditions.kind === 'plan')
         return ['approve', 'revise', 'cancel'];
+      if (task.input.mode === 'plan' && task.service_work && canImplement(task))
+        return ['approve', 'revise', 'cancel'];
       return canImplement(task) ? ['approve', 'cancel'] : ['cancel'];
     case 'ready':
       // The merge on GitHub is the approval, so there must not be another one here.

@@ -186,3 +186,14 @@ test('a deliverable must have exactly the agreed form', () => {
     reject(bad, 'ask', false, /形式を確認/);
   }
 });
+
+test('a recorded external read can support a page or an epic without an invented quote', () => {
+  for (const [mode, content] of [
+    ['page', { page }],
+    ['epic', { epic }],
+  ] as const) {
+    const draft = deliver({ ...content, evidence: [] });
+    assert.throws(() => validateDeliverable(draft, mode, [], false, false));
+    assert.doesNotThrow(() => validateDeliverable(draft, mode, [], false, true));
+  }
+});

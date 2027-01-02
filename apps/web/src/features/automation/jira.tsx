@@ -13,9 +13,9 @@ import { Check, Dismiss, Line, PickOne, card, note } from './shared';
 import type { Where } from './model';
 import { formValue } from './model';
 
-export function Connection({ sites }: { sites: Inbox['sites'] }) {
-  const [value, set] = useState(sites[0]?.name ?? '');
-  const current = sites.find((s) => s.name === value) ?? sites[0];
+export function Connection({ sites, choose = false }: { sites: Inbox['sites']; choose?: boolean }) {
+  const [value, set] = useState(choose ? '' : (sites[0]?.name ?? ''));
+  const current = sites.find((s) => s.name === value) ?? (choose ? undefined : sites[0]);
   return (
     <>
       <PickOne
@@ -25,6 +25,11 @@ export function Connection({ sites }: { sites: Inbox['sites'] }) {
         value={current?.name ?? ''}
         onChange={set}
       >
+        {choose && (
+          <option value="" disabled>
+            {say('接続を選んでください', 'Choose a connection')}
+          </option>
+        )}
         {sites.map((s) => (
           <option value={s.name} key={s.name}>
             {s.name}
@@ -74,8 +79,8 @@ export function JiraForm({
   const [ticket, setTicket] = useState(initialUrl ?? '');
   const link = ticketLink(ticket.trim(), services ?? [], where.project);
   const isUrl = ticket.includes('/');
-  const site = link ? where.sites.find((s) => s.name === link.choice.name) : undefined;
-  const invalid = isUrl && !site;
+  const available = link ? where.sites.filter((s) => link.names.includes(s.name)) : where.sites;
+  const invalid = isUrl && (!link || !available.length);
   const id = useId();
   const { sites, project, target } = where;
   return (
@@ -85,6 +90,7 @@ export function JiraForm({
         e.preventDefault();
         if (invalid) return;
         const data = new FormData(e.currentTarget);
+        if (!available.some((s) => s.name === formValue(data, 'site'))) return;
         const input: TicketRequest = {
           site: formValue(data, 'site'),
           project,
@@ -125,7 +131,11 @@ export function JiraForm({
               )}
             </p>
           ) : (
-            <Connection key={site?.name ?? ''} sites={site ? [site] : sites} />
+            <Connection
+              key={JSON.stringify(link?.names ?? [])}
+              sites={available}
+              choose={isUrl && available.length > 1}
+            />
           )}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" disabled={invalid}>

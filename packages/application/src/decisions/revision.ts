@@ -96,7 +96,8 @@ export function revise({ task, next, action }: Operation): Outcome {
     if (!repeated) rememberDirection(next, question ?? '修正の依頼', note);
   }
   // Refresh the proposal and its citations together on a continued consultation.
-  if (task.development && task.state === 'proposal' && task.stage === 'respond') enqueue(next, 'respond');
+  if ((task.development || task.service_work) && task.state === 'proposal' && task.stage === 'respond')
+    enqueue(next, 'respond');
   else enqueue(next, task.state === 'proposal' || task.stage === 'plan' ? 'plan' : 'implement');
   const selected = paths === undefined ? '' : `。修正先\u3000${shorten(paths.join('、'), 240)}`;
   return { detail: `修正を依頼しました${selected}` };

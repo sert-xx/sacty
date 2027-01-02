@@ -35,6 +35,19 @@ test('only a recorded successful GET on this connection supports an external-onl
   ])
     assert.ok(decodeAnswer(job, text, undefined, calls).problem);
   assert.ok(decodeAnswer(job, text, undefined, [read]).response);
+  const partial = JSON.stringify({
+    ...JSON.parse(text),
+    unmet: [
+      {
+        feature: '手順書',
+        reason: '変更の依頼もあります。',
+        done: '現行の手順を読みました。',
+        remaining: '更新の許可が必要です。',
+      },
+    ],
+  });
+  assert.ok(decodeAnswer(job, partial, undefined, [read]).response);
+  assert.equal(decodeAnswer(job, partial, undefined, []).response, undefined);
   assert.ok(decodeAnswer(sample('respond', { mode: 'ask' }), text, undefined, [read]).problem);
 });
 

@@ -4,7 +4,12 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
-import { type PreviousPublication, type Publication, PublicationError } from '@sacty/contracts/backend';
+import {
+  ServiceSetupError,
+  type PreviousPublication,
+  type Publication,
+  PublicationError,
+} from '@sacty/contracts/backend';
 import type { Backend as BackendConfig } from '@sacty/contracts/config';
 import type { Spec } from '@sacty/contracts/job';
 import { index } from '@sacty/domain/job';
@@ -12,6 +17,7 @@ import { index } from '@sacty/domain/job';
 import { HttpBackend } from '../../src/http.js';
 import { decodeCall } from '../../src/http/messages.js';
 import {
+  apiRequest,
   bound,
   commit,
   failure,
@@ -327,4 +333,13 @@ test('an invalid call never reaches the manager', async (t) => {
     await assert.rejects(backend.publish({ ...publication, ...change }), failure('invalid'));
   }
   assert.equal(received.length, 0);
+});
+
+test('only a service submission can receive a definite pre-dispatch rejection', async (t) => {
+  const backend = await reply(t, 422, { error: 'not_dispatched' });
+  const spec: Spec = { ...bound, stage: 'respond' };
+  await assert.rejects(backend.submit(spec, apiRequest(spec)), ServiceSetupError);
+  await assert.rejects(backend.submit(bound, request(bound)), failure('invalid'));
+  const other = await reply(t, 422, { error: 'configuration' });
+  await assert.rejects(other.submit(spec, apiRequest(spec)), failure('configuration'));
 });

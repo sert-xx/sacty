@@ -1,7 +1,12 @@
 import { NotDispatched } from '@sacty/contracts/operations';
 import { isHash, isInvocation } from '@sacty/domain/operations';
 import type { Invocation } from '@sacty/contracts/operations';
-import { maxManagerRequest, PublicationError, PublicationRejection } from '@sacty/contracts/backend';
+import {
+  maxManagerRequest,
+  PublicationError,
+  PublicationRejection,
+  ServiceSetupError,
+} from '@sacty/contracts/backend';
 import type {
   ManagerErrorCode,
   ManagerReply,
@@ -159,7 +164,10 @@ export function decodeReply(call: ManagerCall, status: number, data: Uint8Array)
   if (status === 200) return checkReply(call, reply);
   if (status < 400) throw new ExecutionError('invalid');
   const { error } = fields(reply, ['error']);
-  if (call.operation === 'operate' && status === 422 && error === 'not_dispatched') throw new NotDispatched();
+  if (status === 422 && error === 'not_dispatched') {
+    if (call.operation === 'operate') throw new NotDispatched();
+    if (call.operation === 'submit' && call.body.request.input.services) throw new ServiceSetupError();
+  }
   const rejection = Object.values(PublicationRejection).find((code) => code === error);
   if (rejection !== undefined && call.operation === 'publish' && status === rejectionStatus[rejection]) {
     throw new PublicationError(rejection);

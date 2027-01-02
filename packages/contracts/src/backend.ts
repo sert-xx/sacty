@@ -147,11 +147,20 @@ export interface ManagerReply {
   error?: ManagerErrorCode | PublicationRejection;
 }
 
+/** The execution host rejected service setup before submitting work to the agent. */
+export class ServiceSetupError extends Error {
+  readonly code = 'configuration';
+  constructor() {
+    super('エージェントは未起動です。実行先の外部サービスの登録、URL と認証の参照を確認してください');
+  }
+}
+
 /** The known reasons why a remote execution service rejects a valid request. */
 export const RejectionCode = {
   image: 'image',
   permission: 'permission',
   configuration: 'configuration',
+  not_dispatched: 'not_dispatched',
 } as const;
 export type RejectionCode = (typeof RejectionCode)[keyof typeof RejectionCode];
 

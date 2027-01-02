@@ -1,5 +1,5 @@
 import { maxChecks, namePattern } from '@sacty/contracts/config';
-import { validateServices } from '../services.js';
+import { apiMethods, validateServices } from '../services.js';
 import type { Material, ProviderName } from '@sacty/contracts/config';
 import type {
   CheckEnvironment,
@@ -226,6 +226,20 @@ function checkConsultation({ stage, files, input }: Request): void {
     if (stage !== 'respond' || input.inspect_pull) throw new Error('この工程では外部サービスを利用できません');
     validateServices(input.services, input.mode === 'ask');
   }
+  if (
+    input.previous_service_calls &&
+    (!input.services ||
+      input.services.some((s) => s.write) ||
+      input.previous_service_calls.some(
+        (call) =>
+          call.method === 'GET' ||
+          !apiMethods.some((method) => method === call.method) ||
+          !input.services?.some((s) => s.name === call.name) ||
+          call.status < 100 ||
+          call.status > 599,
+      ))
+  )
+    throw new Error('前回のサービス利用記録は同じ接続を参照するときだけ使えます');
   const { mode, notes_only: notes = false } = input;
   if (input.target_pending && (!notes || (mode !== 'ask' && mode !== 'plan')))
     throw new Error('対象の選択待ちはコードのない相談だけに指定できます');

@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 
-import type { Backend, Rejection, RejectionCode } from '@sacty/contracts/backend';
+import { ServiceSetupError, type Backend, type Rejection, type RejectionCode } from '@sacty/contracts/backend';
 import type { Backend as BackendConfig } from '@sacty/contracts/config';
 import { maxRequest } from '@sacty/contracts/job';
 import type { Request, Spec } from '@sacty/contracts/job';
@@ -214,6 +214,7 @@ async function readJson(request: IncomingMessage, maxBytes: number): Promise<unk
 
 /** Only a cause that the operator can act on is told apart. Its details stay here. */
 function failure(error: unknown): Reply {
+  if (error instanceof ServiceSetupError) return rejected('not_dispatched');
   switch (error instanceof ExecutionError ? error.code : undefined) {
     case 'conflict':
       return text(409, 'ownership conflict');

@@ -295,7 +295,8 @@ function RequestForm(props: RequestFormProps) {
   const edit = (change: Partial<Draft>) => replace(edited(draft, plan, change, fixed));
   /** 続けて替えても、前に消えた分の知らせを残す。known は、本人が消すと決めたものを除いた、替える前の入力。 */
   const chooseProject = (name: string, known = draft) => {
-    if (project || !variant.linked) variant.set(variant.linked ? { kind: variant.linked, url: '' } : undefined);
+    if (special?.kind !== 'schedule' && (project || !variant.linked))
+      variant.set(variant.linked ? { kind: variant.linked, url: '' } : undefined);
     const next = changeProject(draft, name);
     replace(next);
     setDropped((last) => droppedFrom(known, next, last));
@@ -668,6 +669,7 @@ function RequestForm(props: RequestFormProps) {
                     invalid={problem?.field === 'mode'}
                     describedBy={problem?.field === 'mode' ? errorId : undefined}
                     extra={canSwitch || !!variant.linked}
+                    repeating={special?.kind === 'schedule'}
                     linked={variant.linked}
                     onChange={(mode) => {
                       if (!variant.select(mode)) edit({ mode });

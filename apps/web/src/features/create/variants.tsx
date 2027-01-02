@@ -8,6 +8,7 @@ import { BundleForm, type BundleSubmission } from '../bundles/create';
 import { Automation } from '../automation';
 import { StartReview } from '../reviews/start';
 import { type Draft, type Plan, titleOf } from './draft';
+import { supportsRepeat } from './kinds';
 import { suggestions, type Suggestion } from './linked-services';
 
 type Variant = Suggestion | { kind: 'bundle' | 'schedule' };
@@ -15,11 +16,11 @@ export function useVariant(props: NewTaskProps, draft: Draft, plan: Plan, allow:
   const [choice, set] = useState<Variant>();
   const hints = allow ? suggestions(draft.request, props.catalog, plan.project) : [];
   const linked = choice?.kind === 'review' || choice?.kind === 'ticket' ? choice.kind : undefined;
-  const schedule =
-    !!plan.project && allow && ['ask', 'plan', 'epic', 'research', 'inspect'].includes(plan.mode);
+  const schedule = !!plan.project && allow && supportsRepeat(plan.mode);
   const bundle =
     allow && !!plan.registered && plan.registered.usable.length > 1 && ['ask', 'plan'].includes(plan.mode);
   const select = (kind: string) => {
+    if (choice?.kind === 'schedule') return !supportsRepeat(kind);
     if (kind === 'review' || kind === 'ticket') {
       const matches = hints.filter((h) => h.kind === kind);
       set({ kind, url: matches.length === 1 ? matches[0].url : '' });
@@ -42,7 +43,7 @@ export function useVariant(props: NewTaskProps, draft: Draft, plan: Plan, allow:
         </Button>
       ) : null,
     timing:
-      schedule && (!choice || choice.kind === 'schedule') ? (
+      (schedule && !choice) || choice?.kind === 'schedule' ? (
         <fieldset className="flex flex-wrap items-center gap-4 border-t pt-4 text-sm">
           <legend className="float-left font-medium">{say('実行のタイミング', 'When to run')}</legend>
           <label className="flex items-center gap-2">
@@ -65,6 +66,14 @@ export function useVariant(props: NewTaskProps, draft: Draft, plan: Plan, allow:
             />
             {say('繰り返す', 'Repeat')}
           </label>
+          {choice?.kind === 'schedule' && (
+            <p className="basis-full text-xs text-muted-foreground">
+              {say(
+                '繰り返せる種類だけを表示しています。ほかの種類に変える場合は「今回のみ」に戻してください。',
+                'Only repeatable kinds are shown. Choose Once to see all kinds.',
+              )}
+            </p>
+          )}
         </fieldset>
       ) : null,
   };

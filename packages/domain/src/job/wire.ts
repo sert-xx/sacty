@@ -290,6 +290,7 @@ const instructions = exact<Instructions>(
     environment: checkEnvironment,
     mode: oneOf(...Object.values(InstructionMode)),
     services: list(isServiceInstruction),
+    previous_service_calls: list(isServiceReceipt),
     inspect_pull: assignment,
     notes_only: flag,
     target_pending: flag,

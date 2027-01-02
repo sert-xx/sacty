@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { ServiceSetupError } from '@sacty/contracts/backend';
+import {
+  createExecution,
+  pinned as worker,
+  shared,
+  space,
+  manifestDigest,
+  transitionOf,
+} from './execution-support.js';
+import { advance } from '../../src/engine/attempt.js';
 import { browserLinks, ticketLink } from '@sacty/contracts/services';
 import { serviceChoices, ticketSites } from '@sacty/domain/services';
 import { captureServices, currentServices, recordCalls } from '../../src/operations/links.js';
@@ -37,6 +47,14 @@ test('ticket links only suggest imports and cannot expand the runtime service li
   const sites = ticketSites(config);
   const [link] = browserLinks('チケット ' + url + '/browse/STOCK-37を確認');
   assert.equal(ticketLink(link, sites, 'stock')?.id, 'STOCK-37');
+  assert.deepEqual(
+    ticketLink(
+      link,
+      [...sites, { ...sites[0], name: 'second' }, { ...sites[0], name: 'other', spaces: ['OPS'] }],
+      'stock',
+    )?.names,
+    ['tickets', 'second'],
+  );
   for (const other of [
     url + '/browse/OTHER-7',
     url + '.invalid/browse/STOCK-37',
@@ -104,4 +122,68 @@ test('a later consultation is read-only and retains earlier receipts', async () 
   assert.throws(() => recordCalls(task, [put]), { code: 'invalid' });
   recordCalls(task, []);
   assert.deepEqual(task.service_work?.calls, [put]);
+});
+
+test('a corrected conflict keeps the response and the next consultation sees the attempted updates, read-only', async () => {
+  const { world, work, config } = setup();
+  const active = attempt('a');
+  work.attempt = active.spec.id;
+  const task = structuredClone(await world.keep({ input, service_work: work, state: 'running', active }));
+  const put = { name: 'wiki', method: 'PUT', status: 200 };
+  const conflict = { ...put, status: 409 };
+  const get = { ...put, method: 'GET' };
+  recordCalls(task, [conflict, get, put, get]);
+  const turn = { task, pinned, settings: { config, revision: 0 }, slots: 1 };
+  assert.equal((await consultationInput(world.deps, turn)).input.previous_service_calls, undefined);
+  task.active = attempt('b');
+  for (const closed of [false, true]) {
+    task.service_work!.closed = closed;
+    const next = (await consultationInput(world.deps, turn)).input;
+    assert.deepEqual(next.previous_service_calls, [conflict, put]);
+    assert.equal(next.services?.[0].write, false);
+    assert.throws(() => recordCalls(task, [put]), { code: 'invalid' });
+  }
+  recordCalls(task, [get]);
+  assert.deepEqual(task.service_work!.calls, [conflict, get, put, get, get]);
+});
+
+test('only a definite rejection of the first submission releases an unused grant', async () => {
+  for (const [cause, faults, unsent] of [
+    [new ServiceSetupError(), undefined, true],
+    [new ServiceSetupError(), 1, false],
+    [Object.assign(new Error('uncertain'), { code: 'configuration' }), undefined, false],
+  ] as const) {
+    const { work, config } = setup();
+    const world = createExecution({ ...worker, roles: pinned.roles });
+    const active = shared(
+      'a',
+      { confirmed: false, faults, agent: { provider: 'codex', auth: 'subscription' } },
+      { stage: 'respond' },
+    );
+    work.attempt = active.spec.id;
+    const { task } = await world.keep({
+      input,
+      stage: 'respond',
+      candidate: undefined,
+      workspace: space,
+      manifest_digest: manifestDigest,
+      service_work: work,
+      active,
+      attempts: [],
+    });
+    world.outside.inspect = async ({ id }) => ({ id, phase: 'ready', instance: space.spec.instance });
+    world.deps.secrets.subscription = async () => JSON.stringify({ tokens: { access_token: 'synthetic' } });
+    world.outside.answer = async () => {
+      throw cause;
+    };
+    const turn = world.turn(task);
+    turn.settings.config.services = config.services;
+    const { next } = transitionOf(await advance(world.deps, turn));
+    assert.equal(world.requests.length, 1, JSON.stringify(next.problem));
+    assert.equal(next.service_work?.attempt, unsent ? undefined : active.spec.id);
+    if (unsent) {
+      assert.equal(next.active?.dispatched, false);
+      assert.equal(next.attempts?.at(-1)?.usage?.status, 'unstarted');
+    }
+  }
 });

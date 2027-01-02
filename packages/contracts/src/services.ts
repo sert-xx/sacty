@@ -82,5 +82,7 @@ export function ticketLink(raw: string, choices: readonly TicketSite[], project:
     if (id && (!choice.spaces || choice.spaces.includes(id.split('-')[0])))
       matches.push({ choice, id, url: choice.url + '/browse/' + id });
   }
-  return matches.length === 1 ? matches[0] : undefined;
+  if (!matches.length) return;
+  const { id, url: canonical } = matches[0];
+  return { id, url: canonical, names: matches.map((m) => m.choice.name) };
 }

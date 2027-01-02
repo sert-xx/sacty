@@ -2,7 +2,7 @@ import { NotDispatched } from '@sacty/contracts/operations';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 
-import { maxManagerRequest, PublicationError } from '@sacty/contracts/backend';
+import { maxManagerRequest, PublicationError, ServiceSetupError } from '@sacty/contracts/backend';
 import { maxResponse } from '@sacty/contracts/job';
 import { canonicalJson } from '@sacty/contracts/json';
 import { ExecutionError } from '@sacty/execution/errors';
@@ -84,7 +84,7 @@ async function answer(
     if (Buffer.byteLength(body) > maxResponse) throw new ExecutionError('invalid');
     return { status: 200, body };
   } catch (error) {
-    if (error instanceof NotDispatched)
+    if (error instanceof NotDispatched || error instanceof ServiceSetupError)
       return { status: 422, body: canonicalJson({ error: 'not_dispatched' }) };
     if (error instanceof PublicationError) {
       return { status: rejectionStatus[error.code], body: canonicalJson({ error: error.code }) };

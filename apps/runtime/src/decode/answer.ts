@@ -38,7 +38,7 @@ export function decodeAnswer(
   }
   if (reportsUnmet(request) && isRecord(answer) && Object.hasOwn(answer, 'unmet')) {
     const { unmet, ...rest } = answer;
-    if (!isEmptyList(unmet)) return report(request, unmet, rest, pack);
+    if (!isEmptyList(unmet)) return report(request, unmet, rest, pack, calls);
     answer = rest;
   }
   try {
@@ -59,7 +59,13 @@ function accepted(found: object, stage: Stage): Result {
  * A report has to reach a person, so a defect of the unfinished outcome beside
  * it only leaves out that outcome. A question must not get lost in this way.
  */
-function report(request: Request, unmet: unknown, rest: Record<string, unknown>, pack?: Files): Result {
+function report(
+  request: Request,
+  unmet: unknown,
+  rest: Record<string, unknown>,
+  pack?: Files,
+  calls?: Result['service_calls'],
+): Result {
   const { stage } = request;
   let alone: Result;
   try {
@@ -79,7 +85,7 @@ function report(request: Request, unmet: unknown, rest: Record<string, unknown>,
   // To pass the work would replace what is missing with an assumption.
   if (rest.verdict === 'pass') return alone;
   try {
-    return accepted({ ...outcome(request, rest, pack), unmet }, stage);
+    return accepted({ ...outcome(request, rest, pack, calls), unmet }, stage);
   } catch {
     return alone;
   }

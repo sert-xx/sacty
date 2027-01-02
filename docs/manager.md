@@ -34,7 +34,9 @@
 
 ### 仕様書 2.7.0 の変更
 
-`respond` で使う `request.input.services` と、Runtime が返す `result.service_calls` を追加しました。[サービス別の許可](linked-services.md)を使わない場合はどちらも省略します。独自の Manager は、[実行側での経路の準備と照合](runtime.md#外部サービスの呼び出し)を行います。対応していない実行先は、権限を落として実行せず要求を拒否します。制御側から認証値、Proxy のアドレス、API の応答本文を渡す必要はありません。
+`respond` で使う `request.input.services`、前回試行の `request.input.previous_service_calls` と、Runtime が返す `result.service_calls` を追加しました。[サービス別の許可](linked-services.md)を使わない場合はこれらを省略します。独自の Manager は、[実行側での経路の準備と照合](runtime.md#外部サービスの呼び出し)を行います。対応していない実行先は、権限を落として実行せず要求を拒否します。制御側から認証値、Proxy のアドレス、API の応答本文を渡す必要はありません。
+
+外部サービスを伴う `POST /v2/submit` で、登録の不一致や認証参照の解決失敗でワーカーに依頼を送っていないことが確実な場合に限り、`422` と `{"error":"not_dispatched"}` を返します。送信後の応答消失や不明な状態には使いません。制御側が最初の送信を断られた場合は設定を直して再試行できます。受理された更新権限を後続の試行に引き継ぐことはありません。
 
 通信は `X-Kouba-Protocol: 2` のままです。未対応の項目は `400 invalid` とし、確認できない作業は「未完了」にします。既存の `previous.append`、`request.input.pull_review`、`request.input.inspect_pull`、`result.analysis` の `evidence_id` と、`POST /v2/operate` の `422 not_dispatched` の扱いは変わりません。
 
