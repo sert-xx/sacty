@@ -76,6 +76,19 @@ test('anything except GET requires the grant for this service, on every route', 
   assert.throws(() => destination({ ...site, route: 'external' }, newId(), false));
 });
 
+test('only the registered destination supplies the protocol, authority and base path', () => {
+  const base = 'https://wiki.example.invalid:9443/site/wiki/';
+  const relative = '/rest/content?url=https://other.invalid/doc?p=1&label=a%20b&label=c';
+  const url = endpoint(base, relative);
+  assert.equal(url.origin, 'https://wiki.example.invalid:9443');
+  assert.equal(url.pathname, '/site/wiki/rest/content');
+  assert.equal(url.searchParams.get('url'), 'https://other.invalid/doc?p=1');
+  assert.deepEqual(url.searchParams.getAll('label'), ['a b', 'c']);
+  assert.equal(endpoint('https://wiki.example.invalid', '/').pathname, '/');
+  for (const invalid of ['file:///tmp', 'https://user@wiki.example.invalid', base + '?q=a', base + '#frag'])
+    assert.throws(() => endpoint(invalid, '/rest'));
+});
+
 test('a worker registration cannot be replaced or broadened by a retry', async (t) => {
   const session = await setup(t, [direct]);
   const send = (s: ApiSession) => install(Readable.from([JSON.stringify(s)]));

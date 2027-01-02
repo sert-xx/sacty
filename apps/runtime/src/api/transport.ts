@@ -35,7 +35,8 @@ export function endpoint(base: string, relative: string) {
     /[\s\\#\p{Cc}]/u.test(relative)
   )
     throw new Error('path');
-  const path = relative.split('?')[0];
+  const queryAt = relative.indexOf('?');
+  const path = queryAt < 0 ? relative : relative.slice(0, queryAt);
   if (
     /%(?:25|2f|5c|00|0a|0d)/i.test(path) ||
     decodeURIComponent(path)
@@ -43,15 +44,14 @@ export function endpoint(base: string, relative: string) {
       .some((p) => p === '.' || p === '..')
   )
     throw new Error('path');
-  const site = new URL(base),
-    url = new URL(base + relative);
-  if (
-    site.origin !== url.origin ||
-    site.username ||
-    site.password ||
-    !url.pathname.startsWith(site.pathname.replace(/\/+$/, '') + '/')
-  )
-    throw new Error('path');
+  // Parse only the registered destination as a URL. A caller can set neither the origin nor credentials.
+  const url = new URL(base);
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash)
+    throw new Error('destination');
+  const prefix = url.pathname.replace(/\/+$/, '');
+  url.pathname = prefix + path;
+  url.search = queryAt < 0 ? '' : relative.slice(queryAt);
+  if (!url.pathname.startsWith(prefix + '/')) throw new Error('path');
   for (const key of url.searchParams.keys())
     if (/^(_method|x-http-method-override|x-method-override)$/i.test(key)) throw new Error('method');
   return url;
