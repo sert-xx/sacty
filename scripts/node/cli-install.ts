@@ -65,8 +65,8 @@ export function shellPath(repo: string, path: string, npm: boolean) {
 }
 
 export function pathWarning(target: string, dirs: string[]) {
-  if (!dirs.some((dir) => canonical(dir) === canonical(dirname(target))))
-    return 'PATH に ' + dirname(target) + ' を追加してください。';
+  const destination = dirname(target);
+  const visible = dirs.some((dir) => canonical(dir) === canonical(destination));
   for (const dir of dirs) {
     const file = join(dir, 'sacty');
     try {
@@ -75,10 +75,18 @@ export function pathWarning(target: string, dirs: string[]) {
     } catch {
       continue;
     }
-    if (canonical(file) !== canonical(target))
-      return 'PATH で ' + file + ' が先に見つかります。' + dirname(target) + ' を先に指定してください。';
-    break;
+    if (canonical(file) === canonical(target)) return;
+    const reason = visible ? '' : destination + ' は PATH にありません。';
+    return (
+      reason +
+      '現在の sacty は ' +
+      file +
+      ' です。切り替える場合は PATH の先頭に ' +
+      destination +
+      ' を指定してください。併用する場合はフルパスで実行してください。'
+    );
   }
+  return 'PATH に ' + destination + ' を追加してください。';
 }
 
 function managed(file: string) {

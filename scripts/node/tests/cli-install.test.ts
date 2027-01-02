@@ -95,6 +95,9 @@ test('PATH diagnostics ignore npm additions and recognize aliases of the destina
   const dirs = shellPath(repo, path.join(delimiter), true);
   assert.deepEqual(dirs, [root, alias]);
   assert.ok(pathWarning(target, dirs)?.includes(first));
-  assert.match(pathWarning(target, [root])!, /追加/);
+  const outside = pathWarning(target, [root])!;
+  assert.ok(outside.includes(first) && outside.includes(dir));
+  assert.match(outside, /フルパス/);
+  assert.match(pathWarning(target, [])!, /追加/);
   assert.equal(pathWarning(target, [alias, root]), undefined);
 });
