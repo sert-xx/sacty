@@ -18,6 +18,8 @@ v1.31.0 を残したまま Sacty v2 を試し、リポジトリ 1 件ずつ切�
 
 ## v2 を分けて用意する
 
+ソースから起動コマンドを入れる場合は、v1 の `sacty` を残すため、`SACTY_BIN_DIR="$HOME/.local/sacty2/bin" npm run cli:install` とします。以下の起動用ファイルでは `/opt/sacty-v2/bin/sacty-v2` の代わりに `"$HOME/.local/sacty2/bin/sacty"` を使えます。通常の `npm run cli:install` は同じ場所にある v1 のランチャーを置き換えます。
+
 専用のフォルダー（例は `~/sacty-v2-trial`）に、次の 3 つを置きます。`SACTY_CONFIG` は `export` せず、起動用のファイルに書きます。シェルで `export` すると、そこから起動する v1.31.0 にも渡るためです。
 
 ```yaml

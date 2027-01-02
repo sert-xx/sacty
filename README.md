@@ -281,4 +281,18 @@ make check
 
 `make build` は依存を入れ、`bin/` に 4 つのプログラムを、`apps/web/out/` に画面を作ります。起動時は両方を使うため、配置を変えないでください。`make check` は書式、lint、依存の向き、型、テスト、ビルドを確かめます。どちらも Docker は不要です。
 
+### どのディレクトリからでも sacty を使う
+
+macOS または Linux で Node.js 24.22 以降、npm、Make を用意し、ソースのルートで実行します。依存の導入と画面を含むビルドも行います。
+
+```sh
+npm run cli:install
+sacty --version
+sacty up
+```
+
+`~/.local/bin/sacty` に、今の Node.js とこのソースの `bin/sacty-v2` を指すランチャーを置きます。起動したディレクトリの運用設定を使います。ソースは移動せず、更新後は再ビルドしてください。Node.js やソースの場所が変わった場合は再インストールし、起動中のサービスは再起動してください。
+
+**v1 の `npm run cli:install` で作ったランチャーも更新されます。** 設定や DB の移行は行いません。v1 を併用する場合は `SACTY_BIN_DIR="$HOME/.local/sacty2/bin" npm run cli:install` で別の場所に入れ、[併用手順](docs/coexist-v1.md)に従ってください。管理外のファイルやリンクは上書きしません。コマンドが見つからない、または違う版が起動する場合は `command -v sacty` と PATH の順序を確認してください。
+
 利用条件は [LICENSE](LICENSE) と [LICENSE.Kouba](LICENSE.Kouba)（どちらも MIT License）にあります。すぐ使える配布物に含まれる第三者の部品は、同梱の `THIRD_PARTY_NOTICES.txt` に示します。Claude Code、Codex CLI、GitHub CLI は作業イメージのビルド時に取得します。Java のイメージでは、Maven のプラグインと JUnit 5 も取得します。

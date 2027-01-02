@@ -234,4 +234,18 @@ make check
 
 `make build` installs the dependencies and writes four programs to `bin/` and the console to `apps/web/out/`. Keep both in place, because the programs look for the console there. `make check` runs the formatter, linter, type checks, tests and a build. Neither needs Docker.
 
+### Run sacty from any directory
+
+On macOS or Linux, install Node.js 24.22 or later, npm and Make. Run these commands in the source root. The installer also builds the console and all programs.
+
+```sh
+npm run cli:install
+sacty --version
+sacty up
+```
+
+The launcher at `~/.local/bin/sacty` uses the current Node.js executable and this checkout’s `bin/sacty-v2`. It keeps your working directory for local settings. Keep the checkout in place and rebuild after updates. Reinstall if you move the source or change Node.js, and restart any running service.
+
+**This also replaces launchers installed by v1 with `npm run cli:install`.** It leaves settings and databases untouched. To keep v1, use `SACTY_BIN_DIR="$HOME/.local/sacty2/bin" npm run cli:install` and follow the [coexistence guide](docs/coexist-v1.md) (Japanese). The installer refuses to overwrite other files or symlinks. If the shell cannot find Sacty or starts a different version, check `command -v sacty` and your PATH order.
+
 The terms are in [LICENSE](LICENSE) and [LICENSE.Kouba](LICENSE.Kouba), both under the MIT License. `THIRD_PARTY_NOTICES.txt` in the ready-to-use archive covers the bundled components. Claude Code, Codex CLI and GitHub CLI are downloaded when you build a work image.
