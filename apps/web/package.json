@@ -10,7 +10,7 @@
   "scripts": {
     "build": "NEXT_TELEMETRY_DISABLED=1 next build && tsx scripts/postbuild.ts && tsx ../../scripts/node/write-notices.ts web",
     "typecheck": "NEXT_TELEMETRY_DISABLED=1 next typegen && tsc --noEmit",
-    "lint": "oxlint --max-warnings=0 src tests scripts next.config.mjs",
+    "lint": "oxlint --report-unused-disable-directives --max-warnings=0 .",
     "test": "tsx --test tests/*.test.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

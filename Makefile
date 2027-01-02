@@ -148,7 +148,7 @@ web-tools: .tools/web/node_modules/.installed
 
 web-check: web-tools
 	$(WEB_BIN)/prettier --check $(WEB_SOURCES)
-	$(WEB_BIN)/oxlint --max-warnings=0 --config .tools/web/.oxlintrc.json $(WEB_JS)
+	$(WEB_BIN)/oxlint --report-unused-disable-directives --max-warnings=0 --config .tools/web/.oxlintrc.json $(WEB_JS)
 	node --test .tools/web/review.test.mjs .tools/web/smoke.test.mjs
 
 # Run all three with one build and a single setup of the demo.

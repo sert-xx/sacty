@@ -1,16 +1,9 @@
 {
   "plugins": ["typescript"],
   "jsPlugins": ["./scripts/node/lint-plugin.mjs"],
-  "categories": {
-    "correctness": "error"
-  },
+  "categories": { "correctness": "error" },
   "rules": {
-    "no-unused-vars": [
-      "error",
-      {
-        "argsIgnorePattern": "^_"
-      }
-    ],
+    "no-unused-vars": ["error", { "argsIgnorePattern": "^_" }],
     "typescript/no-floating-promises": "error",
     "typescript/no-misused-promises": "error",
     "typescript/no-explicit-any": "error",
@@ -42,15 +35,25 @@
     "typescript/no-wrapper-object-types": "error",
     "typescript/prefer-as-const": "error",
     "typescript/prefer-namespace-keyword": "error",
-    "typescript/triple-slash-reference": "error"
+    "typescript/triple-slash-reference": "error",
+    "no-case-declarations": "error",
+    "no-empty": "error",
+    "no-fallthrough": "error",
+    "no-prototype-builtins": "error",
+    "no-regex-spaces": "error",
+    "no-unexpected-multiline": "error",
+    "no-useless-assignment": "error",
+    "preserve-caught-error": "error",
+    "no-var": "error",
+    "prefer-const": "error",
+    "prefer-rest-params": "error",
+    "prefer-spread": "error",
+    "typescript/no-array-constructor": "error"
   },
   "overrides": [
     {
       "files": ["**/tests/**/*.test.ts"],
-      "rules": {
-        "typescript/no-floating-promises": "off",
-        "sacty/await-assertion": "error"
-      }
+      "rules": { "typescript/no-floating-promises": "off", "sacty/await-assertion": "error" }
     }
   ]
 }

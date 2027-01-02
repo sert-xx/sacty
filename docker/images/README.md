@@ -195,7 +195,7 @@ USER 1000:1000
 environments:
   java:
     image: shop-java:dev
-    tools: { java: "21", maven: "3.9", node: "26.15.1" }
+    tools: { java: "21", maven: "3.9", node: "26" }
     requires: [pom.xml]
     selectable_checks:
       - [mvn, --batch-mode, --offline, test]
@@ -217,13 +217,13 @@ environments:
 environments:
   python:
     image: shop-python:dev
-    tools: { python: "3.13", node: "26.15.1" }
+    tools: { python: "3.13", node: "26" }
     requires: [requirements.txt]
     checks:
       - [python3, -m, unittest]
   browser:
     image: shop-browser:dev
-    tools: { node: "26.15.1", playwright: "1.66.1", sacty-npm: "" }
+    tools: { node: "26", playwright: "1.66.1", sacty-npm: "" }
     requires: [package.json, package-lock.json]
     checks:
       - [sacty-playwright, sacty-npm, playwright, test, --workers=1]

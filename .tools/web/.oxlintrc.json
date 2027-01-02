@@ -12,7 +12,16 @@
     "no-alert": "error",
     "prefer-const": "error",
     "eqeqeq": "error",
-    "no-undef": "error"
+    "no-undef": "error",
+    "no-case-declarations": "error",
+    "no-empty": "error",
+    "no-fallthrough": "error",
+    "no-prototype-builtins": "error",
+    "no-regex-spaces": "error",
+    "no-unexpected-multiline": "error",
+    "no-useless-assignment": "error",
+    "preserve-caught-error": "error",
+    "no-redeclare": "error"
   },
   "overrides": [{ "files": ["**/smoke/page.mjs"], "env": { "browser": true } }]
 }

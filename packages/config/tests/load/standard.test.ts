@@ -49,7 +49,8 @@ test('the stated tools are those that the Dockerfiles install', async () => {
     assert.ok(version, String(pattern));
     return version;
   };
-  const node = find(worker, /^ARG BASE_IMAGE=node:([\d.]+)/m);
+  // The default image is pinned, but a custom parent can use a newer 26.x.
+  const node = find(worker, /^ARG BASE_IMAGE=node:(\d+)[.-]/m);
   const go = find(languages, /^ARG GO_IMAGE=golang:([\d.]+)/m);
   const python = find(languages, /^ARG PYTHON_IMAGE=python:([\d.]+)/m);
   const maven = find(languages, /^ARG JAVA_IMAGE=maven:([\d.]+)-/m);

@@ -9,7 +9,7 @@ const versions = {
   go: '1.26',
   java: '21',
   maven: '3.9',
-  node: '26.15.1',
+  node: '26',
   playwright: '1.66.1',
   python: '3.13',
 } as const;

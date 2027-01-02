@@ -19,7 +19,7 @@
     "verify:bundle": "tsx scripts/node/verify-bundles.ts",
     "typecheck": "tsc && npm run typecheck --workspaces --if-present",
     "test": "tsx --test \"scripts/**/*.test.ts\" && npm run test --workspaces --if-present",
-    "lint": "oxlint --type-aware --max-warnings=0 apps/cli apps/control apps/manager apps/runtime packages scripts && npm run lint --workspaces --if-present",
+    "lint": "oxlint --type-aware --report-unused-disable-directives --max-warnings=0 apps/cli apps/control apps/manager apps/runtime packages scripts && npm run lint --workspaces --if-present",
     "format": "prettier --write package.json tsconfig.json tsconfig.base.json .oxlintrc.json apps/cli apps/control apps/manager apps/runtime packages scripts && npm run format --workspaces --if-present",
     "format:check": "prettier --check package.json tsconfig.json tsconfig.base.json .oxlintrc.json apps/cli apps/control apps/manager apps/runtime packages scripts && npm run format:check --workspaces --if-present",
     "boundaries": "tsx scripts/node/check-boundaries.ts",

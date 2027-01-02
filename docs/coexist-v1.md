@@ -80,32 +80,32 @@ environments:
   nodejs:
     description: Node.js と npm。ネイティブ拡張も構築できる
     image: sacty-nodejs:v2
-    tools: { node: "26.15.1", make: "" }
+    tools: { node: "26", make: "" }
     selectable_checks: [[node, --test], [npm, test]]
   sacty-base: # 調査や相談、作業環境の選択に使う
     description: Node.js と npm だけ。コンパイラはない
     image: sacty-base:v2
-    tools: { node: "26.15.1" }
+    tools: { node: "26" }
     selectable_checks: [[node, --test], [npm, test]]
   nodejs-playwright:
     description: Node.js と、ブラウザを操作する Playwright と Chromium
     image: sacty-nodejs-playwright:v2
-    tools: { node: "26.15.1", make: "", playwright: "1.66.1" }
+    tools: { node: "26", make: "", playwright: "1.66.1" }
     selectable_checks: [[node, --test], [npm, test], [sacty-playwright, npm, test]]
   go:
     description: Go と C のコンパイラ。Node.js と npm も使える
     image: sacty-go:v2
-    tools: { go: "1.26", make: "", node: "26.15.1" }
+    tools: { go: "1.26", make: "", node: "26" }
     selectable_checks: [[go, test, ./...], [go, vet, ./...], [node, --test], [npm, test]]
   python:
     description: Python と pip。Node.js と npm も使える
     image: sacty-python:v2
-    tools: { python: "3.13", node: "26.15.1" }
+    tools: { python: "3.13", node: "26" }
     selectable_checks: [[python3, -m, unittest], [node, --test], [npm, test]]
   java:
     description: JDK と Maven。依存は標準のプラグインと JUnit 5 だけ。Node.js と npm も使える
     image: sacty-java:v2
-    tools: { java: "21", maven: "3.9", node: "26.15.1" }
+    tools: { java: "21", maven: "3.9", node: "26" }
     selectable_checks: [[mvn, --batch-mode, --offline, test], [node, --test], [npm, test]]
 ```
 
