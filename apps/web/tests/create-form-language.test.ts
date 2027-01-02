@@ -184,13 +184,13 @@ test('送信中と、登録できたか分からない依頼の続け方を切�
   assert.doesNotMatch(unsure, />Submit task</);
 });
 
-test('送った後の失敗も切り替えに追従し、サーバーの原文と、更新による断りの判定は変えない', () => {
-  const error = new ApiError(409, text('版が違います', 'Message from Sacty: “版が違います”.'));
+test('送った後の失敗も切り替えに追従し、日本語の原文と更新による断りの判定を保つ', () => {
+  const error = new ApiError(409, text('版が違います', 'The revision has changed.'));
   const problem = replyProblem(error, true);
   assert.equal(problem.message, '版が違います');
   assert.equal(
     inEnglish(() => problem.message),
-    'Message from Sacty: “版が違います”.',
+    'The revision has changed.',
   );
   assert.deepEqual([problem.outdated, problem.field], [true, undefined]);
   const raw = replyProblem(new ApiError(400, '対象がありません'), false);
@@ -201,7 +201,7 @@ test('送った後の失敗も切り替えに追従し、サーバーの原文�
 
   const refused = failedNotice(error, false);
   assert.match(refused.ja, /^依頼は登録されませんでした.*版が違います$/);
-  assert.match(refused.en, /^The task was not registered\. .*“版が違います”\.$/);
+  assert.match(refused.en, /^The task was not registered\. .*The revision has changed\.$/);
   const unsure = failedNotice(error, true);
   assert.match(unsure.ja, /^依頼を登録できたか確認できませんでした/);
   assert.match(unsure.en, /^Sacty could not confirm whether the task was registered/);

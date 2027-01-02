@@ -25,7 +25,7 @@ export function needsReread(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 400 || error.status === 409);
 }
 
-/** 照合に使う、サーバーの原文。英語の message は、状態ごとの案内が前に付くので使わない。 */
+/** 照合に使う、サーバーの原文。英語の message は状態に応じた案内に変わるため使わない。 */
 const originalOf = (message: Text | string): string => (typeof message === 'string' ? message : message.ja);
 
 /**

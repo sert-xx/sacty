@@ -83,6 +83,23 @@ test('Git の認証エラーは英語で解決手順を表示する', async () =
   assert.equal(read(error.text), original);
 });
 
+test('既存の Issue に作業環境が反映できないときは、取り消しに応じて英語で続行方法を区別する', async () => {
+  for (const canceled of [true, false]) {
+    const advice = canceled
+      ? 'その依頼は取り消されているため、続けられません'
+      : 'その依頼を続けるなら、作業環境の指定を外してください';
+    refuse(
+      409,
+      'この Issue には、作業環境 node での実行に決まっていない依頼 123 が既にあり、指定した作業環境と実行先は反映されません。' +
+        advice +
+        '。指定した作業環境で進めるなら、Issue を指定せずに内容を書いて依頼してください',
+    );
+    const error = await rejected(createApi(token).get('/api/tasks'));
+    assert.match(error.message, canceled ? /canceled task/ : /automatically to open it/);
+    assert.doesNotMatch(error.message, japanese);
+  }
+});
+
 test('英語でも、中継の応答と資格情報を含む説明は表示しない', async () => {
   for (const [body, marked] of [
     ['dial tcp 10.0.0.1:443', false],

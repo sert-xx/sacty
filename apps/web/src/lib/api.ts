@@ -291,6 +291,16 @@ function explanation(status: number, original: string): Text {
 // Older servers return only a message. Match the known diagnostic, never infer access from a status.
 const diagnosticAdvice = [
   text(
+    'その依頼は取り消されているため、続けられません。指定した作業環境で進めるなら、Issue を指定せずに内容を書いて依頼してください',
+    'This issue already has a canceled task. Write a new request without importing the issue to use the selected environment.',
+  ),
+  text(
+    'その依頼を続けるなら、作業環境の指定を外してください。指定した作業環境で進めるなら、Issue を指定せずに内容を書いて依頼してください',
+    'This issue already has a task. Choose the environment automatically to open it, or write a new request without importing the issue to use the selected environment.',
+  ),
+  text('起動時に表示された URL から接続してください', 'Connect using the URL shown when Sacty started.'),
+  text('接続トークンを確認してください', 'Check your connection token and try again.'),
+  text(
     '外部サービスの登録や更新許可が変わりました。依頼内容を確認してください',
     'A service registration or permission changed. Refresh and review access before submitting again.',
   ),

@@ -20,7 +20,7 @@ For step-by-step instructions, see the [user guide](../user/README.en.md). The i
 
 ## What you put in a request
 
-A standard request uses a project and either a description or a GitHub issue. Separate entry points support [another author's PR](../pr-review.en.md) and [Jira tickets, automatic intake and schedules](../automation.en.md). External descriptions and comments supply evidence. They cannot grant approval to implement or change an external service.
+A standard request uses a project and either a description or a GitHub issue. The same form supports [multiple repositories](../bundles.en.md), [PR reviews](../pr-review.en.md), [ticket imports and schedules](../automation.en.md). Ticket import currently supports Jira. Manage automatic intake from the project. External descriptions and comments supply evidence. They cannot grant approval to implement or change an external service.
 
 - **Console**: If you write a text, the title is taken from its first sentence.
 - **`create` in the CLI, and the API**: Without an issue, a title is required and the text is optional. With an issue, give neither.
@@ -125,6 +125,10 @@ Tasks move on only while `serve` or `work` is running, or `sacty-control` in a s
 
 If the operator has registered both AI providers, the other one takes over a step when the first is confirmed to be unavailable. With only one, the task stops and nothing is sent elsewhere. For each cause, see [when a task stops](../guide.md#停止したとき) and [when an AI provider is unavailable](../guide.md#担当の-ai-を使えないとき) (both Japanese).
 
+### Services linked in a request
+
+When you include a [registered service URL](../linked-services.md) (Japanese) in a manual request, review the access for each connection. Links are read when you submit. Access is read-only by default. With automatic task selection, you can allow updates for this request on connections that the operator has enabled for writing. Specify the creation or change in the request. Access does not carry over to the next task.
+
 ### External actions
 
 Select a registration from `GET /api/operations` and submit the target and intent to `POST /api/operations`. Sacty records the target, version and write intent before dispatch, reads again on conflict and never resends an inconclusive write. See [Routes, requests and recovery](../operations.en.md).
@@ -187,7 +191,7 @@ Only the text built into the console changes.
 
 - Requests, AI results, project rules, logs and diffs are not translated.
 - **AI results arrive in Japanese even if the console is in English.** The AI is instructed to write in Japanese, and the display language does not change that. If you ask for another language in your request, there is no guarantee that you get it.
-- The service gives its reasons for stops and refusals in Japanese, and the CLI is in Japanese. When a request is refused, the English console adds guidance in English to the original message.
+- The English console explains API errors in English. Where specific guidance is unavailable, it uses the response status. Switch back to Japanese to see the original reason. The CLI uses Japanese.
 
 ## What carried over from v1.31.0, and what did not
 
