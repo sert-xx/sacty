@@ -3,9 +3,13 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
+import * as ts from 'typescript/ast';
+import { API } from 'typescript/sync';
+
+const api = new API();
+after(() => api.close());
 
 /**
  * 日本語のまま使う文と、その理由。「ファイル#関数や定数.項目」で、文のある場所だけを指す。
@@ -68,12 +72,12 @@ interface Finding {
 
 function walk(node: ts.Node, act: (node: ts.Node) => void): void {
   act(node);
-  ts.forEachChild(node, (child) => walk(child, act));
+  node.forEachChild((child) => walk(child, act));
 }
 
 /** ソースに直接書いた文。埋め込む値は ${…} と書く。 */
 function wordsOf(node: ts.Node): string | undefined {
-  if (ts.isStringLiteralLike(node) || ts.isJsxText(node)) return node.text;
+  if (ts.isStringLiteralLikeNode(node) || ts.isJsxText(node)) return node.text;
   if (!ts.isTemplateExpression(node)) return undefined;
   return node.head.text + node.templateSpans.map(({ literal }) => '${…}' + literal.text).join('');
 }
@@ -96,14 +100,22 @@ function factsOf(source: ts.SourceFile): Facts {
   const english = new Set<string>();
   walk(source, (node) => {
     if (ts.isImportSpecifier(node)) {
-      const from = node.parent.parent.parent.moduleSpecifier.getText();
+      const declaration = node.parent.parent.parent;
+      if (!ts.isImportDeclaration(declaration)) return;
+      const from = declaration.moduleSpecifier.getText();
       if (!/[/]locale['"]$/.test(from)) return;
       const imported = (node.propertyName ?? node.name).text;
       if (imported === 'say' || imported === 'text') pairs.add(node.name.text);
       if (imported === 'say' || imported === 'read') resolvers.add(node.name.text);
     } else if (ts.isFunctionLike(node)) {
-      const [first, second] = node.parameters.map(({ name }) => name.getText());
-      const owner = ts.isVariableDeclaration(node.parent) ? node.parent.name : node.name;
+      const [first, second] = node.parameters.map((param) =>
+        ts.isParameterDeclaration(param) ? param.name.getText() : undefined,
+      );
+      const owner = ts.isVariableDeclaration(node.parent)
+        ? node.parent.name
+        : 'name' in node
+          ? node.name
+          : undefined;
       if (owner && first === 'ja' && second === 'en') pairs.add(owner.getText());
     } else if (ts.isVariableDeclaration(node) && node.initializer && asksEnglish(node.initializer, english)) {
       english.add(node.name.getText());
@@ -139,7 +151,9 @@ function sidesOf(node: ts.Node, { english, halves, pairs }: Facts): Map<ts.Node,
     const matching = ts.isPropertyAccessExpression(callee) && matchers.has(callee.name.text);
     if (matching && args[0]) sides.set(args[0], 'data');
   } else if (ts.isObjectLiteralExpression(node)) {
-    const [ja, en] = ['ja', 'en'].map((key) => node.properties.find(({ name }) => name?.getText() === key));
+    const [ja, en] = ['ja', 'en'].map((key) =>
+      node.properties.find((prop) => 'name' in prop && prop.name?.getText() === key),
+    );
     if (ja && en) pair(ja, en);
   } else if (ts.isVariableDeclaration(node)) {
     if (node.initializer && isTopLevel(node) && halves.has(node.name.getText()))
@@ -230,7 +244,8 @@ function inspect(
   code: string,
   records: Readonly<Record<string, string>> = compared,
 ): { findings: Finding[]; used: Set<string> } {
-  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+  using parsed = api.createSourceFile(file, code);
+  const source = parsed.sourceFile;
   const facts = factsOf(source);
   const findings: Finding[] = [];
   const used = new Set<string>();
@@ -270,9 +285,9 @@ function inspect(
     if (!deferred && ts.isCallExpression(node) && facts.resolvers.has(node.expression.getText()))
       report(node, '切り替わらない文（モジュール直下）', node.getText());
     const inside = deferred || ts.isFunctionLike(node);
-    ts.forEachChild(node, (child) => visit(child, sides.get(child) ?? side, here, inside));
+    node.forEachChild((child) => visit(child, sides.get(child) ?? side, here, inside));
   };
-  ts.forEachChild(source, (node) => visit(node, 'open', '', false));
+  source.forEachChild((node) => visit(node, 'open', '', false));
   return { findings, used };
 }
 
@@ -302,6 +317,12 @@ const checkWith = (records: Readonly<Record<string, string>>, ...lines: string[]
   ).findings.map(({ kind, words }) => `${kind}: ${words}`);
 
 const check = (...lines: string[]): string[] => checkWith({}, ...lines);
+
+const root = fileURLToPath(new URL('../src/', import.meta.url));
+const files = (await readdir(root, { recursive: true })).filter((name) => /\.tsx?$/.test(name)).sort();
+const reports = await Promise.all(
+  files.map(async (name) => inspect(name, await readFile(path.join(root, name), 'utf8'))),
+);
 
 test('対の外の日本語を、固定の表、動的な文、画面、読み上げのどこでも見つける', () => {
   assert.deepEqual(
@@ -424,12 +445,6 @@ test('画面と読み上げに出る英語だけの文を見つけ、名前や�
     ['英語だけの文: Close dialog', '英語だけの文: Saving', '英語だけの文: now'],
   );
 });
-
-const root = fileURLToPath(new URL('../src/', import.meta.url));
-const files = (await readdir(root, { recursive: true })).filter((name) => /\.tsx?$/.test(name)).sort();
-const reports = await Promise.all(
-  files.map(async (name) => inspect(name, await readFile(path.join(root, name), 'utf8'))),
-);
 
 test('訳さない文の指定は、今のソースで使うものだけにする', () => {
   const used = new Set(reports.flatMap((report) => [...report.used]));

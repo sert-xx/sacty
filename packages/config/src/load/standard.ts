@@ -10,7 +10,7 @@ const versions = {
   java: '21',
   maven: '3.9',
   node: '26',
-  playwright: '1.61.0',
+  playwright: '1.66.1',
   python: '3.13',
 } as const;
 

@@ -1,8 +1,13 @@
 // 画面のソースから、利用者に見せる名称を日英の対で読み取る。構文として読むだけで、実行はしない。
 import { globSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import ts from 'typescript';
+import * as ts from 'typescript/ast';
+import { API } from 'typescript/sync';
+import { after } from 'node:test';
 import { root } from '../bundle.js';
+
+const api = new API();
+after(() => api.close());
 
 export type Language = 'ja' | 'en';
 
@@ -11,7 +16,7 @@ export type Name = Readonly<Record<Language, string>>;
 
 /** ソースに直接書いた文。埋め込む値は ${…} と書く。 */
 function wordsOf(node: ts.Node): string | undefined {
-  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isStringLiteralLikeNode(node)) return node.text;
   if (ts.isJsxText(node)) return node.text.replace(/\s*\n\s*/g, ' ').trim();
   if (!ts.isTemplateExpression(node)) return undefined;
   return node.head.text + node.templateSpans.map(({ literal }) => '${…}' + literal.text).join('');
@@ -21,7 +26,7 @@ function wordsOf(node: ts.Node): string | undefined {
 function textsIn(node: ts.Node): string[] {
   const words = wordsOf(node);
   const texts = words ? [words] : [];
-  ts.forEachChild(node, (child) => {
+  node.forEachChild((child) => {
     texts.push(...textsIn(child));
   });
   return texts;
@@ -63,7 +68,7 @@ function pairFunctions(source: ts.SourceFile): Set<string> {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
       if (ts.isArrowFunction(node.initializer) && takesPair(node.initializer)) found.add(node.name.text);
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(source);
   return found;
@@ -71,7 +76,8 @@ function pairFunctions(source: ts.SourceFile): Set<string> {
 
 /** コメントと型は含まない。file は、構文の種類を拡張子で決めるために使う。 */
 export function readNames(file: string, code: string): Name[] {
-  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest);
+  using parsed = api.createSourceFile(file, code);
+  const source = parsed.sourceFile;
   const pairs = pairFunctions(source);
   const names: Name[] = [];
   const add = (ja: readonly string[], en: readonly string[]): void => {
@@ -90,7 +96,7 @@ export function readNames(file: string, code: string): Name[] {
     }
     const words = inside ? undefined : wordsOf(node);
     if (words) add([words], [words]);
-    ts.forEachChild(node, (child) => visit(child, inside));
+    node.forEachChild((child) => visit(child, inside));
   };
   visit(source, false);
   return names;

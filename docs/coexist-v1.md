@@ -90,7 +90,7 @@ environments:
   nodejs-playwright:
     description: Node.js と、ブラウザを操作する Playwright と Chromium
     image: sacty-nodejs-playwright:v2
-    tools: { node: "26", make: "", playwright: "1.61.0" }
+    tools: { node: "26", make: "", playwright: "1.66.1" }
     selectable_checks: [[node, --test], [npm, test], [sacty-playwright, npm, test]]
   go:
     description: Go と C のコンパイラ。Node.js と npm も使える

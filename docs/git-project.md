@@ -14,7 +14,7 @@
 
 ## 最初の調査を頼む
 
-Node.js 24.22 以降、Git、起動済みのローカル Docker と、Codex CLI の ChatGPT ログインを用意します。Claude Code や API キーを使う場合は、手順 3 の `providers` の中身を[使う認証](configuration.md#認証を選ぶ)に置き換えてください。Codex CLI と Claude Code の両方を書くと、[両方の接続先に送ることがあります](configuration.md#送る相手を決める)。コマンドは、展開した配布物か、ソースのルートで実行します。
+Node.js 26.15.1 以降、Git、起動済みのローカル Docker と、Codex CLI の ChatGPT ログインを用意します。Claude Code や API キーを使う場合は、手順 3 の `providers` の中身を[使う認証](configuration.md#認証を選ぶ)に置き換えてください。Codex CLI と Claude Code の両方を書くと、[両方の接続先に送ることがあります](configuration.md#送る相手を決める)。コマンドは、展開した配布物か、ソースのルートで実行します。
 
 **v1.31.0 を使っている端末では、先に[始める前の確認](coexist-v1.md#始める前に確かめる)をします。** 手順 2 から 4 は [v2 を分けて用意する](coexist-v1.md#v2-を分けて用意する)で置き換え、その後のコマンドは `bin/sacty-v2` を `./v2` に読み替えます。
 

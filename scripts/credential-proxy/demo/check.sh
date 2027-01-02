@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/../../.."
 mode=${1:-docker}
 case "$mode" in docker|kind) ;; *) exit 2 ;; esac
-base=${SACTY_PROBE_BASE:-node:24-bookworm-slim}
+base=${SACTY_PROBE_BASE:-node:26.15.1-bookworm-slim}
 docker image inspect "$base" >/dev/null
 test ! -L .local
 mkdir -p .local
@@ -29,17 +29,17 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$dir/context"
-node_modules/.bin/esbuild scripts/credential-proxy/demo/container.ts --bundle --target=node24 --platform=node --format=esm \
+node_modules/.bin/esbuild scripts/credential-proxy/demo/container.ts --bundle --target=node26 --platform=node --format=esm \
   --banner:js="import {createRequire} from 'node:module'; const require=createRequire(import.meta.url);" \
   --outfile="$dir/context/probe.mjs" --log-level=warning
-node_modules/.bin/esbuild scripts/credential-proxy/demo/operation-probe.ts --bundle --target=node24 --platform=node --format=esm \
+node_modules/.bin/esbuild scripts/credential-proxy/demo/operation-probe.ts --bundle --target=node26 --platform=node --format=esm \
   --banner:js="import {createRequire} from 'node:module'; const require=createRequire(import.meta.url);" \
   --outfile="$dir/context/service.mjs" --log-level=warning
 cp bin/sacty-runtime "$dir/context/runtime.mjs"
 printf '%s\n' '#!/bin/sh' 'exec node --import=/opt/service.mjs /opt/runtime.mjs "$@"' >"$dir/context/sacty-runtime"
 printf '%s\n' '#!/bin/sh' 'exec node /opt/service.mjs sidecar' >"$dir/context/sacty-proxy"
 cat > "$dir/context/Dockerfile" <<'DOCKER'
-ARG BASE=node:24-bookworm-slim
+ARG BASE=node:26.15.1-bookworm-slim
 FROM ${BASE}
 COPY --chmod=0444 probe.mjs service.mjs runtime.mjs /opt/
 COPY --chmod=0555 sacty-runtime sacty-proxy /usr/local/bin/

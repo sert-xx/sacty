@@ -1,0 +1,27 @@
+{
+  "plugins": [],
+  "categories": { "correctness": "error" },
+  "env": { "node": true },
+  "rules": {
+    "no-unused-vars": ["error", { "argsIgnorePattern": "^_" }],
+    "no-constant-binary-expression": "error",
+    "no-implied-eval": "error",
+    "no-new-func": "error",
+    "no-unneeded-ternary": "error",
+    "no-caller": "error",
+    "no-alert": "error",
+    "prefer-const": "error",
+    "eqeqeq": "error",
+    "no-undef": "error",
+    "no-case-declarations": "error",
+    "no-empty": "error",
+    "no-fallthrough": "error",
+    "no-prototype-builtins": "error",
+    "no-regex-spaces": "error",
+    "no-unexpected-multiline": "error",
+    "no-useless-assignment": "error",
+    "preserve-caught-error": "error",
+    "no-redeclare": "error"
+  },
+  "overrides": [{ "files": ["**/smoke/page.mjs"], "env": { "browser": true } }]
+}

@@ -5,12 +5,12 @@
   "description": "Sacty v2 console, exported as static files and served by the control process",
   "type": "module",
   "engines": {
-    "node": ">=24.22.0"
+    "node": ">=26.15.1"
   },
   "scripts": {
     "build": "NEXT_TELEMETRY_DISABLED=1 next build && tsx scripts/postbuild.ts && tsx ../../scripts/node/write-notices.ts web",
     "typecheck": "NEXT_TELEMETRY_DISABLED=1 next typegen && tsc --noEmit",
-    "lint": "eslint --max-warnings=0 .",
+    "lint": "oxlint --report-unused-disable-directives --max-warnings=0 .",
     "test": "tsx --test tests/*.test.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -20,25 +20,22 @@
     "@base-ui/react": "^1.9.0",
     "@sacty/contracts": "*",
     "class-variance-authority": "^0.7.1",
-    "cn": "^0.4.0",
+    "cn": "^0.5.2",
     "lucide-react": "^1.54.0",
-    "next": "16.4.5",
-    "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@eslint/js": "10.0.1",
     "@tailwindcss/postcss": "^4.1.0",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
-    "eslint": "10.17.0",
-    "eslint-plugin-react-hooks": "^7.0.1",
+    "oxlint": "1.100.0",
     "parse5": "8.1.1",
     "prettier": "3.10.3",
     "tailwindcss": "^4.1.0",
     "tsx": "^4.20.0",
-    "typescript": "~6.0.2",
-    "typescript-eslint": "^8.58.0"
+    "typescript": "7.1.2"
   }
 }

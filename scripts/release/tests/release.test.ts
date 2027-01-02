@@ -389,6 +389,7 @@ test('Git では、コミット済みのファイルだけを出典と一緒に�
 
 test('リンクは配布しない', async (t) => {
   const root = await temporary(t);
-  await symlink(tmpdir(), path.join(root, 'link'));
-  await assert.rejects(readEntries(root, await listFiles(root)), /通常のファイルではない/);
+  await symlink(root, path.join(root, 'link'));
+  await assert.rejects(listFiles(root), /通常のファイルではない/);
+  await assert.rejects(readEntries(root, ['link']), /通常のファイルではない/);
 });

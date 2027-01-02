@@ -144,7 +144,8 @@ function inspectTools(body, data) {
     programTool.test(name) ? (text.match(/\b[a-z]+_\w+/g) ?? []) : [],
   );
   const found = [...names, ...listedTools(body)];
-  for (const name of [...found, ...described]) if (unrequested.test(name)) extra.add(name);
+  for (const name of [...found, ...described])
+    if (unrequested.test(name)) extra.add(name.replace(/^collaboration__/, ''));
   for (const name of found) if (foreignServer.test(name)) extra.add(name);
   if (extra.size > 0) diagnostic = 'Unrequested tools: ' + [...extra].sort().join(' ');
 }
@@ -373,25 +374,6 @@ function responses(message, send, end) {
     output: [],
   };
   send('response.created', { response });
-  if (offers && turn === 1 && definitions(message).some(({ name }) => programTool.test(name))) {
-    // Whether a call has to repeat the namespace is up to the CLI. It refuses the other form.
-    const output = [{}, { namespace: 'functions' }].map((space, index) => ({
-      id: 'ctc_fixture_' + index,
-      type: 'custom_tool_call',
-      ...space,
-      name: 'exec',
-      call_id: 'call_fixture_' + index,
-      input: program,
-      status: 'completed',
-    }));
-    for (const [index, call] of output.entries()) {
-      send('response.output_item.added', { output_index: index, item: call });
-      send('response.output_item.done', { output_index: index, item: call });
-    }
-    send('response.completed', { response: { ...response, status: 'completed', output } });
-    end();
-    return;
-  }
   const lookup = discovery && turn === 2 && { server: 'sacty', tool: 'lookup', input: lookupArgs };
   // The guide and the lookup take the first two turns.
   const copy = copies[turn - 3] && { command: copies[turn - 3] };
@@ -404,6 +386,31 @@ function responses(message, send, end) {
     output_tokens_details: { reasoning_tokens: 0 },
     total_tokens: 11_000,
   };
+  const editing = edit && !guidePath && !step && turn === 1;
+  if ((offers || editing) && turn === 1 && definitions(message).some(({ name }) => programTool.test(name))) {
+    // Newer models expose shell tools only through functions.exec.
+    const patch =
+      editing && `*** Begin Patch\n*** Update File: ${file}\n@@\n-  ${edit.from}\n+  ${edit.to}\n*** End Patch`;
+    const input = editing ? `text(await tools.apply_patch(${JSON.stringify(patch)}));` : program;
+    // Whether a call has to repeat the namespace is up to the CLI. It refuses the other form.
+    const output = [{}, { namespace: 'functions' }].map((space, index) => ({
+      id: 'ctc_fixture_' + index,
+      type: 'custom_tool_call',
+      ...space,
+      name: 'exec',
+      call_id: 'call_fixture_' + index,
+      input,
+      status: 'completed',
+    }));
+    for (const [index, call] of output.entries()) {
+      send('response.output_item.added', { output_index: index, item: call });
+      send('response.output_item.done', { output_index: index, item: call });
+    }
+    const report = editing && share(false, true) ? { usage } : {};
+    send('response.completed', { response: { ...response, status: 'completed', output, ...report } });
+    end();
+    return;
+  }
   if (((edit || guidePath) && turn === 1) || step) {
     const names = message.tools?.map((v) => v.name) || [];
     const name = names.includes('exec_command')

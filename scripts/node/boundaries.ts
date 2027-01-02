@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { isBuiltin } from 'node:module';
 import path from 'node:path';
-import ts from 'typescript';
+import * as ts from 'typescript/ast';
+import { API } from 'typescript/sync';
 
 interface Manifest {
   name: string;
@@ -49,6 +50,7 @@ async function readManifest(directory: string): Promise<Manifest> {
 }
 
 async function readWorkspaces(root: string): Promise<Workspace[]> {
+  using api = new API();
   const workspaces: Workspace[] = [];
   for (const group of ['apps', 'packages']) {
     if (!existsSync(path.join(root, group))) continue;
@@ -56,24 +58,25 @@ async function readWorkspaces(root: string): Promise<Workspace[]> {
       const id = path.join(group, name);
       if (!existsSync(path.join(root, id, 'package.json'))) continue;
       const manifest = await readManifest(path.join(root, id));
-      workspaces.push({ id, manifest, imports: await readImports(root, id) });
+      workspaces.push({ id, manifest, imports: await readImports(api, root, id) });
     }
   }
   return workspaces;
 }
 
-async function readImports(root: string, id: string): Promise<Import[]> {
+async function readImports(api: API, root: string, id: string): Promise<Import[]> {
   const imports: Import[] = [];
   for (const section of ['src', 'tests', 'scripts']) {
     const directory = path.join(root, id, section);
     if (!existsSync(directory)) continue;
     for (const name of (await readdir(directory, { recursive: true })).sort()) {
       if (!/\.tsx?$/.test(name)) continue;
-      const { importedFiles } = ts.preProcessFile(await readFile(path.join(directory, name), 'utf8'));
       const file = path.join(id, section, name);
-      imports.push(
-        ...importedFiles.map(({ fileName }) => ({ file, specifier: fileName, shipped: section === 'src' })),
-      );
+      using parsed = api.createSourceFile(file, await readFile(path.join(root, file), 'utf8'));
+      for (const entry of parsed.sourceFile.imports) {
+        if (ts.isStringLiteralLikeNode(entry))
+          imports.push({ file, specifier: entry.text, shipped: section === 'src' });
+      }
     }
   }
   return imports;

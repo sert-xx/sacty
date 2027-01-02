@@ -168,7 +168,7 @@ git_access:
 |---|---|---|
 | `nodejs` | Node.js 26、npm、make、C++ コンパイラ | `node --test`、`npm test` |
 | `sacty-base` | Node.js 26、npm | `nodejs` と同じ |
-| `nodejs-playwright` | `nodejs` の道具、Playwright 1.61.0、Chromium | `nodejs` の検証、`sacty-playwright npm test` |
+| `nodejs-playwright` | `nodejs` の道具、Playwright 1.66.1、Chromium | `nodejs` の検証、`sacty-playwright npm test` |
 | `go` | Go 1.26、C コンパイラ、make、Node.js 26、npm | `go test ./...`、`go vet ./...`、`node --test`、`npm test` |
 | `python` | Python 3.13、pip、Node.js 26、npm | `python3 -m unittest`、`node --test`、`npm test` |
 | `java` | JDK 21、Maven 3.9、Node.js 26、npm | `mvn --batch-mode --offline test`、`node --test`、`npm test` |

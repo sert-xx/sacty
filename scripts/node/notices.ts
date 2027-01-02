@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { listFiles } from './list-files.js';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { productLicenses, programs } from './bundle.js';
@@ -50,6 +51,23 @@ const confirmedPolyfill: Polyfill = {
 
 interface SourceMap {
   sources?: (string | null)[];
+  sections?: { map?: SourceMap; url?: string }[];
+  mappings?: string;
+}
+
+// Next.js 16.5 の分割マップでは参照元は各区画にあり、区切りだけのマップも挟まる。
+function mapSources(map: SourceMap): (string | null)[] {
+  const sources = [...(map.sources ?? [])];
+  for (const section of map.sections ?? []) {
+    if (!section.map || section.url !== undefined) {
+      sources.push(null);
+      continue;
+    }
+    const nested = mapSources(section.map);
+    if (nested.length === 0 && section.map.mappings !== 'A') sources.push(null);
+    sources.push(...nested);
+  }
+  return sources;
 }
 
 /**
@@ -66,7 +84,7 @@ export async function writeWebNotices(root: string, polyfill = confirmedPolyfill
   const unknown: string[] = [];
   const origins = new Set<string>();
   for (const name of maps) {
-    const { sources = [] } = JSON.parse(await readFile(path.join(out, name), 'utf8')) as SourceMap;
+    const sources = mapSources(JSON.parse(await readFile(path.join(out, name), 'utf8')) as SourceMap);
     if (sources.length === 0) unknown.push(name);
     for (const source of sources) origins.add(source ?? `${name} の名前のない参照元`);
   }
@@ -127,18 +145,6 @@ export async function collectNotices(base: string): Promise<string> {
     '',
   ].join('\n');
   return introduction + renderNotices([...found].map(([title, text]) => ({ title, text })));
-}
-
-/** 配下の全ファイルを、/ で区切った位置で返す。リンクは配布しないファイルを指せるため、中身を読む前に失敗する。 */
-async function listFiles(directory: string): Promise<string[]> {
-  const names: string[] = [];
-  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
-    if (entry.isDirectory()) continue;
-    const name = path.relative(directory, path.join(entry.parentPath, entry.name)).replaceAll(path.sep, '/');
-    if (!entry.isFile()) throw new Error(`画面に、通常のファイルではないものがあります: ${name}`);
-    names.push(name);
-  }
-  return names;
 }
 
 /** ソースマップの参照元の、リポジトリのルートからの位置。製品と導入済みの依存でなければ undefined。 */

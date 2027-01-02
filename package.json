@@ -1,13 +1,13 @@
 {
   "name": "sacty-v2",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "private": true,
   "type": "module",
   "bin": {
     "sacty": "bin/sacty"
   },
   "engines": {
-    "node": ">=24.22.0"
+    "node": ">=26.15.1"
   },
   "workspaces": [
     "apps/*",
@@ -19,20 +19,19 @@
     "verify:bundle": "tsx scripts/node/verify-bundles.ts",
     "typecheck": "tsc && npm run typecheck --workspaces --if-present",
     "test": "tsx --test \"scripts/**/*.test.ts\" && npm run test --workspaces --if-present",
-    "lint": "eslint --max-warnings=0 apps/cli apps/control apps/manager apps/runtime packages scripts && npm run lint --workspaces --if-present",
-    "format": "prettier --write package.json tsconfig.json tsconfig.base.json eslint.config.mjs apps/cli apps/control apps/manager apps/runtime packages scripts && npm run format --workspaces --if-present",
-    "format:check": "prettier --check package.json tsconfig.json tsconfig.base.json eslint.config.mjs apps/cli apps/control apps/manager apps/runtime packages scripts && npm run format:check --workspaces --if-present",
+    "lint": "oxlint --type-aware --report-unused-disable-directives --max-warnings=0 apps/cli apps/control apps/manager apps/runtime packages scripts && npm run lint --workspaces --if-present",
+    "format": "prettier --write package.json tsconfig.json tsconfig.base.json .oxlintrc.json apps/cli apps/control apps/manager apps/runtime packages scripts && npm run format --workspaces --if-present",
+    "format:check": "prettier --check package.json tsconfig.json tsconfig.base.json .oxlintrc.json apps/cli apps/control apps/manager apps/runtime packages scripts && npm run format:check --workspaces --if-present",
     "boundaries": "tsx scripts/node/check-boundaries.ts",
     "check": "npm run format:check && npm run lint && npm run boundaries && npm run typecheck && npm test"
   },
   "devDependencies": {
-    "@eslint/js": "10.0.1",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.12",
     "esbuild": "~0.28.2",
-    "eslint": "10.17.0",
+    "oxlint": "1.100.0",
+    "oxlint-tsgolint": "7.1.2000",
     "prettier": "3.10.3",
     "tsx": "^4.20.0",
-    "typescript": "~6.0.2",
-    "typescript-eslint": "^8.58.0"
+    "typescript": "7.1.2"
   }
 }
