@@ -1,11 +1,12 @@
 openapi: 3.1.0
 info:
   title: Sacty v2 Agent Manager
-  version: 2.6.0
+  version: 2.7.0
   description: |
     同一運用者の非公開ソケット、または同一 Pod の専用ループバックで使う HTTP API。実行の判断と成果の採否は統括が管理する。
     要求と応答の Content-Type は application/json だけで、charset などの引数を付けない。未知の項目と重複キーは不正とする。
     対応していない任意の項目が届いたら、その項目を落として続けず、400 invalid を返す。
+    2.7.0 では、respond の request.input.services と result.service_calls を加えた。実行先が接続を照合する。docs/runtime.md を参照。
     2.3.0 では、submit の request.input に任意の pull_review を加えた。X-Kouba-Protocol は 2 のまま変わらない。
     切り替えるときの注意、待ち時間、再送、環境の前提は docs/manager.md に記載する。
 servers:
@@ -429,6 +430,19 @@ components:
             input:
               type: object
               properties:
+                services:
+                  type: array
+                  minItems: 1
+                  description: respond 専用。同一プロジェクト内で接続名は一意。write は手入力の ask でのみ許可。実行先で登録と照合し、受信した URL へ直接送信しない
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [project, name, url, write]
+                    properties:
+                      project: { type: string }
+                      name: { type: string }
+                      url: { type: string, format: uri }
+                      write: { type: boolean, description: false なら GET のみ }
                 needs: { type: array, items: { type: object }, description: "choose だけ。調査で分かった道具と、それを示すファイルまたは検証。places がある場合は、どの場所のものとも決められない道具だけ" }
                 places:
                   type: array
@@ -682,6 +696,19 @@ components:
               type: object
               description: Runtime が作った結果を保持したまま返す。項目を落とした結果は返さない
               properties:
+                service_calls:
+                  type: array
+                  description: services を受け取った Runtime が記録する。未使用なら空の配列。認証情報と応答本文を含めない
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [name, method, status]
+                    properties:
+                      name: { type: string }
+                      method: { type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS] }
+                      status:
+                        description: HTTP ステータス。結果を確認できなかったときは 0
+                        oneOf: [{ const: 0 }, { type: integer, minimum: 100, maximum: 599 }]
                 usage:
                   type: object
                   additionalProperties: false

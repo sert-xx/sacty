@@ -219,22 +219,3 @@ test('never follow redirects or expose upstream bodies or secret resolver failur
   await assert.rejects(jira.read(site, '../myself'));
   assert.equal(requests.length, 3);
 });
-
-test('a dedicated Jira proxy receives the configured path, without direct authorization', async (t) => {
-  const { site, replies, requests } = await wire(t, 'data-center');
-  const proxy = new URL(site.url).origin;
-  const routed = { ...site, url: 'https://example.org/tickets', proxy, token: undefined };
-  replies.push({ data: { id: '324' } });
-  const jira = createJira(async () => {
-    throw new Error('unexpected credential lookup');
-  });
-  await jira.post(routed, '98', 'Confirm stock');
-  assert.deepEqual(requests, [
-    {
-      method: 'POST',
-      path: '/tickets/rest/api/2/issue/98/comment',
-      auth: undefined,
-      body: { body: 'Confirm stock' },
-    },
-  ]);
-});

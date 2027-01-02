@@ -23,7 +23,12 @@ import { malformed, maxAnswer, noUsage } from './turn.js';
  * or if it reports required work that could not be done. `pack` holds the files
  * of the packed skills that the material names.
  */
-export function decodeAnswer(request: Request, text: string, pack?: Files): Result {
+export function decodeAnswer(
+  request: Request,
+  text: string,
+  pack?: Files,
+  calls?: Result['service_calls'],
+): Result {
   if (Buffer.byteLength(text) > maxAnswer) return malformed();
   let answer: unknown;
   try {
@@ -37,7 +42,7 @@ export function decodeAnswer(request: Request, text: string, pack?: Files): Resu
     answer = rest;
   }
   try {
-    return accepted(outcome(request, answer, pack), request.stage);
+    return accepted(outcome(request, answer, pack, calls), request.stage);
   } catch (error) {
     return rejection(request, error);
   }
@@ -85,14 +90,19 @@ function isEmptyList(value: unknown): boolean {
 }
 
 /** Checks everything that depends on the request. The caller checks the form of the result. */
-function outcome({ context, files, input, stage }: Request, answer: unknown, pack?: Files): object {
+function outcome(
+  { context, files, input, stage }: Request,
+  answer: unknown,
+  pack?: Files,
+  calls?: Result['service_calls'],
+): object {
   switch (stage) {
     case 'choose':
       return { choice: selection(answer, input) };
     case 'respond':
       if (input.inspect_pull) return { analysis: answer };
       return {
-        response: locate(input, deliverable(answer), files, undefined, context.knowledge, true, pack),
+        response: locate(input, deliverable(answer), files, undefined, context.knowledge, true, pack, calls),
       };
     case 'plan':
       validateBrief(answer, input.criteria);

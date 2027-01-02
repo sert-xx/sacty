@@ -50,24 +50,16 @@ async function decode(response: Response): Promise<Row> {
 export type Request = (path: string, body?: object) => Promise<Row>;
 export function client(site: JiraSite, secrets: Secrets, signal?: AbortSignal): Request {
   const cloud = site.edition === 'cloud';
-  const base = site.proxy ? site.proxy + new URL(site.url).pathname.replace(/\/+$/, '') : site.url;
-  const path = base + '/rest/api/' + (cloud ? '3' : '2');
+  const path = site.url + '/rest/api/' + (cloud ? '3' : '2');
   let auth: Promise<string> | undefined;
   return async (suffix, body) => {
     signal?.throwIfAborted();
     try {
-      const headers: Record<string, string> = {
-        accept: 'application/json',
-        'content-type': 'application/json',
-      };
-      if (!site.proxy) {
-        if (!site.token) return bad();
-        const token = await (auth ??= secrets(site.token));
-        if (!token || /[\0\r\n]/.test(token)) bad();
-        headers.authorization = cloud
-          ? 'Basic ' + Buffer.from(site.email + ':' + token).toString('base64')
-          : 'Bearer ' + token;
-      }
+      const token = await (auth ??= secrets(site.token));
+      if (!token || /[\0\r\n]/.test(token)) bad();
+      const authorization = cloud
+        ? 'Basic ' + Buffer.from(site.email + ':' + token).toString('base64')
+        : 'Bearer ' + token;
       const response = await outbound(
         'jira',
         site.url,
@@ -75,7 +67,7 @@ export function client(site: JiraSite, secrets: Secrets, signal?: AbortSignal): 
           const timeout = AbortSignal.timeout(15_000);
           return fetch(path + suffix, {
             method: body ? 'POST' : 'GET',
-            headers,
+            headers: { accept: 'application/json', authorization, 'content-type': 'application/json' },
             redirect: 'error',
             body: body ? JSON.stringify(body) : undefined,
             signal: signal ? AbortSignal.any([timeout, signal]) : timeout,

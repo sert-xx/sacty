@@ -182,7 +182,7 @@ export function Automation({
             <JiraForm
               key={project + ':' + chosen}
               {...common}
-              services={catalog.services}
+              services={catalog.ticket_sites}
               initialUrl={shared?.url}
             />
           ) : mode === 'schedule' ? (

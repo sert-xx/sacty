@@ -1,7 +1,7 @@
 import { validateBackend } from '@sacty/config/load/backend';
 import type { Secrets } from '@sacty/config/secrets';
 import type { Backend, Publisher } from '@sacty/contracts/backend';
-import type { Backend as BackendConfig } from '@sacty/contracts/config';
+import type { Backend as BackendConfig, Config } from '@sacty/contracts/config';
 
 import { dockerPublisher } from './docker-publisher.js';
 import { DockerBackend } from './docker.js';
@@ -10,13 +10,14 @@ import { HttpBackend } from './http.js';
 import { KubernetesBackend } from './kubernetes.js';
 
 /** The settings are checked again, because their values become arguments of a CLI. */
-export function openBackend(config: BackendConfig, secrets: Secrets): Backend {
+export function openBackend(config: BackendConfig, secrets: Secrets, sites?: Config['services']): Backend {
   validateBackend(config);
+  const connections = sites ? { sites, secrets } : undefined;
   switch (config.kind) {
     case 'docker':
-      return new DockerBackend(config);
+      return new DockerBackend(config, undefined, connections);
     case 'kubernetes':
-      return new KubernetesBackend(config);
+      return new KubernetesBackend(config, undefined, connections);
     case 'manager':
     case 'http':
       return new HttpBackend(config, secrets);

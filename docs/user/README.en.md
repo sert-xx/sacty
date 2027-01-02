@@ -155,7 +155,7 @@ If the repository, guidance or checks have changed, select **Recheck conditions*
 
 ## Update an external service
 
-Paste Jira and Confluence URLs into the request. Linked content is sent to AI when you submit. Matched services are read only by default. To allow writes, describe the change and select each service under **Allow external service updates**. Permission covers that connection for this request, including creating a child page, without a second approval. See [examples and recovery](../linked-services.md) in Japanese.
+Select a project to see all its connections, even without a URL in your request. By default, the agent can only use GET. To edit every matching page, describe the search and the change in your request, use automatic task selection, then select only the relevant connection under **Allow external service updates**. This allows creation, editing and deletion across that connection for this request without another approval step. You can also give a parent page URL and ask for a new child page. Check the result in the service before retrying an uncertain update. [Examples and configuration](../linked-services.md) (Japanese).
 
 Choose **New task** and then **Registered actions** and check the target and impact. You can read, draft or request an update. Entering a value on an update authorizes the write. See [External actions and recovery](../operations.en.md).
 

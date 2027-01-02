@@ -152,6 +152,57 @@ test('real Pods in a disposable cluster keep the contract', cluster, async (t) =
     await backend.remove(spec);
   });
 
+  await t.test(
+    'a consultation reaches the synthetic API through the same Pod on loopback',
+    limit,
+    async (t) => {
+      const url = 'http://127.0.0.1:18483/wiki';
+      const site = { url, projects: ['stock'], route: 'standard' as const, token: 'env:EXAMPLE' };
+      const { backend, spec, until, finished } = lab(
+        t,
+        target,
+        single,
+        { stage: 'respond' },
+        {
+          sites: { 'sample-wiki': site },
+          secrets: async () => 'synthetic-ticket',
+        },
+      );
+      await backend.ensure(spec, t.signal);
+      await until(spec, 'ready');
+      await backend.submit(
+        spec,
+        {
+          id: spec.id,
+          stage: 'respond',
+          version: 1,
+          timeout_seconds: 60,
+          context: { rules: [], skills: {} },
+          files: {},
+          agent: { provider: 'claude' },
+          credential: { mode: 'api-key', value: 'synthetic-agent' },
+          input: {
+            title: '出庫の案内',
+            mode: 'ask',
+            notes_only: true,
+            criteria: [],
+            request: '出庫の手順書を検索して、該当する全ページの在庫表示を修正してください。',
+            services: [{ url, name: 'sample-wiki', project: 'stock', write: true }],
+          },
+        },
+        t.signal,
+      );
+      const result = await finished(spec);
+      assert.equal(result.problem, undefined);
+      assert.deepEqual(
+        result.service_calls?.map((c) => c.method),
+        ['GET', 'GET', 'PUT', 'GET', 'GET', 'PUT', 'GET'],
+      );
+      assert.ok(result.service_calls?.every((c) => c.status === 200));
+      assert.ok(!JSON.stringify(result).includes('synthetic-ticket'));
+    },
+  );
+
   await t.test('the attempts of a task share one Pod and cannot change its base', limit, async (t) => {
     const setting = lab(t, target, shared);
     const { backend, until, finished } = setting;

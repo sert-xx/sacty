@@ -150,7 +150,7 @@ export async function prepare(
   return {
     command: agent.provider,
     args,
-    env: { ...baseEnv(home, tmp), ...env },
+    env: { ...baseEnv(home, tmp), ...env, ...(request.input.services && { SACTY_API_SESSION: request.id }) },
     input: prompt(request, shownGuide, access.inventory + notes.join('')),
     last,
     runtimeKey,

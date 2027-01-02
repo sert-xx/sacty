@@ -1,4 +1,3 @@
-import { checkCommands } from '@sacty/domain/services';
 import { interpretation } from '../operations/interpretation.js';
 import { acceptReviewAnalysis } from '../reviews/round.js';
 import type { Material } from '@sacty/contracts/config';
@@ -31,7 +30,7 @@ type ResponseDependencies = Pick<Dependencies, 'tasks' | 'settings'> & {
 export async function acceptResponse(
   deps: ResponseDependencies,
   turn: Turn,
-  { response, analysis }: Result,
+  { response, analysis, service_calls }: Result,
   signal?: AbortSignal,
 ): Promise<Transition> {
   const { task, pinned } = turn;
@@ -44,7 +43,7 @@ export async function acceptResponse(
   }
   // A person can have stopped a source since the request was sent.
   const { input, sources } = await consultationInput(deps, turn, signal);
-  const content = await confirmCitations(deps, turn, input, response);
+  const content = await confirmCitations(deps, turn, input, response, service_calls);
 
   const next = structuredClone(task);
   next.route_reason = content.reason;
@@ -69,22 +68,8 @@ export async function acceptResponse(
   }
   if (content.inspect === true) return beginInspection(next, pinned);
 
-  const { actions, ...output } = content;
-  const artifact = addResponse(next, output, input, sources.internal);
-  if (next.service_work && !next.service_work.closed) {
-    next.service_work.closed = true;
-    if (actions?.length) {
-      checkInput(() => checkCommands(actions, input.services, next.input.request));
-      next.service_work.effects = actions.map((command) => ({ command, status: 'ready' }));
-      if (next.workspace) next.workspace.retire = true;
-      return finish(
-        next,
-        'queued',
-        { kind: 'service_planned', detail: 'サービスごとの更新内容を保存しました' },
-        [artifact],
-      );
-    }
-  }
+  const artifact = addResponse(next, content, input, sources.internal);
+  if (next.service_work) next.service_work.closed = true;
   if (proposal === undefined) {
     return finish(next, 'delivered', { kind: 'delivered', detail: reason }, [artifact]);
   }
@@ -109,6 +94,7 @@ async function confirmCitations(
   { task, pinned }: Turn,
   input: Instructions,
   response: Deliverable | undefined,
+  calls?: Result['service_calls'],
 ): Promise<Deliverable> {
   const role = fixedAssignment(pinned, 'respond', activeAttempt(task).agent?.provider);
   // Nobody can have been asked without it.
@@ -127,5 +113,5 @@ async function confirmCitations(
     entries: consultable(prohibitions, fetched.entries, 'project'),
   };
   const pack = fixed && consultable(prohibitions, fixed, 'pack');
-  return checkInput(() => locate(input, response, files, manifest, context.knowledge, false, pack));
+  return checkInput(() => locate(input, response, files, manifest, context.knowledge, false, pack, calls));
 }

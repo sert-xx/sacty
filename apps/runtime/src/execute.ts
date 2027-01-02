@@ -6,6 +6,7 @@ import type { Request, Result } from '@sacty/contracts/job';
 import type { Files } from '@sacty/contracts/worktree';
 import { describeFiles, fail, packDigest, validateRequest } from '@sacty/domain/job';
 
+import { loadSession, receipts, clearSession } from './api/session.js';
 import { verify } from './checks.js';
 import { runAgent } from './execute/agent.js';
 import { type Area, createArea, remove } from './execute/area.js';
@@ -92,5 +93,12 @@ async function runStage(
     return fail('workspace', 'ソースを展開できません。容量と対象パスを確認してください。');
   }
   if (request.stage === 'verify') return verify(request, area.source, area.home, signal, onProgress);
-  return runAgent(request, area, signal, pack);
+  if (!request.input.services) return runAgent(request, area, signal, pack);
+  try {
+    await loadSession(request.id, request.input.services);
+    const result = await runAgent(request, area, signal, pack);
+    return { ...result, service_calls: await receipts(request.id) };
+  } finally {
+    await clearSession(request.id);
+  }
 }

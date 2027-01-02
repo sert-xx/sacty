@@ -12,6 +12,7 @@ import type { PullReviewInput, Spec } from '@sacty/contracts/job';
 import { Stage } from '@sacty/contracts/policy';
 import { maxReportedModels, reportedModel, TokenKind, UsageStatus } from '@sacty/contracts/usage';
 import type { ModelUsage, UsageDetails } from '@sacty/contracts/usage';
+import { apiMethods } from '@sacty/domain/services';
 import { validateRequest, validateResult, validateSource, validateSpec } from '@sacty/domain/job';
 import { errorStatus, protocolHeader, protocolVersion, rejectionStatus } from '@sacty/execution/http/messages';
 
@@ -86,6 +87,8 @@ test('今の仕様書の版で加わった項目と、切り替えるときの�
   const [section = ''] = rest.split(/^#{2,3} /m);
   const protocol = `X-Kouba-Protocol: ${protocolVersion}`;
   for (const text of [
+    '`request.input.services`',
+    '`result.service_calls`',
     '`POST /v2/operate`',
     '`422 not_dispatched`',
     '`request.input.inspect_pull`',
@@ -99,6 +102,20 @@ test('今の仕様書の版で加わった項目と、切り替えるときの�
   ]) {
     assert.ok(section.includes(text), `${release}: ${text}`);
   }
+});
+
+test('サービスの許可と実行記録に宛先の上書きや認証値を含めない', () => {
+  const grants = request('input', 'properties', 'services', 'items');
+  const calls = observed('result', 'properties', 'service_calls', 'items');
+  for (const [item, keys] of [
+    [grants, ['name', 'project', 'url', 'write']],
+    [calls, ['method', 'name', 'status']],
+  ] as const) {
+    assert.deepEqual(names(at(item, 'properties')), keys);
+    assert.deepEqual(sortedItems(at(item, 'required')), keys);
+    assert.equal(scalar(at(item, 'additionalProperties')), false);
+  }
+  assert.deepEqual(sortedItems(at(calls, 'properties', 'method', 'enum')), [...apiMethods].sort());
 });
 
 test('再レビューで現行の根拠を指す ID は任意とし、従来の判断も受け付ける', () => {

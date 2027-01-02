@@ -1,14 +1,9 @@
 import { useState } from 'react';
-import {
-  browserLinks,
-  linkedDocuments,
-  type ServiceChoice,
-  type ServiceGrant,
-} from '@sacty/contracts/services';
+import { browserLinks, ticketLink, type ServiceGrant } from '@sacty/contracts/services';
 import type { Catalog, NewTaskInput } from '@/lib/types';
 import { say } from '@/lib/locale';
 import { Button } from '@/components/ui/button';
-import type { Draft, Plan } from './draft';
+import type { Plan } from './draft';
 
 export type LinkKind = 'review' | 'ticket';
 export interface Suggestion {
@@ -22,8 +17,9 @@ export function suggestions(body: string, catalog: Catalog, project: string) {
       result.push({ kind: 'review', url: url.split(/[?#]/)[0].replace(/\/$/, '') });
     }
   }
-  for (const item of linkedDocuments(body, catalog.services ?? [], project)) {
-    if (item.choice.provider === 'jira') result.push({ kind: 'ticket', url: item.url });
+  for (const raw of new Set(browserLinks(body))) {
+    const item = ticketLink(raw, catalog.ticket_sites ?? [], project);
+    if (item) result.push({ kind: 'ticket', url: item.url });
   }
   return result;
 }
@@ -53,86 +49,75 @@ export function LinkHints({ links, choose }: { links: Suggestion[]; choose: (val
   );
 }
 
-export function useServiceSelection(catalog: Catalog, draft: Draft, plan: Plan, enabled: boolean) {
+export function useServiceSelection(catalog: Catalog, plan: Plan, enabled: boolean, hasBody: boolean) {
   const [approved, setApproved] = useState<string[]>([]);
-  const links =
+  const sites = (catalog.services ?? []).filter((c) => c.project === plan.project);
+  const available =
     enabled &&
-    ['ask', 'plan', 'research', 'epic', 'research-epic', 'page'].includes(plan.mode) &&
-    catalog.orchestrator
-      ? linkedDocuments(draft.request, catalog.services ?? [], plan.project)
-      : [];
-  const sites = [...new Map(links.map((l) => [l.choice.binding, l.choice])).values()];
-  const writable = (c: ServiceChoice) => plan.mode === 'ask' && c.writable;
-  const active = approved.filter((binding) => sites.some((c) => writable(c) && c.binding === binding));
+    catalog.orchestrator &&
+    ['ask', 'plan', 'research', 'epic', 'research-epic', 'page'].includes(plan.mode);
+  const writable = available && hasBody && plan.mode === 'ask';
+  const active = writable ? approved.filter((binding) => sites.some((site) => site.binding === binding)) : [];
   if (active.length !== approved.length) setApproved(active);
-  const grants: ServiceGrant[] = sites.map(({ name, binding }) => ({
-    name,
-    binding,
-    write: active.includes(binding),
-  }));
+  const grants: ServiceGrant[] =
+    available && hasBody
+      ? sites.map(({ name, binding }) => ({ name, binding, write: active.includes(binding) }))
+      : [];
   const authorize = (input: NewTaskInput) => (grants.length ? { ...input, services: grants } : input);
-  const summary = sites.map(
-    (c) =>
-      c.name +
-      ' · ' +
-      (active.includes(c.binding) ? say('作成・変更可', 'Can create and edit') : say('参照のみ', 'Read only')),
+  const summary = grants.map(
+    (s) => s.name + ' · ' + (s.write ? say('更新可', 'Writes allowed') : say('参照のみ', 'Read only')),
   );
-  const unknown =
-    enabled &&
-    catalog.services?.some((s) => s.project === plan.project) &&
-    browserLinks(draft.request).some(
-      (link) =>
-        !linkedDocuments(link, catalog.services ?? [], plan.project).length && !/\/pull\/\d+/.test(link),
-    );
   const fields = sites.length ? (
-    <fieldset className="min-w-0 rounded-lg bg-muted/60 px-4 py-3 text-sm">
-      <legend className="sr-only">{say('外部サービス', 'External services')}</legend>
-      <p className="font-semibold">{say('外部サービスの更新を許可する', 'Allow external service updates')}</p>
-      <p className="mt-1 text-xs text-muted-foreground">
-        {say(
-          'リンク先の資料を読み、AI に渡します。チェックしたサービスでは、今回の依頼に沿って新規作成や変更もできます。',
-          'Linked content is read and sent to AI. Checked services also allow creation and edits for this request.',
-        )}
+    <fieldset className="min-w-0 rounded-lg border p-4 text-sm">
+      <legend className="px-1 font-semibold">
+        {say('外部サービスの更新を許可する', 'Allow external service updates')}
+      </legend>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        {writable
+          ? say(
+              'URL がなくても検索できます。更新を指示したサービスだけ選んでください。許可は今回の依頼のみです。',
+              'You can search without a URL. Select only services you want to change for this request.',
+            )
+          : available && !hasBody
+            ? say(
+                '依頼文に対象と作業内容を入力してください。URL は不要です。',
+                'Describe the target and the task in the request. No URL is needed.',
+              )
+            : available
+              ? say('この種類の依頼では、参照のみできます。', 'This kind of task only allows reading.')
+              : say(
+                  '手入力の依頼で「依頼文から自動で選ぶ」を選ぶと、更新を許可できます。',
+                  'To allow updates, write a request and choose automatic task selection.',
+                )}
       </p>
-      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
         {sites.map((c) => (
-          <label key={c.binding} className="flex min-w-0 items-center gap-2 wrap-anywhere">
+          <label key={c.binding} className="flex min-w-0 items-start gap-2 wrap-anywhere">
             <input
               type="checkbox"
-              className="size-4 accent-primary"
-              disabled={!writable(c)}
+              className="mt-1 size-4 accent-primary"
+              disabled={!writable}
               checked={active.includes(c.binding)}
               onChange={(e) =>
                 setApproved(
-                  e.target.checked ? [...active, c.binding] : active.filter((key) => key !== c.binding),
+                  e.target.checked ? [...active, c.binding] : active.filter((entry) => entry !== c.binding),
                 )
               }
             />
             <span>
-              {c.provider === 'jira' ? say('Jira', 'Jira') : say('Confluence', 'Confluence')} · {c.name}
-              {!writable(c) && say('（参照のみ）', ' (read only)')}
-              <span className="block text-xs text-muted-foreground">{new URL(c.url).host}</span>
+              {c.name}
+              <span className="block text-xs text-muted-foreground">{c.url}</span>
             </span>
           </label>
         ))}
       </div>
+      <p className="mt-3 text-xs text-muted-foreground">
+        {say(
+          '未選択の接続は GET のみ。選択した接続の全体に、作成・変更・削除を許可します。',
+          'Unchecked connections allow only GET. Checking a connection permits creation, edits and deletion across that service.',
+        )}
+      </p>
     </fieldset>
   ) : null;
-  return {
-    authorize,
-    summary,
-    fields: (
-      <>
-        {fields}
-        {unknown ? (
-          <p className="text-xs text-muted-foreground">
-            {say(
-              '登録に一致しないリンクは、外部サービスの更新許可に使えません。',
-              'Unmatched links cannot grant update permission.',
-            )}
-          </p>
-        ) : null}
-      </>
-    ),
-  };
+  return { authorize, summary, fields };
 }

@@ -1,6 +1,6 @@
 # v1.31.0 から分岐したフォークを v2 に移す
 
-Sacty 本体を改変している人と、移植を担当する Codex 向けです。ゴールは、フォークで利用している振る舞いを、v2 の仕組みに合わせて組み直し、元のフォークに対するレビュー可能な PR にすることです。設定の移行だけが必要な場合は [プロジェクト定義の変換](convert-v1.md) に進んでください。
+Sacty 本体を改変している人と、移植を担当する Codex 向けです。フォークで必要な振る舞いを v2.0.1 に移し、元のフォークに対してレビューできる PR にします。設定だけを移す場合は、[Git に置く定義の変換](convert-v1.md)と[ローカルの登録の移行](migrate-v1.md)を使います。
 
 v1 の daemon にまとまっていた責務は、v2 では複数のアプリと共有パッケージに分かれています。上流の新旧でファイル同士を対応させる前に、まずフォークで変わったことを特定します。最初に上流をフォークへマージすると、旧版のファイルだけが衝突せずに残る場合があります。
 
@@ -18,7 +18,7 @@ v1 の daemon にまとまっていた責務は、v2 では複数のアプリと
 |---|---|---|
 | B | 上流の `v1.31.0` | 独自変更を測る基点 |
 | F | 移行対象のフォークの先端 | B → F が調査対象。分岐後に取り込んだ上流の修正も含む |
-| U | 上流の `v2.0.0` | B → U が上流の作り替え。U 自体を新しい土台にする |
+| U | 上流の `v2.0.1` | B → U が上流の作り替え。U 自体を新しい土台にする |
 | P | U に必要な振る舞いを移した先端 | U → P が今回追加した独自機能だけのレビュー範囲 |
 | H | フォークへ渡すコミット | F → H が実際の導入差分。P と H のファイルは一致させる |
 
@@ -45,7 +45,7 @@ F=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
 git fetch --no-tags "$UPSTREAM" refs/tags/v1.31.0
 B=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
 test "$B" = 5866ed7630616713539c4555ccb4b16f63fca3b8
-git fetch --no-tags "$UPSTREAM" refs/tags/v2.0.0
+git fetch --no-tags "$UPSTREAM" refs/tags/v2.0.1
 U=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
 printf 'ISSUE=%s\nTARGET=%s\nLAB=%s\nB=%s\nF=%s\nU=%s\n' \
   "$ISSUE" "$TARGET" "$LAB" "$B" "$F" "$U" > "$LAB/revisions"
@@ -182,7 +182,7 @@ JS
 | `D/github.ts`、`D/gh.ts`、`D/pr-watcher.ts`、`D/review-record.ts` | `packages/application/src/pulls/` は開発 PR、`reviews/` はレビュー依頼。`packages/integrations/src/github/`、`apps/runtime/src/github/` が外部操作。対象ホスト、リポジトリ、PR、コミット、再送を確認 |
 | `D/intake.ts`、`D/tickets.ts`、`D/schedules.ts` | `packages/application/src/automation/` と `packages/integrations/src/jira/`。[自動受付](automation.md)の重複防止、時刻、停止後の挙動を確認 |
 | `D/audits.ts`、`D/memory.ts`、`D/risk-assessment.ts` | `packages/application/src/audit/`、`packages/domain/src/audit/`、`packages/application/src/records/`。[監査](audit.md)と[学習](learning.md)で何を記録し、次の依頼で何を再利用するかを確認 |
-| `D/gateway.ts`、`D/platforms.ts`、`D/secrets.ts` | `packages/application/src/operations/`、`packages/integrations/src/operations/`、`packages/config/src/secrets.ts`、`api/credential-proxy-v1.yaml`。認証の受け渡しと操作の可否を分ける |
+| `D/gateway.ts`、`D/platforms.ts`、`D/secrets.ts` | エージェントによる検索・更新は `packages/application/src/operations/links.ts`、`packages/execution/src/services.ts`、`apps/runtime/src/api/`。固定した操作を移す場合は `packages/application/src/operations/`、`packages/integrations/src/operations/`、`api/credential-proxy-v1.yaml`。認証参照は `packages/config/src/secrets.ts` |
 | `D/activity.ts`、`D/projects.ts`、`D/schedules.ts` の保存処理 | `packages/contracts/src/store.ts` と `packages/storage/src/{local,server}/`。SQLite、PostgreSQL、MySQL の永続化、排他、再起動時の動作を確認。旧 DB のテーブルを持ち込まない |
 
 旧版のビルド・配布も点検します。`.github/workflows/ci.yml` と `worklog-history.yml`、`scripts/cli-install.mjs`、`apps/desktop/` の変更を、`.github/workflows/check.yml`、`Makefile`、`docker/` と [配布物の選別](../scripts/release/contents.ts) に対応付けます。[README の資料欄](../README.md#資料) にある公開契約の識別子は、製品やフォークの名称に合わせて一括置換しません。
@@ -199,9 +199,9 @@ JS
 
 | 対象 | v2 での扱い |
 |---|---|
-| 登録 | `SACTY_CONFIG` が指す専用ファイル、または `SACTY_PROJECTS_JSON`。ファイルは `projects` の下に名前とプロジェクトコンテキストの Git URL を並べる。旧形式の設定を上書きしない |
+| 登録 | `~/.sacty/config.yaml` の `projects` に名前とプロジェクトコンテキストの Git URL を並べる。試験や併用は `SACTY_CONFIG` の専用ファイルか `SACTY_PROJECTS_JSON` で分け、旧形式の設定を変更しない |
 | プロジェクト | 既定ブランチ直下の `sacty.project.yaml` と `repositories.yaml`。対象、ブランチ、変更範囲、作業環境、検証を定義する。Org の全件を暗黙に許可しない |
-| 運用設定 | `-config` で渡す `sacty-v2.yaml`。`git_access`、実行基盤、使用可能なイメージ、検証、接続先、認証の参照を管理する。プロジェクトの編集者が運用者の権限を増やせないことを確認 |
+| 運用設定 | `-config` で渡す `sacty-v2.yaml` で `git_access`、実行先、イメージ、検証、接続先、認証の参照を管理する。通常の登録とは独立している。`services` を使う場合は、実行側と制御側の両方で登録を確認する |
 | 履歴と DB | `-state` で試験専用の保存先を選ぶ。サーバー DB は v2 用の空の DB を用意する。v1 のタスク、履歴、DB、進行中の試行は取り込まない |
 | 認証とユーザー | 共有環境の [OIDC](oidc.md) では信頼する入口と作成者を確認する。依頼を登録した人、Issue の著者、実行に使うアカウントを混同しない。資格情報の値はソース、台帳、PR に残さない |
 
@@ -210,6 +210,27 @@ JS
 3. [作業環境](environments.md) と [イメージ](../docker/images/README.md) を対応付けます。用意したイメージを運用側で登録し、リポジトリ側で利用可能な範囲を選びます。調査など対象コードがない場合の環境も試します。独自レジストリについては、取得元、認証参照、実行 CPU と Runtime の互換性を確認します。
 4. 最初は試験用の Git と保存先で [運用設定](settings.md) を確認します。ビルド後は `bin/sacty-v2 -config 試験設定 -state 試験保存先 check`、同じ指定で `projects 登録名 -context` を実行し、参照先、規約の採否、検証、AI の送信先と許可を照合します。設定確認でも Git を取得する場合があります。接続の許可範囲を先に決めます。
 5. GitHub への書き込み、外部サービスの更新、チケットの自動受付とスケジュールは個別に確認します。GitHub の作業対象を登録するとドラフト PR が自動作成され得ます。実リポジトリを使う前に [発行を止める設定](settings.md#書き込みを止める) を確認し、同じ対象を複数の受付が処理しないようにします。
+
+### 同じ端末で登録を切り替える場合
+
+`convert-v1` は Git に置く定義の変換、`migrate-v1` はローカルの登録の切り替えに使います。どちらも履歴を移すコマンドではありません。v1 でプロジェクトの保存方法や DB の列を変えたフォークでは、`apps/cli/src/migrate.ts` の読み取りと `packages/config/src/migrate-v1.ts` の判定を先に確認します。
+
+1. ソースの試験は空の一時 HOME に合成データを用意し、v1.31.0 の `projects(id, definition)`、フォーク固有の設定、同名プロジェクト、特定の ref・path の扱いを確認します。v1 の実 DB や認証情報を Codex、テスト、PR に渡しません。
+2. プロジェクトコンテキストの準備後、切り替える端末で v1 を停止し、利用者が `bin/sacty migrate-v1` で登録案を確認します。旧名と Git の対応を自動で確定できない場合は `--map 旧ID 登録名 定義のGitURL` を指定します。未解決の登録を黙って落としません。
+3. [バックアップと置き換え](migrate-v1.md#3-バックアップと置き換え)に従って同じ引数に `--apply` を追加します。バックアップと設定のパーミッション、再実行で変更がないこと、v1 の DB が維持されていることを確認します。原本を切り替えるのは移植用 PR とは別の運用作業です。
+
+### 外部サービスの移植例
+
+v1 で Gateway や MCP に追加した機能は、**誰が呼び出すか**で移植先を選びます。v1 のトークンや任意の接続先を一括で引き継ぎません。
+
+| 既存の使い方 | v2.0.1 で確認する経路 | 受け入れ試験 |
+|---|---|---|
+| エージェントの検索、指定ページの配下に作成、複数ページの編集 | [運用設定の `services`](linked-services.md) → `apps/web/src/features/create/linked-services.tsx` → `packages/application/src/operations/links.ts` → `packages/execution/src/services.ts` → `apps/runtime/src/api/` | URL なしでも全接続が見える。GET だけの接続と更新できる接続を同じ依頼で確認。変更後は再取得し、通信断で再送しない |
+| 認証を付加する仕組み | 標準サイドカーは `standard`、用意済みのループバック Proxy は `external`、直接接続は `disabled`。[Manager の仕様](manager.md)と[Runtime の受け渡し](runtime.md#外部サービスの呼び出し)を確認 | 3 経路でモデルに見える名前と URL が同じ。接続失敗で直接通信に切り替わらない。認証値が引数、タスク履歴、回答に出ない |
+| チケットからの起票、定期受付、結果通知 | [自動受付](automation.md)の `jira`。エージェントの接続とは別に許可する | 同じチケットの重複防止。取り込み専用の認証がエージェント側に出ない |
+| 登録された操作、専用ページの発行 | [外部作業](operations.md)、[ページ公開](pages.md) | それぞれの承認・照合を維持。通常の依頼に対する更新許可を流用しない |
+
+各機能の試験では v1 で依存していたパスやツール名だけでなく、対象が見つからない場合、読み取りだけ許可した場合、部分的に更新済みの場合を台帳に記録します。UI を改変したフォークは、依頼の共通フォーム、日英切り替え、複数リポジトリへの切り替え時の書きかけ保持も比較してください。
 
 ## 5. 機能単位で移植して検証する
 
@@ -324,7 +345,7 @@ git diff --no-renames --shortstat "$F" "$H"
 下の角括弧を埋め、権限と対象を明示します。フォーク側の実装が非公開なら、差分や台帳を上流の Issue や外部サービスへ送らないでください。
 
 ```text
-上流 sert-xx/sacty の v2.0.0 にある docs/fork-migration-v2.md を読み、
+上流 sert-xx/sacty の v2.0.1 にある docs/fork-migration-v2.md を読み、
 [対象フォーク] の [対象ブランチ] を v1.31.0 から移行してください。
 作業番号は [番号]、接続・変更を許可する範囲は [範囲] です。
 優先して守る動作は [利用中の機能、外部から呼ばれる仕様、禁止事項] です。

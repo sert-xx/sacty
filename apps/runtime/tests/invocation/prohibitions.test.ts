@@ -57,6 +57,24 @@ function received({ args, home, input }: Started): string {
 }
 
 const consultation = sample('respond', { mode: 'ask' });
+test('Claude Code cannot call an API tool denied by the project', async (t) => {
+  const request = sample(
+    'respond',
+    {
+      mode: 'ask',
+      services: [{ project: 'stock', name: 'confluence-api', url: 'https://sample.invalid/wiki', write: true }],
+    },
+    'claude',
+  );
+  for (const rule of ['mcp__sacty_api', 'mcp__*__request', 'mcp__sacty_api__request']) {
+    await assert.rejects(start(t, forbid(request, rule)), ProhibitionError);
+  }
+  assert.match(
+    option(await start(t, forbid(request, 'mcp__other__*')), '--allowedTools') ?? '',
+    /mcp__sacty_api__request/,
+  );
+});
+
 const inlineObservation = sample('observe', { lens: 'scope', patch: '+a\n', source_paths: ['src'] }, 'codex');
 /** Only the size of the files decides that this one gets a shell. */
 const largeObservation: Request = { ...inlineObservation, files: { 'src/a.txt': file('a'.repeat(8192)) } };

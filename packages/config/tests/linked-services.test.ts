@@ -2,42 +2,44 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseConfig } from '../src/load.js';
 
-const direct = 'email: sample@example.test, token: env:SERVICE_TOKEN';
-const proxy = 'proxy: http://127.0.0.1:8099';
-const site = 'url: https://sample.atlassian.net, projects: [stock]';
+const url = 'https://sample.atlassian.net/wiki';
 const mapping = (auth: string) => `version: 1
-jira:
-  tickets: {edition: cloud, ${site}, ${auth}}
-confluence:
-  wiki: {${site}, ${auth}, link_write: true}
+services:
+  wiki: {url: ${url}/, projects: [stock], ${auth}}
 `;
 
-test('the same browser destinations work with controller credentials or loopback injection', () => {
-  const a = parseConfig(mapping(direct), '/');
-  const b = parseConfig(mapping(proxy), '/');
-  for (const cfg of [a, b]) {
-    assert.equal(cfg.jira?.tickets.url, cfg.confluence?.wiki.url);
-    assert.equal(cfg.jira?.tickets.link_write, undefined);
-    assert.equal(cfg.confluence?.wiki.link_write, true);
-  }
-  assert.equal(b.jira?.tickets.token, undefined);
-  assert.equal(b.confluence?.wiki.proxy, 'http://127.0.0.1:8099');
-});
-
-test('reject ambiguous bindings, unsafe proxy settings and accidental credential disclosure', () => {
+test('each runtime connection has an explicit route with the same public base URL', () => {
   for (const auth of [
-    direct + ', ' + proxy,
-    'proxy: http://198.51.100.1:8800',
-    'proxy: http://127.0.0.1:8080/path',
-    'token: plain-value, email: sample@example.test',
-    'proxy: http://127.0.0.1:99999',
+    'route: standard, email: demo@example.test, token: env:TOKEN',
+    'route: standard, token: op://team/agent/token',
+    'route: external, proxy: http://127.0.0.1:8099/v1/wiki',
+    'route: disabled',
+    'route: disabled, token: env:TOKEN',
   ]) {
-    for (const source of [
-      mapping(direct).replace(direct, auth),
-      mapping(direct).replace(direct + ', link_write', auth + ', link_write'),
-    ])
-      assert.throws(() => parseConfig(source, '/'));
+    const site = parseConfig(mapping(auth), '/').services?.wiki;
+    assert.equal(site?.url, url);
+    assert.deepEqual(site.projects, ['stock']);
   }
-  assert.throws(() => parseConfig(mapping(proxy).replace('wiki:', 'tickets:'), '/'));
-  assert.throws(() => parseConfig(mapping(direct).replace('true', '"yes"'), '/'));
+});
+test('reject ambiguous routes, unsafe upstreams and credentials on custom proxies', () => {
+  for (const auth of [
+    'token: env:TOKEN',
+    'route: standard',
+    'route: standard, token: plain',
+    'route: disabled, email: a@b.c',
+    'route: external',
+    'route: external, proxy: http://198.51.100.1:8080',
+    'route: external, proxy: http://127.0.0.1:99999',
+    'route: external, proxy: http://127.0.0.1:8123, token: env:TOKEN',
+    'route: disabled, proxy: http://127.0.0.1:8123',
+    'route: auto',
+  ])
+    assert.throws(() => parseConfig(mapping(auth), '/'), auth);
+  for (const invalid of [
+    'https://user@example.test',
+    'http://remote.test',
+    'https://example.test?key=x',
+    'https://example.test#id',
+  ])
+    assert.throws(() => parseConfig(mapping('route: disabled').replace(url, invalid), '/'), invalid);
 });

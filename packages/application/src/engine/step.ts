@@ -1,4 +1,3 @@
-import { applyLinkedEffect } from '../operations/links.js';
 import { checkStep } from '../bundles/verify.js';
 import { settleRepair } from '../reviews/resolution.js';
 import { isStoreError, type StoreError } from '@sacty/contracts/store';
@@ -57,14 +56,6 @@ export async function step(
   ) {
     if (slots !== undefined && slots < 1) return 'waiting';
     return stepOperation(deps, stored, signal);
-  }
-  if (
-    stored.task.state === 'queued' &&
-    !stored.task.active &&
-    stored.task.service_work?.effects?.some((e) => e.status !== 'applied')
-  ) {
-    if (slots !== undefined && slots < 1) return 'waiting';
-    return applyLinkedEffect(deps, stored, signal);
   }
   if (stored.task.bundle?.pending) return checkStep(deps, stored, signal);
   if (publishesItself(stored.task)) return 'publish';

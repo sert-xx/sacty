@@ -33,7 +33,7 @@ export async function runBridge(
   const target = selectTarget(config, options.backend);
   const server = createBridgeServer({
     config: target,
-    target: openBackend(target, systemSecret),
+    target: openBackend(target, systemSecret, config.services),
     token: await systemSecret(options.tokenRef),
     signal,
   });

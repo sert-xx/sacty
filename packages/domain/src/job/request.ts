@@ -1,4 +1,5 @@
 import { maxChecks, namePattern } from '@sacty/contracts/config';
+import { validateServices } from '../services.js';
 import type { Material, ProviderName } from '@sacty/contracts/config';
 import type {
   CheckEnvironment,
@@ -221,6 +222,10 @@ function checkVerification({ agent, credential, checks, usage_details: asking, i
 }
 
 function checkConsultation({ stage, files, input }: Request): void {
+  if (input.services) {
+    if (stage !== 'respond' || input.inspect_pull) throw new Error('この工程では外部サービスを利用できません');
+    validateServices(input.services, input.mode === 'ask');
+  }
   const { mode, notes_only: notes = false } = input;
   if (input.target_pending && (!notes || (mode !== 'ask' && mode !== 'plan')))
     throw new Error('対象の選択待ちはコードのない相談だけに指定できます');

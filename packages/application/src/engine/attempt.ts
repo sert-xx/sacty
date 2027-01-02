@@ -177,6 +177,7 @@ async function submit(
   const { request } = built;
   if (!dispatched) {
     const next = contacted(task, { dispatched: true });
+    if (next.service_work && request.input.services?.some((s) => s.write)) next.service_work.attempt = spec.id;
     countRequest(next.traffic, request);
     return proceed(next, 'dispatch', '試行IDと入力の版を記録しました');
   }

@@ -1,5 +1,4 @@
-import { confluenceSite } from './confluence.js';
-import { jiraSite } from './jira.js';
+import { apiSite } from './services.js';
 import type { Config, Database, Defaults, Provider } from '@sacty/contracts/config';
 import { lookup } from '@sacty/system/worktree/files';
 
@@ -31,6 +30,7 @@ export function validateDatabase(database: DatabaseFields): asserts database is 
  * with projects of their own have to be complete. Without any, they only serve
  * registered projects, which can be looked at before an AI is connected.
  */
+import { jiraSite } from './jira.js';
 export function resolveSettings(settings: Partial<Settings>, baseDir: string): Config {
   const { database, git_access: access, projects = {}, version } = settings;
   if (version !== 1) throw new Error('version: 1 を指定してください');
@@ -81,12 +81,8 @@ export function resolveSettings(settings: Partial<Settings>, baseDir: string): C
       return op;
     });
   }
+  if (settings.services) config.services = each('services', settings.services, apiSite);
   if (settings.jira) config.jira = each('jira', settings.jira, jiraSite);
-  if (settings.confluence) {
-    config.confluence = each('confluence', settings.confluence, confluenceSite);
-    for (const name of Object.keys(config.confluence))
-      if (Object.hasOwn(config.jira ?? {}, name)) throw new Error('サービス接続名の重複を解消してください');
-  }
   if (access !== undefined) config.git_access = resolveGitAccess(access, baseDir);
   validateDefaults(config);
   each('environments', environments ?? {}, (item) => validateEnvironment(item, config));

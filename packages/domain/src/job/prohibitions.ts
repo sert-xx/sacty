@@ -103,6 +103,14 @@ function covers({ expression, host }: PathRule, name: string): boolean {
 
 const unreadable = '読み取れない書き方の禁止があります';
 
+/** A Claude rule for a server covers its tools as well. */
+export function coversMcpTool(rule: string, server: string, tool: string): boolean {
+  const name = rule.trim().split('(', 1)[0];
+  if (!/^mcp__[\w.*-]+$/i.test(name)) return false;
+  const pattern = name.replaceAll('.', '\\.').replace(/\*+/g, '.*');
+  return new RegExp(`^${pattern}(?:__.*)?$`, 'i').test(`mcp__${server}__${tool}`);
+}
+
 /** Returns what a person has to know if the prohibition cannot be kept. */
 function add(denial: Denial, found: Prohibitions): string | undefined {
   if ('unenforceable' in denial) return denial.unenforceable;
@@ -131,7 +139,7 @@ function add(denial: Denial, found: Prohibitions): string | undefined {
     case '':
       return unreadable;
     default:
-      // No other tool is ever offered, neither for commands nor for addresses.
+      // The runtime checks its MCP tools separately.
       return undefined;
   }
 }

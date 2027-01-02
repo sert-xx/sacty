@@ -1,5 +1,5 @@
 'use client';
-import { resolveServiceLink, type ServiceChoice } from '@sacty/contracts/services';
+import { ticketLink, type TicketSite } from '@sacty/contracts/services';
 import { BundleForm } from '../bundles/create';
 import type { ProjectPreview } from '@/lib/types';
 import { useId, useState } from 'react';
@@ -70,12 +70,11 @@ export function JiraForm({
   onCancel,
   services,
   initialUrl,
-}: Props & { services?: ServiceChoice[]; initialUrl?: string }) {
+}: Props & { services?: TicketSite[]; initialUrl?: string }) {
   const [ticket, setTicket] = useState(initialUrl ?? '');
-  const link = resolveServiceLink(ticket.trim(), services ?? [], where.project);
+  const link = ticketLink(ticket.trim(), services ?? [], where.project);
   const isUrl = ticket.includes('/');
-  const site =
-    link?.choice.provider === 'jira' ? where.sites.find((s) => s.name === link.choice.name) : undefined;
+  const site = link ? where.sites.find((s) => s.name === link.choice.name) : undefined;
   const invalid = isUrl && !site;
   const id = useId();
   const { sites, project, target } = where;

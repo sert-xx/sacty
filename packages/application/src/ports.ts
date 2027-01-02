@@ -73,7 +73,6 @@ export interface Ports {
   images: Images;
   execution: Execution;
   github: GitHub;
-  wiki?: import('./ports/wiki.js').Wiki;
   jira?: import('./ports/automation.js').Jira;
   pages: Pages;
   operate?: import('@sacty/contracts/operations').Operate;

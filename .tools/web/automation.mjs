@@ -24,40 +24,9 @@ const issue = {
   },
 };
 const requests = [];
-const parent = {
-  id: '42',
-  status: 'current',
-  spaceId: '9',
-  title: '在庫の使い方',
-  body: { storage: { value: '<p>案内一覧</p>' } },
-  version: { number: 3 },
-};
-const children = [];
 const tracker = createServer((req, res) => {
   const path = req.url?.split('?')[0].replace('/rest/api/3', '');
   requests.push([req.method, path]);
-  if (path.startsWith('/wiki/api/v2/pages')) {
-    if (req.method === 'POST' && path === '/wiki/api/v2/pages') {
-      let raw = '';
-      req.setEncoding('utf8');
-      req.on('data', (part) => {
-        raw += part;
-      });
-      req.on('end', () => {
-        const page = JSON.parse(raw);
-        children.push(page);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ id: '43' }));
-      });
-    } else {
-      const page = path.endsWith('/42')
-        ? parent
-        : { id: '43', ...children[0], version: { number: 1 }, body: { storage: children[0]?.body } };
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(page));
-    }
-    return;
-  }
   const data =
     path === '/search/jql'
       ? { issues: [issue], isLast: true }
@@ -82,13 +51,16 @@ projects:
     checks: [[node, --test]]
     source_paths: [src, test]
     allowed_paths: [src/stock.mjs]
-confluence:
+services:
   sample-wiki:
-    url: http://127.0.0.1:${port}
+    url: http://127.0.0.1:18483/wiki
     projects: [stock]
-    email: demo@example.invalid
+    route: standard
     token: env:SAMPLE_JIRA
-    link_write: true
+  sample-read:
+    url: http://127.0.0.1:18483/read
+    projects: [stock]
+    route: disabled
 jira:
   local:
     url: http://127.0.0.1:${port}
@@ -205,36 +177,34 @@ try {
   await ui.holds('何を実現したいですか', links);
   assert.equal(linkReads(), beforeHints);
   assert.equal(app.tasks().length, 2);
-  const request =
-    base +
-    '/browse/INV-26 を参照し ' +
-    base +
-    '/wiki/spaces/INV/pages/42 このページ配下に出庫の案内を作成してください。';
+  const request = '出庫の手順書を検索して、該当する全ページの在庫表示を修正してください。';
+  await ui.fill('何を実現したいですか', '');
+  await ui.see(['外部サービスの更新を許可する', 'sample-wiki', 'sample-read']);
   await ui.fill('何を実現したいですか', request);
-  await ui.see(['外部サービスの更新を許可する', 'sample-wiki · 参照のみ', 'local · 参照のみ']);
-  await ui.toggle('Confluence · sample-wiki');
-  await ui.see('sample-wiki · 作成・変更可');
+  await ui.see(['sample-wiki · 参照のみ', 'sample-read · 参照のみ']);
+  await ui.toggle('sample-wiki');
+  await ui.see('sample-wiki · 更新可');
+  await ui.fill('何を実現したいですか', '');
+  await ui.see(['依頼文に対象と作業内容を入力してください。', 'sample-wiki', 'sample-read']);
+  await ui.fill('何を実現したいですか', request);
+  await ui.see('sample-wiki · 参照のみ');
+  await ui.toggle('sample-wiki');
   await ui.choose('依頼の種類', 'research');
   await ui.see('sample-wiki · 参照のみ');
   await ui.choose('依頼の種類', 'ask');
   await ui.see('sample-wiki · 参照のみ');
-  await ui.toggle('Confluence · sample-wiki');
-  await ui.fill('何を実現したいですか', exampleTicket);
-  await ui.gone('sample-wiki · 作成・変更可');
-  await ui.fill('何を実現したいですか', request);
-  await ui.see('sample-wiki · 参照のみ');
-  await ui.toggle('Confluence · sample-wiki');
+  await ui.toggle('sample-wiki');
   await ui.screens('services');
   await ui.click('依頼する');
-  await ui.see(['sample-wiki · 子ページ作成 · 42 · 反映済み', 'local · 参照のみ'], undefined, 90000);
-  await ui.unfold('sample-wiki · 子ページ作成 · 42 · 反映済み');
-  await ui.see(['反映先を開く', '出庫時の確認']);
-  assert.equal(children.length, 1);
-  assert.equal(children[0].parentId, parent.id);
-  assert.equal(children[0].body.value, '<p>' + title + '</p>');
+  await ui.see(
+    ['sample-wiki · PUT · HTTP 200', 'sample-read · 参照のみ', '出庫の手順書を2件更新し、再取得しました。'],
+    undefined,
+    90000,
+  );
+  assert.equal(linkReads(), beforeHints);
   assert.deepEqual(
     requests.filter(([method, path]) => method !== 'GET' && path !== '/search/jql'),
-    [['POST', '/wiki/api/v2/pages']],
+    [],
   );
   // Saving a schedule must use the current text. Editing it invalidates the preview.
   await ui.click('新しい依頼');
@@ -265,7 +235,7 @@ try {
   await ui.quiet();
   app.untouched();
   console.log(
-    'Schedules, project settings, ticket intake, CLI deduplication and one authorized child page passed.',
+    'Schedules, project settings, ticket intake, CLI deduplication and two runtime updates found without a URL passed.',
   );
 } catch (error) {
   await browser?.ui.capture('failure').catch(() => {});

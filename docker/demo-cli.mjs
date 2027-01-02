@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 // Synthetic agent for the bundled example only. Never use for project work.
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const prompt = readFileSync(0, 'utf8');
@@ -60,6 +63,50 @@ function stockBasis() {
 
 // Opt-in example for a proposal before the user has picked the stock project.
 const awaitingTarget = input.target_pending && input.title === '出庫超過時の残数を0にする';
+// Offline fixture for the task form. Only the worker and its proxy can reach this loopback server.
+async function exerciseService() {
+  const changed = new Set();
+  const server = createServer((req, res) => {
+    if (req.headers.authorization !== 'Bearer synthetic-ticket') {
+      res.writeHead(403);
+      res.end();
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/wiki/search?q=stock') {
+      res.end('[1,2]');
+      return;
+    }
+    if (req.method === 'PUT') changed.add(req.url);
+    res.end(JSON.stringify({ updated: changed.has(req.url) }));
+  });
+  server.listen(18483, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const call = async (method, path, body) => {
+      const cli = spawn('/usr/local/bin/sacty-runtime', ['api', 'sample-wiki', method, path]);
+      let text = '';
+      cli.stdout.on('data', (chunk) => {
+        text += chunk;
+      });
+      cli.stdin.end(body);
+      if ((await once(cli, 'close'))[0] !== 0) throw new Error('fixture request failed');
+      const result = JSON.parse(text);
+      if (result.status !== 200) throw new Error('unexpected status');
+      return JSON.parse(result.text);
+    };
+    for (const id of await call('GET', '/search?q=stock')) {
+      const path = '/pages/' + id;
+      if ((await call('GET', path)).updated) throw new Error('already changed');
+      await call('PUT', path, '{"updated":true}');
+      if (!(await call('GET', path)).updated) throw new Error('not changed');
+    }
+    if (changed.size !== 2) throw new Error('incomplete');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+}
+
 let answer;
 if (consulting && input.mode !== 'plan' && !awaitingTarget) {
   // Fixed stock examples exercise the delivery contract without an account.
@@ -137,46 +184,13 @@ if (consulting && input.mode !== 'plan' && !awaitingTarget) {
       },
     ];
   }
-  if (schema.properties.actions) {
-    answer.actions = [];
-    // Only the named loopback fixtures in the console test can receive a synthetic action.
-    const wiki = input.services?.find((s) => s.name === 'sample-wiki' && s.write);
-    const jira = input.services?.find((s) => s.name === 'local' && !s.write);
-    const parent = wiki?.documents[0];
-    const ticket = jira?.documents[0];
-    const instruction = 'このページ配下に出庫の案内を作成してください。';
-    if (
-      parent?.id === '42' &&
-      ticket?.id === 'INV-26' &&
-      [parent, ticket].every((d) => new URL(d.url).hostname === '127.0.0.1') &&
-      input.request.includes(instruction) &&
-      parent.title === '在庫の使い方'
-    ) {
-      answer.answer = '出庫時の確認事項を子ページにまとめます。';
-      answer.reason = 'チケットを参照し、指定された親ページを確認しました。';
-      answer.unknowns = [];
-      answer.unmet = [];
-      answer.evidence = [
-        {
-          source: '@service/local/INV-26',
-          line: 1,
-          quote: ticket.title,
-          criterion: 0,
-          fact: '出庫時の残数を確認します。',
-        },
-      ];
-      answer.actions = [
-        {
-          service: wiki.name,
-          action: 'create_child',
-          target: parent.id,
-          instruction,
-          title: '出庫時の確認',
-          before: '',
-          text: ticket.title,
-        },
-      ];
-    }
+  if (
+    process.env.SACTY_API_SESSION &&
+    prompt.includes('出庫の手順書を検索して、該当する全ページの在庫表示を修正してください。')
+  ) {
+    await exerciseService();
+    answer.answer = '出庫の手順書を2件更新し、再取得しました。';
+    answer.reason = '合成サービスから更新結果を読み取りました。';
   }
   if (mode === 'page' && known) {
     answer.answer = '';

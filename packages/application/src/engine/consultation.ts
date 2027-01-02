@@ -47,8 +47,7 @@ export async function consultationInput(
     can_split: orchestrated(task),
   };
   if (task.service_work && !task.service_work.closed) {
-    currentServices(settings.config, task);
-    input.services = task.service_work.sources.map((s) => ({ ...s, write: s.write && mode === 'ask' }));
+    input.services = currentServices(settings.config, task, mode);
   }
   if (task.audit_of) {
     // The controller checks the original scope. A notes-only worker has no paths at all.

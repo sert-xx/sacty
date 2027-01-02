@@ -277,7 +277,6 @@ export type InternalMode = 'plan' | 'research' | 'epic' | 'research-epic';
 
 /** A read-only answer. The fields that are present determine what was delivered. */
 export interface Deliverable {
-  actions?: import('./services.js').ServiceCommand[];
   /** Requests the withheld inspection report instead of delivering a result. */
   use_inspection?: InternalMode;
   /** Requests a registered inspection instead of delivering a result. */

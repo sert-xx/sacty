@@ -1,4 +1,4 @@
-import { isServiceCommand, isServiceInstruction } from '../services.js';
+import { isServiceReceipt, isServiceInstruction } from '../services.js';
 import {
   specialties,
   dispositions,
@@ -178,7 +178,6 @@ const page = exact<Page>({ title: text, intro: text, sections: list(section) }, 
 const deliverable = exact<Deliverable>(
   { reason: text, answer: text, evidence: list(citation), assumptions: texts, unknowns: texts },
   {
-    actions: list(isServiceCommand),
     use_inspection: oneOf('plan', 'research', 'epic', 'research-epic'),
     inspect: flag,
     epic,
@@ -389,6 +388,7 @@ export const isResult = exact<Result>(
     formatting,
     choice,
     analysis,
+    service_calls: list(isServiceReceipt),
     response: deliverable,
     originals: files,
     problem,

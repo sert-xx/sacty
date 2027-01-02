@@ -38,7 +38,7 @@
 | 過去の判断を調べ、次に生かす | [記録と参考知識](learning.md) |
 | チームで使う | [OIDC でのログイン](oidc.md) · [1 台の Linux で、ログインから成果まで](oidc-docker.md) · [プロジェクトの設定を変える](project-edit.md) · [Git のプロジェクト規約](context.md) |
 | 実行先をつなぐ | [Agent Manager v2](manager.md) · [OpenAPI](../api/manager-v2.yaml) · [工程別 v1](runtime.md) |
-| 登録した外部サービスを更新する | [依頼文のリンクと更新許可](linked-services.md) · [外部作業と復旧](operations.md) · [Credential Proxy の接続試験](credential-proxy.md) · [OpenAPI](../api/credential-proxy-v1.yaml) |
+| 登録した外部サービスを更新する | [外部サービスの登録と更新許可](linked-services.md) · [外部作業と復旧](operations.md) · [Credential Proxy の接続試験](credential-proxy.md) · [OpenAPI](../api/credential-proxy-v1.yaml) |
 | 統括を複数台で動かす | [DB の切り替え](configuration.md#履歴と成果を保存する) · [Cloud Run サービスと GKE の雛形（クラウド上では未検証）](cloud.md) |
 | 仕組みを知る | [設計](architecture.md) |
 

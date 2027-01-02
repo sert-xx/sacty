@@ -24,7 +24,7 @@ type Identity = Pick<StoredTask, 'key' | 'input_hash'>;
 
 type IntakeDependencies = Pick<
   Dependencies,
-  'tasks' | 'settings' | 'sources' | 'contexts' | 'github' | 'projects' | 'jira' | 'wiki'
+  'tasks' | 'settings' | 'sources' | 'contexts' | 'github' | 'projects'
 > & { store: Pick<Dependencies['store'], 'objectOwner'> };
 
 /**
@@ -76,13 +76,7 @@ export function createIntake(deps: IntakeDependencies): Intake {
   ): Promise<Task> {
     const { task, change } = await prepareTask(deps, settings, submission, signal);
     if (submission.input.services) {
-      task.service_work = await captureServices(
-        deps,
-        settings.config,
-        task.input,
-        submission.input.services,
-        signal,
-      );
+      task.service_work = captureServices(settings.config, task.input, submission.input.services);
     }
     signal?.throwIfAborted();
     const objects = [...(change.objects ?? []), ...receipts];

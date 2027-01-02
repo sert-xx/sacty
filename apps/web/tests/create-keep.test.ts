@@ -54,6 +54,25 @@ const catalog: Catalog = {
 const draft = (change: Partial<Draft> = {}): Draft => ({ ...blank(), project: 'stock', ...change });
 const seed: Seed = { refs: [], project: 'stock', mode: '' };
 
+test('a bundle locks one draft, reuses a lost submission key and keeps unsent conditions', () => {
+  for (const criteria of ['', '品切れを表示']) {
+    const store = new UnfinishedStore();
+    const entry = store.open(seed);
+    store.keep({ ...entry, project: 'stock', draft: draft({ request: '直す', criteria }) });
+    const key = store.beginBundle(entry.id, 'two targets');
+    assert.ok(key);
+    assert.equal(store.beginBundle(entry.id, 'duplicate'), undefined);
+    assert.notEqual(store.open(seed).id, entry.id);
+    store.finishBundle(entry.id, false);
+    assert.equal(store.open(seed).id, entry.id);
+    assert.equal(store.beginBundle(entry.id, 'two targets'), key);
+    store.finishBundle(entry.id, true);
+    assert.notEqual(store.open(seed).id, entry.id);
+    assert.equal(store.open(seed).draft.criteria, criteria);
+    assert.equal(store.open(seed).draft.request, criteria ? '直す' : '');
+  }
+});
+
 /** 画面と同じ順に、プロジェクトを続けて替える。edits は、替えた後に入力した内容。 */
 function move(first: Draft, ...steps: [name: string, edits?: Partial<Draft>][]) {
   let now = first;

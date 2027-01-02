@@ -63,6 +63,14 @@ const sections: readonly Section[] = [
     traces: () => [],
   },
   {
+    concern: 'service',
+    heading: '依頼で許可したサービスへの反映が不明',
+    advice: [
+      '依頼詳細の「外部サービス」で実行記録と反映先の履歴を照合してください。取り消した依頼も自動再送しません',
+    ],
+    traces: () => [],
+  },
+  {
     concern: 'notification',
     heading: 'Jira 通知の結果が不明',
     advice: ['sending または unknown の版だけを jira-report ID -rev N で照合します。-missing は付けません'],

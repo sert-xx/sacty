@@ -40,4 +40,28 @@ bin/sacty migrate-v1 --apply
 
 `SACTY_CONFIG` や `SACTY_PROJECTS_JSON` が設定されていると、そちらが優先されます。新しい登録を確認するには、これらを指定せずに `bin/sacty projects` を実行します。プロジェクトごとの確認は `bin/sacty projects stock` のように実行します。こちらは Git に接続します。
 
+移行先でエージェントに外部サービスを使わせる場合は、[接続名と経路](linked-services.md)を運用設定に追加します。v1 の Gateway、MCP、各サービスのトークンを読み替える処理はありません。チケット取り込みの設定も独立しています。
+
 AI を使ったタスク処理には [運用設定](settings.md) と作業イメージが必要です。登録の移行で Git の許可やモデルの送信先は増えません。
+
+## 4. 結果が想定と違う場合
+
+まず、登録用ファイルよりも優先される環境変数や、運用設定の `projects` を確認します。適用時に保存できなかった場合は、元のファイルとコマンドが案内したバックアップの有無を確認します。バックアップを含むファイルを Git に追加しないでください。
+
+元の設定に戻す必要がある場合は両バージョンを停止します。次の例の `ID` は、今回の適用で表示されたバックアップのファイル名に合わせて置き換えます。ほかの適用時のファイルを選ばないでください。
+
+```sh
+set -eu
+umask 077
+cd "$HOME/.sacty"
+backup=config.yaml.v1.ID.bak
+test -f "$backup" && test ! -L "$backup" || exit 1
+saved=$(mktemp ./config.yaml.v2.XXXXXXXX)
+cp config.yaml "$saved"
+restored=$(mktemp ./config.yaml.restore.XXXXXXXX)
+cp "$backup" "$restored"
+cmp "$backup" "$restored"
+mv "$restored" config.yaml
+```
+
+この手順で戻るのは登録ファイルだけです。v1 と v2 の DB、Git に置いた定義、外部サービスの変更はそのままです。同じ依頼を再開する前に[未完了の作業を照合](coexist-v1.md)してください。

@@ -77,7 +77,7 @@ export async function prepareTask(
       scoped: allowed_paths !== undefined,
       environment: environments.length > 0,
       described: input.issue !== undefined || request !== '',
-      referenced: input.from !== undefined,
+      referenced: input.from !== undefined || input.services !== undefined,
     }),
   );
   const stage = continuation && mode === 'plan' ? 'respond' : initial;

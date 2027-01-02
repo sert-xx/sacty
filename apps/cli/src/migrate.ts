@@ -53,10 +53,16 @@ function original(file: string) {
 function save(file: string, data: Buffer | string) {
   const fd = openSync(file, 'wx', 0o600);
   try {
-    writeFileSync(fd, data);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    try {
+      writeFileSync(fd, data);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    // Only remove a file we created exclusively in this call.
+    unlinkSync(file);
+    throw error;
   }
 }
 
@@ -64,9 +70,11 @@ function replace(file: string, before: ReturnType<typeof original>, yaml: string
   const unique = randomUUID();
   const backup = file + '.v1.' + unique + '.bak';
   const temp = file + '.' + unique + '.tmp';
-  let staged = false;
+  let staged = false,
+    backedUp = false;
   try {
     save(backup, before.bytes);
+    backedUp = true;
     save(temp, yaml);
     staged = true;
     const current = original(file);
@@ -80,7 +88,8 @@ function replace(file: string, before: ReturnType<typeof original>, yaml: string
     staged = false;
     return backup;
   } catch {
-    throw invalid('バックアップまたは保存に失敗しました。設定の変更と書き込み権限を確認してください。');
+    const kept = backedUp ? ' 元の設定のバックアップは ' + terminalText(backup) + ' にあります。' : '';
+    throw invalid('バックアップまたは保存に失敗しました。設定の変更と書き込み権限を確認してください。' + kept);
   } finally {
     if (staged) unlinkSync(temp);
   }

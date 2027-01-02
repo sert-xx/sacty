@@ -5,7 +5,6 @@ import { criteriaProblem, isBrief, validateBrief } from './brief.js';
 import { flag, integer, list, shape, text } from './shape.js';
 import { short } from './text.js';
 
-import { isServiceCommand } from '../services.js';
 const isTexts = list(text);
 const isPage = shape<Page>(
   { title: text, intro: text, sections: list(shape<Section>({ heading: text, paragraphs: isTexts }, {})) },
@@ -29,14 +28,7 @@ const isCitation = shape<Citation>(
 );
 const isDeliverable = shape<Deliverable>(
   { reason: text, answer: text, evidence: list(isCitation), assumptions: isTexts, unknowns: isTexts },
-  {
-    actions: list(isServiceCommand),
-    use_inspection: text,
-    inspect: flag,
-    epic: isEpic,
-    proposal: isBrief,
-    page: isPage,
-  },
+  { use_inspection: text, inspect: flag, epic: isEpic, proposal: isBrief, page: isPage },
 );
 
 const questionModes: ReadonlySet<string> = new Set<InstructionMode>([
@@ -134,6 +126,7 @@ export function validateDeliverable(
   mode: string,
   criteria: readonly string[],
   notes: boolean,
+  confirmedRead = false,
 ): asserts value is Deliverable {
   if (!isDeliverable(value)) {
     throw new Error(
@@ -182,7 +175,9 @@ export function validateDeliverable(
     throw new Error('調査の結論を600文字以内にまとめてください');
   }
   if (epic !== undefined) validateEpic(epic);
-  if (evidence.length === 0 && unknowns.length === 0) {
+  // A verified API read can support a plain answer, never a proposal, page or epic.
+  const serviceAnswer = confirmedRead && !!answer && !epic;
+  if (!serviceAnswer && evidence.length === 0 && unknowns.length === 0) {
     throw new Error('根拠を示すか、確認できなかったことを明記してください');
   }
   validateEvidence(evidence, epic?.acceptance.length ?? 0);

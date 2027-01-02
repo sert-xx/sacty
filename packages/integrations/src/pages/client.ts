@@ -41,34 +41,11 @@ export function pageOrigin(target: PageTarget): string {
  * signal prevents a write, but it never interrupts one or the reads after it.
  */
 export async function connect(target: PageTarget, secrets: Secrets, signal?: AbortSignal): Promise<PageClient> {
-  return openClient(target.provider, pageOrigin(target), await credentials(target, secrets), signal);
-}
-
-export async function connectWiki(
-  site: import('@sacty/contracts/services').ConfluenceSite,
-  secrets: Secrets,
-  signal?: AbortSignal,
-): Promise<PageClient> {
-  if (site.proxy) return openClient('confluence', site.proxy, {}, signal);
-  const token = await resolve(site.token ?? '', secrets);
-  return openClient(
-    'confluence',
-    site.url,
-    { Authorization: 'Basic ' + Buffer.from(site.email + ':' + token).toString('base64') },
-    signal,
-  );
-}
-
-function openClient(
-  provider: PageTarget['provider'],
-  origin: string,
-  auth: OutgoingHttpHeaders,
-  signal?: AbortSignal,
-): PageClient {
+  const origin = pageOrigin(target);
   const headers: OutgoingHttpHeaders = {
     Accept: 'application/json',
     'User-Agent': 'node',
-    ...auth,
+    ...(await credentials(target, secrets)),
   };
   let written = false;
   const cancelled = (): boolean => !written && signal?.aborted === true;
@@ -84,7 +61,7 @@ function openClient(
     if (cancelled()) throw new PageError('unreadable');
     let answer: Answer;
     try {
-      answer = await outbound(provider, origin, () => exchange(new URL(origin + path), 'GET', headers), {
+      answer = await outbound(target.provider, origin, () => exchange(new URL(origin + path), 'GET', headers), {
         signal: waiting(),
       });
     } catch {
@@ -108,7 +85,7 @@ function openClient(
       try {
         const sent = { ...headers, 'Content-Type': 'application/json' };
         answer = await outbound(
-          provider,
+          target.provider,
           origin,
           () => {
             written = true;

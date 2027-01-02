@@ -133,6 +133,8 @@ export class UnfinishedStore {
   /** 最後に触ったものを末尾に置く。 */
   #entries: Unfinished[] = [];
   readonly #sent = new Map<number, Sent>();
+  // A multi-repository form can be closed and reopened after losing its response.
+  readonly #bundles = new Map<number, { text: string; key: string; sending: boolean }>();
   /** 登録できたか、破棄した依頼。 */
   readonly #closed = new Set<number>();
   readonly #listeners = new Set<() => void>();
@@ -170,6 +172,34 @@ export class UnfinishedStore {
 
   sent(id: number): Sent | undefined {
     return this.#sent.get(id);
+  }
+
+  bundling(id: number) {
+    return this.#bundles.get(id)?.sending ?? false;
+  }
+
+  beginBundle(id: number, text: string) {
+    const last = this.#bundles.get(id);
+    if (last?.sending || this.#closed.has(id) || this.#sent.has(id)) return;
+    const key = last?.text === text ? last.key : crypto.randomUUID();
+    this.#bundles.set(id, { key, text, sending: true });
+    this.#changed();
+    return key;
+  }
+
+  finishBundle(id: number, created: boolean) {
+    const submission = this.#bundles.get(id);
+    if (!submission) return;
+    if (!created) {
+      submission.sending = false;
+      this.#changed();
+      return;
+    }
+    const entry = this.#entries.find((item) => item.id === id);
+    this.discard(id);
+    // These single-repository fields did not go into the bundle.
+    if (entry && (entry.draft.criteria.trim() || entry.draft.paths.trim()))
+      this.keep({ ...entry, id: this.#next() });
   }
 
   /** 応答を待っている、ほかの依頼。 */
@@ -239,6 +269,7 @@ export class UnfinishedStore {
   discard(id: number): void {
     this.#entries = this.#entries.filter((entry) => entry.id !== id);
     this.#sent.delete(id);
+    this.#bundles.delete(id);
     this.#closed.add(id);
     this.#changed();
   }
@@ -249,7 +280,7 @@ export class UnfinishedStore {
   }
 
   #idle(): Unfinished[] {
-    return this.#entries.filter(({ id }) => !this.#sent.get(id)?.sending);
+    return this.#entries.filter(({ id }) => !this.#sent.get(id)?.sending && !this.bundling(id));
   }
 
   #changed(): void {

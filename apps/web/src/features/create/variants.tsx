@@ -4,7 +4,7 @@ import type { ProjectPreview } from '@/lib/types';
 import { say } from '@/lib/locale';
 import { Button } from '@/components/ui/button';
 import type { NewTaskProps } from './index';
-import { BundleForm } from '../bundles/create';
+import { BundleForm, type BundleSubmission } from '../bundles/create';
 import { Automation } from '../automation';
 import { StartReview } from '../reviews/start';
 import { type Draft, type Plan, titleOf } from './draft';
@@ -73,6 +73,7 @@ export function useVariant(props: NewTaskProps, draft: Draft, plan: Plan, allow:
 interface Details {
   props: NewTaskProps;
   choice: Variant;
+  bundle: BundleSubmission;
   draft: Draft;
   plan: Plan;
   preview?: ProjectPreview;
@@ -80,7 +81,7 @@ interface Details {
   ready: boolean;
   created: (id: string) => void;
 }
-export function VariantFields({ props, choice, draft, plan, preview, close, ready, created }: Details) {
+export function VariantFields({ props, choice, draft, plan, preview, close, ready, created, bundle }: Details) {
   const { project, registered } = plan;
   const target = registered?.target;
   const request = draft.request.trim(),
@@ -120,6 +121,7 @@ export function VariantFields({ props, choice, draft, plan, preview, close, read
       ) : choice.kind === 'bundle' ? (
         preview && (
           <BundleForm
+            submission={bundle}
             project={project}
             preview={preview}
             api={props.api}

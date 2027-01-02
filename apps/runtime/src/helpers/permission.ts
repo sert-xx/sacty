@@ -13,7 +13,7 @@ import { basename } from 'node:path';
 import type { Denial } from '@sacty/contracts/config';
 import type { File, Files } from '@sacty/contracts/worktree';
 import { fileData, nameKey } from '@sacty/domain/job/files';
-import { readProhibitions, type Restricted } from '@sacty/domain/job/prohibitions';
+import { coversMcpTool, readProhibitions, type Restricted } from '@sacty/domain/job/prohibitions';
 
 import { helperServer, helperTool } from '../invocation/provider.js';
 import { programs } from './run.js';
@@ -67,19 +67,12 @@ function forbiddenWords(denial: Denial): string[] | undefined {
   if ('unenforceable' in denial) return [];
   if ('command' in denial) return denial.command;
   const [, tool = '', detail = ''] = /^([^(]*)(?:\((.*)\))?$/s.exec(denial.rule.trim()) ?? [];
-  if (coversHelperTool(tool)) return [];
+  if (coversMcpTool(tool, helperServer, helperTool)) return [];
   if (tool.toLowerCase() !== 'bash') return undefined;
   // Several commands in one rule would need the grammar of a shell.
   if (/[|&;()`\n]/.test(detail)) return [];
   const command = detail.trim().replace(/(?::\*|\s\*+)$/, '');
   return command.trim().split(/\s+/);
-}
-
-/** A rule for a server covers its tools as well. */
-function coversHelperTool(rule: string): boolean {
-  if (!rule.startsWith('mcp__')) return false;
-  const pattern = rule.replaceAll('.', '\\.').replace(/\*+/g, '.*');
-  return new RegExp(`^${pattern}(?:__.*)?$`, 'i').test(`mcp__${helperServer}__${helperTool}`);
 }
 
 function identify(path: string, file: File): Helper {

@@ -18,6 +18,7 @@ export const Concern = {
   review: 'review',
   append: 'append',
   operation: 'operation',
+  service: 'service',
   notification: 'notification',
   /** A scheduled notification can still write without another human decision. */
   notify: 'notify',
@@ -46,6 +47,7 @@ const unsettled: ReadonlySet<Concern> = new Set([
   'review',
   'append',
   'operation',
+  'service',
   'notification',
   'notify',
 ]);
@@ -237,6 +239,11 @@ function concernsOf(task: Task, hosted: boolean): Concern[] {
   if (rounds.some((round) => round.publication?.status === 'pending')) concerns.push('review');
   if (link?.confirmed && !link.applied && !link.rejected) concerns.push('append');
   if (task.operation?.step === 'pending') concerns.push('operation');
+  if (
+    task.service_work?.attempt &&
+    (!task.service_work.calls || task.service_work.calls.some((c) => c.method !== 'GET' && c.status === 0))
+  )
+    concerns.push('service');
   const report = task.jira_report?.status;
   if (report === 'sending' || report === 'unknown') concerns.push('notification');
   if (report === 'deferred' || (!report && task.origin?.ticket?.report && completed(task)))

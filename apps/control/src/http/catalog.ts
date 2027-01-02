@@ -1,4 +1,4 @@
-import { serviceChoices } from '@sacty/domain/services';
+import { serviceChoices, ticketSites } from '@sacty/domain/services';
 import { permitsDrafts } from '@sacty/application/permission';
 import { identifyDirect } from '@sacty/application/projects';
 import { describeRuns } from '@sacty/application/runs';
@@ -32,8 +32,10 @@ export function createCatalog(config: Config, manage: boolean, known: Known = {}
   const { backends = {}, contexts = {}, defaults, projects } = config;
   const registered = describeRegistrations(config, known);
   const services = serviceChoices(config);
+  const ticket_sites = ticketSites(config);
   return {
     ...(Object.keys(config.operations ?? {}).length > 0 && { has_operations: true as const }),
+    ...(ticket_sites.length && { ticket_sites }),
     ...(services.length && { services }),
     projects: mapValues(projects, (project, name) => describeProject(name, project, config)),
     ...(names(registered).length > 0 && { registered }),

@@ -8,7 +8,12 @@ import { say, read, type Text } from '@/lib/locale';
 import type { ProjectPreview } from '@/lib/types';
 import { card, note, PickOne, Check, Dismiss, failure } from '../automation/shared';
 
+export interface BundleSubmission {
+  begin: (text: string) => string | undefined;
+  failed: () => void;
+}
 interface Props {
+  submission?: BundleSubmission;
   shared?: { title: string; request: string; target: string; environment: string; backend: string };
   api: Api;
   select: (id: string) => void;
@@ -17,7 +22,7 @@ interface Props {
   ticket?: TicketChoice;
   onCancel?: () => void;
 }
-export function BundleForm({ shared, api, project, preview, ticket, select, onCancel }: Props) {
+export function BundleForm({ shared, api, project, preview, ticket, select, onCancel, submission }: Props) {
   const key = useRef<{ text: string; key: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Text | string>();
@@ -69,13 +74,18 @@ export function BundleForm({ shared, api, project, preview, ticket, select, onCa
           ticket: ticket?.receipt,
         };
         const text = JSON.stringify(input);
-        if (key.current?.text !== text) key.current = { text, key: crypto.randomUUID() };
+        if (!submission && key.current?.text !== text) key.current = { text, key: crypto.randomUUID() };
+        const requestKey = submission ? submission.begin(text) : key.current?.key;
+        if (!requestKey) return;
         setBusy(true);
         setError(undefined);
         void api
-          .post<{ id: string }>('/api/bundles', input, { key: key.current.key })
+          .post<{ id: string }>('/api/bundles', input, { key: requestKey })
           .then((t) => select(t.id))
-          .catch((err) => setError(failure(err)))
+          .catch((err) => {
+            submission?.failed();
+            setError(failure(err));
+          })
           .finally(() => setBusy(false));
       }}
     >

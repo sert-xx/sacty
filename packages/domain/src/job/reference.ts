@@ -1,4 +1,3 @@
-import { checkCommands } from '../services.js';
 import type { Skill } from '@sacty/contracts/config';
 import type { Answer, Instructions, Manifest } from '@sacty/contracts/job';
 import type { Citation, Deliverable } from '@sacty/contracts/policy';
@@ -53,9 +52,6 @@ function inlineSources(
   knowledge: Readonly<Record<string, Skill>> | undefined,
 ): Map<string, string> {
   const sources = new Map([['@request', humanText(input)]]);
-  for (const service of input.services ?? [])
-    for (const doc of service.documents)
-      sources.set('@service/' + service.name + '/' + doc.id, doc.title + '\n' + doc.body);
   for (const [key, document] of Object.entries(knowledge ?? {})) {
     sources.set(knowledgeSource(key), document.text);
   }
@@ -125,26 +121,21 @@ export function locate(
   knowledge: Readonly<Record<string, Skill>> | undefined,
   resolving: boolean,
   pack?: Files,
+  calls?: readonly import('@sacty/contracts/services').ServiceReceipt[],
 ): Deliverable {
   validateDeliverable(
     value,
     input.mode ?? '',
     input.criteria,
     input.notes_only === true && !input.target_pending,
+    calls?.some(
+      (c) =>
+        c.method === 'GET' &&
+        c.status >= 200 &&
+        c.status < 300 &&
+        input.services?.some((s) => s.name === c.name),
+    ),
   );
-  if (value.actions?.length) {
-    if (
-      value.inspect ||
-      value.use_inspection ||
-      value.proposal ||
-      value.epic ||
-      value.unknowns.length ||
-      value.assumptions.length ||
-      !['ask', 'page'].includes(input.mode ?? '')
-    )
-      throw new Error('未確定の依頼や提案に更新操作を含めないでください');
-    checkCommands(value.actions, input.services, input.request);
-  }
   if (value.use_inspection !== undefined && !hasWithheld(input)) {
     throw new Error('非表示の点検資料がないため、追加の相談は不要です');
   }

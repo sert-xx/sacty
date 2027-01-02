@@ -13,6 +13,7 @@ import { run } from '@sacty/system/process';
 
 import { outputText, systemRunner } from '../src/cli.js';
 import { hasCode } from '../src/errors.js';
+import type { Connections } from '../src/services.js';
 import { KubernetesBackend } from '../src/kubernetes.js';
 import { commit } from './support.js';
 
@@ -145,9 +146,10 @@ export function lab(
   { context, namespace }: Cluster,
   settings: Pick<BackendConfig, 'image' | 'workspace'>,
   changes: Partial<Spec> = {},
+  connections?: Connections,
 ): Lab {
   const config: BackendConfig = { kind: 'kubernetes', namespace, kube_context: context, ...settings };
-  const backend = new KubernetesBackend(config);
+  const backend = new KubernetesBackend(config, undefined, connections);
   const spec: Spec = {
     id: newId(),
     image: config.image,

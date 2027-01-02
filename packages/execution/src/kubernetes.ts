@@ -15,6 +15,7 @@ import {
   managedBy,
   managerLabel,
   matches,
+  matchesApiProxy,
   parsePod,
   podManifest,
   publisherStage,
@@ -35,6 +36,7 @@ import {
   publisherCommand,
   runtimeCommand,
 } from './protocol.js';
+import { prepareServices, withProxy, type Connections } from './services.js';
 import type { Send } from './protocol.js';
 
 const idPattern = /^[0-9a-f]{32}$/;
@@ -54,7 +56,9 @@ export class KubernetesBackend implements Backend {
   readonly #namespace: string;
   readonly #run: Runner;
 
-  constructor(config: BackendConfig, run: Runner = systemRunner) {
+  readonly #services: Connections | undefined;
+  constructor(config: BackendConfig, run: Runner = systemRunner, services?: Connections) {
+    this.#services = services;
     const { kube_context: context, namespace } = config;
     // Without an explicit context, kubectl would use whichever is current.
     if (!context || !namespace) {
@@ -81,6 +85,12 @@ export class KubernetesBackend implements Backend {
     checkRequest(spec, request);
     const target = taskTarget(spec);
     const pod = await this.#findRunning(target, signal);
+    await prepareServices(request, this.#services, async (container, input) => {
+      const current = await this.#findRunning(target, signal);
+      if (current.uid !== pod.uid || (container === 'api-proxy' && !matchesApiProxy(target, current)))
+        throw new ExecutionError('conflict');
+      await requireOutput(this.#exec(target, [runtimeCommand, 'api-setup'], { input, signal }, container));
+    });
     return this.#exchange(target, pod, request, signal);
   }
 
@@ -173,7 +183,7 @@ export class KubernetesBackend implements Backend {
     // An observed environment is never replaced. Its base and results are gone.
     if (target.spec.instance !== undefined) throw new ExecutionError('missing');
     const memory = this.#config.memory_mib ?? defaultMemoryMiB;
-    const input = JSON.stringify(podManifest(target, this.#namespace, memory));
+    const input = JSON.stringify(podManifest(target, this.#namespace, memory, withProxy(this.#services)));
     const { stderr, code } = await this.#kubectl(['create', '-f', '-'], { input, signal });
     if (code === 0) return;
     if (!stderr.includes('AlreadyExists')) throw commandError(stderr);
@@ -261,9 +271,14 @@ export class KubernetesBackend implements Backend {
     return (operation, input) => this.#exec(target, [runtimeCommand, operation], { input, signal });
   }
 
-  #exec(target: Target, command: readonly string[], options: CallOptions): Promise<CallResult> {
+  #exec(
+    target: Target,
+    command: readonly string[],
+    options: CallOptions,
+    container = 'worker',
+  ): Promise<CallResult> {
     const interactive = options.input === undefined ? [] : ['-i'];
-    const args = ['exec', ...interactive, target.name, '-c', 'worker', '--', ...command];
+    const args = ['exec', ...interactive, target.name, '-c', container, '--', ...command];
     return this.#kubectl(args, options);
   }
 

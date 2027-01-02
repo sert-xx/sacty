@@ -1,4 +1,5 @@
 import { Outage, type Result } from '@sacty/contracts/job';
+import { recordCalls } from '../operations/links.js';
 import type { Stage } from '@sacty/contracts/policy';
 import type { UsageRecord } from '@sacty/contracts/task';
 import { addUsage, validateResult } from '@sacty/domain/job';
@@ -104,6 +105,11 @@ async function receive(
   }
   task.usage = usage;
 
+  try {
+    recordCalls(task, result.service_calls);
+  } catch (error) {
+    return settle(task, error);
+  }
   // A verification can fail because of its image or of an inspection. Only its own stage knows.
   if (result.problem !== undefined && stage !== 'verify') {
     if (outages.has(result.problem.code)) {

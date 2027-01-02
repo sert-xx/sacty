@@ -200,7 +200,12 @@ function RequestForm(props: RequestFormProps) {
   const canSwitch = !child && !plan.issue && !plan.preparing && !draft.refs.length && !locked;
   const variant = useVariant(props, draft, plan, canSwitch);
   const special = variant.choice;
-  const services = useServiceSelection(catalog, draft, plan, !special && !plan.issue && !plan.preparing);
+  const services = useServiceSelection(
+    catalog,
+    plan,
+    !special && !plan.issue && !plan.preparing,
+    Boolean(draft.request.trim()),
+  );
   const inputForDraft = () => services.authorize(toInput(catalog, draft, plan));
   const record = sent ? recordOf(sent, inputForDraft()) : null;
   // 本人が選んだ規約は、既定が替わっても変わらない。選んでいないときだけ、使うことになる既定を比べる。
@@ -479,7 +484,10 @@ function RequestForm(props: RequestFormProps) {
 
   return (
     <div className="@container mx-auto w-full max-w-6xl min-w-0">
-      <div className={special ? 'mx-auto max-w-3xl space-y-4' : ''}>
+      <fieldset
+        disabled={store.bundling(unfinished.id)}
+        className={special ? 'mx-auto min-w-0 max-w-3xl space-y-4' : 'min-w-0'}
+      >
         <form
           ref={form}
           noValidate
@@ -583,12 +591,8 @@ function RequestForm(props: RequestFormProps) {
                   />
                 </Field>
               ) : null}
-              {!special && (
-                <>
-                  {services.fields}
-                  <LinkHints links={variant.hints} choose={variant.set} />
-                </>
-              )}
+              {services.fields}
+              {!special && <LinkHints links={variant.hints} choose={variant.set} />}
               {plan.issue ? (
                 <Field
                   id={fieldId('issue')}
@@ -966,15 +970,19 @@ function RequestForm(props: RequestFormProps) {
             draft={draft}
             preview={look.preview}
             choice={special}
+            bundle={{
+              begin: (text) => store.beginBundle(unfinished.id, text),
+              failed: () => store.finishBundle(unfinished.id, false),
+            }}
             close={() => variant.set(undefined)}
             ready={!held && !entry?.fault && !look.error}
             created={(id) => {
-              if (special.kind === 'bundle') store.complete(unfinished.id);
+              if (special.kind === 'bundle') store.finishBundle(unfinished.id, true);
               if (mounted.current) onCreated(id);
             }}
           />
         )}
-      </div>
+      </fieldset>
     </div>
   );
 }
