@@ -85,7 +85,8 @@ export async function promptContexts(
   reader.on('SIGINT', () => reader.close());
   const lines = reader[Symbol.asyncIterator]();
   const ask = async (prompt: string) => {
-    write(prompt);
+    reader.setPrompt(prompt);
+    reader.prompt();
     const line = await lines.next();
     if (line.done || signal.aborted) throw invalid('移行を中止しました。登録設定は変更していません。');
     return line.value;
