@@ -1,6 +1,6 @@
 {
   "name": "sacty-v2",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "private": true,
   "type": "module",
   "bin": {
@@ -15,6 +15,7 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
+    "cli:install": "make build && node scripts/node/cli-install.ts",
     "verify:bundle": "tsx scripts/node/verify-bundles.ts",
     "typecheck": "tsc && npm run typecheck --workspaces --if-present",
     "test": "tsx --test \"scripts/**/*.test.ts\" && npm run test --workspaces --if-present",
