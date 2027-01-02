@@ -11,7 +11,7 @@ import { decodeAnswer } from '../src/decode/answer.js';
 import { sample } from './prompt/requests.js';
 import { apiCommand, serviceTool } from '../src/api/cli.js';
 import { install, clearSession, receipts, loadSession } from '../src/api/session.js';
-import { checkCall, endpoint, request, destination, forward } from '../src/api/transport.js';
+import { checkCall, endpoint, request, destination, forward, maxPayload } from '../src/api/transport.js';
 
 const site = { name: 'wiki', project: 'stock', url: 'https://sample.invalid/wiki', write: false } as const;
 const direct = { ...site, route: 'disabled' } as const;
@@ -202,4 +202,59 @@ test('the real stdio tool chooses loopback or direct, and never follows redirect
   assert.equal(seen.length, 5);
   assert.equal((await forward(readOnly, call('wiki', 'GET', '/source'))).status, 200);
   assert.equal(seen.at(-1), 'GET /direct/source Bearer ' + secret);
+});
+
+test('the API MCP accepts a fully escaped page up to the HTTP body limit and rejects a larger one before sending', async (t) => {
+  const received: string[] = [];
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      received.push(Buffer.concat(chunks).toString());
+      res.end('{}');
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const session = await setup(t, [{ ...direct, write: true, url: 'http://127.0.0.1:' + address.port }]);
+  const page = JSON.stringify('"'.repeat((maxPayload - 2) / 2));
+  assert.equal(Buffer.byteLength(page), maxPayload);
+  const frames = [page + ' ', page].map((body, id) =>
+    Buffer.from(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id,
+        method: 'tools/call',
+        params: {
+          name: 'request',
+          arguments: { name: 'wiki', method: 'PUT', path: '/pages/1', body },
+        },
+      }) + '\n',
+    ),
+  );
+  const out = new PassThrough();
+  let content = '';
+  out.on('data', (chunk) => {
+    content += chunk;
+  });
+  await apiCommand(['--mcp', session.id], Readable.from(frames), out);
+  const responses = content
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    responses.map((r) => [r.id, r.result?.isError]),
+    [
+      [0, true],
+      [1, false],
+    ],
+  );
+  assert.match(responses[0].result.content[0].text, /Not sent.*1048576/);
+  assert.deepEqual(received, [page]);
 });

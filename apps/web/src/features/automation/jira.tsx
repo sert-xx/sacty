@@ -134,7 +134,7 @@ export function JiraForm({
             <Connection
               key={JSON.stringify(link?.names ?? [])}
               sites={available}
-              choose={isUrl && available.length > 1}
+              choose={available.length > 1}
             />
           )}
           <div className="flex flex-wrap gap-2">

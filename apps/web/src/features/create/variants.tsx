@@ -8,7 +8,7 @@ import { BundleForm, type BundleSubmission } from '../bundles/create';
 import { Automation } from '../automation';
 import { StartReview } from '../reviews/start';
 import { type Draft, type Plan, titleOf } from './draft';
-import { supportsRepeat } from './kinds';
+import { lostMode, supportsRepeat } from './kinds';
 import { suggestions, type Suggestion } from './linked-services';
 
 type Variant = Suggestion | { kind: 'bundle' | 'schedule' };
@@ -79,6 +79,13 @@ export function useVariant(props: NewTaskProps, draft: Draft, plan: Plan, allow:
   };
 }
 
+/** An unselected repository is optional. A selection that disappeared must be confirmed again. */
+export function intakeOptions(kind: Variant['kind'], draft: Draft, plan: Plan) {
+  if (plan.registered?.lost || (kind === 'schedule' && (lostMode(draft, plan) || !supportsRepeat(plan.mode))))
+    return null;
+  return { target: plan.registered?.target || undefined };
+}
+
 interface Details {
   props: NewTaskProps;
   choice: Variant;
@@ -93,6 +100,7 @@ interface Details {
 export function VariantFields({ props, choice, draft, plan, preview, close, ready, created, bundle }: Details) {
   const { project, registered } = plan;
   const target = registered?.target;
+  const intake = intakeOptions(choice.kind, draft, plan);
   const request = draft.request.trim(),
     title = titleOf(draft);
   const common = { ...props, initialProject: project, onCreated: created, onCancel: close };
@@ -145,6 +153,13 @@ export function VariantFields({ props, choice, draft, plan, preview, close, read
             }}
           />
         )
+      ) : !intake ? (
+        <p role="status" className="text-sm">
+          {say(
+            '上の欄で使えなくなった条件を選び直してください。',
+            'Choose a replacement for the unavailable option above.',
+          )}
+        </p>
       ) : (
         <Automation
           {...common}
@@ -152,7 +167,7 @@ export function VariantFields({ props, choice, draft, plan, preview, close, read
           shared={{
             url: choice.kind === 'ticket' ? choice.url : '',
             preview,
-            target,
+            ...intake,
             recurring: { request, title, mode: plan.mode },
           }}
         />

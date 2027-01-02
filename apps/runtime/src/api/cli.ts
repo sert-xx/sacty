@@ -6,7 +6,10 @@ import type { ApiSession } from '@sacty/contracts/services';
 import { apiMethods } from '@sacty/domain/services';
 import { replies, send, type Tool } from '../sources/protocol.js';
 import { directory, loadSession, note, receipts } from './session.js';
-import { request, read, checkCall, type ApiCall } from './transport.js';
+import { request, read, checkCall, maxPayload, type ApiCall } from './transport.js';
+
+// A JSON body encoded again as a tool argument can double in size. Allow room for the path and RPC envelope.
+const maxApiFrame = 2 * maxPayload + 64 * 1024;
 
 export const serverName = 'sacty_api';
 export const toolName = 'request';
@@ -41,7 +44,10 @@ export function serviceTool(session: ApiSession): Tool {
             type: 'string',
             description: 'Relative to the configured base. Start with / and URL-encode query parameters.',
           },
-          body: { type: 'string', description: 'JSON as text, omitted for GET and HEAD.' },
+          body: {
+            type: 'string',
+            description: `JSON as text, at most ${maxPayload} UTF-8 bytes. Omit for GET and HEAD.`,
+          },
         },
       },
     },
@@ -51,6 +57,8 @@ export function serviceTool(session: ApiSession): Tool {
         const call = callOf(input);
         const route = session.connections.find((c) => c.name === call.name);
         if (!route || Date.now() >= session.expires) throw new Error('unavailable');
+        if (call.body !== undefined && Buffer.byteLength(call.body) > maxPayload)
+          return { isError: true, text: `Not sent. JSON exceeds ${maxPayload} UTF-8 bytes.` };
         checkCall(route, call);
         const { name, method } = call;
         const writing = method !== 'GET';
@@ -86,7 +94,7 @@ export function serviceTool(session: ApiSession): Tool {
 export async function apiCommand(args: readonly string[], stdin: Readable, stdout: Writable) {
   if (args.length === 2 && args[0] === '--mcp') {
     const tool = serviceTool(await loadSession(args[1]));
-    for await (const line of replies(stdin, tool)) await send(stdout, line);
+    for await (const line of replies(stdin, tool, maxApiFrame)) await send(stdout, line);
     return;
   }
   const session = await loadSession(process.env.SACTY_API_SESSION ?? '');

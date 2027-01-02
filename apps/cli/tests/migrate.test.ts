@@ -86,3 +86,24 @@ test('an unsupported configuration, missing DB, or link never replaces the origi
   assert.equal(readFileSync(file, 'utf8'), original);
   assert.deepEqual(readdirSync(root).sort(), ['config.yaml', 'other.yaml']);
 });
+
+test('migration reads committed registrations still in the SQLite WAL without modifying the database', async (t) => {
+  const { db, file, run } = fixture(t);
+  const writer = new DatabaseSync(db);
+  try {
+    writer.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;');
+    const originalDb = readFileSync(db);
+    writer
+      .prepare('UPDATE projects SET definition = ? WHERE id = ?')
+      .run(JSON.stringify({ name: 'warehouse', context: { repo: url } }), 'app-id');
+    const wal = readFileSync(db + '-wal');
+    const plan = run();
+    await plan.done;
+    assert.match(plan.output, /warehouse/);
+    assert.equal(readFileSync(file, 'utf8'), original);
+    assert.deepEqual(readFileSync(db), originalDb);
+    assert.deepEqual(readFileSync(db + '-wal'), wal);
+  } finally {
+    writer.close();
+  }
+});

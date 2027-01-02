@@ -100,6 +100,13 @@ test('an attempt that never starts its CLI says so', async () => {
   const unexpected = await execute(asking, undefined, undefined, { 'skills/audit/SKILL.md': file('手順') });
   assert.equal(unexpected.problem?.code, 'context');
   assert.deepEqual(unexpected.usage, unstarted);
+  assert.equal(unexpected.service_calls, undefined);
+  const services = [{ name: 'wiki', project: 'stock', url: 'https://sample.invalid/wiki', write: true }];
+  const consultation = sample('respond', { mode: 'ask', services }, 'codex');
+  const blocked = await execute(consultation, undefined, undefined, { 'skills/audit/SKILL.md': file('手順') });
+  validateResult(blocked, 'respond');
+  assert.equal(blocked.problem?.code, 'context');
+  assert.deepEqual(blocked.service_calls, []);
 });
 
 test('a credential in the name of a model does not leave the environment', async () => {
