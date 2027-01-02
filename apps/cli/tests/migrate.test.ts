@@ -13,6 +13,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
+import { missingContexts, migrationPlan, type Mapping } from '@sacty/config/migrate-v1';
+import { resolveContexts } from '../src/migrate-context.js';
 import { readRegistry } from '@sacty/config/registry';
 import { start } from './support.js';
 
@@ -106,4 +108,78 @@ test('migration reads committed registrations still in the SQLite WAL without mo
   } finally {
     writer.close();
   }
+});
+
+test('missing contexts offer a private draft, existing Git or deferral, never a partial registration', async (t) => {
+  const { root, file } = fixture(t);
+  const definition = JSON.stringify({
+    name: 'stock',
+    targets: [
+      { scope: 'repo', target: 'https://github.com/example/api' },
+      { scope: 'org', target: 'https://github.com/example' },
+    ],
+    githubAccounts: { example: 'NEVER_COPY' },
+  });
+  const rows = [
+    { id: 'app-id', definition },
+    { id: 'second', definition: JSON.stringify({ name: 'web' }) },
+    { id: 'ready', definition: JSON.stringify({ name: 'ready', context: { repo: url } }) },
+    { id: 'mapped', definition },
+  ];
+  const mapped = new Map([['mapped', { name: 'mapped', url }]]);
+  const items = missingContexts(rows, mapped);
+  assert.deepEqual(
+    items.map((item) => item.id),
+    ['app-id', 'second'],
+  );
+  const answers = ['y', 'g', 'invalid', 'g', url];
+  let output = '';
+  const resolved = await resolveContexts(
+    items,
+    root,
+    mapped,
+    async () => answers.shift()!,
+    (text) => {
+      output += text;
+    },
+  );
+  assert.equal(resolved, false);
+  assert.equal(mapped.get('second')?.url, url);
+  assert.match(output, /使用できない Git URL/);
+  assert.match(output, /Org/);
+  const [folder] = readdirSync(root).filter((name) => name.startsWith('context-stock-'));
+  const path = join(root, folder);
+  assert.equal(statSync(path).mode & 0o777, 0o700);
+  for (const name of ['sacty.project.yaml', 'repositories.yaml']) {
+    const target = join(path, name);
+    assert.equal(statSync(target).mode & 0o777, 0o600);
+    assert.doesNotMatch(output + readFileSync(target, 'utf8'), /NEVER_COPY/);
+  }
+  assert.match(readFileSync(join(path, 'repositories.yaml'), 'utf8'), /example\/api/);
+  assert.equal(readFileSync(file, 'utf8'), original);
+});
+
+test('deferring or quitting leaves files untouched and a supplied Git passes normal plan validation', async (t) => {
+  const { root } = fixture(t);
+  const rows = [{ id: 'old', definition: '{"name":"stock"}' }];
+  const items = missingContexts(rows, new Map());
+  const before = readdirSync(root);
+  const answers = ['g', url];
+  const overrides = new Map<string, Mapping>();
+  const run = (answer: () => string) =>
+    resolveContexts(
+      items,
+      root,
+      overrides,
+      async () => answer(),
+      () => {},
+    );
+  assert.equal(await run(() => ''), false);
+  await assert.rejects(
+    run(() => 'q'),
+    /中止/,
+  );
+  assert.equal(await run(() => answers.shift()!), true);
+  assert.match(migrationPlan(rows, overrides).yaml, /stock:/);
+  assert.deepEqual(readdirSync(root), before);
 });

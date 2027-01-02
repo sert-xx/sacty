@@ -13,11 +13,12 @@ import {
 } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { configGeneration, migrationPlan, type Mapping } from '@sacty/config/migrate-v1';
+import { promptContexts } from './migrate-context.js';
 import { invalid } from './extra/arguments.js';
 import { terminalText } from './extra/output.js';
 
 export const migrationUsage =
-  'migrate-v1 [--apply] [--map ID 登録名 定義のGitURL]...\n~/.sacty/config.yaml の登録案を表示します。--apply のときだけ元のファイルをバックアップして置き換えます。v1 を停止してから実行してください。\n';
+  'migrate-v1 [--apply] [--map ID 登録名 定義のGitURL]...\n~/.sacty/config.yaml の登録案を表示します。--apply のときだけ元のファイルをバックアップして置き換えます。コンテキスト未登録時は対話端末で定義を作成するか選べます。Git への送信はありません。v1 を停止してから実行してください。\n';
 
 function options(args: string[]) {
   const overrides = new Map<string, Mapping>();
@@ -116,7 +117,12 @@ async function readProjects(path: string) {
   }
 }
 
-export async function migrateV1(args: string[], env: NodeJS.ProcessEnv, write: (text: string) => void) {
+export async function migrateV1(
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  write: (text: string) => void,
+  interactive?: AbortSignal,
+) {
   const { overrides, apply } = options(args);
   if (!env.HOME || !isAbsolute(env.HOME)) throw invalid('HOME を確認してください。');
   const home = join(env.HOME, '.sacty');
@@ -135,6 +141,12 @@ export async function migrateV1(args: string[], env: NodeJS.ProcessEnv, write: (
     );
   }
   const rows = await readProjects(join(home, 'sacty.db'));
+  if (interactive && !(await promptContexts(rows, home, overrides, write, interactive))) {
+    const notice = '未登録のプロジェクトがあります。~/.sacty/config.yaml は変更していません。';
+    if (apply) throw invalid(notice);
+    write(notice + '\n');
+    return;
+  }
   let plan;
   try {
     plan = migrationPlan(rows, overrides);
@@ -151,6 +163,11 @@ export async function migrateV1(args: string[], env: NodeJS.ProcessEnv, write: (
   if (env.SACTY_CONFIG || env.SACTY_PROJECTS_JSON)
     lines.push('環境変数による登録が優先されています。移行した設定を使うには指定を解除してください。');
   if (apply) {
+    if (interactive) {
+      const current = await readProjects(join(home, 'sacty.db'));
+      if (interactive.aborted || JSON.stringify(current) !== JSON.stringify(rows))
+        throw invalid('入力中に中断またはプロジェクトの変更がありました。再実行してください。');
+    }
     const backup = replace(file, before, yaml);
     lines.push('バックアップ ' + backup, '~/.sacty/config.yaml を更新しました。');
   } else lines.push('プレビューのみ。v1 を停止し、内容を確認後に --apply を加えて実行してください。');

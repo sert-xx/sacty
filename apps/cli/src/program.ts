@@ -154,7 +154,12 @@ export async function runProgram(args: readonly string[], host: Host): Promise<v
         globals.adminRef
       )
         throw invalid('migrate-v1 はローカルの ~/.sacty 専用です。共通オプションは使えません。');
-      await migrateV1(rest, host.env, host.write);
+      await migrateV1(
+        rest,
+        host.env,
+        host.write,
+        host.interactive && process.stdin.isTTY ? host.signal : undefined,
+      );
       return;
     }
     const command = name === 'convert-v1' ? convert : commands.get(name);
