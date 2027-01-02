@@ -80,6 +80,24 @@ const checksNote =
  */
 export function draftFromExport(text: string): ExportDraft {
   const { name, context, targets, omitted } = readExport(text);
+  return draftProject(name, context, targets, omitted);
+}
+
+/** Project rows also contain credentials and settings that must never enter a draft. */
+export function draftNewContext(name: string, targets: unknown): ExportDraft {
+  return draftProject(name, undefined, readTargets(listOf(targets, '対象（targets）')), {
+    tickets: 0,
+    composes: 0,
+    deployment_watch: false,
+  });
+}
+
+function draftProject(
+  name: string,
+  context: unknown,
+  targets: Target[],
+  omitted: ExportDraft['omitted'],
+): ExportDraft {
   const open: OpenItem[] = [];
   const named = short(name, maxName);
   if (!named) {

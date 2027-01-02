@@ -40,6 +40,39 @@ export interface Mapping {
   url: string;
 }
 
+function registrationName(name: string, id: string, ids: Set<string>) {
+  return namePattern.test(name) && !ids.has(name) ? name : id;
+}
+
+export function missingContexts(rows: LegacyRow[], overrides: ReadonlyMap<string, Mapping>) {
+  const ids = new Set(rows.map((row) => row.id));
+  return rows.flatMap(({ id, definition }) => {
+    if (overrides.has(id) || !namePattern.test(id)) return [];
+    let data: unknown;
+    try {
+      data = JSON.parse(definition);
+    } catch {
+      return [];
+    }
+    if (!data || typeof data !== 'object' || !('name' in data) || typeof data.name !== 'string') return [];
+    const context = 'context' in data ? data.context : undefined;
+    if (
+      context !== undefined &&
+      context !== null &&
+      (typeof context !== 'object' || Object.keys(context).length > 0)
+    )
+      return [];
+    return [
+      {
+        id,
+        name: registrationName(data.name, id, ids),
+        display: data.name,
+        targets: 'targets' in data ? data.targets : [],
+      },
+    ];
+  });
+}
+
 export function migrationPlan(rows: LegacyRow[], overrides: ReadonlyMap<string, Mapping>) {
   if (!rows.length) throw new Error('v1 のプロジェクトがありません。空の登録では置き換えません。');
   const ids = new Set(rows.map((row) => row.id));
@@ -83,7 +116,7 @@ export function migrationPlan(rows: LegacyRow[], overrides: ReadonlyMap<string, 
         continue;
       }
       proposal = custom ?? {
-        name: namePattern.test(data.name) && !ids.has(data.name) ? data.name : row.id,
+        name: registrationName(data.name, row.id, ids),
         url: typeof repo === 'string' ? repo : '',
       };
     } catch {
