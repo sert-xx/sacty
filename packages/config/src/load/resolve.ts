@@ -1,3 +1,4 @@
+import { apiSite } from './services.js';
 import type { Config, Database, Defaults, Provider } from '@sacty/contracts/config';
 import { lookup } from '@sacty/system/worktree/files';
 
@@ -80,6 +81,7 @@ export function resolveSettings(settings: Partial<Settings>, baseDir: string): C
       return op;
     });
   }
+  if (settings.services) config.services = each('services', settings.services, apiSite);
   if (settings.jira) config.jira = each('jira', settings.jira, jiraSite);
   if (access !== undefined) config.git_access = resolveGitAccess(access, baseDir);
   validateDefaults(config);

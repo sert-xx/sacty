@@ -95,6 +95,8 @@ export function validateResult(
 ): asserts value is Result {
   if (!Object.values(Stage).includes(stage)) throw new Error('不明な工程です');
   if (!isResult(value)) throw new Error('成果の形式が不正です');
+  if (value.service_calls && stage !== 'respond')
+    throw new Error('外部サービスの利用記録を受け取れない工程です');
   const { sample, problem, unmet, changes = {}, originals = {} } = value;
   if (unmet !== undefined) {
     if (!holdsUnmet) throw new Error('未実施の作業があるため、この成果は採用できません');

@@ -164,7 +164,14 @@ export function OperationPanel(props: TaskDetailProps & { operation: Operation }
         </div>
       )}
       {task.state !== 'canceled' && <Notice op={op} />}
-      {task.problem && !op.notice && <p role="alert">{task.problem.message}</p>}
+      {task.problem && !op.notice && (
+        <p role="alert">
+          {say(
+            task.problem.message,
+            'The operation stopped. Check its status on the service before trying again.',
+          )}
+        </p>
+      )}
       {task.state === 'queued' && !op.attempt && (op.step === 'inspect' || op.step === 'prepare') && (
         <Button variant="outline" disabled={busy} onClick={() => decide({ revision, action: 'cancel' })}>
           {say('送信前に取り消す', 'Cancel before sending')}

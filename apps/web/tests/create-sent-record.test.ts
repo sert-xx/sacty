@@ -1,3 +1,4 @@
+import { submitRequest, selectedKind } from './request-form';
 // 登録できたか分からない依頼を、替わった設定ではなく、送った内容で示すこと。種類の既定が、止まらずに替わらないこと。
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
@@ -123,8 +124,7 @@ function reopen(settings: Catalog, sending = true, draft = written) {
     submit: () => {
       const request = drawn(() => NewTask(props), {});
       const form = drawn(request.type as (props: object) => ReactElement, request.props as object);
-      const { onSubmit } = form.props as { onSubmit: (event: { preventDefault: () => void }) => void };
-      onSubmit({ preventDefault: () => {} });
+      submitRequest(form);
     },
   };
 }
@@ -287,7 +287,7 @@ test('種類を選ばずに書いた依頼は、種類の既定が替わった�
   const { html, posted, submit } = reopen(direct, false, typed);
   const page = html();
   assert.match(page, /「依頼文から自動で選ぶ」は、このプロジェクトでは今は使えません/);
-  assert.doesNotMatch(page, /<input(?=[^>]* type="radio")[^>]* checked=""/);
+  assert.equal(selectedKind(page), undefined);
   submit();
   assert.deepEqual(posted, []);
 

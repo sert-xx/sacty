@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pageTools } from './smoke/page.mjs';
 import { scenarios, select } from './smoke/scenarios.mjs';
-import { kinds, taskSteps } from './smoke/tasks.mjs';
+import { taskSteps } from './smoke/tasks.mjs';
 // CI names only this file, so the tests of the environment and the language run as a part of it.
 import './smoke/environment.test.mjs';
 import './smoke/language.test.mjs';
@@ -73,7 +73,7 @@ test('a request chooses its project before the kind and the sources that depend 
   };
   const { request } = taskSteps({ ui });
   assert.equal(await request({ kind: 'plan', sources: ['task@1'], text: 'text' }), 'task');
-  assert.deepEqual(chosen.splice(0), ['プロジェクト stock', kinds.plan, '参照する成果を追加 task@1']);
+  assert.deepEqual(chosen.splice(0), ['プロジェクト stock', '依頼の種類 plan', '参照する成果を追加 task@1']);
   await request({ project: 'warehouse', text: 'text' });
   assert.deepEqual(chosen, ['プロジェクト warehouse']);
 });

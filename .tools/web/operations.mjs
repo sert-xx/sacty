@@ -52,7 +52,7 @@ try {
   const { ui } = browser;
   await ui.visit(app.origin + '/#key=' + app.token);
   await ui.language('ja');
-  await ui.click('外部作業');
+  await ui.click('登録済みの操作');
   await ui.choose('接続と対象', 'stock');
   await ui.fill('あなたの指示', '現在の受付状態を調べてください');
   await ui.see(['外部の内容は変更しません', 'Storefront availability']);

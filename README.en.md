@@ -42,7 +42,7 @@ Press Ctrl+C to stop, and run the same command to resume. Your tasks and results
 
 The console follows the language order of your browser. If that lists neither English nor Japanese, the console is in English. To choose yourself, open **Display language** at the top and select **Use browser language**, **日本語** or **English**. This also works before you connect. The choice is saved in this browser, and switching keeps your input, the open task and the connection.
 
-Only the text of the console changes. Your requests, the results, logs and reasons that the server returns are not translated. The AI is told to write in Japanese, whichever language you choose.
+Only the text of the console changes. Your requests, the results, and logs are not translated. The English console gives guidance in English for API errors. The AI is told to write in Japanese, whichever language you choose.
 
 ### Send a change back
 
@@ -51,7 +51,7 @@ In this example you decide halfway through what happens to stock that is already
 | Where | Value |
 |---|---|
 | The text box at the top | `負の在庫を修正で決める` (decide about negative stock in a correction) |
-| Type of task | Select the last type in the list. In the menu that opens, choose development with direct implementation |
+| **Kind of task** | Choose development with direct implementation |
 | **Acceptance criteria** | `出庫超過の表示は 0 にする` (show 0 when more is shipped than in stock) |
 
 1. The work stops with a question: should 0 also be the minimum when the stock was already negative? Press **Request changes** and send `いいえ。負の在庫は元の計算を残してください。` (No. Keep the original calculation for negative stock.)
@@ -178,7 +178,7 @@ PATH="$PWD/bin:$PATH" sacty up
 You can also run `bin/sacty up` or `bin/sacty-v2 up`. In a built source tree, `npx sacty up` works too. The default address is `127.0.0.1:4700`. If that port is in use, select another with `bin/sacty up --port 4790`. Keep the printed URL private. Press Ctrl+C to stop. Start with the same settings to continue with the same history.
 
 1. The CLI answers in Japanese. In the output of `projects stock`, fix everything listed under "要対応" (action needed). Make sure that "AI の送信先" (AI recipients) names only providers that may receive your code. No AI has been called so far.
-2. Open the URL that the last command prints, press **New task** if the form is not open yet, and write what you want to know in the text box at the top. Choose `stock` under **Project** and `web` under **Repository**. Research without a repository does not read any code. For the type of task, select the last one in the list and then **Research only**. Press **Submit task**.
+2. Open the URL that the last command prints, press **New task** if the form is not open yet, and write what you want to know in the text box at the top. Choose `stock` under **Project** and `web` under **Repository**. Research without a repository does not read any code. Under **Kind of task**, select **Research only**. Press **Submit task**.
 3. When the research arrives, press **Prepare development task** above it. This opens a form that refers to the research and has the type **Development · approve the plan first**. Nothing is sent until you describe the change and press **Submit task**. To start with development, choose this type yourself. **Environment (image)** shows what the work will run in. It is selected automatically unless you choose one, and `nodejs` is the only candidate in this example.
 4. After you edit and approve the plan, the work goes on to implementation, checks and review. If it passes, you get a draft pull request.
 5. Press **Open PR on GitHub**, and read the diff and the CI results there. Send changes back with **Request changes** in Sacty or with a comment on GitHub. When you are satisfied, mark the pull request as ready and merge it. While `up` is running, it finds the merge and completes the task.

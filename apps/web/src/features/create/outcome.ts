@@ -26,7 +26,7 @@ export function outcomeOf(catalog: Catalog, draft: Draft, plan: Plan): Outcome |
           '自動では書き込みません。コードを変更した場合は、検証に合格した差分を Sacty で確認して承認します。',
           'Nothing is written automatically. If the code changes, you review the changes that passed verification in Sacty and approve them.',
         )
-      : say('ありません。コードも GitHub も変更しません。', 'Nothing. Neither the code nor GitHub is changed.'),
+      : say('コードも GitHub も変更しません。', 'Neither the code nor GitHub is changed.'),
     receiving: receivingNote(plan),
   };
 }

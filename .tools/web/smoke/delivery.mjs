@@ -12,7 +12,7 @@ function checkFloor(remaining) {
 export async function delivery(tools) {
   const { app, ui, steps } = tools;
   await ui.click('在庫表示のデモを試す');
-  await ui.holds('種類を指定', 'quick');
+  await ui.holds('依頼の種類', 'quick');
   // What is read, where it goes and what arrives is told before anything is sent.
   await ui.see([
     'サービス側のローカル Git のソース（src、test）',

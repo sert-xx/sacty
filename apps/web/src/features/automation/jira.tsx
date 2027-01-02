@@ -1,4 +1,5 @@
 'use client';
+import { ticketLink, type TicketSite } from '@sacty/contracts/services';
 import { BundleForm } from '../bundles/create';
 import type { ProjectPreview } from '@/lib/types';
 import { useId, useState } from 'react';
@@ -12,9 +13,9 @@ import { Check, Dismiss, Line, PickOne, card, note } from './shared';
 import type { Where } from './model';
 import { formValue } from './model';
 
-export function Connection({ sites }: { sites: Inbox['sites'] }) {
-  const [value, set] = useState(sites[0]?.name ?? '');
-  const current = sites.find((s) => s.name === value) ?? sites[0];
+export function Connection({ sites, choose = false }: { sites: Inbox['sites']; choose?: boolean }) {
+  const [value, set] = useState(choose ? '' : (sites[0]?.name ?? ''));
+  const current = sites.find((s) => s.name === value) ?? (choose ? undefined : sites[0]);
   return (
     <>
       <PickOne
@@ -24,6 +25,11 @@ export function Connection({ sites }: { sites: Inbox['sites'] }) {
         value={current?.name ?? ''}
         onChange={set}
       >
+        {choose && (
+          <option value="" disabled>
+            {say('接続を選んでください', 'Choose a connection')}
+          </option>
+        )}
         {sites.map((s) => (
           <option value={s.name} key={s.name}>
             {s.name}
@@ -60,7 +66,21 @@ interface Props {
   onCancel?: () => void;
   choices: Inbox['choices'];
 }
-export function JiraForm({ where, api, run, select, busy, onCancel }: Props) {
+export function JiraForm({
+  where,
+  api,
+  run,
+  select,
+  busy,
+  onCancel,
+  services,
+  initialUrl,
+}: Props & { services?: TicketSite[]; initialUrl?: string }) {
+  const [ticket, setTicket] = useState(initialUrl ?? '');
+  const link = ticketLink(ticket.trim(), services ?? [], where.project);
+  const isUrl = ticket.includes('/');
+  const available = link ? where.sites.filter((s) => link.names.includes(s.name)) : where.sites;
+  const invalid = isUrl && (!link || !available.length);
   const id = useId();
   const { sites, project, target } = where;
   return (
@@ -68,12 +88,14 @@ export function JiraForm({ where, api, run, select, busy, onCancel }: Props) {
       className={card}
       onSubmit={(e) => {
         e.preventDefault();
+        if (invalid) return;
         const data = new FormData(e.currentTarget);
+        if (!available.some((s) => s.name === formValue(data, 'site'))) return;
         const input: TicketRequest = {
           site: formValue(data, 'site'),
           project,
           target,
-          ticket: formValue(data, 'ticket'),
+          ticket: link?.id ?? formValue(data, 'ticket'),
           report: data.has('report') || undefined,
         };
         run(async () => {
@@ -92,11 +114,33 @@ export function JiraForm({ where, api, run, select, busy, onCancel }: Props) {
       {sites.length ? (
         <fieldset className="min-w-0 space-y-4" disabled={busy}>
           <Field id={id} label={say('キーまたはチケットの URL', 'Ticket key or URL')}>
-            <Input id={id} name="ticket" required placeholder="SHOP-123" />
+            <Input
+              id={id}
+              name="ticket"
+              value={ticket}
+              onChange={(e) => setTicket(e.target.value)}
+              required
+              placeholder="SHOP-123"
+            />
           </Field>
-          <Connection sites={sites} />
+          {invalid ? (
+            <p role="alert">
+              {say(
+                'この URL は登録済みの Jira チケットに一致しません。',
+                'This URL does not match a configured Jira ticket.',
+              )}
+            </p>
+          ) : (
+            <Connection
+              key={JSON.stringify(link?.names ?? [])}
+              sites={available}
+              choose={available.length > 1}
+            />
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button type="submit">{say('Jira から取り込む', 'Import from Jira')}</Button>
+            <Button type="submit" disabled={invalid}>
+              {say('チケットから取り込む', 'Import from a ticket')}
+            </Button>
             <Dismiss onCancel={onCancel} />
           </div>
         </fieldset>

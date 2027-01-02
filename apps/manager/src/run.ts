@@ -40,14 +40,14 @@ export async function runManager(
       throw new Error('ローカル Docker の Manager には専用の socket を指定してください');
     }
   }
-  const backend = openWorkspace(target);
+  const backend = openWorkspace(target, config.services);
   const access = managerAccess(config, options.as);
   // The registrations have no other use here, so nothing else opens them.
   const definable = options.publish && access.definable !== undefined;
   const service = new ManagerService({
     image: target.image,
     target: backend,
-    open: (image) => openWorkspace({ ...target, image }),
+    open: (image) => openWorkspace({ ...target, image }, config.services),
     access,
     operate: await openOperations(config, options.as, target, env),
     publisher: options.publish ? openPublisher(target, systemSecret) : undefined,
@@ -89,8 +89,8 @@ function selectBackends(
   return { target, endpoint };
 }
 
-function openWorkspace(config: BackendConfig): WorkspaceBackend {
-  const backend = openBackend(config, systemSecret);
+function openWorkspace(config: BackendConfig, sites?: Config['services']): WorkspaceBackend {
+  const backend = openBackend(config, systemSecret, sites);
   if (!hostsWorkspace(backend)) throw new Error('管理先には workspace: task を指定してください');
   return backend;
 }

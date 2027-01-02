@@ -8,6 +8,7 @@ import { registeredUrl } from '@sacty/domain/project';
 import { recipientsOf } from '@sacty/domain/recipients';
 
 import { ApplicationError, callPort, checkInput } from './errors.js';
+import { captureServices } from './operations/links.js';
 import { evidence } from './evidence.js';
 import { findEnvironments, findProject } from './intake/environments.js';
 import { issueRepository, openRequest, type Opened } from './intake/open.js';
@@ -74,6 +75,9 @@ export function createIntake(deps: IntakeDependencies): Intake {
     receipts: readonly StoredObject[] = [],
   ): Promise<Task> {
     const { task, change } = await prepareTask(deps, settings, submission, signal);
+    if (submission.input.services) {
+      task.service_work = captureServices(settings.config, task.input, submission.input.services);
+    }
     signal?.throwIfAborted();
     const objects = [...(change.objects ?? []), ...receipts];
     // If the same request was stored in the meantime, this returns its task.

@@ -1,3 +1,4 @@
+import { currentServices } from '../operations/links.js';
 import { confirmLinked } from '../bundles/fence.js';
 import { reviewInput, reviewPatch } from '@sacty/domain/reviews/assessment';
 import { reviewPacket } from '../reviews/round.js';
@@ -20,7 +21,7 @@ import type { Turn } from './turn.js';
  */
 export async function consultationInput(
   deps: Pick<Dependencies, 'tasks' | 'settings'>,
-  { task, pinned }: Turn,
+  { task, pinned, settings }: Turn,
   signal?: AbortSignal,
 ): Promise<{ input: Instructions; sources: Sources }> {
   const mode = consultationMode(task);
@@ -35,7 +36,7 @@ export async function consultationInput(
         (mode === 'ask' || mode === 'plan') &&
         Object.keys(pinned.definition?.definition.targets ?? {}).length > 0) ||
       undefined,
-    previous_proposal: mode === 'plan' && task.development ? task.brief : undefined,
+    previous_proposal: mode === 'plan' && (task.development || task.service_work) ? task.brief : undefined,
     criteria: task.input.criteria ?? [],
     // An approved proposal is implemented and checked there without another plan.
     environment: supportsEnvironment('respond', mode) ? checkEnvironment(task, pinned) : undefined,
@@ -45,6 +46,13 @@ export async function consultationInput(
     source_paths: task.source_paths,
     can_split: orchestrated(task),
   };
+  if (task.service_work) {
+    input.services = currentServices(settings.config, task, mode);
+    const { attempt, calls } = task.service_work;
+    if (attempt && attempt !== task.active?.spec.id && calls) {
+      input.previous_service_calls = calls.filter((c) => c.method !== 'GET');
+    }
+  }
   if (task.audit_of) {
     // The controller checks the original scope. A notes-only worker has no paths at all.
     delete input.allowed_paths;

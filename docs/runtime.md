@@ -43,7 +43,7 @@ make demo-setup
 | POST /v1/attempts/{id}/start | Request を標準入力で送信する。切断後も処理は継続。同一 ID では最初の 1 回だけ実行 | 200 と Status |
 | DELETE /v1/attempts/{id} | 自分が作成した資源を破棄。既に存在しない場合も成功 | 204 |
 
-認証失敗は 401 または 403、別所有者や工程・期限の不一致は 409、無効な入力は 400、一時障害は 429 または 5xx。起動設定に修正が必要なときは 422 と `{"code":"image"}` を返す。code は image、permission、configuration の 3 種類で、任意のエラー文を送らない。実行状態が不明なときに missing を返さない。無関係な 404 は契約違反として扱う。
+認証失敗は 401 または 403、別所有者や工程・期限の不一致は 409、無効な入力は 400、一時障害は 429 または 5xx。起動設定に修正が必要なときは 422 と `{"code":"image"}` を返す。通常の code は image、permission、configuration。サービスを伴う `/start` だけは、接続設定の不備でワーカーへ送っていないことを保証できる場合に限り `422` と `{"code":"not_dispatched"}` も返せる。任意のエラー文を送らない。実行状態が不明なときに missing を返さない。無関係な 404 は契約違反として扱う。
 
 ## 状態と結果
 
@@ -261,3 +261,27 @@ Vitest が成功し、全出力が 1 MiB 以内で、合格ファイル一覧を
 | 使い捨ての kind での実 Pod | `make demo-setup` の後に `sh scripts/test-kubernetes.sh` | [Kubernetes](../packages/execution/tests/cluster.test.ts)。[必要なもの](cloud.md#手元の-kind-で確かめる) |
 
 `bridge` と実際の Docker をつないだ経路は、[上のデモ](#手元で-http-を経由する)で確かめる。独自の実行先に、そのまま適用できる v1 の検収試験はない。Agent Manager v2 には[適合試験](manager.md#適合試験)がある。
+
+## 外部サービスの呼び出し
+
+この拡張は単発ワーカーと [Agent Manager](manager.md) に共通です。制御側と実行側で [接続名を登録](linked-services.md) した依頼だけが対象です。導入はイメージ、実行先、制御側、運用設定の順で行います。
+
+1. 実行先は `respond` の `request.input.services` から `project`、`name`、`url`、`write` を受け取ります。要求のプロジェクト、接続名、ベース URL を運用者の登録と照合します。登録にない URL を呼び出したり、経路を推測したりしません。GET 以外を許可できるのは `mode: ask` だけです。
+2. `standard` の接続がある場合はワーカーとネットワークだけを共有する別コンテナで `sacty-runtime api-proxy 秒数` を起動します。サイドカーの `/tmp` は作業コンテナと分離します。標準 Proxy は `127.0.0.1:14674` で待ち受けます。`external` は環境側が用意したループバックの Proxy、`disabled` は直接送信です。
+3. 実行先は、通常の試行を送信する前に、サイドカーと作業コンテナでそれぞれ `sacty-runtime api-setup` を実行し、標準入力に次の構造の JSON を渡します。実行先の内部でのみ渡します。シェル引数、Pod 定義、ログに認証値を書きません。
+
+| 項目 | 意味 |
+|---|---|
+| `id` | 試行の `request.id`。小文字の 16 進数 32 桁 |
+| `expires` | 試行の期限。Unix 時刻のミリ秒 |
+| `connections` | 要求の各接続に `route` と、以下の経路ごとの項目を加えた配列 |
+
+標準サイドカーには `standard` の接続だけを渡し、実行先が解決した `authorization` を付けます。ワーカーには全接続を渡し、`standard` なら認証情報を除き、`external` なら `proxy` を指定し、`disabled` で認証が必要な場合だけ `authorization` を付けます。同じ試行の再送で権限の変更や期限の延長はできません。
+
+4. 作業コンテナでの AI の入口は `sacty-runtime api --mcp 試行ID` です。Codex と Claude に同じ `sacty_api` サーバーの `request` を渡します。サービス名 `name`、大文字の `method`、`/` から始まる相対 API パス `path`、必要なら JSON 文字列の `body` を受け取ります。接続先の上書き、リダイレクト、任意ヘッダーは使えません。相談工程にシェルは不要です。
+5. CLI を直接組み込む場合は作業コンテナ内で `SACTY_API_SESSION` に試行 ID を指定し、`sacty-runtime api --list` か `sacty-runtime api 接続名 GET /相対パス` を使えます。POST、PUT、PATCH の JSON は標準入力です。応答は `status` と `text` を持つ JSON で、エラー時には終了コードも確認します。
+6. Runtime は `result.service_calls` に接続名、HTTP メソッド、ステータスを記録します。未使用は空配列、更新結果が不明ならステータス 0 です。AI の返答から実行記録を生成しません。実行先はこの項目を保存し、応答喪失後も同じ試行の結果を返してください。外部サービスの呼び出しを再現するためにモデルを起動し直してはいけません。
+
+再試行の `request.input.previous_service_calls` には、前回の GET 以外の呼び出しを載せます。空の配列は更新の送信なしを意味します。過去の結果は現在の権限や引用には使えません。エージェントは GET で現状を再確認し、更新済みの内容と残作業を報告します。409 で競合した後の成功は、両方の記録を残します。応答が不明な更新は再送せず、連携先での確認を求めます。
+
+`apps/runtime/src/api/` が CLI、経路と送信、`packages/execution/src/services.ts` が登録の照合と準備、`packages/contracts/src/services.ts` が共通の型です。標準 Proxy は作業環境と一緒に破棄し、独自の Proxy を使う場合は実行環境側でも同じ適用範囲を保ちます。

@@ -2,7 +2,7 @@
 export const requestsPerSecond = 10;
 const second = 1000;
 
-type Platform = 'github' | 'jira' | 'notion' | 'confluence' | 'json-field';
+type Platform = 'github' | 'jira' | 'notion' | 'confluence' | 'json-field' | 'service';
 interface Options {
   signal?: AbortSignal | undefined;
   /** A separate worker may make several requests. Hold its whole allowance until it finishes. */

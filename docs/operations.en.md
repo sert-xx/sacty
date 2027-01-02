@@ -2,7 +2,7 @@
 
 [日本語](operations.md) · [Operator settings](settings.md) (Japanese) · [Proxy contract](../api/credential-proxy-v1.yaml)
 
-Choose **New task** and then **External action**. Check the connection, the target and who will see the change. For example, to stop accepting orders at warehouse A, select the status for that warehouse. No repository is needed.
+Choose **New task** and then **Registered actions**. Check the connection, the target and who will see the change. For example, to stop accepting orders at warehouse A, select the status for that warehouse. No repository is needed.
 
 | Choice | What happens |
 |---|---|

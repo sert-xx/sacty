@@ -30,7 +30,7 @@ type ResponseDependencies = Pick<Dependencies, 'tasks' | 'settings'> & {
 export async function acceptResponse(
   deps: ResponseDependencies,
   turn: Turn,
-  { response, analysis }: Result,
+  { response, analysis, service_calls }: Result,
   signal?: AbortSignal,
 ): Promise<Transition> {
   const { task, pinned } = turn;
@@ -43,7 +43,7 @@ export async function acceptResponse(
   }
   // A person can have stopped a source since the request was sent.
   const { input, sources } = await consultationInput(deps, turn, signal);
-  const content = await confirmCitations(deps, turn, input, response);
+  const content = await confirmCitations(deps, turn, input, response, service_calls);
 
   const next = structuredClone(task);
   next.route_reason = content.reason;
@@ -69,6 +69,7 @@ export async function acceptResponse(
   if (content.inspect === true) return beginInspection(next, pinned);
 
   const artifact = addResponse(next, content, input, sources.internal);
+  if (next.service_work) next.service_work.closed = true;
   if (proposal === undefined) {
     return finish(next, 'delivered', { kind: 'delivered', detail: reason }, [artifact]);
   }
@@ -93,6 +94,7 @@ async function confirmCitations(
   { task, pinned }: Turn,
   input: Instructions,
   response: Deliverable | undefined,
+  calls?: Result['service_calls'],
 ): Promise<Deliverable> {
   const role = fixedAssignment(pinned, 'respond', activeAttempt(task).agent?.provider);
   // Nobody can have been asked without it.
@@ -111,5 +113,5 @@ async function confirmCitations(
     entries: consultable(prohibitions, fetched.entries, 'project'),
   };
   const pack = fixed && consultable(prohibitions, fixed, 'pack');
-  return checkInput(() => locate(input, response, files, manifest, context.knowledge, false, pack));
+  return checkInput(() => locate(input, response, files, manifest, context.knowledge, false, pack, calls));
 }

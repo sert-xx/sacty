@@ -1,3 +1,4 @@
+import { submitRequest, selectedKind } from './request-form';
 // 種類を控えないまま書いてある依頼が、統括が外れたときに、選び直しを求めずに開発へ替わらないこと。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -141,10 +142,9 @@ function watch(settings: Catalog[], prepare: (store: UnfinishedStore) => void = 
   renderToStaticMarkup(createElement(Screen));
   const last = drawn.at(-1);
   assert.ok(last);
-  const { onSubmit } = last.props as { onSubmit: (event: { preventDefault: () => void }) => void };
   const html = renderToStaticMarkup(last);
-  onSubmit({ preventDefault: () => {} });
-  const [, chosen] = /<input(?=[^>]* type="radio")(?=[^>]* checked="")[^>]* value="([^"]+)"/.exec(html) ?? [];
+  submitRequest(last);
+  const chosen = selectedKind(html);
   return { chosen, html, posted: posted as { mode?: string }[] };
 }
 

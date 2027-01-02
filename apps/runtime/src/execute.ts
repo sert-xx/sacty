@@ -6,6 +6,7 @@ import type { Request, Result } from '@sacty/contracts/job';
 import type { Files } from '@sacty/contracts/worktree';
 import { describeFiles, fail, packDigest, validateRequest } from '@sacty/domain/job';
 
+import { loadSession, receipts, clearSession } from './api/session.js';
 import { verify } from './checks.js';
 import { runAgent } from './execute/agent.js';
 import { type Area, createArea, remove } from './execute/area.js';
@@ -35,7 +36,7 @@ export async function execute(
       'context',
       'スキルのファイル一式が届いていないか、固定した内容と一致しません。実行環境を作り直してください。続く場合は、制御側と実行イメージの版をそろえてください。',
     );
-    return withStatus(request, problem, 'unstarted');
+    return withStatus(request, beforeAgent(request, problem), 'unstarted');
   }
   const deadline = new AbortController();
   const timer = setTimeout(() => {
@@ -55,7 +56,7 @@ export async function execute(
     // The error may quote paths or output.
     if (root === undefined) {
       const problem = fail('workspace', '作業領域を作れません。空き容量を確認してください。');
-      return withStatus(request, problem, 'unstarted');
+      return withStatus(request, beforeAgent(request, problem), 'unstarted');
     }
     const problem = fail('process', '工程を最後まで実行できませんでした。実行環境を作り直してください。');
     // The CLI may have run, and unknown is not free.
@@ -65,6 +66,11 @@ export async function execute(
     // Only a leftover process can prevent this, and the caller looks for those.
     if (root !== undefined) await remove(root).catch(() => undefined);
   }
+}
+
+/** Only use before the agent can run. Missing receipts after launch must remain an unknown outcome. */
+function beforeAgent(request: Request, result: Result): Result {
+  return request.input.services ? { ...result, service_calls: [] } : result;
 }
 
 /** The files of a workspace have to be resolved before. */
@@ -89,8 +95,18 @@ async function runStage(
     // A consultation reads its sources only through the lookup.
     area = await createArea(root, request.stage === 'respond' ? {} : request.files);
   } catch {
-    return fail('workspace', 'ソースを展開できません。容量と対象パスを確認してください。');
+    return beforeAgent(
+      request,
+      fail('workspace', 'ソースを展開できません。容量と対象パスを確認してください。'),
+    );
   }
   if (request.stage === 'verify') return verify(request, area.source, area.home, signal, onProgress);
-  return runAgent(request, area, signal, pack);
+  if (!request.input.services) return runAgent(request, area, signal, pack);
+  try {
+    await loadSession(request.id, request.input.services);
+    const result = await runAgent(request, area, signal, pack);
+    return { ...result, service_calls: await receipts(request.id) };
+  } finally {
+    await clearSession(request.id);
+  }
 }

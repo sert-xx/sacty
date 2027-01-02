@@ -39,7 +39,7 @@ export function createPorts(config: Config, store: OpenedStore): Ports {
     compareDecisions,
     images: { resolve: resolveImage },
     execution: {
-      open: async (backend) => openBackend(backend, systemSecret),
+      open: async (backend) => openBackend(backend, systemSecret, config.services),
       publisher: (backend) => openPublisher(backend, systemSecret),
     },
     github,

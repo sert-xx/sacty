@@ -32,6 +32,14 @@
 2. 旧版の CLI・サービス、設定とワーカーのイメージをダイジェストで保管します。旧サービスを停止して DB をバックアップし、制御側、Manager、Runtime・ワーカー、遠隔 CLI の版をそろえます。Manager を先に、`serve` か `work` を後に起動してから、新規受付を再開します。
 3. **「実行先の応答が契約に一致しません」で止まったら**、送信済みの処理と残っているリソースを先に照合します。必要なら旧版一式と更新直前のバックアップを隔離した環境に復元して調べます。新旧のサービスを同じ DB に同時接続しません。新環境でやり直す場合は、基準コミットと元の要求・訂正を確認したうえで新しい依頼として全検証を行います。過去の DB のイメージ参照や判断記録は書き換えません。
 
+### 仕様書 2.7.0 の変更
+
+`respond` で使う `request.input.services`、前回試行の `request.input.previous_service_calls` と、Runtime が返す `result.service_calls` を追加しました。[サービス別の許可](linked-services.md)を使わない場合はこれらを省略します。独自の Manager は、[実行側での経路の準備と照合](runtime.md#外部サービスの呼び出し)を行います。対応していない実行先は、権限を落として実行せず要求を拒否します。制御側から認証値、Proxy のアドレス、API の応答本文を渡す必要はありません。
+
+外部サービスを伴う `POST /v2/submit` で、登録の不一致や認証参照の解決失敗でワーカーに依頼を送っていないことが確実な場合に限り、`422` と `{"error":"not_dispatched"}` を返します。送信後の応答消失や不明な状態には使いません。制御側が最初の送信を断られた場合は設定を直して再試行できます。受理された更新権限を後続の試行に引き継ぐことはありません。
+
+通信は `X-Kouba-Protocol: 2` のままです。未対応の項目は `400 invalid` とし、確認できない作業は「未完了」にします。既存の `previous.append`、`request.input.pull_review`、`request.input.inspect_pull`、`result.analysis` の `evidence_id` と、`POST /v2/operate` の `422 not_dispatched` の扱いは変わりません。
+
 ### 仕様書 2.6.0 の変更
 
 他者 PR の再レビュー（`request.input.inspect_pull`）で、`result.analysis` の `decisions[]` に任意の `evidence_id` を追加しました。引用が変わった旧指摘の `open` 判定から、同じファイルで残る問題を示す今回の候補を1件だけ参照します。統合時の `inspect_pull.context` の候補には、今回の観測で追加行を照合できたかを示す `observed` と、元の行の引用が今も一致するかを示す `current_line` があります。旧指摘の `current_line` が偽で、今回観測した未投稿・未見送りの `waiting` 候補を `duplicate` と判定したときだけ根拠を引き継ぎます。参照しない場合は省略または空文字を使えます。旧形式の結果も受理し、根拠が不足した旧指摘は保留します。未知の項目を拒否する旧版の統括と混在させず、制御側と Manager、Runtime の版をそろえてください。

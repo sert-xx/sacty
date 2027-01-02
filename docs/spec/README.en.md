@@ -20,7 +20,7 @@ For step-by-step instructions, see the [user guide](../user/README.en.md). The i
 
 ## What you put in a request
 
-A standard request uses a project and either a description or a GitHub issue. Separate entry points support [another author's PR](../pr-review.en.md) and [Jira tickets, automatic intake and schedules](../automation.en.md). External descriptions and comments supply evidence. They cannot grant approval to implement or change an external service.
+A standard request uses a project and either a description or a GitHub issue. The same form supports [multiple repositories](../bundles.en.md), [PR reviews](../pr-review.en.md), [ticket imports and schedules](../automation.en.md). Ticket import currently supports Jira. Manage automatic intake from the project. External descriptions and comments supply evidence. They cannot grant approval to implement or change an external service.
 
 - **Console**: If you write a text, the title is taken from its first sentence.
 - **`create` in the CLI, and the API**: Without an issue, a title is required and the text is optional. With an issue, give neither.
@@ -125,6 +125,10 @@ Tasks move on only while `serve` or `work` is running, or `sacty-control` in a s
 
 If the operator has registered both AI providers, the other one takes over a step when the first is confirmed to be unavailable. With only one, the task stops and nothing is sent elsewhere. For each cause, see [when a task stops](../guide.md#停止したとき) and [when an AI provider is unavailable](../guide.md#担当の-ai-を使えないとき) (both Japanese).
 
+### External services for a request
+
+The form lists [all connections for the project](../linked-services.md) (Japanese), even if the request contains no URL. The agent calls the Runtime CLI in its container. Only GET is available by default. For a manual request with automatic task selection, describe the change and select each connection that may be updated. The grant covers that entire connection, including creation and deletion, for this request without another approval.
+
 ### External actions
 
 Select a registration from `GET /api/operations` and submit the target and intent to `POST /api/operations`. Sacty records the target, version and write intent before dispatch, reads again on conflict and never resends an inconclusive write. See [Routes, requests and recovery](../operations.en.md).
@@ -187,7 +191,7 @@ Only the text built into the console changes.
 
 - Requests, AI results, project rules, logs and diffs are not translated.
 - **AI results arrive in Japanese even if the console is in English.** The AI is instructed to write in Japanese, and the display language does not change that. If you ask for another language in your request, there is no guarantee that you get it.
-- The service gives its reasons for stops and refusals in Japanese, and the CLI is in Japanese. When a request is refused, the English console adds guidance in English to the original message.
+- The English console explains API errors in English. Where specific guidance is unavailable, it uses the response status. Switch back to Japanese to see the original reason. The CLI uses Japanese.
 
 ## What carried over from v1.31.0, and what did not
 
@@ -214,7 +218,7 @@ The current Sacty is a separate program from v1.31.0. Its command is `sacty-v2`,
 
 - Settings, tasks, history and databases. Finish open tasks in v1.31.0.
 - Automatic migration of intake rules and schedules, Slack notifications and monitoring after a merge.
-- MCP and automatic queries to arbitrary external services. If you need them, [a person looks up the answer](../git-project.md#以前の連携が必要なとき) (Japanese).
+- Loading v1 `mcp.yaml` or `platforms.yaml` automatically. Register [Runtime connections](../linked-services.md) separately (Japanese).
 - Building images during a task, and shared Compose services.
 - Certification for a specific GitHub Enterprise Server version. [Testing has used mock APIs](../pr-review.en.md#github-enterprise-server).
 
@@ -222,7 +226,7 @@ A repository that needs any of these can [stay on v1.31.0](../coexist-v1.md#ま�
 
 **Easy to mistake for the same**
 
-- `~/.sacty/config.yaml` is in the same place, but its content differs. The current Sacty reads only project names and Git URLs from it. If it holds v1.31.0 settings, leave it alone and use [a separate file](../coexist-v1.md#v2-を分けて用意する) (Japanese).
+- The v2 `~/.sacty/config.yaml` lists project names and Git URLs. Use a [separate file](../coexist-v1.md#v2-を分けて用意する) to run both versions. To switch, preview the registry with [`migrate-v1`](../migrate-v1.md). Only `--apply` backs up and replaces the original file. Both guides are in Japanese.
 - Sacty cannot see that v1.31.0 is already working on the same issue. Let only one of them work on a repository.
 - Image names such as `sacty-base:dev` can collide with those of v1.31.0.
 

@@ -1,3 +1,4 @@
+import { isGrant } from '@sacty/domain/services';
 import { Lens } from '@sacty/contracts/policy';
 import type { Brief } from '@sacty/contracts/policy';
 import type { DefinitionTexts, ProjectEdit } from '@sacty/contracts/project-edit';
@@ -30,6 +31,7 @@ const isMode = oneOf(...Object.values(TaskMode));
 export const isNewInput = exact<NewInput>(
   { project: text },
   {
+    services: list(isGrant),
     title: text,
     request: text,
     criteria: texts,

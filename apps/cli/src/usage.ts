@@ -39,6 +39,7 @@ export const usage = `Sacty  調査・企画・開発を依頼し、成果を受
     project-edit NAME -draft [-restore コミット] > 控え.yaml    編集するか、前の版に戻す控えを書き出す
     project-edit NAME -check < 控え.yaml                 差分、影響、確認値を表示（Git には書かない）
     project-edit NAME -preview 確認値 < 控え.yaml        確認した内容をドラフト PR に。再実行すると照合
+  migrate-v1 [--apply]      v1 のプロジェクト登録を確認。--apply で設定をバックアップして更新
   convert-v1 [-name NAME -url URL] < エクスポート.json v1.31.0 でエクスポートしたプロジェクトから設定案を表示（保存、登録、接続はしない）
   survey PROJECT [-target NAME] [-backend NAME]  言語、依存、CI、その実行先で利用できる作業環境を調査（作業対象が 1 件なら -target は省略可）
   prepare -project NAME [-target NAME] [-preview 確認値] [-environment NAME] [-backend NAME]  未変更の版で環境を検証

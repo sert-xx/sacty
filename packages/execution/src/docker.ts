@@ -6,6 +6,8 @@ import { lifetime, name, owner } from '@sacty/domain/job';
 
 import { outputText, requireOutput, systemRunner, withDeadline } from './cli.js';
 import type { CallOptions, CallResult, Runner } from './cli.js';
+import { apiSidecar } from './docker-services.js';
+import { prepareServices, withProxy, type Connections } from './services.js';
 import { containerId, withCredential } from './credentials.js';
 import { authMount, needsVolumeSource, startWithAuthSource } from './docker-auth.js';
 import { commandError, ExecutionError, hasCode } from './errors.js';
@@ -85,7 +87,9 @@ export class DockerBackend implements Backend {
   readonly #config: BackendConfig;
   readonly #run: Runner;
 
-  constructor(config: BackendConfig, run: Runner = systemRunner) {
+  readonly #services: Connections | undefined;
+  constructor(config: BackendConfig, run: Runner = systemRunner, services?: Connections) {
+    this.#services = services;
     this.#config = config;
     this.#run = run;
     if (config.workspace === 'task') {
@@ -119,12 +123,21 @@ export class DockerBackend implements Backend {
   async submit(spec: Spec, request: Request, signal?: AbortSignal): Promise<Status> {
     checkRequest(spec, request);
     const container = await this.#findRunning(spec, signal);
+    await prepareServices(request, this.#services, async (target, input) => {
+      const id =
+        target === 'worker'
+          ? container.id
+          : await apiSidecar(this.#docker, spec, container.id, signal, 'ensure');
+      if (!id) throw new ExecutionError('unavailable');
+      await requireOutput(this.#docker(['exec', '-i', id, runtimeCommand, 'api-setup'], { input, signal }));
+    });
     return this.#exchange(spec, container, request, signal);
   }
 
   async remove(spec: Spec, signal?: AbortSignal): Promise<void> {
     const container = await this.#find(spec, signal);
     if (container === undefined) return;
+    if (withProxy(this.#services)) await apiSidecar(this.#docker, spec, container.id, signal, 'remove');
     // The checked identity, never the name, which another container can reuse.
     const volumes = spec.remote === true ? ['-v'] : [];
     const args = ['container', 'rm', '-f', ...volumes, container.id];

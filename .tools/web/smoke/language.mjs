@@ -1,5 +1,5 @@
 // The page in English: before and after connecting, while a person writes, and on to the results.
-// What a person or the server wrote stays Japanese all the while.
+// User content stays Japanese. Server diagnostics follow the selected language.
 import assert from 'node:assert/strict';
 import { form, states } from './tasks.mjs';
 
@@ -56,8 +56,12 @@ async function enter({ app, ui }) {
   await ui.screens('english-connect');
   assert.equal((await ui.field(en.token)).empty, false, '入力中のトークンが消えました。');
   await ui.click(en.connect);
-  // The server gives its reason in Japanese. The page introduces it, but does not reword it.
-  await ui.see(['Message from Sacty', '起動時に表示された URL から接続してください'], '#connect');
+  await ui.see('Connect using the URL shown when Sacty started.', '#connect');
+  await ui.translated();
+  await ui.language('ja');
+  await ui.see('起動時に表示された URL から接続してください', '#connect');
+  await ui.language('en');
+  await ui.translated();
 
   await ui.reload(app.origin + '/');
   await ui.speaks('en');

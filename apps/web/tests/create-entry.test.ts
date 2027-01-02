@@ -1,10 +1,11 @@
+import { selectedKind } from './request-form';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NewTask, type NewTaskProps } from '@/features/create';
 import { blank, type Draft, modeNote, settle, targetField, toInput } from '@/features/create/draft';
-import { checkMode, kindNote, kindsOf, lostMode, othersNote } from '@/features/create/kinds';
+import { checkMode, kindNote, lostMode } from '@/features/create/kinds';
 import { outcomeOf } from '@/features/create/outcome';
 import { StartSummary } from '@/features/create/start-summary';
 import {
@@ -258,21 +259,20 @@ test('書きかけの名前は、Issue、題名、種類の順に、分かるも
   assert.equal(nameOf(draft()), '本文は未入力');
 });
 
-test('種類は自動と提案を先に並べ、残りも減らさず、選べないものは出さない', () => {
-  const stock = kindsOf(planOf({}));
-  assert.deepEqual(stock.main, ['ask', 'plan']);
-  assert.deepEqual([...stock.main, ...stock.others].sort(), [...planOf({}).modes].sort());
-  assert.match(othersNote(stock), /直接実装/);
-  const notes = kindsOf(planOf({ project: 'memo' }));
-  assert.deepEqual(notes.main, ['ask']);
-  assert.doesNotMatch(othersNote(notes), /実装|作業環境/);
-  // 統括なしでは候補が少ないので、もう一段の選択を挟まない。
-  assert.deepEqual(kindsOf(planOf({}, undefined, direct)), { main: ['auto', 'plan', 'quick'], others: [] });
+test('種類を一つのメニューに並べ、選べない作業は出さない', () => {
+  const stock = planOf({}).modes;
+  assert.equal(stock[0], 'ask');
+  assert.ok(stock.includes('plan') && stock.includes('quick'));
+  const notes = planOf({ project: 'memo' }).modes;
+  assert.ok(notes.includes('ask') && !notes.includes('quick') && !notes.includes('prepare'));
+  assert.deepEqual(planOf({}, undefined, direct).modes, ['auto', 'plan', 'quick']);
 });
 
 test('登録したプロジェクトの自動選択は、選んでいない間も、開発の確認に同じ依頼を使えると示す', () => {
   const plan = planOf({ project: 'shop', mode: 'plan' }, shop(['api']));
   assert.match(kindNote(plan, 'ask'), /開発は同じ依頼で作業条件を確認/);
+  const auto = planOf({ project: 'shop', mode: 'ask' }, shop(['api']));
+  for (const mode of ['ask', 'plan'] as const) assert.equal(kindNote(auto, mode), kindNote(plan, mode));
   assert.equal(kindNote(plan, 'plan'), modeNote(plan));
   assert.match(kindNote(planOf({ mode: 'plan' }), 'ask'), /開発は提案への承認後に始まります/);
 });
@@ -322,9 +322,9 @@ test('依頼する前に、登録形態ごとの読む範囲を示す', () => {
 
 test('書き込みと届くものは、実際に起こり得ることだけを示す', () => {
   for (const change of [{ mode: 'research' }, { project: 'memo' }]) {
-    assert.match(outcome(change)?.writing ?? '', /^ありません/);
+    assert.match(outcome(change)?.writing ?? '', /^コードも GitHub も変更しません/);
   }
-  assert.match(outcome({ project: 'shop' }, shop(['api']))?.writing ?? '', /^ありません/);
+  assert.match(outcome({ project: 'shop' }, shop(['api']))?.writing ?? '', /^コードも GitHub も変更しません/);
   assert.match(outcome({ mode: 'plan' })?.writing ?? '', /自動では書き込みません/);
   assert.match(outcome({})?.receiving ?? '', /開発の提案/);
   assert.doesNotMatch(outcome({ project: 'memo' })?.receiving ?? '', /開発/);
@@ -382,8 +382,7 @@ const screen = (
     }),
   );
 };
-const checked = (html: string): string | undefined =>
-  /<input(?=[^>]* checked="")[^>]* value="([^"]+)"/.exec(html)?.[1];
+const checked = selectedKind;
 
 test('選んでいたプロジェクトと明示した開発を初期値にし、設定にない名前は別のものに替えない', () => {
   const stock = screen({ initialProject: 'stock' });

@@ -32,7 +32,7 @@ Use **Display language** at the top to choose **Use browser language**, 日本�
 
 In the **Approve plan** and **Projects** dialogs, and in the **Connection** dialog where you enter another token, use the language icon to the left of the close button. You can switch without closing the dialog, so what you are editing stays.
 
-Only the console's own text changes. Requests, AI results, logs, and reasons sent by the server are not translated. The AI is instructed to write in Japanese, so results normally arrive in Japanese even if you write your request in English.
+Only the console's own text changes. Requests, AI results, and logs are not translated. When a specific explanation is unavailable for an API error, the console shows guidance in English based on its status. The AI is instructed to write in Japanese, so results normally arrive in Japanese even if you write your request in English.
 
 ## Where you decide
 
@@ -44,7 +44,7 @@ You do not need to watch the screen while the AI works. A task stops when it nee
 | Whether to accept the changes, when you receive a patch | In Sacty | **Approve changes** |
 | Whether to accept the changes, when you receive a PR | On GitHub | Mark the draft PR as ready and merge it |
 
-Development work arrives as a PR if the repository has a GitHub destination, and as a patch otherwise. This is fixed when the task is accepted and does not change later. Before you submit, check whether **What is written** on the form says that a draft PR will be created. After you submit, the task has a **Via PR** mark in the list.
+Development work arrives as a PR if the repository has a GitHub destination, and as a patch otherwise. This is fixed when the task is accepted and does not change later. Before you submit, check whether **Code and PR changes** on the form says that a draft PR will be created. After you submit, the task has a **Via PR** mark in the list.
 
 **When you receive a PR, the draft PR is created without waiting for you to approve the changes.** If Sacty must not write to GitHub, check [how to turn it off](../settings.md#書き込みを止める) (Japanese) with your operator before you submit. Sacty never merges a PR.
 
@@ -56,13 +56,13 @@ Development work arrives as a PR if the repository has a GitHub destination, and
    > If more items are shipped than we have in stock, the remaining count becomes negative. Show 0 instead. Do not change the calculation for normal shipments.
 
 3. Choose the **Project**, and check under **Repository** which code will be read or changed. If there are several, choose one. For a coordinated change, use [Multiple repositories](../bundles.en.md) to choose references, change targets and work order. If you leave research or planning without a repository, no code is read.
-4. Choose the **Kind of task**.
+4. Choose the **Kind of task**. A PR or ticket URL suggests a review or import. Select the suggestion only if you want it. **Import from a ticket** currently supports Jira. Use **Add repository** for coordinated changes and **Repeat** for a schedule. **Manage intake** lists schedules and watches.
 
    | What you need | Kind to choose | What arrives first |
    |---|---|---|
    | Research, planning, a draft page, or a check | "Choose automatically from the request", selected by default | A result that fits the request. If it is read as development, a plan |
    | Development | "Development · approve the plan first" | A plan. Implementation does not start until you approve it |
-   | A small fix with clear criteria | Select **Other kinds**, and change **Specify the kind** to "Development · direct implementation (criteria required)". Also enter 1 to 5 **Acceptance criteria** | Changes that passed verification. There is no plan first |
+   | A small fix with clear criteria | Select "Development · direct implementation (criteria required)". Also enter 1 to 5 **Acceptance criteria** | Changes that passed verification. There is no plan first |
 
 5. Read the summary above the button, then select **Submit task**.
 
@@ -89,7 +89,7 @@ In a demo environment, **Try the inventory demo** appears while the form is empt
 |---|---|
 | **What can be read** | The code it needs is included, and nothing you want to keep private is |
 | **Sent to AI** | The content may be sent to those providers. Unless the AI is simulated, it costs money according to your contract |
-| **What is written** | Whether it writes to GitHub, and to which repository |
+| **Code and PR changes** | Whether it writes to GitHub, and to which repository |
 | **First result** | It is not direct implementation when you want to read a plan first |
 
 If the heading is **If the task is accepted**, some tasks are not accepted right now. Select **See which tasks are not accepted** and make sure yours is not one of them.
@@ -155,7 +155,9 @@ If the repository, guidance or checks have changed, select **Recheck conditions*
 
 ## Update an external service
 
-Choose **New task** and then **External action** and check the target and impact. You can read, draft or request an update. Entering a value on an update authorizes the write. See [External actions and recovery](../operations.en.md).
+Select a project to see all its connections, even without a URL in your request. By default, the agent can only use GET. To edit every matching page, describe the search and the change in your request, use automatic task selection, then select only the relevant connection under **Allow external service updates**. This allows creation, editing and deletion across that connection for this request without another approval step. You can also give a parent page URL and ask for a new child page. Check the result in the service before retrying an uncertain update. [Examples and configuration](../linked-services.md) (Japanese).
+
+Choose **New task** and then **Registered actions** and check the target and impact. You can read, draft or request an update. Entering a value on an update authorizes the write. See [External actions and recovery](../operations.en.md).
 
 ## Change the agent
 
@@ -249,7 +251,7 @@ If "The referenced results cannot be used with the current settings" appears whi
 |---|---|
 | You are told that the settings changed after you checked them | The task was not registered. Your input is still there. Read what changed, then select **Submit task** again |
 | You are told that the kind you chose cannot be used right now | It has not been sent. Choose the **Kind of task** again. Even if "Choose automatically from the request" becomes unavailable, it does not change to development by itself |
-| The issue already has a task, and the environment you chose is not applied to it. The original message in Japanese starts with 「この Issue には、作業環境」 | No new task was registered. To continue the earlier task, set the environment back to automatic selection and submit, which opens that task. A task that is canceled or being canceled cannot be continued even if it opens. In that case, or to use the environment you chose, select **Write the request instead** and describe the work |
+| The issue already has a task, and the environment you chose is not applied to it. | No new task was registered. To continue the earlier task, set the environment back to automatic selection and submit, which opens that task. A task that is canceled or being canceled cannot be continued even if it opens. In that case, or to use the environment you chose, select **Write the request instead** and describe the work |
 | It is unclear whether the task was registered, and the form is locked | Look in the list. If the task is there, open it. If not, select **Send the same content again**. Even if the first one arrived, the task is not registered twice |
 | **What you sent** appears instead of the form | It is the record of what you sent, shown when, for example, the settings are no longer the same as when you sent it. Details that the record does not show, such as the images used, are left out. Continue in the same way as when the form is locked |
 | It is unclear whether the task was registered, but you want to change it, or sending it again was refused because the settings changed | Make sure it is not in the list, then select **Rewrite as a separate task**. If the first one did arrive, you will have two tasks |

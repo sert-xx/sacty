@@ -1,3 +1,4 @@
+import { isServiceReceipt, isServiceInstruction } from '../services.js';
 import {
   specialties,
   dispositions,
@@ -288,6 +289,8 @@ const instructions = exact<Instructions>(
     places: list(workPlace),
     environment: checkEnvironment,
     mode: oneOf(...Object.values(InstructionMode)),
+    services: list(isServiceInstruction),
+    previous_service_calls: list(isServiceReceipt),
     inspect_pull: assignment,
     notes_only: flag,
     target_pending: flag,
@@ -386,6 +389,7 @@ export const isResult = exact<Result>(
     formatting,
     choice,
     analysis,
+    service_calls: list(isServiceReceipt),
     response: deliverable,
     originals: files,
     problem,

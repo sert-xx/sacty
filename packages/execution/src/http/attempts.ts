@@ -1,6 +1,11 @@
 import { validateHeaderValue } from 'node:http';
 
-import type { Backend, ManagerErrorCode, RejectionCode } from '@sacty/contracts/backend';
+import {
+  ServiceSetupError,
+  type Backend,
+  type ManagerErrorCode,
+  type RejectionCode,
+} from '@sacty/contracts/backend';
 import type { Backend as BackendConfig } from '@sacty/contracts/config';
 import type { Request, Spec, Status } from '@sacty/contracts/job';
 import { checkUrl, SecretError } from '@sacty/config/secrets';
@@ -52,7 +57,11 @@ export class AttemptClient implements Backend {
   async submit(spec: Spec, request: Request, signal?: AbortSignal): Promise<Status> {
     checkRequest(spec, request);
     const body = encodeMessage(request);
-    const reply = requireStatus(await this.#send(spec, { method: 'POST', body, signal }, '/start'), 200);
+    const reply = requireStatus(
+      await this.#send(spec, { method: 'POST', body, signal }, '/start'),
+      200,
+      !!request.input.services,
+    );
     return parseStatus(reply.body, spec.id);
   }
 
@@ -90,26 +99,28 @@ export class AttemptClient implements Backend {
   }
 }
 
-function requireStatus(reply: HttpReply, expected: number): HttpReply {
+function requireStatus(reply: HttpReply, expected: number, serviceSubmission = false): HttpReply {
   const { status } = reply;
   if (status === expected) return reply;
   if (status === 401 || status === 403) throw new CredentialError();
   if (status === 409) throw new ExecutionError('conflict');
-  if (status === 422) throw rejection(reply.body);
+  if (status === 422) throw rejection(reply.body, serviceSubmission);
   throw new ExecutionError(status === 429 || status >= 500 ? 'unavailable' : 'invalid');
 }
 
-const causes: Readonly<Record<RejectionCode, 'access' | 'configuration' | 'image'>> = {
-  image: 'image',
-  permission: 'access',
-  configuration: 'configuration',
-};
+const causes: Readonly<Record<Exclude<RejectionCode, 'not_dispatched'>, 'access' | 'configuration' | 'image'>> =
+  {
+    image: 'image',
+    permission: 'access',
+    configuration: 'configuration',
+  };
 
 /** Only a known cause is shown to people. Any other text could be a remote log. */
-function rejection(data: Buffer): ExecutionError {
+function rejection(data: Buffer, serviceSubmission: boolean): ExecutionError | ServiceSetupError {
   try {
     const reply = data.length <= maxRejection ? decodeJson(data) : undefined;
     if (isObject(reply) && Object.keys(reply).length === 1) {
+      if (serviceSubmission && reply['code'] === 'not_dispatched') return new ServiceSetupError();
       const cause = Object.entries(causes).find(([code]) => code === reply['code']);
       if (cause !== undefined) return new ExecutionError(cause[1]);
     }

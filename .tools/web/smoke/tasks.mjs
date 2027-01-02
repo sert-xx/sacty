@@ -14,14 +14,8 @@ export const states = {
 /** A request is written on the whole page. Controls around it can have similar names. */
 export const form = '#pane form';
 
-/** The kinds that the form offers at once, by the names that it gives them. */
-export const kinds = { ask: '依頼文から自動で選ぶ', plan: '開発 · 提案を先に承認' };
-
-/** Any other kind takes one more choice. */
 export async function chooseKind(ui, kind) {
-  if (Object.hasOwn(kinds, kind)) return ui.toggle(kinds[kind], form);
-  await ui.toggle('ほかの種類', form);
-  await ui.choose('種類を指定', kind, form);
+  await ui.choose('依頼の種類', kind, form);
 }
 
 /** Opens what a project reads, sends and writes, without a request. */

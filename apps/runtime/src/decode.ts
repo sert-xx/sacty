@@ -4,6 +4,7 @@ import type { Files } from '@sacty/contracts/worktree';
 import { fail } from '@sacty/domain/job';
 import type { RunResult } from '@sacty/system/process';
 
+import { receipts } from './api/session.js';
 import { decodeAnswer } from './decode/answer.js';
 import { claudeTurn } from './decode/claude.js';
 import { classify } from './decode/classify.js';
@@ -39,10 +40,17 @@ export async function decodeAgent(
   const turn = await readers[agent.provider](request, out, last);
   const { usage, details } = turn;
   const asking = request.usage_details === true;
-  return { ...decodeTurn(request, out, turn, pack), usage: asking ? { ...usage, details } : usage };
+  const calls = request.input.services ? await receipts(request.id) : undefined;
+  return { ...decodeTurn(request, out, turn, pack, calls), usage: asking ? { ...usage, details } : usage };
 }
 
-function decodeTurn(request: Request, out: RunResult, turn: Turn, pack: Files | undefined): Result {
+function decodeTurn(
+  request: Request,
+  out: RunResult,
+  turn: Turn,
+  pack: Files | undefined,
+  calls?: Result['service_calls'],
+): Result {
   // A command that failed or lost output has no result, whatever it printed.
   if (out.code !== 0 || out.truncated === true) return providerFault(request, out, pack) ?? classify(out);
   if ('failure' in turn) return turn.failure;
@@ -53,5 +61,5 @@ function decodeTurn(request: Request, out: RunResult, turn: Turn, pack: Files | 
       '指定と異なるモデルが使われたため、成果を採用していません。提供元からの通知と、指定のモデルを使えるかを確認してください。',
     );
   }
-  return decodeAnswer(request, turn.answer, pack);
+  return decodeAnswer(request, turn.answer, pack, calls);
 }

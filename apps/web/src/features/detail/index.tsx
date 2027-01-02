@@ -7,6 +7,7 @@ import { StaffingPanel } from './staffing';
 import { BundleLink, BundlePanel } from '../bundles/panel';
 import { SourcePanel } from '@/features/automation/source';
 import { ReviewPanel } from '@/features/reviews/panel';
+import { ServiceActivity } from './service-activity';
 import { TaskResources } from '@/features/resources';
 import type { Api } from '@/lib/api';
 import { say, type Text, text } from '@/lib/locale';
@@ -109,23 +110,26 @@ export function TaskDetail(props: TaskDetailProps) {
           return <OperationPanel key={t.id + '-' + t.revision} {...props} operation={t.operation} />;
         if (detail.coordination) return <BundlePanel {...props} />;
         return (
-          <Overview
-            view={view}
-            catalog={catalog}
-            onNew={onNew}
-            development={
-              detail.develop && (
-                <DevelopmentPanel
-                  key={t.revision}
-                  api={api}
-                  detail={detail}
-                  catalog={catalog}
-                  notify={notify}
-                  refresh={refresh}
-                />
-              )
-            }
-          />
+          <>
+            {t.service_work && <ServiceActivity work={t.service_work} />}
+            <Overview
+              view={view}
+              catalog={catalog}
+              onNew={onNew}
+              development={
+                detail.develop && (
+                  <DevelopmentPanel
+                    key={t.revision}
+                    api={api}
+                    detail={detail}
+                    catalog={catalog}
+                    notify={notify}
+                    refresh={refresh}
+                  />
+                )
+              }
+            />
+          </>
         );
       case 'diff':
         return <DiffPanel api={api} task={t} refresh={refresh} />;

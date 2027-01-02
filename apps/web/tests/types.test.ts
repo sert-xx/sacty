@@ -33,15 +33,21 @@ export type Guarantees = [
   Holds<ContextLayer['path'] extends undefined ? true : false>,
 ];
 
-test('契約のパッケージを型だけで参照し、ブラウザ用のコードに含めない', async () => {
+test('外部リンクを解釈する依存のない契約以外は型だけで参照する', async () => {
   const root = fileURLToPath(new URL('../src/', import.meta.url));
+  const services = await readFile(
+    new URL('../../../packages/contracts/src/services.ts', import.meta.url),
+    'utf8',
+  );
+  assert.doesNotMatch(services, /\b(?:import|require)\b|\bfrom\s+['"]/);
   let found = 0;
   for (const name of await readdir(root, { recursive: true })) {
     if (!/\.tsx?$/.test(name)) continue;
     const source = await readFile(path.join(root, name), 'utf8');
     const all = source.match(/['"`]@sacty\//g)?.length ?? 0;
     const typed = source.match(/^(?:import|export) type [^;'"`]*from ['"]@sacty\/[^'"]+['"];$/gm)?.length ?? 0;
-    assert.equal(typed, all, name);
+    const parser = source.match(/^import \{[^}]*\} from '@sacty\/contracts\/services';$/gm)?.length ?? 0;
+    assert.equal(typed + parser, all, name);
     found += all;
   }
   assert.ok(found > 0);

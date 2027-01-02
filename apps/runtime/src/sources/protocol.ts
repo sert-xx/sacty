@@ -5,7 +5,7 @@ import { parseJson } from '@sacty/contracts/json';
 
 import { isRecord } from './query.js';
 
-/** The size of one request in bytes. A valid call is far smaller. */
+/** Default for source lookups and small helper calls, in bytes. */
 const maxFrame = 64 * 1024;
 
 export interface ToolReply {
@@ -30,8 +30,12 @@ type Reply = { id: Id; result: object } | { id: Id | null; error: { code: number
  * Answers the part of the Model Context Protocol that a local tool needs, with
  * one JSON message per line and in the order of the requests.
  */
-export async function* replies(input: AsyncIterable<Uint8Array>, tool: Tool): AsyncGenerator<string> {
-  for await (const frame of frames(input)) {
+export async function* replies(
+  input: AsyncIterable<Uint8Array>,
+  tool: Tool,
+  limit = maxFrame,
+): AsyncGenerator<string> {
+  for await (const frame of frames(input, limit)) {
     const reply = await respond(frame, tool);
     if (reply !== undefined) yield reply;
   }
@@ -48,11 +52,14 @@ export async function send(output: Writable, reply: string): Promise<void> {
 }
 
 /** Yields undefined in place of an oversized line, so that later lines still work. */
-export async function* frames(input: AsyncIterable<Uint8Array>): AsyncGenerator<string | undefined> {
+export async function* frames(
+  input: AsyncIterable<Uint8Array>,
+  limit = maxFrame,
+): AsyncGenerator<string | undefined> {
   let parts: Uint8Array[] = [];
   let size = 0;
   const finish = (): string | undefined => {
-    const frame = size > maxFrame ? undefined : Buffer.concat(parts).toString();
+    const frame = size > limit ? undefined : Buffer.concat(parts).toString();
     parts = [];
     size = 0;
     return frame;
@@ -63,7 +70,7 @@ export async function* frames(input: AsyncIterable<Uint8Array>): AsyncGenerator<
       const newline = chunk.indexOf(0x0a, start);
       const part = chunk.subarray(start, newline < 0 ? chunk.length : newline);
       size += part.length;
-      if (size > maxFrame) parts = [];
+      if (size > limit) parts = [];
       else parts.push(part);
       if (newline < 0) break;
       yield finish();

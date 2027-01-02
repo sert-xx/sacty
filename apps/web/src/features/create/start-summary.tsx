@@ -51,7 +51,9 @@ export function StartSummary(props: StartSummaryProps) {
             {recipients}
             {simulated || recipients ? null : <p>{outcome.unsent}</p>}
           </Row>
-          <Row label={say('書き込み', 'What is written')}>{drafting || <p>{outcome.writing}</p>}</Row>
+          <Row label={say('コード・PR への書き込み', 'Code and PR changes')}>
+            {drafting || <p>{outcome.writing}</p>}
+          </Row>
           <Row label={say('最初に届くもの', 'First result')}>
             <p>{outcome.receiving}</p>
           </Row>
@@ -71,7 +73,7 @@ export function StartSummary(props: StartSummaryProps) {
 /** 名前と内容の 1 行。dl の中に並べる。 */
 export function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid min-w-0 gap-x-4 gap-y-0.5 py-2.5 sm:grid-cols-[8rem_minmax(0,1fr)]">
+    <div className="grid min-w-0 gap-x-4 gap-y-1 py-2.5">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="min-w-0 space-y-1 wrap-anywhere">{children}</dd>
     </div>

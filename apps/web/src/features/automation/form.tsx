@@ -11,7 +11,13 @@ import { JiraFilters, NoJira } from './jira';
 import { Admin, card, Check, columns, dateTime, Dismiss, Line, note, PickOne } from './shared';
 import { subscription, type Kind, type Where } from './model';
 
+export interface Recurring {
+  request: string;
+  title: string;
+  mode: string;
+}
 interface Props {
+  recurring?: Recurring;
   where: Where;
   api: Api;
   run: (fn: () => Promise<void>) => void;
@@ -19,26 +25,36 @@ interface Props {
   onCancel?: () => void;
   notify: (message: Text | string) => void;
 }
-function ScheduleFields() {
+function ScheduleFields({ recurring }: { recurring?: Recurring }) {
   const [frequency, setFrequency] = useState('daily');
   const id = useId();
   return (
     <>
-      <Line
-        label={say('依頼のタイトル', 'Request title')}
-        name="title"
-        placeholder={say('依存ライブラリの変更を調査', 'Review dependency changes')}
-      />
-      <Field id={id} label={say('毎回の依頼内容', 'Recurring request')}>
-        <Textarea id={id} name="request" rows={3} required />
-      </Field>
-      <PickOne label={say('作業の種類', 'Work type')} name="mode">
-        <option value="research">{say('調査', 'Research')}</option>
-        <option value="inspect">{say('点検', 'Inspection')}</option>
-        <option value="plan">{say('変更の提案', 'Change proposal')}</option>
-        <option value="ask">{say('相談', 'Question')}</option>
-        <option value="epic">{say('企画', 'Epic')}</option>
-      </PickOne>
+      {recurring ? (
+        <>
+          <input type="hidden" name="request" value={recurring.request} />
+          <input type="hidden" name="title" value={recurring.title} />
+          <input type="hidden" name="mode" value={recurring.mode} />
+        </>
+      ) : (
+        <>
+          <Line
+            label={say('依頼のタイトル', 'Request title')}
+            name="title"
+            placeholder={say('依存ライブラリの変更を調査', 'Review dependency changes')}
+          />
+          <Field id={id} label={say('毎回の依頼内容', 'Recurring request')}>
+            <Textarea id={id} name="request" rows={3} required />
+          </Field>
+          <PickOne label={say('作業の種類', 'Work type')} name="mode">
+            <option value="research">{say('調査', 'Research')}</option>
+            <option value="inspect">{say('点検', 'Inspection')}</option>
+            <option value="plan">{say('変更の提案', 'Change proposal')}</option>
+            <option value="ask">{say('相談', 'Question')}</option>
+            <option value="epic">{say('企画', 'Epic')}</option>
+          </PickOne>
+        </>
+      )}
       <div className={columns}>
         <PickOne label={say('繰り返し', 'Repeat')} name="frequency" value={frequency} onChange={setFrequency}>
           <option value="daily">{say('毎日', 'Daily')}</option>
@@ -117,18 +133,29 @@ function GitHubFields() {
     </>
   );
 }
-export function RulesForm({ api, where, run, busy, onCancel, notify }: Props) {
+export function RulesForm({ api, where, run, busy, onCancel, notify, recurring }: Props) {
   const [kind, setKind] = useState<Kind>('schedule');
   const [admin, setAdmin] = useState('');
-  const [draft, setDraft] = useState<{ spec: Subscription; info: Preview }>();
+  const [checked, setDraft] = useState<{ spec: Subscription; info: Preview }>();
   const [past, setPast] = useState<string[]>([]);
+  const draft =
+    !recurring ||
+    (checked?.spec.kind === 'schedule' &&
+      checked.spec.project === where.project &&
+      checked.spec.target === where.target &&
+      checked.spec.request === recurring.request.trim() &&
+      checked.spec.title === recurring.title.trim() &&
+      checked.spec.mode === recurring.mode)
+      ? checked
+      : undefined;
   const external = kind !== 'schedule';
-  const enabled = kind !== 'jira' || !!where.sites.length;
+  const enabled = (kind !== 'jira' || !!where.sites.length) && (!recurring || !!recurring.request.trim());
   function reset() {
     setDraft(undefined);
     setPast([]);
   }
   function preview(data: FormData) {
+    if (!enabled || busy) return;
     const spec = subscription(kind, { project: where.project, target: where.target }, data);
     run(async () => {
       const info = await api.post<Preview>(
@@ -161,7 +188,7 @@ export function RulesForm({ api, where, run, busy, onCancel, notify }: Props) {
     <section className={card}>
       <h3 className="flex items-center gap-2 text-base font-semibold">
         <CalendarDays className="size-4 text-primary" />
-        {say('受付条件を追加', 'Add a rule')}
+        {recurring ? say('定期実行', 'Schedule') : say('受付条件を追加', 'Add a rule')}
       </h3>
       <form
         onSubmit={(ev) => {
@@ -171,20 +198,22 @@ export function RulesForm({ api, where, run, busy, onCancel, notify }: Props) {
         onChange={reset}
       >
         <fieldset className="min-w-0 space-y-4" disabled={busy}>
-          <PickOne
-            label={say('開始方法', 'Start from')}
-            value={kind}
-            onChange={(v) => {
-              setKind(v as Kind);
-              setAdmin('');
-            }}
-          >
-            <option value="schedule">{say('定期実行', 'Schedule')}</option>
-            <option value="github">GitHub</option>
-            <option value="jira">{say('Jira 検索', 'Jira search')}</option>
-          </PickOne>
+          {!recurring && (
+            <PickOne
+              label={say('開始方法', 'Start from')}
+              value={kind}
+              onChange={(v) => {
+                setKind(v as Kind);
+                setAdmin('');
+              }}
+            >
+              <option value="schedule">{say('定期実行', 'Schedule')}</option>
+              <option value="github">GitHub</option>
+              <option value="jira">{say('Jira 検索', 'Jira search')}</option>
+            </PickOne>
+          )}
           {kind === 'schedule' ? (
-            <ScheduleFields />
+            <ScheduleFields recurring={recurring} />
           ) : kind === 'github' ? (
             <GitHubFields />
           ) : enabled ? (
@@ -229,6 +258,14 @@ export function RulesForm({ api, where, run, busy, onCancel, notify }: Props) {
         <div className="space-y-3 border-t pt-4" aria-live="polite">
           {draft.spec.kind === 'schedule' ? (
             <>
+              {recurring && (
+                <p className={note}>
+                  {say(
+                    '予定を休止・再開するには「自動受付の管理」を開きます。',
+                    'Open Manage intake to pause or resume this schedule.',
+                  )}
+                </p>
+              )}
               <h4 className="font-medium">
                 {say('次の3回', 'Next three runs')} · {draft.spec.calendar.zone}
               </h4>
@@ -275,7 +312,7 @@ export function RulesForm({ api, where, run, busy, onCancel, notify }: Props) {
             </>
           )}
           <Button type="button" disabled={busy} onClick={save}>
-            {say('この条件で有効化', 'Activate this rule')}
+            {recurring ? say('予定を保存', 'Save schedule') : say('この条件で有効化', 'Activate this rule')}
             {external ? ' · ' + say('過去分 ' + past.length + ' 件', past.length + ' existing') : ''}
           </Button>
         </div>

@@ -41,7 +41,19 @@ function podArgs({ spec, lifetime: seconds }: Target): string[] {
  * A single Pod that is never restarted leaves every retry to the controller.
  * A Job would be a second authority that can start another copy.
  */
-export function podManifest(target: Target, namespace: string, memoryMiB: number): object {
+export function podManifest(
+  target: Target,
+  namespace: string,
+  memoryMiB: number,
+  withServices = false,
+): object {
+  const proxy = withServices && (target.stage === 'workspace' || target.stage === 'respond');
+  const securityContext = {
+    allowPrivilegeEscalation: false,
+    readOnlyRootFilesystem: true,
+    capabilities: { drop: ['ALL'] },
+  };
+  const scratch = (name: string, sizeLimit: string) => ({ name, emptyDir: { medium: 'Memory', sizeLimit } });
   return {
     apiVersion: 'v1',
     kind: 'Pod',
@@ -67,7 +79,7 @@ export function podManifest(target: Target, namespace: string, memoryMiB: number
         fsGroup: 1000,
         seccompProfile: { type: 'RuntimeDefault' },
       },
-      volumes: [{ name: 'scratch', emptyDir: { medium: 'Memory', sizeLimit: '1Gi' } }],
+      volumes: [scratch('scratch', '1Gi'), ...(proxy ? [scratch('api-private', '16Mi')] : [])],
       containers: [
         {
           name: 'worker',
@@ -75,17 +87,27 @@ export function podManifest(target: Target, namespace: string, memoryMiB: number
           imagePullPolicy: 'IfNotPresent',
           command: [runtimeCommand],
           args: podArgs(target),
-          securityContext: {
-            allowPrivilegeEscalation: false,
-            readOnlyRootFilesystem: true,
-            capabilities: { drop: ['ALL'] },
-          },
+          securityContext,
           resources: {
             requests: { cpu: '100m', memory: '128Mi' },
             limits: { cpu: '2', memory: `${memoryMiB}Mi` },
           },
           volumeMounts: [{ name: 'scratch', mountPath: '/tmp' }],
         },
+        ...(proxy
+          ? [
+              {
+                name: 'api-proxy',
+                image: target.spec.image,
+                imagePullPolicy: 'IfNotPresent',
+                command: [runtimeCommand],
+                args: ['api-proxy', String(target.lifetime)],
+                securityContext,
+                resources: { requests: { cpu: '10m', memory: '64Mi' }, limits: { cpu: '1', memory: '256Mi' } },
+                volumeMounts: [{ name: 'api-private', mountPath: '/tmp' }],
+              },
+            ]
+          : []),
       ],
     },
   };
@@ -100,6 +122,7 @@ export interface Pod {
   restartPolicy: string;
   /** The image, command and arguments of the worker, in this order. */
   worker: string;
+  apiProxy: string;
   phase: string;
   deleting: boolean;
   outOfMemory: boolean;
@@ -108,7 +131,13 @@ export interface Pod {
 }
 
 export function parsePod(value: unknown): Pod {
-  const worker = named(read(value, 'spec', 'containers'));
+  const containers = read(value, 'spec', 'containers');
+  const worker = named(containers);
+  const proxy = list(containers).find((c) => read(c, 'name') === 'api-proxy');
+  const mount = list(read(proxy, 'volumeMounts')).find((m) => read(m, 'mountPath') === '/tmp');
+  const privateTmp =
+    read(mount, 'name') === 'api-private' &&
+    !list(read(worker, 'volumeMounts')).some((m) => read(m, 'name') === 'api-private');
   const statuses = read(value, 'status', 'containerStatuses');
   const reason = read(named(statuses), 'state', 'terminated', 'reason');
   return {
@@ -118,11 +147,16 @@ export function parsePod(value: unknown): Pod {
     stage: text(read(value, 'metadata', 'labels', stageLabel)),
     restartPolicy: text(read(value, 'spec', 'restartPolicy')),
     worker: launch(read(worker, 'image'), read(worker, 'command'), read(worker, 'args')),
+    apiProxy: privateTmp ? launch(read(proxy, 'image'), read(proxy, 'command'), read(proxy, 'args')) : '',
     phase: text(read(value, 'status', 'phase')),
     deleting: (read(value, 'metadata', 'deletionTimestamp') ?? null) !== null,
     outOfMemory: reason === 'OOMKilled',
     waiting: list(statuses).map((status) => text(read(status, 'state', 'waiting', 'reason'))),
   };
+}
+
+export function matchesApiProxy(target: Target, pod: Pod): boolean {
+  return pod.apiProxy === launch(target.spec.image, [runtimeCommand], ['api-proxy', String(target.lifetime)]);
 }
 
 export function matches(target: Target, pod: Pod): boolean {

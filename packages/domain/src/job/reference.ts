@@ -121,12 +121,20 @@ export function locate(
   knowledge: Readonly<Record<string, Skill>> | undefined,
   resolving: boolean,
   pack?: Files,
+  calls?: readonly import('@sacty/contracts/services').ServiceReceipt[],
 ): Deliverable {
   validateDeliverable(
     value,
     input.mode ?? '',
     input.criteria,
     input.notes_only === true && !input.target_pending,
+    calls?.some(
+      (c) =>
+        c.method === 'GET' &&
+        c.status >= 200 &&
+        c.status < 300 &&
+        input.services?.some((s) => s.name === c.name),
+    ),
   );
   if (value.use_inspection !== undefined && !hasWithheld(input)) {
     throw new Error('非表示の点検資料がないため、追加の相談は不要です');

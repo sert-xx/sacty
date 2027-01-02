@@ -4,7 +4,7 @@
 
 ## Register a rule
 
-1. Open **New request → Intake & schedules**. Select a project. Pick a repository for GitHub if the project has more than one.
+1. Open **New task → Manage intake**. Select a project. Pick a repository for GitHub if the project has more than one.
 2. Choose the trigger and select **Preview**. GitHub and Jira rules require an admin token. Keep credentials in deployment settings, outside the rule and request.
 3. Check the dates or matching items. Select existing items individually to import them on activation. Register the same conditions again to add existing items. Recheck tickets edited after selection. Automatic comments are off by default. A rule cannot approve an implementation.
 4. Open **History & controls** to see the last check, skipped runs, errors and latest request. Pausing stops intake. It leaves accepted tasks and operations already in flight intact. External rules check updates from the paused period on resume. To change the conditions, pause the previous rule and preview the replacement.
@@ -54,7 +54,7 @@ jira:
 
 `projects` names Sacty projects. Use `spaces` to restrict Jira project keys and `acceptance` to read a custom acceptance field. The control service uses email and an API token for Cloud, or a bearer token for Data Center. HTTP is reserved for loopback tests.
 
-In **New request → Jira**, choose the connection and enter a key or the registered site's `/browse/SHOP-42` URL. Select a change target if multiple repositories are available. Repeat the import if the ticket changed during selection. The site and immutable issue ID identify an earlier task even after a key change. The request includes the description, acceptance criteria, comments and summaries of related issues with links. Check the original ticket when the console reports that content was shortened. The PR title carries the ticket key.
+In **New task → Kind of task → Import from a ticket**, choose the connection and enter a key or the registered site's `/browse/SHOP-42` URL. Select a change target if multiple repositories are available. Repeat the import if the ticket changed during selection. The site and immutable issue ID identify an earlier task even after a key change. The request includes the description, acceptance criteria, comments and summaries of related issues with links. Check the original ticket when the console reports that content was shortened. The PR title carries the ticket key.
 
 For automatic intake, select a project, optional label and optional JQL condition without sorting. Specify trusted reporters by Cloud `accountId` or Data Center user key. Existing tickets excluded at registration remain excluded even when edited. Select them again under the same rule or import them manually.
 

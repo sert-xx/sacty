@@ -24,6 +24,7 @@ export interface Config {
   /** Only for the control process. Never return it from an API. */
   database?: Database;
   operations?: Record<string, import('./operations.js').Registration>;
+  services?: Record<string, import('./services.js').ApiSite>;
   jira?: Record<string, import('./automation.js').JiraSite>;
   defaults: Defaults;
   projects: Record<string, Project>;

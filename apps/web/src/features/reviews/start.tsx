@@ -5,29 +5,30 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ApiError } from '@/lib/api';
 import { say, text, read, type Text } from '@/lib/locale';
-import { projectLabel, projectNames, registration } from '@/lib/projects';
+
 import type { Task } from '@/lib/types';
 import type { RepositoryHealth } from '@sacty/contracts/reviews';
 import type { NewTaskProps } from '../create';
 import { Field, selectClass } from '../create/fields';
-import { useProject } from '../create/use-project';
 
-export function StartReview({ api, catalog, initialProject, onCreated, onCancel, notify }: NewTaskProps) {
-  const names = projectNames(catalog);
+export function StartReview({
+  api,
+  initialProject: project = '',
+  onCreated,
+  onCancel,
+  notify,
+  initialUrl,
+  preview,
+}: NewTaskProps & { initialUrl: string; preview?: import('@/lib/types').ProjectPreview }) {
   const id = useId();
-  const [project, setProject] = useState(
-    initialProject && names.includes(initialProject) ? initialProject : names.length === 1 ? names[0] : '',
-  );
-  const [url, setUrl] = useState('');
+  const [url, setUrl] = useState(initialUrl);
   const [target, setTarget] = useState('');
   const [busy, setBusy] = useState(false);
   const [health, setHealth] = useState<RepositoryHealth>();
   const [failure, setFailure] = useState<Text | string>();
-  const registered = registration(catalog, project);
-  const look = useProject(api, registered ? project : '', { project: '' });
-  const targets = Object.keys(look.preview?.definition.targets ?? {});
+  const targets = Object.keys(preview?.definition.targets ?? {});
   const selected = targets.length === 1 ? targets[0] : target;
-  const valid = !!project && !busy && (!registered || !!look.preview);
+  const valid = !!project && !busy;
   function clear() {
     setHealth(undefined);
     setFailure(undefined);
@@ -48,7 +49,7 @@ export function StartReview({ api, catalog, initialProject, onCreated, onCancel,
         project,
         target: selected || undefined,
         url: url.trim(),
-        preview: look.preview?.preview,
+        preview: preview?.preview,
       });
       notify(
         task.external_review
@@ -84,37 +85,7 @@ export function StartReview({ api, catalog, initialProject, onCreated, onCancel,
           'Read the changes and discussion in a configured repository. Choose what to post or fix after reviewing the results. Existing requests reopen in place.',
         )}
       </p>
-      <Field id={id + 'p'} label={say('プロジェクト', 'Project')}>
-        <select
-          className={selectClass}
-          id={id + 'p'}
-          disabled={busy}
-          required
-          value={project}
-          onChange={(e) => {
-            setProject(e.target.value);
-            setTarget('');
-            clear();
-          }}
-        >
-          <option value="">{say('選択してください', 'Select a project')}</option>
-          {names.map((name) => (
-            <option key={name} value={name}>
-              {projectLabel(catalog, name)}
-            </option>
-          ))}
-        </select>
-      </Field>
-      {look.loading && <p role="status">{say('対象を確認中…', 'Reading repositories…')}</p>}
-      {look.error && (
-        <p role="alert">
-          {look.error}{' '}
-          <Button type="button" variant="outline" size="sm" onClick={look.reload}>
-            {say('再読込', 'Retry')}
-          </Button>
-        </p>
-      )}
-      {look.preview && (
+      {preview && (
         <Field id={id + 't'} label={say('リポジトリ', 'Repository')}>
           <select
             className={selectClass}
@@ -129,7 +100,7 @@ export function StartReview({ api, catalog, initialProject, onCreated, onCancel,
             {targets.length !== 1 && <option value="">{say('URL から特定', 'Match the URL')}</option>}
             {targets.map((name) => (
               <option key={name} value={name}>
-                {name} · {look.preview?.definition.targets[name].repository}
+                {name} · {preview?.definition.targets[name].repository}
               </option>
             ))}
           </select>
@@ -140,7 +111,7 @@ export function StartReview({ api, catalog, initialProject, onCreated, onCancel,
           type="button"
           variant="outline"
           size="sm"
-          disabled={!valid || (!!registered && !selected)}
+          disabled={!valid || (!!preview && !selected)}
           onClick={() => void request(true)}
         >
           {say('GitHub 接続を診断', 'Check GitHub access')}

@@ -6,7 +6,7 @@ You can ask for changes to an API and a client that use a shared specification. 
 
 ## Submit the request
 
-1. Under **New task → Multiple repositories**, choose a project registered from Git. You can also start here when Jira asks which repositories to use.
+1. Under **New task**, choose a project registered from Git, describe the work and select **Add repository**. You can also start here when Jira asks which repositories to use.
 2. Select **Change** for the API and client. Use **Reference** for the specification. Under **Verify first** on the client, select the API if the client needs a verified API candidate. Leave independent work unordered so it can run in parallel as slots become available.
 3. **Request a plan** fixes the base commits and project rules. Sacty gathers the reference material and a proposal for each change, then presents one plan.
 4. Check the contract, compatibility during rollout, and rollout and rollback steps. For example, adding an optional field lets you ship the new API while the old client is still in use. Request a revision if either intermediate state would be unsafe.

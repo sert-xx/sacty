@@ -40,8 +40,8 @@ function bothOf(show: () => string): [ja: string, en: string] {
 
 const admin = 'synthetic-operator-token-for-test';
 const original = '現在の版と違います';
-const explained = `Check the latest state. Message from Sacty: “${original}”.`;
-/** サーバーが理由を説明した失敗。英語では、状態の案内に原文を添える。 */
+const explained = 'The current revision has changed.';
+/** 接続先が返した失敗の説明を、表示言語に合わせる。 */
 const refusal = (status: number) => new ApiError(status, text(original, explained));
 const lost = () =>
   new ApiError(0, text('応答を確認できませんでした。', 'The response could not be confirmed.'));

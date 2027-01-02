@@ -32,8 +32,10 @@ export interface ProviderFields {
 /** The settings as they were written, before any default or rule applies. */
 import { registration } from './operation.js';
 import type { Registration } from '@sacty/contracts/operations';
+import type { ApiSite } from '@sacty/contracts/services';
 import type { JiraSite } from '@sacty/contracts/automation';
 export interface Settings {
+  services: Record<string, ApiSite>;
   operations: Record<string, Registration>;
   jira: Record<string, JiraSite>;
   version: number;
@@ -270,6 +272,19 @@ export const settings = explicit(
     projects: named(project),
     git_access: gitAccess,
     operations: named(registration),
+    services: named((node, path) => {
+      const data = fields<ApiSite>({
+        url: text,
+        projects: texts,
+        route: oneOf('standard', 'external', 'disabled'),
+        proxy: text,
+        token: text,
+        email: text,
+      })(node, path);
+      if (!data.route)
+        throw new Error(path + '.route に standard、external、disabled のいずれかを指定してください');
+      return { url: '', projects: [], ...data, route: data.route };
+    }),
     jira: named((node, path) => {
       const data = fields<JiraSite>({
         edition: oneOf('cloud', 'data-center'),

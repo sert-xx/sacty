@@ -11,7 +11,7 @@
 | 依頼し、成果を確かめて受け取る人 | [利用者ガイド](user/README.md) |
 | Sacty が何をして、何を人に任せるかを知りたい人 | [製品仕様](spec/README.md) |
 | 導入と運用をする人 | [Git のプロジェクトと規約で始める](git-project.md)、[運用設定](settings.md)、[信頼境界](../SECURITY.md) |
-| v1.31.0 の設定を移す人 | [定義ファイルの案を作る](convert-v1.md)、[並行利用の準備](coexist-v1.md) |
+| v1.31.0 の設定を移す人 | [設定のバックアップと移行](migrate-v1.md)、[定義ファイルの案を作る](convert-v1.md)、[並行利用の準備](coexist-v1.md) |
 | v1.31.0 から分岐した本体を移す人 | [フォークの差分調査、機能の移植と検証、Codex への指示例](fork-migration-v2.md) |
 
 ### 目的から探す
@@ -38,7 +38,7 @@
 | 過去の判断を調べ、次に生かす | [記録と参考知識](learning.md) |
 | チームで使う | [OIDC でのログイン](oidc.md) · [1 台の Linux で、ログインから成果まで](oidc-docker.md) · [プロジェクトの設定を変える](project-edit.md) · [Git のプロジェクト規約](context.md) |
 | 実行先をつなぐ | [Agent Manager v2](manager.md) · [OpenAPI](../api/manager-v2.yaml) · [工程別 v1](runtime.md) |
-| 登録した外部サービスを更新する | [外部作業と復旧](operations.md) · [Credential Proxy の接続試験](credential-proxy.md) · [OpenAPI](../api/credential-proxy-v1.yaml) |
+| 登録した外部サービスを更新する | [外部サービスの登録と更新許可](linked-services.md) · [外部作業と復旧](operations.md) · [Credential Proxy の接続試験](credential-proxy.md) · [OpenAPI](../api/credential-proxy-v1.yaml) |
 | 統括を複数台で動かす | [DB の切り替え](configuration.md#履歴と成果を保存する) · [Cloud Run サービスと GKE の雛形（クラウド上では未検証）](cloud.md) |
 | 仕組みを知る | [設計](architecture.md) |
 

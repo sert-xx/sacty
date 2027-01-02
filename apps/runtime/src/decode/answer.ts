@@ -23,7 +23,12 @@ import { malformed, maxAnswer, noUsage } from './turn.js';
  * or if it reports required work that could not be done. `pack` holds the files
  * of the packed skills that the material names.
  */
-export function decodeAnswer(request: Request, text: string, pack?: Files): Result {
+export function decodeAnswer(
+  request: Request,
+  text: string,
+  pack?: Files,
+  calls?: Result['service_calls'],
+): Result {
   if (Buffer.byteLength(text) > maxAnswer) return malformed();
   let answer: unknown;
   try {
@@ -33,11 +38,11 @@ export function decodeAnswer(request: Request, text: string, pack?: Files): Resu
   }
   if (reportsUnmet(request) && isRecord(answer) && Object.hasOwn(answer, 'unmet')) {
     const { unmet, ...rest } = answer;
-    if (!isEmptyList(unmet)) return report(request, unmet, rest, pack);
+    if (!isEmptyList(unmet)) return report(request, unmet, rest, pack, calls);
     answer = rest;
   }
   try {
-    return accepted(outcome(request, answer, pack), request.stage);
+    return accepted(outcome(request, answer, pack, calls), request.stage);
   } catch (error) {
     return rejection(request, error);
   }
@@ -54,7 +59,13 @@ function accepted(found: object, stage: Stage): Result {
  * A report has to reach a person, so a defect of the unfinished outcome beside
  * it only leaves out that outcome. A question must not get lost in this way.
  */
-function report(request: Request, unmet: unknown, rest: Record<string, unknown>, pack?: Files): Result {
+function report(
+  request: Request,
+  unmet: unknown,
+  rest: Record<string, unknown>,
+  pack?: Files,
+  calls?: Result['service_calls'],
+): Result {
   const { stage } = request;
   let alone: Result;
   try {
@@ -74,7 +85,7 @@ function report(request: Request, unmet: unknown, rest: Record<string, unknown>,
   // To pass the work would replace what is missing with an assumption.
   if (rest.verdict === 'pass') return alone;
   try {
-    return accepted({ ...outcome(request, rest, pack), unmet }, stage);
+    return accepted({ ...outcome(request, rest, pack, calls), unmet }, stage);
   } catch {
     return alone;
   }
@@ -85,14 +96,19 @@ function isEmptyList(value: unknown): boolean {
 }
 
 /** Checks everything that depends on the request. The caller checks the form of the result. */
-function outcome({ context, files, input, stage }: Request, answer: unknown, pack?: Files): object {
+function outcome(
+  { context, files, input, stage }: Request,
+  answer: unknown,
+  pack?: Files,
+  calls?: Result['service_calls'],
+): object {
   switch (stage) {
     case 'choose':
       return { choice: selection(answer, input) };
     case 'respond':
       if (input.inspect_pull) return { analysis: answer };
       return {
-        response: locate(input, deliverable(answer), files, undefined, context.knowledge, true, pack),
+        response: locate(input, deliverable(answer), files, undefined, context.knowledge, true, pack, calls),
       };
     case 'plan':
       validateBrief(answer, input.criteria);

@@ -1,4 +1,4 @@
-import type { Backend, WorkspaceBackend } from '@sacty/contracts/backend';
+import { ServiceSetupError, type Backend, type WorkspaceBackend } from '@sacty/contracts/backend';
 import { defaultMemoryMiB } from '@sacty/contracts/config';
 import { digest } from '@sacty/contracts/digest';
 import { maxRequest, Outage } from '@sacty/contracts/job';
@@ -177,6 +177,7 @@ async function submit(
   const { request } = built;
   if (!dispatched) {
     const next = contacted(task, { dispatched: true });
+    if (next.service_work && request.input.services?.some((s) => s.write)) next.service_work.attempt = spec.id;
     countRequest(next.traffic, request);
     return proceed(next, 'dispatch', '試行IDと入力の版を記録しました');
   }
@@ -218,9 +219,22 @@ function undelivered(
   failure: ExecutionFailure,
 ): Transition {
   const attempt = activeAttempt(task);
+  const tooLarge = exceedsTransfer(failure.cause);
+  if (
+    !attempt.confirmed &&
+    !attempt.faults &&
+    task.service_work?.attempt === attempt.spec.id &&
+    (failure.cause instanceof ServiceSetupError || tooLarge)
+  ) {
+    // The first submission was definitely refused. A timeout or a later refusal proves nothing.
+    const unsent = contacted(task, { dispatched: false });
+    delete unsent.service_work?.attempt;
+    const failed = faulted(deps, unsent, failure);
+    return { ...failed, next: record(failed.next, attempt, unstarted, failed.rejected) };
+  }
   const failed = faulted(deps, task, failure);
   // It was too large to leave this side, so no version of the other side is the cause.
-  if (exceedsTransfer(failure.cause)) {
+  if (tooLarge) {
     return { ...failed, next: record(failed.next, attempt, unstarted, failed.rejected) };
   }
   if (asked === true && failure.code === 'invalid') {

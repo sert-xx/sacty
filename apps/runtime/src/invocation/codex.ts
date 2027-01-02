@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { Credential } from '@sacty/contracts/job';
 import { legacyCommands } from '@sacty/domain/job/prohibitions';
 
+import { serverName } from '../api/cli.js';
 import { requestSchema } from '../prompt.js';
 import { ProhibitionError } from './prohibitions.js';
 import { helperCommand, helperServer, type Launch, runtimeBinary, type Start, wireName } from './provider.js';
@@ -71,6 +72,7 @@ export async function codex(start: Start): Promise<Launch> {
   if (runtimeKey) excluded.push(runtimeKey);
   if (credential.mode === 'runtime') settings.push(`shell_environment_policy.set={HOME=${quoted(home)}}`);
   settings.unshift(...isolation, `shell_environment_policy.exclude=${JSON.stringify(excluded)}`);
+  if (request.input.services) settings.push(server(serverName, ['api', '--mcp', request.id], true));
   if (lookup !== undefined) settings.push(server(wireName, [lookup.mode, lookup.index], lookup.required));
   // A helper that is missing without notice could be replaced by a guess.
   if (helpers !== undefined) settings.push(server(helperServer, [helperCommand, helpers], true));

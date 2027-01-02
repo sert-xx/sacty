@@ -18,6 +18,7 @@ import type {
   Verification,
   Version,
 } from '@sacty/contracts/task';
+import { serviceChoices } from '@sacty/domain/services';
 import { allowed, chooseEnvironment } from '@sacty/domain/project';
 import { failureFingerprint } from '@sacty/domain/verification';
 
@@ -209,6 +210,20 @@ async function confirmFixed({ tasks, deps }: World, task: Task): Promise<void> {
 function assertNothingStored({ store }: World): void {
   assert.deepEqual([store.records.size, store.contents.size, store.events.length], [0, 0, 0]);
 }
+
+test('an explicit plan with external references starts with a read-only consultation', async () => {
+  const { intake, config } = createWorld();
+  config.services = { wiki: { url: 'https://example.test/wiki', projects: ['stock'], route: 'disabled' } };
+  const [{ name, binding }] = serviceChoices(config);
+  const services = [{ name, binding, write: false }];
+  const task = await intake.create(
+    { ...question, mode: 'plan', request: '倉庫の案内を参照して提案して', services },
+    'linked',
+    requester,
+  );
+  assert.equal(task.stage, 'respond');
+  assert.deepEqual(task.service_work, { grants: services });
+});
 
 test('an accepted request is fixed with its creator, version, rules and settings', async () => {
   const world = createWorld();

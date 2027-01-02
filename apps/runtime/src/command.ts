@@ -3,6 +3,9 @@ import type { Readable, Writable } from 'node:stream';
 import { PublicationError } from '@sacty/contracts/backend';
 import { canonicalJson } from '@sacty/contracts/json';
 
+import { apiCommand } from './api/cli.js';
+import { serveProxy } from './api/proxy.js';
+import { install } from './api/session.js';
 import { externalCommand } from './operation.js';
 import { checkLogin } from './github/input.js';
 import { serveHelpers } from './helpers.js';
@@ -41,7 +44,7 @@ interface Task {
 const usage =
   'usage: sacty-runtime serve ID STAGE SECONDS | runtime ID local|github|github-stdin SECONDS' +
   ' | start | status | runtime-exchange | sources|discovery|candidates|helpers INDEX' +
-  ' | github [--github-stdin]';
+  ' | api --list | api CONNECTION METHOD /path | github [--github-stdin]';
 
 function parseSeconds(text: string): number {
   return /^[0-9]{1,5}$/.test(text) ? Number(text) : 0;
@@ -80,6 +83,15 @@ async function publishWith(fromInput: boolean, context: CommandContext): Promise
 function select(args: readonly string[], context: CommandContext): Task | undefined {
   const { path, run, fetchSnapshot, stopSignal, exitOnSignal, stdin, stdout } = context;
   const [command = '', first = '', second = '', third = ''] = args;
+  if (command === 'api')
+    return { failure: 'runtime API call unavailable', work: () => apiCommand(args.slice(1), stdin, stdout) };
+  if (command === 'api-setup' && args.length === 1)
+    return { failure: 'runtime API configuration unavailable', work: () => install(stdin) };
+  if (command === 'api-proxy' && args.length === 2)
+    return {
+      failure: 'runtime API proxy unavailable',
+      work: () => serveProxy(parseSeconds(first), stopSignal()),
+    };
   if (args.length === 1 && (command === 'operation-proxy' || command === 'operate')) {
     return {
       failure: 'external operation unavailable',

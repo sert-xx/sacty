@@ -84,7 +84,7 @@ function RuleCard({ rule, api, busy, run, select }: Omit<Props, 'rules'> & { rul
       </div>
       {rule.problem && (
         <p role="alert" className="wrap-anywhere text-destructive">
-          {rule.problem}
+          {say(rule.problem, 'This rule needs attention. Check the connection and the intake conditions.')}
         </p>
       )}
       {sub.kind === 'schedule' ? (

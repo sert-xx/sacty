@@ -193,6 +193,9 @@ export const RepairBase = {
 export type RepairBase = (typeof RepairBase)[keyof typeof RepairBase];
 
 export interface Instructions {
+  services?: import('./services.js').ServiceInstruction[];
+  /** Previous write attempt, including an empty list when no update was sent. Never proof for this attempt. */
+  previous_service_calls?: import('./services.js').ServiceReceipt[];
   inspect_pull?: import('./reviews.js').ReviewAssignment;
   repair_bases?: RepairBase[];
   repeated_sample?: boolean;
@@ -390,6 +393,8 @@ export interface Unmet {
 
 /** A problem excludes every regular outcome. The stage determines which one is set. */
 export interface Result {
+  /** Transport receipts reported by the Runtime, outside model output. */
+  service_calls?: import('./services.js').ServiceReceipt[];
   analysis?: import('./reviews.js').ReviewAnalysis;
   /**
    * Stops the task for a person. A regular outcome is then optional and counts as

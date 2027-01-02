@@ -2,8 +2,9 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Credential } from '@sacty/contracts/job';
-import type { Prohibitions } from '@sacty/domain/job/prohibitions';
+import { coversMcpTool, type Prohibitions } from '@sacty/domain/job/prohibitions';
 
+import { serverName, toolName } from '../api/cli.js';
 import { requestSchema, usesGuide } from '../prompt.js';
 import { ProhibitionError } from './prohibitions.js';
 import {
@@ -35,9 +36,22 @@ export async function claude(start: Start): Promise<Launch> {
   args.push('--restricted', '--strict-mcp-config', '--permission-mode', 'dontAsk');
   // An empty list disables every built-in tool. Leaving it out would allow all.
   args.push('--tools', tools.join(','));
-  args.push('--max-turns', String(turns || (authoring ? authorTurns : defaultTurns)));
+  // Service edits also need separate fetch, update and verification calls.
+  const editing = authoring || request.input.services?.some((service) => service.write);
+  args.push('--max-turns', String(turns || (editing ? authorTurns : defaultTurns)));
   args.push('--json-schema', requestSchema(request));
   const servers: Record<string, object> = {};
+  if (request.input.services) {
+    if (
+      request.context.denials?.some(
+        (d) => d.provider === 'claude' && 'rule' in d && coversMcpTool(d.rule, serverName, toolName),
+      )
+    ) {
+      throw new ProhibitionError('外部サービスへの接続に必要な MCP ツールが禁止されています。');
+    }
+    servers[serverName] = server('api', '--mcp', request.id);
+    tools.push('mcp__' + serverName + '__' + toolName);
+  }
   if (lookup !== undefined) {
     servers[wireName] = server(lookup.mode, lookup.index);
     tools.push(`mcp__${wireName}__lookup`);

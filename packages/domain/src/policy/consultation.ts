@@ -126,6 +126,7 @@ export function validateDeliverable(
   mode: string,
   criteria: readonly string[],
   notes: boolean,
+  confirmedRead = false,
 ): asserts value is Deliverable {
   if (!isDeliverable(value)) {
     throw new Error(
@@ -174,7 +175,8 @@ export function validateDeliverable(
     throw new Error('調査の結論を600文字以内にまとめてください');
   }
   if (epic !== undefined) validateEpic(epic);
-  if (evidence.length === 0 && unknowns.length === 0) {
+  // A recorded read supports research and drafts. Proposals still follow their own checks above.
+  if (!confirmedRead && evidence.length === 0 && unknowns.length === 0) {
     throw new Error('根拠を示すか、確認できなかったことを明記してください');
   }
   validateEvidence(evidence, epic?.acceptance.length ?? 0);

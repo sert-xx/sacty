@@ -377,6 +377,43 @@ test('Claude Code can open the guide directory only if it holds a guide', async 
   assert.equal(option(await start(t, guided), '--add-dir'), '/tmp/guide');
 });
 
+test('an approved API uses the runtime CLI on both providers without enabling a shell', async (t) => {
+  for (const provider of providers) {
+    const request = sample(
+      'respond',
+      {
+        mode: 'ask',
+        services: [
+          { project: 'stock', name: 'confluence-api', url: 'https://sample.invalid/wiki', write: true },
+        ],
+      },
+      provider,
+    );
+    const run = await start(t, request);
+    const args = run.args.join('\n');
+    assert.ok(args.includes(JSON.stringify(['api', '--mcp', request.id])));
+    assert.ok(run.input.includes('confluence-api') && run.input.includes('sacty_api'));
+    if (provider === 'codex')
+      assert.ok(run.args.includes('shell_tool') && args.includes('mcp_servers.sacty_api'));
+    else {
+      assert.equal(option(run, '--tools'), '');
+      assert.match(option(run, '--allowedTools') ?? '', /mcp__sacty_api__request/);
+      assert.equal(option(run, '--max-turns'), '24');
+      const again = await start(t, {
+        ...request,
+        input: {
+          ...request.input,
+          services: request.input.services!.map((s) => ({ ...s, write: false })),
+          previous_service_calls: [{ name: 'confluence-api', method: 'PUT', status: 200 }],
+        },
+      });
+      assert.equal(option(again, '--max-turns'), '12');
+      assert.ok(again.input.includes('更新許可は前回の試行で終了') && again.input.includes('PUT'));
+      assert.ok(!again.input.includes('次回の依頼でそのサービスにチェック'));
+    }
+  }
+});
+
 test('a consultation reads nothing but the frozen text', async (t) => {
   for (const provider of providers) {
     const request: Request = {

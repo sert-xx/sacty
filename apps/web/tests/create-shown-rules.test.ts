@@ -1,3 +1,4 @@
+import { submitRequest } from './request-form';
 // 規約を選んでいない依頼が、書いている間に替わった既定の規約で、知らせずに送られないこと。
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
@@ -199,8 +200,7 @@ function submitted(settings: Catalog, before: ReturnType<typeof screen>, later: 
     });
   const request = drawn(page, {});
   const form = drawn(request.type as (props: object) => ReactElement, request.props as object);
-  const { onSubmit } = form.props as { onSubmit: (event: { preventDefault: () => void }) => void };
-  onSubmit({ preventDefault: () => {} });
+  submitRequest(form);
   return sent;
 }
 

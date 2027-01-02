@@ -4,7 +4,7 @@ import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { blank, type Draft, settle } from '@/features/create/draft';
 import { KindField } from '@/features/create/kind-field';
-import { checkMode, kindsOf, othersNote } from '@/features/create/kinds';
+import { checkMode } from '@/features/create/kinds';
 import { OtherDrafts } from '@/features/create/other-drafts';
 import { outcomeOf } from '@/features/create/outcome';
 import { ContextPreview, ProjectSurvey, RegisteredContext, SurveyResult } from '@/features/create/preview';
@@ -270,15 +270,13 @@ test('種類の選択は、言語を切り替えても値と選んだ状態を�
     );
   const ja = render();
   const en = inEnglish(render);
-  includesAll(en, ['>Kind of task</legend>', '>Other kinds</span>', '>Specify the kind</label>']);
+  includesAll(en, ['Kind of task', '>Research only</option>']);
+  assert.doesNotMatch(en, /radio|Other kinds/);
   assert.deepEqual(valuesOf(en), valuesOf(ja));
   const picked = (html: string) => html.match(/<(?:input|option)[^>]* (?:checked|selected)=""[^>]*>/g);
-  assert.equal(picked(ja)?.length, 2);
+  assert.equal(picked(ja)?.length, 1);
   assert.deepEqual(picked(en), picked(ja));
-  assert.equal(
-    inEnglish(() => othersNote(kindsOf(plan))),
-    'Specify another kind of task, for example: research only, epic draft, direct implementation.',
-  );
+  assert.match(picked(en)?.[0] ?? '', /value="research"/);
 });
 
 test('出したままの案内も、言語を切り替えると今の言語で読める', () => {

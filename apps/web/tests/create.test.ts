@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NewTask } from '@/features/create';
+import { intakeOptions } from '@/features/create/variants';
 import {
   backendLabel,
   blank,
@@ -382,6 +383,24 @@ const settleShop = (change: Partial<Draft>, preview?: ProjectPreview) => {
   return { plan, problem: check(value, plan), field: targetField(value, plan), value };
 };
 const issueUrl = 'https://github.com/example/shop-api/issues/7';
+
+test('チケットと予定は対象の未選択を省略し、選んだ対象や種類が失われたら選び直しを待つ', () => {
+  for (const kind of ['ticket', 'schedule'] as const) {
+    for (const names of [[], ['api'], ['api', 'web']]) {
+      const { value, plan } = settleShop({ mode: 'ask' }, shop(names));
+      assert.equal(JSON.stringify(intakeOptions(kind, value, plan)), '{}');
+    }
+    const chosen = settleShop({ mode: 'ask', target: 'web' }, shop(['api', 'web']));
+    assert.deepEqual(intakeOptions(kind, chosen.value, chosen.plan), { target: 'web' });
+    const missing = settleShop({ mode: 'ask', target: 'web' }, shop(['api']));
+    assert.equal(intakeOptions(kind, missing.value, missing.plan), null);
+  }
+  const changed = draft({ project: 'memo', mode: 'plan' });
+  const plan = settle(catalog, changed);
+  assert.equal(plan.mode, 'ask');
+  assert.equal(intakeOptions('schedule', changed, plan), null);
+  assert.ok(intakeOptions('schedule', { ...changed, mode: 'ask' }, plan));
+});
 
 test('Git で登録したプロジェクトを、選ばれる前に選ばず、使えないものも名前で見分けられる', () => {
   assert.deepEqual(projectNames(registered), ['memo', 'stock', 'warehouse', 'broken', 'shop']);
