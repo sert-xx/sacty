@@ -112,6 +112,20 @@ try {
   await ui.language('ja');
   await ui.choose('プロジェクト', 'shop');
   await ui.fill('何を実現したいですか', 'APIと画面を合わせて修正する。仕様は参照のみ。');
+  // Changing the repository invalidates the preview, not the date the person entered.
+  await ui.toggle('繰り返す');
+  await ui.choose('繰り返し', 'monthly');
+  await ui.choose('日にち', '15');
+  await ui.fill('開始時刻', '18:00');
+  await ui.click('プレビュー');
+  await ui.see('予定を保存');
+  await ui.choose('リポジトリ（作業対象）', 'api');
+  await ui.absent('button', '予定を保存');
+  assert.equal((await ui.field('繰り返し')).value, 'monthly');
+  assert.equal((await ui.field('日にち')).value, '15');
+  await ui.holds('開始時刻', '18:00');
+  await ui.choose('リポジトリ（作業対象）', '');
+  await ui.toggle('今回のみ');
   await ui.unfold('タイトル・受け入れ条件');
   await ui.fill('タイトル（任意）', title);
   await ui.click('リポジトリを追加');

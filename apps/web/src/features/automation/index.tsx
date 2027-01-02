@@ -179,12 +179,7 @@ export function Automation({
         <>
           {mode !== 'schedule' && <ChooseTarget {...common} preview={preview} />}
           {mode === 'ticket' ? (
-            <JiraForm
-              key={project + ':' + chosen}
-              {...common}
-              services={catalog.ticket_sites}
-              initialUrl={shared?.url}
-            />
+            <JiraForm key={project} {...common} services={catalog.ticket_sites} initialUrl={shared?.url} />
           ) : mode === 'schedule' ? (
             <RulesForm {...common} recurring={shared?.recurring} notify={notify} />
           ) : (

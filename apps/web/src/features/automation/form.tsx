@@ -141,6 +141,8 @@ export function RulesForm({ api, where, run, busy, onCancel, notify, recurring }
   const draft =
     !recurring ||
     (checked?.spec.kind === 'schedule' &&
+      checked.spec.project === where.project &&
+      checked.spec.target === where.target &&
       checked.spec.request === recurring.request.trim() &&
       checked.spec.title === recurring.title.trim() &&
       checked.spec.mode === recurring.mode)

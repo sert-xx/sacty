@@ -690,7 +690,8 @@ function RequestForm(props: RequestFormProps) {
                 // 使えなくなった対象を選び直したら、今選べる相談で依頼する。コードを変え得る種類になるときと、
                 // ほかの場合は、種類の選び直しを省かない。
                 onTarget={(name) => {
-                  const asking = lost?.field === 'target' && !needsCode(plan.mode);
+                  const asking =
+                    special?.kind !== 'schedule' && lost?.field === 'target' && !needsCode(plan.mode);
                   edit({ target: name, shown: '', ...(asking && { mode: plan.mode }) });
                 }}
               />

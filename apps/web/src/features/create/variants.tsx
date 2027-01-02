@@ -105,7 +105,8 @@ export function VariantFields({ props, choice, draft, plan, preview, close, read
     title = titleOf(draft);
   const common = { ...props, initialProject: project, onCreated: created, onCancel: close };
   const linked = choice.kind === 'ticket' || choice.kind === 'review';
-  const key = JSON.stringify([project, preview?.preview, choice.kind, target]);
+  // Changing repositories must not discard the schedule or a typed ticket key.
+  const key = JSON.stringify([project, preview?.preview, choice.kind]);
   return (
     <div className="space-y-4" key={key}>
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
