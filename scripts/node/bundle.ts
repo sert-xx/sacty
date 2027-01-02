@@ -50,7 +50,7 @@ async function compile(entry: string): Promise<{ code: string; files: string[] }
     metafile: true,
     platform: 'node',
     format: 'esm',
-    target: 'node24',
+    target: 'node26',
     external: unused,
     // 観点の資料は 1 ファイルの中に持たせる。この名前を使わないプログラムには入らない。
     define: { SACTY_VIEWPOINTS: JSON.stringify(JSON.stringify(readReferences())) },

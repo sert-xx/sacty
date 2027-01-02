@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, readdir, readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Entry } from './archive.js';
 
@@ -185,14 +185,7 @@ function isInside(file: string): boolean {
   return !file.includes('\\') && file.split('/').every((part) => !['', '.', '..'].includes(part));
 }
 
-/** 配下の全ファイルを、/ で区切った位置で返す。 */
-export async function listFiles(directory: string): Promise<string[]> {
-  const found = await readdir(directory, { recursive: true, withFileTypes: true });
-  return found
-    .filter((item) => !item.isDirectory())
-    .map((item) => path.relative(directory, path.join(item.parentPath, item.name)).replaceAll(path.sep, '/'))
-    .sort();
-}
+export { listFiles } from '../node/list-files.js';
 
 /** リンクは展開先の外を指せるため、通常のファイルだけを読む。 */
 export async function readEntries(directory: string, files: readonly string[]): Promise<Entry[]> {

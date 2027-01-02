@@ -28,7 +28,7 @@ test('開発用 Web ツールの名前と依存が、固定した一覧と一致
 // make check と make web-check で、整形や lint の結果が分かれないようにする。
 test('開発用 Web ツールは、製品と同じ版の整形と lint を使う', () => {
   const product = read('package.json') as Manifest;
-  for (const name of ['@eslint/js', 'eslint', 'prettier']) {
+  for (const name of ['oxlint', 'prettier']) {
     assert.ok(tools.devDependencies[name], name);
     assert.equal(tools.devDependencies[name], product.devDependencies[name], name);
   }

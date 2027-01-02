@@ -4,7 +4,7 @@
 
 ## 日本語
 
-macOS か Linux で、Node.js 24.22 以降、Git、起動済みのローカル Docker を用意し、すぐ使える配布物を展開した場所で実行します。`npm install` とビルドは不要です。
+macOS か Linux で、Node.js 26.15.1 以降、Git、起動済みのローカル Docker を用意し、すぐ使える配布物を展開した場所で実行します。`npm install` とビルドは不要です。
 
 ```sh
 bin/sacty-v2 version
@@ -39,7 +39,7 @@ sh demo.sh
 
 ## English
 
-You need macOS or Linux, Node.js 24.22 or later, Git, and a running local Docker. Run this where you extracted the ready-to-use archive. It needs neither `npm install` nor a build.
+You need macOS or Linux, Node.js 26.15.1 or later, Git, and a running local Docker. Run this where you extracted the ready-to-use archive. It needs neither `npm install` nor a build.
 
 ```sh
 bin/sacty-v2 version

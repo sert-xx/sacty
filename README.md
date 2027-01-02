@@ -12,7 +12,7 @@
 
 ## まず試す
 
-macOS または Linux で、Node.js 24.22 以降、Git、起動済みのローカル Docker を用意します。AI の契約、GitHub の認証、DB は不要です。
+macOS または Linux で、Node.js 26.15.1 以降、Git、起動済みのローカル Docker を用意します。AI の契約、GitHub の認証、DB は不要です。
 
 **配布物を受け取っている場合**　`SHA256SUMS` と 2 つの `.tar.gz` を同じ場所に置きます。npm もビルドも使いません。中身の確かめ方と消し方は [START.md](START.md) にあります。
 
@@ -283,7 +283,7 @@ make check
 
 ### どのディレクトリからでも sacty を使う
 
-macOS または Linux で Node.js 24.22 以降、npm、Make を用意し、ソースのルートで実行します。依存の導入と画面を含むビルドも行います。
+macOS または Linux で Node.js 26.15.1 以降、npm、Make を用意し、ソースのルートで実行します。依存の導入と画面を含むビルドも行います。
 
 ```sh
 npm run cli:install

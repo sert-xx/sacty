@@ -12,7 +12,7 @@ The console is available in English and Japanese. The [user guide](docs/user/REA
 
 ## Try the demo
 
-You need macOS or Linux, Node.js 24.22 or later, Git and a running local Docker. You do not need an AI account, a GitHub login or a database.
+You need macOS or Linux, Node.js 26.15.1 or later, Git and a running local Docker. You do not need an AI account, a GitHub login or a database.
 
 **If you were given the archives**, put `SHA256SUMS` and the two `.tar.gz` files in one directory. This needs neither npm nor a build. [START.md](START.md#english) explains how to check the contents and how to remove them.
 
@@ -236,7 +236,7 @@ make check
 
 ### Run sacty from any directory
 
-On macOS or Linux, install Node.js 24.22 or later, npm and Make. Run these commands in the source root. The installer also builds the console and all programs.
+On macOS or Linux, install Node.js 26.15.1 or later, npm and Make. Run these commands in the source root. The installer also builds the console and all programs.
 
 ```sh
 npm run cli:install

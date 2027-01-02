@@ -119,6 +119,24 @@ async function assertUntouched(root: string): Promise<void> {
   }
 }
 
+test('分割マップの各区画から依存を集め、区切りだけの区画を除く', async (t) => {
+  const root = await place(t, {
+    ...exported,
+    [`${chunks}/2-app.js.map`]: JSON.stringify({
+      sources: [],
+      sections: [
+        { map: { sources: [`${project}/node_modules/@example/ui/button.mjs`] } },
+        { map: { sources: [], mappings: 'A' } },
+        { map: { sources: [`${project}/node_modules/next/dist/compiled/react-dom/cjs/react-dom.js`] } },
+      ],
+    }),
+  });
+  await writeWebNotices(root, confirmed);
+  const notices = await readFile(path.join(root, out, noticesFile), 'utf8');
+  assert.match(notices, /@example\/ui terms/);
+  assert.match(notices, /react-dom terms/);
+});
+
 test('由来を確かめられないファイルがあれば、何も変えずに失敗する', async (t) => {
   const extra = `${chunks}/extra.js`;
   const cases: [string, RegExp, Record<string, string>][] = [
@@ -137,6 +155,21 @@ test('由来を確かめられないファイルがあれば、何も変えず�
         [extra]: 'extra()\n//# sourceMappingURL=../../../../../../outside.js.map',
         'outside.js.map': sourceMap({ [`${project}/apps/web/src/app/page.tsx`]: 'extra()' }),
       },
+    ],
+    [
+      '外部マップ',
+      /extra\.js\.map/,
+      {
+        [`${extra}.map`]: JSON.stringify({
+          sources: [`${project}/apps/web/src/app/page.tsx`],
+          sections: [{ url: 'other.map' }],
+        }),
+      },
+    ],
+    [
+      '区画の参照元が不明',
+      /webpack:/,
+      { [`${extra}.map`]: JSON.stringify({ sections: [{ map: { sources: ['webpack://extra/index.ts'] } }] }) },
     ],
     ['参照元が空', /extra\.js\.map/, { [`${extra}.map`]: '{}' }],
     ['知らない参照元', /webpack:/, { [`${extra}.map`]: sourceMap({ 'webpack://extra/index.ts': '' }) }],

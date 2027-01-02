@@ -24,7 +24,7 @@
 
 | 対象 | 内容 |
 |---|---|
-| ホスト | Docker と Docker Compose v2、Node.js 24.22 以上、Git、[GitHub CLI](https://cli.github.com/)（`gh`）、展開した配布物。すぐ使える配布物でも、ソースでもよい |
+| ホスト | Docker と Docker Compose v2、Node.js 26.15.1 以上、Git、[GitHub CLI](https://cli.github.com/)（`gh`）、展開した配布物。すぐ使える配布物でも、ソースでもよい |
 | 実行する人 | Docker を操作できる、専用の一般ユーザー。Manager と 2 つのコンテナを、同じ利用者 ID で動かす |
 | ログイン | [OIDC のアプリと HTTPS の入口](oidc.md#用意するもの)、[秘密値の 3 ファイル](oidc.md#秘密値を作る) |
 | 共有 DB | 専用のユーザーが所有する、[空の PostgreSQL のデータベース](configuration.md#履歴と成果を保存する)。Sacty のコンテナから、証明書を検証できる TLS で接続できるもの |

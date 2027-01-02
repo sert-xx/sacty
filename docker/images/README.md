@@ -13,7 +13,7 @@ Sacty のワーカーに言語ごとの道具を加えたイメージです。CI
 
 ## 構築と検査
 
-Docker（BuildKit）、Node.js 24.22 以降、npm、Make を使います。リポジトリのルートで実行します。`base` の構築では、先に手元でワーカーのプログラムを 1 ファイルにまとめます。このファイルは CPU の種類によりません。すぐ使える配布物では、同梱の `bin/sacty-runtime` をそのまま使うので、npm と Make は不要です。
+Docker（BuildKit）、Node.js 26.15.1 以降、npm、Make を使います。リポジトリのルートで実行します。`base` の構築では、先に手元でワーカーのプログラムを 1 ファイルにまとめます。このファイルは CPU の種類によりません。すぐ使える配布物では、同梱の `bin/sacty-runtime` をそのまま使うので、npm と Make は不要です。
 
 ```sh
 sh scripts/images.sh build
@@ -70,7 +70,7 @@ sh scripts/images.sh record > ../images-arm64.jsonl
 
 - 構築引数になるのは `SACTY_` で始まる変数だけです。`CODEX_VERSION` のような一般的な名前の環境変数がほかの用途で設定されていても、版は変わりません。
 - 規約にある[コマンドの禁止](../../docs/git-project.md#codex-cli-のコマンドの禁止)は、Codex CLI が拒否します。既定と違う版では、同じように拒否するかを確かめていません。禁止に頼るなら、既定の版を使ってください。
-- `SACTY_PARENT_IMAGE` は Debian 系で、`/usr/local` に Node.js 24.22 以降と npm があるものを使います。apt、npm、pip のミラーや独自の証明書をこの親に設定すると、6 種すべてに引き継がれます。
+- `SACTY_PARENT_IMAGE` は Debian 系で、`/usr/local` に Node.js 26.15.1 以降と npm があるものを使います。apt、npm、pip のミラーや独自の証明書をこの親に設定すると、6 種すべてに引き継がれます。
 - Maven はこの親の設定を使いません。構築時の取得元は既定で Maven Central です。ミラー、プロキシ、独自の証明書が必要なら、`SACTY_JAVA_IMAGE` に指定するイメージの `/usr/share/maven/conf/settings.xml` と、JDK の証明書ストアに設定します。
 - 外部から取得する親と言語のイメージは、既定で `名前:タグ@sha256:ダイジェスト` に固定しています。変えるときも同じ形で指定してください。ダイジェストは `docker buildx imagetools inspect 名前:タグ` で確認できます。複数の CPU に対応した索引のダイジェストを使います。
 - 認証情報を構築引数や親イメージに入れないでください。イメージの履歴に残ります。
@@ -195,7 +195,7 @@ USER 1000:1000
 environments:
   java:
     image: shop-java:dev
-    tools: { java: "21", maven: "3.9", node: "26" }
+    tools: { java: "21", maven: "3.9", node: "26.15.1" }
     requires: [pom.xml]
     selectable_checks:
       - [mvn, --batch-mode, --offline, test]
@@ -217,13 +217,13 @@ environments:
 environments:
   python:
     image: shop-python:dev
-    tools: { python: "3.13", node: "26" }
+    tools: { python: "3.13", node: "26.15.1" }
     requires: [requirements.txt]
     checks:
       - [python3, -m, unittest]
   browser:
     image: shop-browser:dev
-    tools: { node: "26", playwright: "1.61.0", sacty-npm: "" }
+    tools: { node: "26.15.1", playwright: "1.66.1", sacty-npm: "" }
     requires: [package.json, package-lock.json]
     checks:
       - [sacty-playwright, sacty-npm, playwright, test, --workers=1]

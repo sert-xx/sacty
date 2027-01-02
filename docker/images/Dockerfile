@@ -24,7 +24,7 @@ USER 1000:1000
 FROM nodejs AS nodejs-playwright
 USER root
 # Use the project's Playwright version. A release only accepts its own browser build.
-ARG PLAYWRIGHT_VERSION=1.61.0
+ARG PLAYWRIGHT_VERSION=1.66.1
 ARG PLAYWRIGHT_DOWNLOAD_HOST
 COPY --chmod=0755 sacty-playwright /usr/local/bin/sacty-playwright
 RUN npm install --global --no-fund --no-audit "@playwright/test@${PLAYWRIGHT_VERSION}" \

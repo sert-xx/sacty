@@ -185,12 +185,10 @@ import(copy).then(async ({ codex, record, string }) => {
   console.log(answer.summary);
 });`;
 
-// Sol may name the goals only in a list for programs, and a review runs none. The
-// arguments are the same for both models, so Terra covers that setting.
-for (const [model, names] of Object.entries({
-  'gpt-6.1-terra': ['spawn_agent', 'create_goal'],
-  'gpt-6.1-sol': ['spawn_agent'],
-})) {
+// Both models now defer goals to functions.exec. Review must never run it.
+// Check the actual --disable goals flag in review.test.mjs and exercise the
+// positive control for create_goal above in the implementation container.
+for (const model of ['gpt-6.1-terra', 'gpt-6.1-sol']) {
   test(`the viewpoint review offers Codex no other worker or goal: ${model}`, cli, async (t) => {
     const { backend, spec, until, finished } = lab(t, single);
     await backend.ensure(spec);
@@ -198,7 +196,7 @@ for (const [model, names] of Object.entries({
     const programs = [inspectReview(model, false), inspectReview(model, true)];
     await backend.submit(spec, verification(spec, programs, { timeout_seconds: 60 }));
     const answers = outcomes(await finished(spec)).map(([, output]) => output);
-    assertTools(answers, names);
+    assertTools(answers, ['spawn_agent']);
   });
 }
 

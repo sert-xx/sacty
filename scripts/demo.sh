@@ -64,8 +64,8 @@ export DEMO_API_KEY=synthetic-offline-demo-value
 # directory. It is built again only if they differ, so a restart works offline.
 if [ "${1:-}" = start ]; then
   shift
-  if ! node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 24 || (a === 24 && b >= 22) ? 0 : 1)' 2>/dev/null; then
-    echo 'Node.js 24.22 以降が必要です。node --version で確認してください。' >&2
+  if ! node -e 'const [a, b, c] = process.versions.node.split(".").map(Number); process.exit(a > 26 || (a === 26 && (b > 15 || (b === 15 && c >= 1))) ? 0 : 1)' 2>/dev/null; then
+    echo 'Node.js 26.15.1 以降が必要です。node --version で確認してください。' >&2
     exit 1
   fi
   if ! arch=$(docker version --format '{{.Server.Arch}}' 2>/dev/null); then

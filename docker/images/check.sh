@@ -8,8 +8,8 @@ gh --version
 rg --version
 node --version
 node -e '
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  if (major < 24 || (major === 24 && minor < 22)) throw new Error("Node.js 24.22 or later is required");
+  const [major, minor, patch] = process.versions.node.split(".").map(Number);
+  if (major < 26 || (major === 26 && (minor < 15 || (minor === 15 && patch < 1)))) throw new Error("Node.js 26.15.1 or later is required");
 '
 npm --version
 codex --version

@@ -1,4 +1,4 @@
-# Node.js 24.22 or later and npm bundle the programs. A bundle runs on every
+# Node.js 26.15.1 or later and npm bundle the programs. A bundle runs on every
 # platform. Only an image has an architecture, by default that of the Docker server.
 ARCH ?= $(shell $(DOCKER) version --format '{{.Server.Arch}}')
 DEMO_PORT ?= 4780
@@ -9,7 +9,7 @@ WORKER_IMAGE ?= sacty-v2-worker:dev
 MODULES = node_modules/.package-lock.json
 WEB_BIN = .tools/web/node_modules/.bin
 WEB_JS = docker/*.mjs docker/review/*.mjs examples/manager/*.mjs examples/stock/src/*.mjs examples/stock/test/*.mjs .tools/web/*.mjs .tools/web/smoke/*.mjs
-WEB_SOURCES = $(WEB_JS) .tools/web/package.json
+WEB_SOURCES = $(WEB_JS) .tools/web/package.json .tools/web/.oxlintrc.json
 
 .PHONY: build worker image images demo-image contract-image service-image service-test-image demo-setup demo fmt \
 	check quality ci test images-script-test oidc-script-test web-tools web-check local-test ui-test review-cycle-test learning-test \
@@ -148,7 +148,7 @@ web-tools: .tools/web/node_modules/.installed
 
 web-check: web-tools
 	$(WEB_BIN)/prettier --check $(WEB_SOURCES)
-	$(WEB_BIN)/eslint --max-warnings=0 --config .tools/web/eslint.config.mjs $(WEB_JS)
+	$(WEB_BIN)/oxlint --max-warnings=0 --config .tools/web/.oxlintrc.json $(WEB_JS)
 	node --test .tools/web/review.test.mjs .tools/web/smoke.test.mjs
 
 # Run all three with one build and a single setup of the demo.

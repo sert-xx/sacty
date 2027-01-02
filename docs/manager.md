@@ -73,7 +73,7 @@
 
 ## まずデモで交換する
 
-必要なのは Node.js 24.22 以上と npm、Git、手元の Docker です。ローカルの `socket` は設定ファイルから解決した絶対パスで 103 バイト以内です。深い場所に展開した場合は、同じユーザーだけが使える短い専用ディレクトリを選び、統括と Manager の両方に同じパスを指定してください。
+必要なのは Node.js 26.15.1 以上と npm、Git、手元の Docker です。ローカルの `socket` は設定ファイルから解決した絶対パスで 103 バイト以内です。深い場所に展開した場合は、同じユーザーだけが使える短い専用ディレクトリを選び、統括と Manager の両方に同じパスを指定してください。
 
 端末 A で次を実行します。
 
@@ -229,7 +229,7 @@ node examples/manager/local.mjs .local/agent-manager/api.sock sacty-v2-demo:dev
 
 | 確かめる範囲 | コマンド | 必要なもの |
 |---|---|---|
-| 公開仕様と実装の一致、契約外の要求の拒否 | `make test` | Node.js 24.22 以上と npm |
+| 公開仕様と実装の一致、契約外の要求の拒否 | `make test` | Node.js 26.15.1 以上と npm |
 | 標準版と独立実装の動作 | `make manager-test` | 上記と Git、手元の Docker |
 | 標準版と使い捨ての Kubernetes | `make demo-setup` の後に `sh scripts/test-kubernetes.sh` | 上記と kind、kubectl。[詳細](cloud.md#手元の-kind-で確かめる) |
 

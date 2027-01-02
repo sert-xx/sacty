@@ -1,12 +1,16 @@
 // 短い知らせが、出ている間に言語を替えても読めること。サーバーの原文と、送信の成否の判定は変えないこと。
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
-import { afterEach, test } from 'node:test';
-import ts from 'typescript';
+import { after, afterEach, test } from 'node:test';
+import * as ts from 'typescript/ast';
+import { API } from 'typescript/sync';
 import { ApiError } from '@/lib/api';
 import { read, setLanguage, type Text, text } from '@/lib/locale';
 import { failureText, NoticeError } from '../src/features/resources/model';
 import { publishFailure } from '../src/features/resources/pages';
+
+const api = new API();
+after(() => api.close());
 
 afterEach(() => setLanguage('ja'));
 
@@ -60,12 +64,13 @@ test('反映の失敗は、短い知らせと画面に残す案内が、どち�
 
 /** notify の引数の中で、呼んだ時の言語の文字列にしているところ。 */
 function fixedNotices(code: string): string[] {
-  const source = ts.createSourceFile('sample.tsx', code, ts.ScriptTarget.Latest, true);
+  using parsed = api.createSourceFile('sample.tsx', code);
+  const source = parsed.sourceFile;
   const found: string[] = [];
   const visit = (node: ts.Node, inside: boolean): void => {
     const callee = ts.isCallExpression(node) ? node.expression.getText() : '';
     if (inside && (callee === 'say' || callee === 'read')) found.push(node.getText());
-    ts.forEachChild(node, (child) => visit(child, inside || callee === 'notify'));
+    node.forEachChild((child) => visit(child, inside || callee === 'notify'));
   };
   visit(source, false);
   return found;

@@ -10,7 +10,7 @@
 
 ## 手元で HTTP を経由する
 
-[デモ用クライアント](../examples/sacty-v2.http-demo.yaml) は、同じ端末で別プロセスとして動く HTTP サーバーに処理を依頼します。サーバー側の実行先は Docker です。必要なのは Node.js 24.22 以上と npm、Git、手元の Docker、`openssl` です。ローカルの 4780、4781 番ポートを使います。
+[デモ用クライアント](../examples/sacty-v2.http-demo.yaml) は、同じ端末で別プロセスとして動く HTTP サーバーに処理を依頼します。サーバー側の実行先は Docker です。必要なのは Node.js 26.15.1 以上と npm、Git、手元の Docker、`openssl` です。ローカルの 4780、4781 番ポートを使います。
 
 ```sh
 make demo-setup

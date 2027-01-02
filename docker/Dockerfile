@@ -3,7 +3,7 @@
 # installs them. Files that change often are copied last to keep the cache.
 
 # Multi-platform index pins the same Node release for amd64 and arm64.
-ARG BASE_IMAGE=node:26-bookworm-slim@sha256:add5c17c14752c54d2f3d519ec46a3815684d41c33f198bcb09fb998f7dcbf68
+ARG BASE_IMAGE=node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 # A mirror must keep the same layout. The checksums below still apply.
 ARG GH_RELEASES=https://github.com/cli/cli/releases/download
 FROM ${BASE_IMAGE} AS base
@@ -81,7 +81,7 @@ USER root
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates ripgrep tini \
   && rm -rf /var/lib/apt/lists/*
 # Declared here, so that another version does not repeat the step above.
-ARG CODEX_VERSION=0.163.0
+ARG CODEX_VERSION=0.180.0
 ARG CLAUDE_VERSION=2.1.358
 RUN --mount=type=cache,target=/root/.npm \
   npm install --global --no-fund --no-audit --cache=/root/.npm \

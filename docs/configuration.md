@@ -286,7 +286,7 @@ contexts:
 
 **イメージは運用者が事前に用意します。** 依頼の実行中に構築することはありません。プロジェクトの環境名と実行先を分けるには[作業環境の準備](environments.md)を参照してください。以下は基本のイメージを作る手順です。
 
-`make image` は Docker サーバーと同じ CPU 向けに `sacty-v2-worker:dev` を作ります。Node.js 24.22 以降、npm、Docker が必要です。次の例は Linux amd64 用のローカルタグを作ります。arm64 用なら `ARCH=arm64` に変更します。レジストリへの送信はありません。
+`make image` は Docker サーバーと同じ CPU 向けに `sacty-v2-worker:dev` を作ります。Node.js 26.15.1 以降、npm、Docker が必要です。次の例は Linux amd64 用のローカルタグを作ります。arm64 用なら `ARCH=arm64` に変更します。レジストリへの送信はありません。
 
 ```sh
 image=registry.example.com/team/sacty-v2-worker:v1-amd64
