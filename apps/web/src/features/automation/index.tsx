@@ -20,7 +20,16 @@ export function Automation({
   notify,
   onCancel,
   mode,
-}: NewTaskProps & { mode: 'jira' | 'rules' }) {
+  shared,
+}: Pick<NewTaskProps, 'api' | 'catalog' | 'initialProject' | 'onCreated' | 'notify' | 'onCancel'> & {
+  mode: 'ticket' | 'schedule' | 'rules';
+  shared?: {
+    url: string;
+    preview?: import('@/lib/types').ProjectPreview;
+    target?: string;
+    recurring: import('./form').Recurring;
+  };
+}) {
   const names = projectNames(catalog);
   const [project, setProject] = useState(
     initialProject && names.includes(initialProject) ? initialProject : names.length === 1 ? names[0] : '',
@@ -31,10 +40,12 @@ export function Automation({
   const [busy, setBusy] = useState(false);
   const stamp = useRef(0);
   const running = useRef(false);
+  const panel = useRef<HTMLDivElement>(null);
   const registered = registration(catalog, project);
-  const lookup = useProject(api, registered ? project : '', { project: '' });
-  const targets = Object.keys(lookup.preview?.definition.targets ?? {});
-  const chosen = target && targets.includes(target) ? target : undefined;
+  const lookup = useProject(api, registered && !shared ? project : '', { project: '' });
+  const preview = shared?.preview ?? lookup.preview;
+  const targets = Object.keys(preview?.definition.targets ?? {});
+  const chosen = shared?.target ?? (target && targets.includes(target) ? target : undefined);
   const sites = inbox?.sites.filter((s) => s.projects.includes(project)) ?? [];
   const where = { project, target: chosen, sites };
   const active = useRef(false);
@@ -69,6 +80,8 @@ export function Automation({
   function run(action: () => Promise<void>) {
     if (running.current) return;
     running.current = true;
+    // Disabled controls lose focus. Keep keyboard navigation inside the open management dialog.
+    if (mode === 'rules') panel.current?.focus({ preventScroll: true });
     setBusy(true);
     setProblem(undefined);
     const id = ++stamp.current;
@@ -90,47 +103,57 @@ export function Automation({
       });
   }
   return (
-    <div className="@container min-w-0 space-y-4">
-      <div className={card}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">
-            {mode === 'jira'
-              ? say('Jira から依頼', 'Import from Jira')
-              : say('自動受付と定期実行', 'Intake and schedules')}
-          </h2>
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => run(async () => {})}>
-            <RefreshCw />
-            {say('状態を更新', 'Refresh status')}
-          </Button>
-        </div>
-        <fieldset disabled={busy} className={columns}>
-          <PickOne
-            label={say('プロジェクト', 'Project')}
-            value={project}
-            onChange={(v) => {
-              setProject(v);
-              setTarget('');
-              setProblem(undefined);
-            }}
-          >
-            <option value="">{say('選択してください', 'Select a project')}</option>
-            {names.map((n) => (
-              <option key={n} value={n}>
-                {projectLabel(catalog, n)}
-              </option>
-            ))}
-          </PickOne>
-          {targets.length > 0 && (
-            <PickOne label={say('リポジトリ', 'Repository')} value={chosen ?? ''} onChange={setTarget}>
-              <option value="">{say('自動選択（複数なら確認）', 'Automatic (ask if ambiguous)')}</option>
-              {targets.map((t) => (
-                <option key={t} value={t}>
-                  {t}
+    <div ref={panel} tabIndex={-1} className="@container min-w-0 space-y-4 outline-none">
+      <div className={mode === 'schedule' ? 'space-y-2' : card}>
+        {mode !== 'schedule' && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">
+              {mode === 'ticket'
+                ? say('チケットから取り込む', 'Import from a ticket')
+                : say('自動受付と定期実行', 'Intake and schedules')}
+            </h2>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => run(async () => {})}
+            >
+              <RefreshCw />
+              {say('状態を更新', 'Refresh status')}
+            </Button>
+          </div>
+        )}
+        {!shared && (
+          <fieldset disabled={busy} className={columns}>
+            <PickOne
+              label={say('プロジェクト', 'Project')}
+              value={project}
+              onChange={(v) => {
+                setProject(v);
+                setTarget('');
+                setProblem(undefined);
+              }}
+            >
+              <option value="">{say('選択してください', 'Select a project')}</option>
+              {names.map((n) => (
+                <option key={n} value={n}>
+                  {projectLabel(catalog, n)}
                 </option>
               ))}
             </PickOne>
-          )}
-        </fieldset>
+            {targets.length > 0 && (
+              <PickOne label={say('リポジトリ', 'Repository')} value={chosen ?? ''} onChange={setTarget}>
+                <option value="">{say('自動選択（複数なら確認）', 'Automatic (ask if ambiguous)')}</option>
+                {targets.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </PickOne>
+            )}
+          </fieldset>
+        )}
         {lookup.loading && <p role="status">{say('対象を確認中…', 'Reading repositories…')}</p>}
         {lookup.error && (
           <p role="alert">
@@ -148,15 +171,22 @@ export function Automation({
         )}
         {inbox?.errors?.map((e) => (
           <p key={e} role="alert">
-            {e}
+            {say(e, 'A scheduled rule could not be loaded. Check the current registration and refresh.')}
           </p>
         ))}
       </div>
-      {inbox && project && (!registered || lookup.preview) && (
+      {inbox && project && (!registered || preview) && (
         <>
-          <ChooseTarget {...common} preview={lookup.preview} />
-          {mode === 'jira' ? (
-            <JiraForm key={project + ':' + chosen} {...common} />
+          {mode !== 'schedule' && <ChooseTarget {...common} preview={preview} />}
+          {mode === 'ticket' ? (
+            <JiraForm
+              key={project + ':' + chosen}
+              {...common}
+              services={catalog.services}
+              initialUrl={shared?.url}
+            />
+          ) : mode === 'schedule' ? (
+            <RulesForm {...common} recurring={shared?.recurring} notify={notify} />
           ) : (
             <div className="grid min-w-0 items-start gap-5 @3xl:grid-cols-2">
               <RulesForm key={project + ':' + chosen} {...common} notify={notify} />

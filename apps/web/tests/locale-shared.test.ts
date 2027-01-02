@@ -57,20 +57,30 @@ async function rejected(work: Promise<unknown>): Promise<ApiError> {
   return error;
 }
 
-test('英語では、サーバーの原文を変えずに、起きたことと次の行動を添える', async () => {
+test('英語のエラーには日本語を混ぜず、日本語への切り替えで原文を確認できる', async () => {
   const original = '現在の状態ではこの操作はできません';
   for (const status of [400, 401, 403, 404, 409, 413, 415, 503, 504]) {
     refuse(status, original);
     const error = await rejected(createApi(token).post('/api/tasks', {}));
     assert.equal(error.status, status);
-    assert.ok(error.message.endsWith(` Message from Sacty: “${original}”.`), error.message);
-    // 後に続く案内を含めても、日本語は原文だけにする。
+    assert.ok(error.message.length > 0);
     const { message } = describeSettingsFailure(error, 'send');
-    for (const shown of [error.message, message]) assert.doesNotMatch(shown.replace(original, ''), japanese);
+    for (const shown of [error.message, message]) assert.doesNotMatch(shown, japanese);
     setLanguage('ja');
     assert.equal(read(error.text), original, '切り替えた後は原文だけに戻る');
     setLanguage('en');
   }
+});
+
+test('Git の認証エラーは英語で解決手順を表示する', async () => {
+  const original =
+    'プロジェクト stock の定義を読み取れません。https://github.com/example/project-context.git: 認証できません。運用設定の認証情報または SSH エージェントと、読取の権限を確認してください';
+  refuse(503, original);
+  const error = await rejected(createApi(token).get('/api/projects/stock'));
+  assert.match(error.message, /Git authentication failed.*SSH agent.*read access/);
+  assert.doesNotMatch(error.message, japanese);
+  setLanguage('ja');
+  assert.equal(read(error.text), original);
 });
 
 test('英語でも、中継の応答と資格情報を含む説明は表示しない', async () => {

@@ -1,3 +1,4 @@
+import { checkCommands } from '@sacty/domain/services';
 import { interpretation } from '../operations/interpretation.js';
 import { acceptReviewAnalysis } from '../reviews/round.js';
 import type { Material } from '@sacty/contracts/config';
@@ -68,7 +69,22 @@ export async function acceptResponse(
   }
   if (content.inspect === true) return beginInspection(next, pinned);
 
-  const artifact = addResponse(next, content, input, sources.internal);
+  const { actions, ...output } = content;
+  const artifact = addResponse(next, output, input, sources.internal);
+  if (next.service_work && !next.service_work.closed) {
+    next.service_work.closed = true;
+    if (actions?.length) {
+      checkInput(() => checkCommands(actions, input.services, next.input.request));
+      next.service_work.effects = actions.map((command) => ({ command, status: 'ready' }));
+      if (next.workspace) next.workspace.retire = true;
+      return finish(
+        next,
+        'queued',
+        { kind: 'service_planned', detail: 'サービスごとの更新内容を保存しました' },
+        [artifact],
+      );
+    }
+  }
   if (proposal === undefined) {
     return finish(next, 'delivered', { kind: 'delivered', detail: reason }, [artifact]);
   }

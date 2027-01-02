@@ -164,7 +164,24 @@ function schemaFor(request: Request): ObjectSchema {
     case 'choose':
       return choice(request);
     case 'respond':
-      return request.input.inspect_pull ? analysis : deliverable(request.input.mode);
+      if (request.input.inspect_pull) return analysis;
+      if (request.input.mode === 'ask' && request.input.services?.some((s) => s.write)) {
+        return object({
+          ...deliverable(request.input.mode).properties,
+          actions: list(
+            object({
+              service: text,
+              action: oneOf('create_child', 'append_page', 'replace_text', 'comment'),
+              target: text,
+              instruction: text,
+              title: text,
+              before: text,
+              text,
+            }),
+          ),
+        });
+      }
+      return deliverable(request.input.mode);
     case 'plan':
       return brief;
     case 'replan':

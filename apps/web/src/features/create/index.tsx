@@ -6,10 +6,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { counted } from '@/features/contexts/model';
-import { type Api, ApiError } from '@/lib/api';
-import { read, say, text, type Text } from '@/lib/locale';
+import type { Api } from '@/lib/api';
+import { read, say, type Text } from '@/lib/locale';
 import { projectNames, registration } from '@/lib/projects';
-import type { Catalog, NewTaskInput, Task } from '@/lib/types';
+import type { Catalog, Task } from '@/lib/types';
 import {
   callsAgent,
   changeProject,
@@ -25,7 +25,6 @@ import {
   isRefused,
   keepLost,
   lostChoice,
-  messageOf,
   needsReread,
   optionalLenses,
   type Problem,
@@ -44,6 +43,11 @@ import {
   toInput,
 } from './draft';
 import { Field, type FieldMark, hintId, named, Section, SelectField } from './fields';
+import { failedNotice, replyProblem, sentNotice } from './notices';
+export { failedNotice, replyProblem, sentNotice } from './notices';
+import { IntakeTools } from './entry';
+import { LinkHints, useServiceSelection } from './linked-services';
+import { useVariant, VariantFields } from './variants';
 import { KindField } from './kind-field';
 import { checkMode, lostMode } from './kinds';
 import { OtherDrafts } from './other-drafts';
@@ -99,52 +103,6 @@ export interface NewTaskProps {
 }
 
 const noRefs: string[] = [];
-
-/** 送った後の失敗。check が返すものと同じく、出したまま言語を切り替えても追従するよう、文は読むたびに作る。 */
-export const replyProblem = (error: unknown, outdated: boolean): Problem => ({
-  outdated,
-  get message() {
-    return messageOf(error);
-  },
-});
-
-/** 別の画面へ移った後に、依頼できなかったと知らせる文。サーバーの原文は変えない。 */
-export function failedNotice(error: unknown, uncertain: boolean): Text {
-  const reason = error instanceof ApiError ? error.text : messageOf(error);
-  const { ja, en } = typeof reason === 'string' ? { ja: reason, en: reason } : reason;
-  return uncertain
-    ? text(
-        `依頼を登録できたか確認できませんでした。入力は「新しい依頼」に残っています。${ja}`,
-        `Sacty could not confirm whether the task was registered. Your input is kept in “New task”. ${en}`,
-      )
-    : text(
-        `依頼は登録されませんでした。入力は「新しい依頼」に残っています。${ja}`,
-        `The task was not registered. Your input is kept in “New task”. ${en}`,
-      );
-}
-
-/**
- * 送信が済んだ知らせ。同じ Issue の依頼が前からあると、その依頼が返る。応答からは見分けられないので、
- * 新しく登録したとも、今回の選択で動くとも言わない。opened は、その依頼をそのまま開いたとき。
- */
-export function sentNotice({ issue, issue_url }: NewTaskInput, opened: boolean): Text {
-  if (issue === undefined && issue_url === undefined)
-    return opened
-      ? text('依頼を開きました', 'Task opened')
-      : text(
-          '依頼の送信が終わりました。一覧で確認できます',
-          'Your task has been sent. You can check it in the task list',
-        );
-  return opened
-    ? text(
-        'この Issue の依頼を開きました。前からある依頼なら、今回の選択は反映されていないことがあります',
-        'Opened the task for this Issue. If it already existed, the choices you just made may not have been applied',
-      )
-    : text(
-        'Issue の送信が終わりました。依頼は一覧で確認できます。前からある依頼なら、今回の選択は反映されていないことがあります',
-        'The Issue has been sent. You can check its task in the task list. If it already existed, the choices you just made may not have been applied',
-      );
-}
 
 /** 今開いている依頼。wanted は開いたときの指定で、変わったら対応する依頼を開き直す。 */
 interface Opened {
@@ -239,7 +197,12 @@ function RequestForm(props: RequestFormProps) {
   /** 渡せなくなった参照。元のプロジェクトもなければ、MissingOrigin が理由と外す操作を示す。 */
   const stranded = missing ? noRefs : lostRefs(catalog, draft, plan);
   /** 今の設定から作る欄が、送った内容と食い違うとき。元の選択は、書き直すときに変更点を示すため替えない。 */
-  const record = sent ? recordOf(sent, toInput(catalog, draft, plan)) : null;
+  const canSwitch = !child && !plan.issue && !plan.preparing && !draft.refs.length && !locked;
+  const variant = useVariant(props, draft, plan, canSwitch);
+  const special = variant.choice;
+  const services = useServiceSelection(catalog, draft, plan, !special && !plan.issue && !plan.preparing);
+  const inputForDraft = () => services.authorize(toInput(catalog, draft, plan));
+  const record = sent ? recordOf(sent, inputForDraft()) : null;
   // 本人が選んだ規約は、既定が替わっても変わらない。選んでいないときだけ、使うことになる既定を比べる。
   const standard = draft.context ? '' : plan.context;
   const current = entry && !look.preview ? null : shownOf(catalog, project, look.preview, plan.run, standard);
@@ -327,6 +290,7 @@ function RequestForm(props: RequestFormProps) {
   const edit = (change: Partial<Draft>) => replace(edited(draft, plan, change, fixed));
   /** 続けて替えても、前に消えた分の知らせを残す。known は、本人が消すと決めたものを除いた、替える前の入力。 */
   const chooseProject = (name: string, known = draft) => {
+    if (project || !variant.linked) variant.set(variant.linked ? { kind: variant.linked, url: '' } : undefined);
     const next = changeProject(draft, name);
     replace(next);
     setDropped((last) => droppedFrom(known, next, last));
@@ -465,7 +429,7 @@ function RequestForm(props: RequestFormProps) {
       if (found.reread) catchUp();
       return;
     }
-    const { input, key } = store.begin(unfinished.id, before?.input ?? toInput(catalog, draft, plan));
+    const { input, key } = store.begin(unfinished.id, before?.input ?? inputForDraft());
     let task: Task;
     try {
       task = await api.post<Task>('/api/tasks', input, { key });
@@ -514,431 +478,504 @@ function RequestForm(props: RequestFormProps) {
   );
 
   return (
-    <form
-      ref={form}
-      noValidate
-      aria-labelledby={fieldId('heading')}
-      aria-busy={busy}
-      className="mx-auto w-full max-w-3xl min-w-0 space-y-5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
-    >
-      <fieldset disabled={busy} className="min-w-0 space-y-5">
-        <div className="min-w-0 space-y-2">
-          <h1 id={fieldId('heading')} className="text-xl">
-            {child ? say('この成果から依頼', 'New task from this result') : say('新しい依頼', 'New task')}
-          </h1>
-          {initialRefs.length && !orchestrated && !record && !stranded.length ? (
-            <p className="text-sm text-muted-foreground">
-              {say(
-                '今の設定では、成果を引き継いだ依頼を作れません。必要な内容は本文に書いてください。',
-                'With the current settings, a task cannot continue from a result. Write what is needed in the request.',
-              )}
-            </p>
-          ) : null}
-          {resumed || unconfirmed ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-              <p className={`min-w-0 wrap-anywhere ${unconfirmed ? '' : 'text-muted-foreground'}`}>
-                {unconfirmed
-                  ? say(
-                      'この依頼は、登録できたか確認できていません。入力を止めています。続け方は下のボタンで選べます。',
-                      'Sacty could not confirm whether this task was registered, so the form is locked. Use the buttons below to choose how to continue.',
-                    )
-                  : say('前に書いた内容の続きです。', 'This is what you wrote earlier.')}
-              </p>
-              <Button variant="outline" size="sm" onClick={() => onSwitch(store.fresh(seed))}>
-                {say('白紙から書く', 'Start with a blank form')}
-              </Button>
-            </div>
-          ) : null}
-          {store.sending(unfinished.id).map((other) => (
-            <p key={other.key} role="status" className="text-sm wrap-anywhere">
-              {say(
-                `「${sentName(other)}」を登録しています。終わると一覧に出るので、もう一度書く必要はありません。`,
-                `Sending “${sentName(other)}”. It appears in the task list when this is done, so you do not need to write it again.`,
-              )}
-            </p>
-          ))}
-        </div>
-        <div data-other-drafts="" className="min-w-0 empty:hidden">
-          <OtherDrafts
-            catalog={catalog}
-            entries={store.others(unfinished.id)}
-            sentOf={(other) => store.sent(other)}
-            rows={sources.rows}
-            onResume={onSwitch}
-            onDiscard={discard}
-          />
-        </div>
-      </fieldset>
-
-      {record ? <SentRecord id={fieldId('record')} input={record} rows={sources.rows} /> : null}
-      <Entries open={!record} disabled={locked} className="min-w-0 space-y-5">
-        {manual ? (
-          <Field id={fieldId('request')} label={say('何を実現したいですか', 'What do you want to achieve?')}>
-            <Textarea
-              id={fieldId('request')}
-              name="request"
-              className="max-h-[50dvh] min-h-36 px-3.5 py-3 md:text-base"
-              value={draft.request}
-              placeholder={
-                !child
-                  ? say(
-                      '例: 通知が遅れる条件を調べて。企画メモや前提条件も、そのまま貼り付けられます。',
-                      'Example: Find out when notifications are delayed. You can also paste planning notes and assumptions as they are.',
-                    )
-                  : plan.mode === 'plan'
-                    ? say(
-                        '例: @1 の提案に沿って実装して。今の一覧の並び順は変えないで',
-                        'Example: Follow the plan in @1, but keep the current sort order of the list',
-                      )
-                    : say(
-                        '例: この調査から改善エピックを作って',
-                        'Example: Draft an improvement epic from this research',
-                      )
-              }
-              onChange={(event) => edit({ request: event.target.value })}
-              {...describe('request', false)}
-            />
-          </Field>
-        ) : null}
-        {plan.issue ? (
-          <Field
-            id={fieldId('issue')}
-            label={entry ? say('Issue の URL', 'Issue URL') : say('Issue 番号', 'Issue number')}
-            hint={say(
-              `${plan.github || 'GitHub'} の Issue を読み込みます。「受け入れ条件」の見出しに箇条書きがあれば、条件として扱います。`,
-              `Reads the Issue from ${plan.github || 'GitHub'}. If it has a bulleted list under the heading “Acceptance criteria”, that list is used as the acceptance criteria.`,
-            )}
-          >
-            <Input
-              id={fieldId('issue')}
-              name="issue"
-              inputMode={entry ? 'url' : 'numeric'}
-              autoComplete="off"
-              className={entry ? undefined : 'max-w-48'}
-              value={draft.issue}
-              placeholder={
-                entry
-                  ? say(
-                      '例: https://github.com/所有者/リポジトリ/issues/42',
-                      'Example: https://github.com/owner/repository/issues/42',
-                    )
-                  : say('例: 42', 'Example: 42')
-              }
-              // 別の Issue にしたら、前の Issue で決まっていた対象に縛らない。
-              onChange={(event) => edit({ issue: event.target.value, shown: '' })}
-              {...describe('issue', true)}
-            />
-          </Field>
-        ) : null}
-        {/* 前からある依頼かはサーバーだけが分かる。一覧から推測せず、どの Issue でも送る前に伝える。 */}
-        {plan.issue ? (
-          <p id={fieldId('existing')} className="text-sm wrap-anywhere">
-            {say(
-              '同じ Issue の依頼がすでにあれば、その依頼を上書きしません。種類や実行先などをここで選んでも反映されず、前の依頼がそのまま開くことがあります。',
-              'If a task for the same Issue already exists, it is not overwritten. The choices you make here, such as the kind of task or the backend, may not be applied, and the earlier task may open as it is.',
-            )}
-          </p>
-        ) : null}
-        {/* 先に触れる操作を入力欄にするため、入力欄より後に置く。 */}
-        {(plan.github || plan.issue) && !plan.preparing ? (
-          <Button
-            variant="link"
-            size="sm"
-            className="-mt-2 px-0"
-            onClick={() => edit({ source: plan.issue ? 'manual' : 'issue' })}
-          >
-            {plan.issue
-              ? say('文章で依頼する', 'Write the request instead')
-              : say('GitHub Issue から依頼する', 'Start from a GitHub Issue')}
-          </Button>
-        ) : null}
-        {leftover(draft, plan) ? (
-          <p role="status" className="text-sm wrap-anywhere text-muted-foreground">
-            {say(
-              'ほかに書いた依頼の内容は、今回は送りません。登録した後も「新しい依頼」に残します。',
-              'The other request you wrote is not sent this time. It stays in “New task” after you submit.',
-            )}
-          </p>
-        ) : null}
-
-        {/* 選び直す欄と送信ボタンの間を空けないよう、変更点は選択欄より前に置く。 */}
-        {unconfirmed ? null : (
-          // 続けて替わったときも、見える所へ動かして読み上げ直す。言語を切り替えただけでは繰り返さない。
-          <ProjectUpdate key={confirmed.round} look={update} lost={lost} />
-        )}
-        <PlaceFields
-          catalog={catalog}
-          plan={plan}
-          target={target}
-          preview={look.preview}
-          child={child}
-          checking={sources.loading}
-          dropped={dropped ? droppedNote(dropped, draft) : ''}
-          mark={mark}
-          onProject={chooseProject}
-          // 使えなくなった対象を選び直したら、今選べる相談で依頼する。コードを変え得る種類になるときと、
-          // ほかの場合は、種類の選び直しを省かない。
-          onTarget={(name) => {
-            const asking = lost?.field === 'target' && !needsCode(plan.mode);
-            edit({ target: name, shown: '', ...(asking && { mode: plan.mode }) });
+    <div className="@container mx-auto w-full max-w-6xl min-w-0">
+      <div className={special ? 'mx-auto max-w-3xl space-y-4' : ''}>
+        <form
+          ref={form}
+          noValidate
+          aria-labelledby={fieldId('heading')}
+          aria-busy={busy}
+          className={
+            special
+              ? 'min-w-0'
+              : 'grid min-w-0 items-start gap-6 @4xl:grid-cols-[minmax(0,1fr)_minmax(18rem,32%)]'
+          }
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!special) void submit();
           }}
-        />
-        {missing ? <MissingOrigin project={missing} onRelease={release} /> : null}
-        {stranded.length ? <LostSources refs={stranded} rows={sources.rows} onRelease={dropRefs} /> : null}
-        {entry ? (
-          <ProjectBrief
-            entry={entry}
-            look={{ ...look, reload: reread }}
-            unfit={unfit}
-            onChooseBackend={() => reveal('backend')}
-            orchestrated={orchestrated}
-          />
-        ) : unconfirmed ? null : (
-          <ProjectReread look={confirmed} />
-        )}
-
-        {orchestrated && !plan.preparing ? (
-          <SourcePicker sources={sources} project={plan.project} refs={draft.refs} onChange={cite} />
-        ) : null}
-        <KindField
-          id={fieldId('mode')}
-          plan={plan}
-          lost={lostKind}
-          invalid={problem?.field === 'mode'}
-          describedBy={problem?.field === 'mode' ? errorId : undefined}
-          onChange={(mode) => edit({ mode })}
-        />
-        {manual && plan.mode === 'quick' ? criteria : null}
-        {/* 使える作業環境は、作業対象と種類で決まる。登録自体が使えなければ、選んでも依頼できない。 */}
-        {entry?.fault ? null : (
-          <RunFields
-            catalog={catalog}
-            draft={draft}
-            plan={plan}
-            preview={look.preview}
-            pending={lostKind !== ''}
-            mark={mark}
-            noteId={fieldId('run')}
-            onChange={edit}
-          />
-        )}
-        <StartSummary
-          id={fieldId('outcome')}
-          outcome={outcome}
-          waiting={waitingFor}
-          limited={
-            limited
-              ? {
-                  id: fieldId('limited'),
-                  onShow: () => form.current?.querySelector<HTMLElement>('[data-stops]')?.focus(),
-                }
-              : null
-          }
-          simulated={simulated ? <p id={fieldId('simulated')}>{simulated}</p> : null}
-          recipients={recipients ? <p id={fieldId('recipients')}>{recipients}</p> : null}
-          drafting={drafting ? <p id={fieldId('drafting')}>{drafting}</p> : null}
-        />
-      </Entries>
-
-      {problem ? (
-        <p id={errorId} role="alert" className="text-sm wrap-anywhere text-destructive">
-          {problem.message}
-        </p>
-      ) : note ? (
-        <p role="status" className="text-sm wrap-anywhere">
-          {note}
-        </p>
-      ) : null}
-      {unconfirmed ? (
-        <p id={fieldId('unconfirmed')} className="text-sm wrap-anywhere">
-          {say(
-            '同じ内容で送り直しても、依頼は 2 件になりません。すでに一覧にあれば、送り直す必要はありません。内容を変えるときは、一覧にないことを確かめてから「別の依頼として書き直す」を選んでください。',
-            'Sending the same content again does not create a second task. If the task is already in the list, you do not need to send it again. To change the content, first make sure the task is not in the list, then select “Rewrite as a separate task”.',
-          )}
-        </p>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-2">
-        {/* 失敗後もキーボードの位置を保つため、disabled ではなく aria-disabled にする。 */}
-        <Button
-          type="submit"
-          size="lg"
-          aria-disabled={held}
-          aria-describedby={told || undefined}
-          className={held ? 'opacity-60' : undefined}
         >
-          {busy
-            ? say('登録しています…', 'Submitting…')
-            : unconfirmed
-              ? say('同じ内容で送り直す', 'Send the same content again')
-              : say('依頼する', 'Submit task')}
-        </Button>
-        {unconfirmed ? (
-          <Button variant="outline" size="lg" disabled={busy} onClick={separate}>
-            {say('別の依頼として書き直す', 'Rewrite as a separate task')}
-          </Button>
-        ) : null}
-        {demo && trying ? (
-          <Button variant="ghost" size="lg" disabled={locked} onClick={() => leaveDemo(demo)}>
-            {say('デモをやめる', 'Leave the demo')}
-          </Button>
-        ) : null}
-        {/* デモは入力を置き換えるため、何か書いてあるときは出さない。 */}
-        {demo && !written({ draft, origin }) ? (
-          <Button variant="outline" size="lg" disabled={locked} onClick={() => restart(demo)}>
-            <Play aria-hidden="true" />
-            {say('在庫表示のデモを試す', 'Try the inventory demo')}
-          </Button>
-        ) : null}
-        {onCancel ? (
-          <Button variant="ghost" size="lg" className="ml-auto" disabled={busy} onClick={onCancel}>
-            {say('戻る', 'Back')}
-          </Button>
-        ) : null}
-      </div>
-
-      <Entries open={!record} disabled={locked} className="min-w-0 border-b border-border">
-        {manual ? (
-          <Section
-            title={
-              plan.mode === 'quick'
-                ? say('タイトル', 'Title')
-                : say('タイトル・受け入れ条件', 'Title and acceptance criteria')
-            }
-            note={titleOf(draft)}
-          >
-            <Field
-              id={fieldId('title')}
-              label={say('タイトル（任意）', 'Title (optional)')}
-              hint={say(
-                '空欄なら、依頼の最初の文から付けます。',
-                'If empty, it is taken from the first sentence of your request.',
-              )}
-            >
-              <Input
-                id={fieldId('title')}
-                name="title"
-                autoComplete="off"
-                value={draft.title}
-                placeholder={titleFrom(draft.request)}
-                onChange={(event) => edit({ title: event.target.value })}
-                {...describe('title', true)}
-              />
-            </Field>
-            {plan.mode === 'quick' ? null : criteria}
-          </Section>
-        ) : null}
-
-        <Section
-          title={say('実行の設定・変更範囲', 'Run settings and editable paths')}
-          note={
-            lost?.field === 'context'
-              ? say('規約を選び直してください', 'Choose the rules again')
-              : pathsNote(draft, plan.notes || plan.preparing, Boolean(dropped?.paths))
-          }
-        >
-          {/* 登録したプロジェクトの規約は Git の定義で決まり、ここでは選ばない。 */}
-          {plan.contexts.length || plan.context ? (
-            <SelectField
-              {...mark('context')}
-              label={say('規約', 'Rules')}
-              value={plan.context}
-              options={keepLost(
-                plan.context,
-                named(plan.contexts, equipped ? say('作業環境に合わせる', 'Match the environment') : undefined),
-              )}
-              onChange={(context) => edit({ context })}
-            />
-          ) : null}
-          {plan.notes || plan.preparing ? (
-            <p className="text-xs wrap-anywhere text-muted-foreground">{scopeNote(catalog, plan)}</p>
-          ) : (
-            <Field
-              id={fieldId('paths')}
-              label={say('変更可能なパス（任意）', 'Editable paths (optional)')}
-              hint={say(
-                `1 行に 1 件。${scopeNote(catalog, plan)}`,
-                `One per line. ${scopeNote(catalog, plan)}`,
-              )}
-            >
-              <Textarea
-                id={fieldId('paths')}
-                name="paths"
-                value={draft.paths}
-                placeholder={
-                  (plan.registered?.scope ?? catalog.projects[plan.project]?.allowed_paths)?.join('\n') ||
-                  say('例: src/stock.mjs', 'Example: src/stock.mjs')
-                }
-                onChange={(event) => edit({ paths: event.target.value })}
-                {...describe('paths', true)}
-              />
-            </Field>
-          )}
-          {orchestrated ? (
-            <p className="text-xs text-muted-foreground">
-              {say(
-                `要件・設計を先に承認する場合は、独立した作業の分担を選べます。検証後は受け入れ条件・委任範囲・既存の動作を別々に観測し、${catalog.orchestrator} が指摘をまとめて判断します。`,
-                `If you approve the requirements and design first, you can choose to divide independent work. After verification, the acceptance criteria, the delegated scope, and existing behavior are observed separately, and ${catalog.orchestrator} weighs the findings and decides.`,
-              )}
-            </p>
-          ) : (
-            <fieldset className="min-w-0 space-y-1 text-sm">
-              <legend className="font-medium">{say('レビュー観点', 'Review perspectives')}</legend>
-              <div className="flex flex-wrap gap-x-4 gap-y-1">
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" className="accent-primary" disabled checked readOnly />
-                  {say('受け入れ条件（必須）', 'Acceptance criteria (required)')}
-                </label>
-                {optionalLenses.map(([lens, label]) => (
-                  <label key={lens} className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      className="accent-primary"
-                      name="lens"
-                      value={lens}
-                      checked={draft.lenses.includes(lens)}
-                      onChange={(event) => {
-                        const rest = draft.lenses.filter((value) => value !== lens);
-                        edit({ lenses: event.target.checked ? [...rest, lens] : rest });
-                      }}
-                    />
-                    {read(label)}
-                  </label>
+          <div className="min-w-0 space-y-5">
+            <fieldset disabled={busy} className="min-w-0 space-y-5">
+              <div className="min-w-0 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h1 id={fieldId('heading')} className="text-xl">
+                    {child
+                      ? say('この成果から依頼', 'New task from this result')
+                      : say('新しい依頼', 'New task')}
+                  </h1>
+                  {!child && !locked && <IntakeTools {...props} initialProject={project} />}
+                </div>
+                {initialRefs.length && !orchestrated && !record && !stranded.length ? (
+                  <p className="text-sm text-muted-foreground">
+                    {say(
+                      '今の設定では、成果を引き継いだ依頼を作れません。必要な内容は本文に書いてください。',
+                      'With the current settings, a task cannot continue from a result. Write what is needed in the request.',
+                    )}
+                  </p>
+                ) : null}
+                {resumed || unconfirmed ? (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                    <p className={`min-w-0 wrap-anywhere ${unconfirmed ? '' : 'text-muted-foreground'}`}>
+                      {unconfirmed
+                        ? say(
+                            'この依頼は、登録できたか確認できていません。入力を止めています。続け方は下のボタンで選べます。',
+                            'Sacty could not confirm whether this task was registered, so the form is locked. Use the buttons below to choose how to continue.',
+                          )
+                        : say('前に書いた内容の続きです。', 'This is what you wrote earlier.')}
+                    </p>
+                    <Button variant="outline" size="sm" onClick={() => onSwitch(store.fresh(seed))}>
+                      {say('白紙から書く', 'Start with a blank form')}
+                    </Button>
+                  </div>
+                ) : null}
+                {store.sending(unfinished.id).map((other) => (
+                  <p key={other.key} role="status" className="text-sm wrap-anywhere">
+                    {say(
+                      `「${sentName(other)}」を登録しています。終わると一覧に出るので、もう一度書く必要はありません。`,
+                      `Sending “${sentName(other)}”. It appears in the task list when this is done, so you do not need to write it again.`,
+                    )}
+                  </p>
                 ))}
               </div>
-              <p className="text-xs text-muted-foreground">
-                {say(
-                  '追加した観点ごとに、独立したレビューを 1 回行います。',
-                  'Each perspective you add gets one independent review.',
-                )}
-              </p>
+              <div data-other-drafts="" className="min-w-0 empty:hidden">
+                <OtherDrafts
+                  catalog={catalog}
+                  entries={store.others(unfinished.id)}
+                  sentOf={(other) => store.sent(other)}
+                  rows={sources.rows}
+                  onResume={onSwitch}
+                  onDiscard={discard}
+                />
+              </div>
             </fieldset>
+
+            {record ? <SentRecord id={fieldId('record')} input={record} rows={sources.rows} /> : null}
+            <Entries open={!record} disabled={locked} className="min-w-0 space-y-5">
+              {manual ? (
+                <Field
+                  id={fieldId('request')}
+                  label={say('何を実現したいですか', 'What do you want to achieve?')}
+                >
+                  <Textarea
+                    id={fieldId('request')}
+                    name="request"
+                    className="max-h-[50dvh] min-h-36 px-3.5 py-3 md:text-base"
+                    value={draft.request}
+                    placeholder={
+                      !child
+                        ? say(
+                            '例: 通知が遅れる条件を調べて。企画メモや前提条件も、そのまま貼り付けられます。',
+                            'Example: Find out when notifications are delayed. You can also paste planning notes and assumptions as they are.',
+                          )
+                        : plan.mode === 'plan'
+                          ? say(
+                              '例: @1 の提案に沿って実装して。今の一覧の並び順は変えないで',
+                              'Example: Follow the plan in @1, but keep the current sort order of the list',
+                            )
+                          : say(
+                              '例: この調査から改善エピックを作って',
+                              'Example: Draft an improvement epic from this research',
+                            )
+                    }
+                    onChange={(event) => edit({ request: event.target.value })}
+                    {...describe('request', false)}
+                  />
+                </Field>
+              ) : null}
+              {!special && (
+                <>
+                  {services.fields}
+                  <LinkHints links={variant.hints} choose={variant.set} />
+                </>
+              )}
+              {plan.issue ? (
+                <Field
+                  id={fieldId('issue')}
+                  label={entry ? say('Issue の URL', 'Issue URL') : say('Issue 番号', 'Issue number')}
+                  hint={say(
+                    `${plan.github || 'GitHub'} の Issue を読み込みます。「受け入れ条件」の見出しに箇条書きがあれば、条件として扱います。`,
+                    `Reads the Issue from ${plan.github || 'GitHub'}. If it has a bulleted list under the heading “Acceptance criteria”, that list is used as the acceptance criteria.`,
+                  )}
+                >
+                  <Input
+                    id={fieldId('issue')}
+                    name="issue"
+                    inputMode={entry ? 'url' : 'numeric'}
+                    autoComplete="off"
+                    className={entry ? undefined : 'max-w-48'}
+                    value={draft.issue}
+                    placeholder={
+                      entry
+                        ? say(
+                            '例: https://github.com/所有者/リポジトリ/issues/42',
+                            'Example: https://github.com/owner/repository/issues/42',
+                          )
+                        : say('例: 42', 'Example: 42')
+                    }
+                    // 別の Issue にしたら、前の Issue で決まっていた対象に縛らない。
+                    onChange={(event) => edit({ issue: event.target.value, shown: '' })}
+                    {...describe('issue', true)}
+                  />
+                </Field>
+              ) : null}
+              {/* 前からある依頼かはサーバーだけが分かる。一覧から推測せず、どの Issue でも送る前に伝える。 */}
+              {plan.issue ? (
+                <p id={fieldId('existing')} className="text-sm wrap-anywhere">
+                  {say(
+                    '同じ Issue の依頼がすでにあれば、その依頼を上書きしません。種類や実行先などをここで選んでも反映されず、前の依頼がそのまま開くことがあります。',
+                    'If a task for the same Issue already exists, it is not overwritten. The choices you make here, such as the kind of task or the backend, may not be applied, and the earlier task may open as it is.',
+                  )}
+                </p>
+              ) : null}
+              {/* 先に触れる操作を入力欄にするため、入力欄より後に置く。 */}
+              {!special && (plan.github || plan.issue) && !plan.preparing ? (
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="-mt-2 px-0"
+                  onClick={() => edit({ source: plan.issue ? 'manual' : 'issue' })}
+                >
+                  {plan.issue
+                    ? say('文章で依頼する', 'Write the request instead')
+                    : say('GitHub Issue から依頼する', 'Start from a GitHub Issue')}
+                </Button>
+              ) : null}
+              {leftover(draft, plan) ? (
+                <p role="status" className="text-sm wrap-anywhere text-muted-foreground">
+                  {say(
+                    'ほかに書いた依頼の内容は、今回は送りません。登録した後も「新しい依頼」に残します。',
+                    'The other request you wrote is not sent this time. It stays in “New task” after you submit.',
+                  )}
+                </p>
+              ) : null}
+
+              {/* 選び直す欄と送信ボタンの間を空けないよう、変更点は選択欄より前に置く。 */}
+              {unconfirmed ? null : (
+                // 続けて替わったときも、見える所へ動かして読み上げ直す。言語を切り替えただけでは繰り返さない。
+                <ProjectUpdate key={confirmed.round} look={update} lost={lost} />
+              )}
+              <PlaceFields
+                kind={
+                  <KindField
+                    id={fieldId('mode')}
+                    plan={plan}
+                    lost={lostKind}
+                    invalid={problem?.field === 'mode'}
+                    describedBy={problem?.field === 'mode' ? errorId : undefined}
+                    extra={canSwitch || !!variant.linked}
+                    linked={variant.linked}
+                    onChange={(mode) => {
+                      if (!variant.select(mode)) edit({ mode });
+                    }}
+                  />
+                }
+                hideTarget={special?.kind === 'bundle' || special?.kind === 'review'}
+                add={variant.add}
+                catalog={catalog}
+                plan={plan}
+                target={target}
+                preview={look.preview}
+                child={child}
+                checking={sources.loading}
+                dropped={dropped ? droppedNote(dropped, draft) : ''}
+                mark={mark}
+                onProject={chooseProject}
+                // 使えなくなった対象を選び直したら、今選べる相談で依頼する。コードを変え得る種類になるときと、
+                // ほかの場合は、種類の選び直しを省かない。
+                onTarget={(name) => {
+                  const asking = lost?.field === 'target' && !needsCode(plan.mode);
+                  edit({ target: name, shown: '', ...(asking && { mode: plan.mode }) });
+                }}
+              />
+              {missing ? <MissingOrigin project={missing} onRelease={release} /> : null}
+              {stranded.length ? (
+                <LostSources refs={stranded} rows={sources.rows} onRelease={dropRefs} />
+              ) : null}
+              {entry ? (
+                <ProjectBrief
+                  entry={entry}
+                  look={{ ...look, reload: reread }}
+                  unfit={unfit}
+                  onChooseBackend={() => reveal('backend')}
+                  orchestrated={orchestrated}
+                />
+              ) : unconfirmed ? null : (
+                <ProjectReread look={confirmed} />
+              )}
+
+              {variant.timing}
+              {!special && (
+                <>
+                  {orchestrated && !plan.preparing ? (
+                    <SourcePicker sources={sources} project={plan.project} refs={draft.refs} onChange={cite} />
+                  ) : null}
+                  {manual && plan.mode === 'quick' ? criteria : null}
+                  {/* 使える作業環境は、作業対象と種類で決まる。登録自体が使えなければ、選んでも依頼できない。 */}
+                  {entry?.fault ? null : (
+                    <RunFields
+                      catalog={catalog}
+                      draft={draft}
+                      plan={plan}
+                      preview={look.preview}
+                      pending={lostKind !== ''}
+                      mark={mark}
+                      noteId={fieldId('run')}
+                      onChange={edit}
+                    />
+                  )}
+                </>
+              )}
+            </Entries>
+
+            <Entries open={!record && !special} disabled={locked} className="min-w-0 border-b border-border">
+              {manual ? (
+                <Section
+                  title={
+                    plan.mode === 'quick'
+                      ? say('タイトル', 'Title')
+                      : say('タイトル・受け入れ条件', 'Title and acceptance criteria')
+                  }
+                  note={titleOf(draft)}
+                >
+                  <Field
+                    id={fieldId('title')}
+                    label={say('タイトル（任意）', 'Title (optional)')}
+                    hint={say(
+                      '空欄なら、依頼の最初の文から付けます。',
+                      'If empty, it is taken from the first sentence of your request.',
+                    )}
+                  >
+                    <Input
+                      id={fieldId('title')}
+                      name="title"
+                      autoComplete="off"
+                      value={draft.title}
+                      placeholder={titleFrom(draft.request)}
+                      onChange={(event) => edit({ title: event.target.value })}
+                      {...describe('title', true)}
+                    />
+                  </Field>
+                  {plan.mode === 'quick' ? null : criteria}
+                </Section>
+              ) : null}
+
+              <Section
+                title={say('実行の設定・変更範囲', 'Run settings and editable paths')}
+                note={
+                  lost?.field === 'context'
+                    ? say('規約を選び直してください', 'Choose the rules again')
+                    : pathsNote(draft, plan.notes || plan.preparing, Boolean(dropped?.paths))
+                }
+              >
+                {/* 登録したプロジェクトの規約は Git の定義で決まり、ここでは選ばない。 */}
+                {plan.contexts.length || plan.context ? (
+                  <SelectField
+                    {...mark('context')}
+                    label={say('規約', 'Rules')}
+                    value={plan.context}
+                    options={keepLost(
+                      plan.context,
+                      named(
+                        plan.contexts,
+                        equipped ? say('作業環境に合わせる', 'Match the environment') : undefined,
+                      ),
+                    )}
+                    onChange={(context) => edit({ context })}
+                  />
+                ) : null}
+                {plan.notes || plan.preparing ? (
+                  <p className="text-xs wrap-anywhere text-muted-foreground">{scopeNote(catalog, plan)}</p>
+                ) : (
+                  <Field
+                    id={fieldId('paths')}
+                    label={say('変更可能なパス（任意）', 'Editable paths (optional)')}
+                    hint={say(
+                      `1 行に 1 件。${scopeNote(catalog, plan)}`,
+                      `One per line. ${scopeNote(catalog, plan)}`,
+                    )}
+                  >
+                    <Textarea
+                      id={fieldId('paths')}
+                      name="paths"
+                      value={draft.paths}
+                      placeholder={
+                        (plan.registered?.scope ?? catalog.projects[plan.project]?.allowed_paths)?.join('\n') ||
+                        say('例: src/stock.mjs', 'Example: src/stock.mjs')
+                      }
+                      onChange={(event) => edit({ paths: event.target.value })}
+                      {...describe('paths', true)}
+                    />
+                  </Field>
+                )}
+                {orchestrated ? (
+                  <p className="text-xs text-muted-foreground">
+                    {say(
+                      `要件・設計を先に承認する場合は、独立した作業の分担を選べます。検証後は受け入れ条件・委任範囲・既存の動作を別々に観測し、${catalog.orchestrator} が指摘をまとめて判断します。`,
+                      `If you approve the requirements and design first, you can choose to divide independent work. After verification, the acceptance criteria, the delegated scope, and existing behavior are observed separately, and ${catalog.orchestrator} weighs the findings and decides.`,
+                    )}
+                  </p>
+                ) : (
+                  <fieldset className="min-w-0 space-y-1 text-sm">
+                    <legend className="font-medium">{say('レビュー観点', 'Review perspectives')}</legend>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1">
+                      <label className="flex items-center gap-2">
+                        <input type="checkbox" className="accent-primary" disabled checked readOnly />
+                        {say('受け入れ条件（必須）', 'Acceptance criteria (required)')}
+                      </label>
+                      {optionalLenses.map(([lens, label]) => (
+                        <label key={lens} className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            className="accent-primary"
+                            name="lens"
+                            value={lens}
+                            checked={draft.lenses.includes(lens)}
+                            onChange={(event) => {
+                              const rest = draft.lenses.filter((value) => value !== lens);
+                              edit({ lenses: event.target.checked ? [...rest, lens] : rest });
+                            }}
+                          />
+                          {read(label)}
+                        </label>
+                      ))}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {say(
+                        '追加した観点ごとに、独立したレビューを 1 回行います。',
+                        'Each perspective you add gets one independent review.',
+                      )}
+                    </p>
+                  </fieldset>
+                )}
+                {surveyed !== null ? (
+                  <ProjectSurvey
+                    // 前の対象や実行先の結果を、選び直した後の結果として残さない。
+                    key={surveyPath(plan.project, surveyed, plan.backend)}
+                    api={api}
+                    project={plan.project}
+                    target={surveyed}
+                    backend={plan.backend}
+                    environments={entry !== undefined || equipped}
+                  />
+                ) : null}
+                {plan.project && !entry ? (
+                  <ContextPreview
+                    api={api}
+                    project={plan.project}
+                    context={plan.context}
+                    orchestrated={orchestrated}
+                  />
+                ) : null}
+              </Section>
+            </Entries>
+          </div>
+          {!special && (
+            <aside className="min-w-0 space-y-4 rounded-xl border bg-card p-4 @4xl:sticky @4xl:top-4">
+              {!record && (
+                <>
+                  {' '}
+                  <StartSummary
+                    id={fieldId('outcome')}
+                    outcome={outcome}
+                    waiting={waitingFor}
+                    limited={
+                      limited
+                        ? {
+                            id: fieldId('limited'),
+                            onShow: () => form.current?.querySelector<HTMLElement>('[data-stops]')?.focus(),
+                          }
+                        : null
+                    }
+                    simulated={simulated ? <p id={fieldId('simulated')}>{simulated}</p> : null}
+                    recipients={recipients ? <p id={fieldId('recipients')}>{recipients}</p> : null}
+                    drafting={drafting ? <p id={fieldId('drafting')}>{drafting}</p> : null}
+                  />
+                </>
+              )}
+              {services.summary.length > 0 && !record && (
+                <div className="space-y-1 text-sm wrap-anywhere">
+                  <h3 className="font-medium">{say('外部サービス', 'External services')}</h3>
+                  {services.summary.map((line) => (
+                    <p key={line}>{line}</p>
+                  ))}
+                </div>
+              )}
+              {problem ? (
+                <p id={errorId} role="alert" className="text-sm wrap-anywhere text-destructive">
+                  {problem.message}
+                </p>
+              ) : note ? (
+                <p role="status" className="text-sm wrap-anywhere">
+                  {note}
+                </p>
+              ) : null}
+              {unconfirmed ? (
+                <p id={fieldId('unconfirmed')} className="text-sm wrap-anywhere">
+                  {say(
+                    '同じ内容で送り直しても、依頼は 2 件になりません。すでに一覧にあれば、送り直す必要はありません。内容を変えるときは、一覧にないことを確かめてから「別の依頼として書き直す」を選んでください。',
+                    'Sending the same content again does not create a second task. If the task is already in the list, you do not need to send it again. To change the content, first make sure the task is not in the list, then select “Rewrite as a separate task”.',
+                  )}
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                {/* 失敗後もキーボードの位置を保つため、disabled ではなく aria-disabled にする。 */}
+                <Button
+                  type="submit"
+                  size="lg"
+                  aria-disabled={held}
+                  aria-describedby={told || undefined}
+                  className={held ? 'opacity-60' : undefined}
+                >
+                  {busy
+                    ? say('登録しています…', 'Submitting…')
+                    : unconfirmed
+                      ? say('同じ内容で送り直す', 'Send the same content again')
+                      : say('依頼する', 'Submit task')}
+                </Button>
+                {unconfirmed ? (
+                  <Button variant="outline" size="lg" disabled={busy} onClick={separate}>
+                    {say('別の依頼として書き直す', 'Rewrite as a separate task')}
+                  </Button>
+                ) : null}
+                {demo && trying ? (
+                  <Button variant="ghost" size="lg" disabled={locked} onClick={() => leaveDemo(demo)}>
+                    {say('デモをやめる', 'Leave the demo')}
+                  </Button>
+                ) : null}
+                {/* デモは入力を置き換えるため、何か書いてあるときは出さない。 */}
+                {demo && !written({ draft, origin }) ? (
+                  <Button variant="outline" size="lg" disabled={locked} onClick={() => restart(demo)}>
+                    <Play aria-hidden="true" />
+                    {say('在庫表示のデモを試す', 'Try the inventory demo')}
+                  </Button>
+                ) : null}
+                {onCancel ? (
+                  <Button variant="ghost" size="lg" className="ml-auto" disabled={busy} onClick={onCancel}>
+                    {say('戻る', 'Back')}
+                  </Button>
+                ) : null}
+              </div>
+            </aside>
           )}
-          {surveyed !== null ? (
-            <ProjectSurvey
-              // 前の対象や実行先の結果を、選び直した後の結果として残さない。
-              key={surveyPath(plan.project, surveyed, plan.backend)}
-              api={api}
-              project={plan.project}
-              target={surveyed}
-              backend={plan.backend}
-              environments={entry !== undefined || equipped}
-            />
-          ) : null}
-          {plan.project && !entry ? (
-            <ContextPreview
-              api={api}
-              project={plan.project}
-              context={plan.context}
-              orchestrated={orchestrated}
-            />
-          ) : null}
-        </Section>
-      </Entries>
-    </form>
+        </form>
+        {special && (
+          <VariantFields
+            props={props}
+            plan={plan}
+            draft={draft}
+            preview={look.preview}
+            choice={special}
+            close={() => variant.set(undefined)}
+            ready={!held && !entry?.fault && !look.error}
+            created={(id) => {
+              if (special.kind === 'bundle') store.complete(unfinished.id);
+              if (mounted.current) onCreated(id);
+            }}
+          />
+        )}
+      </div>
+    </div>
   );
 }
 

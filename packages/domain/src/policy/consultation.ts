@@ -5,6 +5,7 @@ import { criteriaProblem, isBrief, validateBrief } from './brief.js';
 import { flag, integer, list, shape, text } from './shape.js';
 import { short } from './text.js';
 
+import { isServiceCommand } from '../services.js';
 const isTexts = list(text);
 const isPage = shape<Page>(
   { title: text, intro: text, sections: list(shape<Section>({ heading: text, paragraphs: isTexts }, {})) },
@@ -28,7 +29,14 @@ const isCitation = shape<Citation>(
 );
 const isDeliverable = shape<Deliverable>(
   { reason: text, answer: text, evidence: list(isCitation), assumptions: isTexts, unknowns: isTexts },
-  { use_inspection: text, inspect: flag, epic: isEpic, proposal: isBrief, page: isPage },
+  {
+    actions: list(isServiceCommand),
+    use_inspection: text,
+    inspect: flag,
+    epic: isEpic,
+    proposal: isBrief,
+    page: isPage,
+  },
 );
 
 const questionModes: ReadonlySet<string> = new Set<InstructionMode>([

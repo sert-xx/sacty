@@ -137,6 +137,47 @@ if (consulting && input.mode !== 'plan' && !awaitingTarget) {
       },
     ];
   }
+  if (schema.properties.actions) {
+    answer.actions = [];
+    // Only the named loopback fixtures in the console test can receive a synthetic action.
+    const wiki = input.services?.find((s) => s.name === 'sample-wiki' && s.write);
+    const jira = input.services?.find((s) => s.name === 'local' && !s.write);
+    const parent = wiki?.documents[0];
+    const ticket = jira?.documents[0];
+    const instruction = 'このページ配下に出庫の案内を作成してください。';
+    if (
+      parent?.id === '42' &&
+      ticket?.id === 'INV-26' &&
+      [parent, ticket].every((d) => new URL(d.url).hostname === '127.0.0.1') &&
+      input.request.includes(instruction) &&
+      parent.title === '在庫の使い方'
+    ) {
+      answer.answer = '出庫時の確認事項を子ページにまとめます。';
+      answer.reason = 'チケットを参照し、指定された親ページを確認しました。';
+      answer.unknowns = [];
+      answer.unmet = [];
+      answer.evidence = [
+        {
+          source: '@service/local/INV-26',
+          line: 1,
+          quote: ticket.title,
+          criterion: 0,
+          fact: '出庫時の残数を確認します。',
+        },
+      ];
+      answer.actions = [
+        {
+          service: wiki.name,
+          action: 'create_child',
+          target: parent.id,
+          instruction,
+          title: '出庫時の確認',
+          before: '',
+          text: ticket.title,
+        },
+      ];
+    }
+  }
   if (mode === 'page' && known) {
     answer.answer = '';
     answer.reason = '倉庫の担当者が残数を確認するための案内を下書きしました。';

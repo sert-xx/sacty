@@ -28,6 +28,7 @@ export function dateTime(timestamp: number, zone?: string) {
 export function PickOne({
   label,
   name,
+  initial,
   value,
   onChange,
   children,
@@ -36,6 +37,7 @@ export function PickOne({
 }: {
   label: string;
   name?: string;
+  initial?: string;
   value?: string;
   onChange?: (v: string) => void;
   children: ReactNode;
@@ -49,6 +51,7 @@ export function PickOne({
         id={id}
         name={name}
         className={selectClass}
+        defaultValue={initial}
         value={value}
         required={required}
         onChange={(e) => onChange?.(e.target.value)}

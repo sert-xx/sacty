@@ -110,9 +110,11 @@ try {
   const { ui } = browser;
   await ui.visit(app.origin + '/#key=' + app.token);
   await ui.language('ja');
-  await ui.click('複数リポジトリ');
-  await ui.fill('依頼名', title);
-  await ui.fill('達成したいこと', 'APIと画面を合わせて修正する。仕様は参照のみ。');
+  await ui.choose('プロジェクト', 'shop');
+  await ui.fill('何を実現したいですか', 'APIと画面を合わせて修正する。仕様は参照のみ。');
+  await ui.unfold('タイトル・受け入れ条件');
+  await ui.fill('タイトル（任意）', title);
+  await ui.click('リポジトリを追加');
   await ui.click('変更', '[aria-label="api"]');
   await ui.click('変更', '[aria-label="web"]');
   await ui.click('参照のみ', '[aria-label="spec"]');

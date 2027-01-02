@@ -1,3 +1,4 @@
+import { submitRequest, selectedKind } from './request-form';
 // 書いている間か離れている間に統括が外れても、選んだ参照を黙って落として送らず、本人が外せば続けられること。
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
@@ -71,8 +72,7 @@ function write(store: UnfinishedStore, change: Partial<Draft>, origin: string[] 
 type Step = Catalog | ((form: ReactElement) => void);
 
 const submit: Step = (form) => {
-  const { onSubmit } = form.props as { onSubmit: (event: { preventDefault: () => void }) => void };
-  onSubmit({ preventDefault: () => {} });
+  submitRequest(form);
 };
 
 function releaseIn(node: ReactNode): (() => void) | undefined {
@@ -133,8 +133,7 @@ function play(api: Api, entry: Unfinished, first: Catalog, steps: Step[] = [], i
 const notice = /参照する成果は、今の設定では使えません<\/p>/;
 const stopped = /role="alert"[^>]*>参照する成果は、今の設定では使えません。「参照を外して続ける」を選んでから/;
 const kept = /<textarea[^>]* name="request"[^>]*>在庫を直す<\/textarea>/;
-const chosenIn = (html: string) =>
-  /<input(?=[^>]* type="radio")(?=[^>]* checked="")[^>]* value="([^"]+)"/.exec(html)?.[1];
+const chosenIn = selectedKind;
 
 test('自分で足した参照は、書いている間に統括が外れたら、外すまで送らず、外すとほかの入力のまま送る', () => {
   const { api, posted, store } = connect();

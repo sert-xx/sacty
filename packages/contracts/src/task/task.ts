@@ -72,6 +72,7 @@ export interface Act {
  * Times are in milliseconds since the Unix epoch.
  */
 export interface Task {
+  service_work?: import('../services.js').ServiceWork;
   /** Immutable reference to the last completed edition, including during a revision. */
   delivery?: import('../audit.js').Delivery;
   /** Version actually approved for export, or first published for GitHub review. */

@@ -1,3 +1,4 @@
+import { serviceChoices } from '@sacty/domain/services';
 import { permitsDrafts } from '@sacty/application/permission';
 import { identifyDirect } from '@sacty/application/projects';
 import { describeRuns } from '@sacty/application/runs';
@@ -30,7 +31,10 @@ const forbidden =
 export function createCatalog(config: Config, manage: boolean, known: Known = {}): Catalog {
   const { backends = {}, contexts = {}, defaults, projects } = config;
   const registered = describeRegistrations(config, known);
+  const services = serviceChoices(config);
   return {
+    ...(Object.keys(config.operations ?? {}).length > 0 && { has_operations: true as const }),
+    ...(services.length && { services }),
     projects: mapValues(projects, (project, name) => describeProject(name, project, config)),
     ...(names(registered).length > 0 && { registered }),
     backends: mapValues(backends, (backend, name) => describeBackend(name, backend, config)),

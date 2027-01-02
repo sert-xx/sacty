@@ -12,6 +12,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { Automation } from '@/features/automation';
 import { ProjectSettingsEditor } from '@/features/settings';
 import { HowToRegister } from '@/features/settings/parts';
 import type { Api } from '@/lib/api';
@@ -31,13 +32,21 @@ export interface ProjectContextsProps {
   catalog: Catalog;
   notify: (message: Text | string) => void;
   refresh: () => void;
+  onOpenTask?: (id: string) => void;
   /** アプリ全体で選んでいるプロジェクト。開いた時の初期値だけに使い、この中の選択は外へ伝えない。 */
   initialProject?: string;
 }
 
 const unguarded: Guards = { rules: 'idle', settings: 'idle' };
 
-export function ProjectContexts({ api, catalog, notify, refresh, initialProject = '' }: ProjectContextsProps) {
+export function ProjectContexts({
+  api,
+  catalog,
+  notify,
+  refresh,
+  onOpenTask,
+  initialProject = '',
+}: ProjectContextsProps) {
   const [owner, setOwner] = useState(() => api);
   const [open, setOpen] = useState(false);
   // 閉じるのを止めたときの状態。警告の文は、表示のたびに今の言語で作る。
@@ -125,6 +134,13 @@ export function ProjectContexts({ api, catalog, notify, refresh, initialProject 
             notify={notify}
             refresh={refresh}
             initialProject={initialProject}
+            onOpenTask={
+              onOpenTask &&
+              ((id) => {
+                onOpenTask(id);
+                change(false);
+              })
+            }
             onGuard={onGuard}
           />
         ) : null}
@@ -134,12 +150,13 @@ export function ProjectContexts({ api, catalog, notify, refresh, initialProject 
   );
 }
 
-type View = 'overview' | 'rules' | 'edit' | 'settings';
+type View = 'overview' | 'rules' | 'edit' | 'settings' | 'intake';
 
 const viewLabels = {
   overview: text('概要', 'Overview'),
   rules: text('現在の規約', 'Current rules'),
   edit: text('Git の規約を編集', 'Edit Git rules'),
+  intake: text('自動受付の管理', 'Manage intake'),
   settings: text('プロジェクトの設定', 'Project settings'),
 };
 
@@ -153,6 +170,7 @@ export function ProjectPanel({
   refresh,
   initialProject = '',
   onGuard,
+  onOpenTask,
 }: ProjectContextsProps & { onGuard: (kind: keyof Guards, guard: Guard) => void }) {
   const id = useId();
   const [view, setView] = useState<View>('overview');
@@ -170,6 +188,8 @@ export function ProjectPanel({
   const projects = projectNames(catalog);
   const profiles = catalog.git_profiles ?? [];
   const managing: View[] = profiles.length || opened.includes('edit') ? ['edit', 'settings'] : ['settings'];
+
+  if (onOpenTask) managing.push('intake');
 
   function show(next: View) {
     setView(next);
@@ -226,6 +246,17 @@ export function ProjectPanel({
         </div>
       )}
       {/* ほかの表示と行き来しても、編集中の内容を失わない。 */}
+      {onOpenTask && view === 'intake' && (
+        <Automation
+          api={api}
+          catalog={catalog}
+          initialProject={project}
+          mode="rules"
+          notify={notify}
+          onCreated={onOpenTask}
+          onCancel={() => show('overview')}
+        />
+      )}
       {opened.includes('edit') ? (
         <div hidden={view !== 'edit'}>
           <ContextEditor

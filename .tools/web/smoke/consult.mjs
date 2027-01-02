@@ -1,6 +1,6 @@
 // From a question to the next task. Each one keeps the version it was based on.
 import assert from 'node:assert/strict';
-import { form, kinds, states } from './tasks.mjs';
+import { form, states } from './tasks.mjs';
 
 const development = ['差分を承認', 'パッチを保存', '提案を承認'];
 const correction = '入庫は対象外です。<b>確認用</b>';
@@ -8,7 +8,7 @@ const article = 'article article';
 
 export async function consult({ app, ui, steps }) {
   await steps.begin();
-  assert((await ui.field(kinds.ask, form)).checked);
+  assert.equal((await ui.field('依頼の種類', form)).value, 'ask');
   const text = '在庫不足のときに残数がどうなるか調べて';
   await steps.compose({ project: 'stock', text, criteria: '実装とテストを比較する' });
   await ui.screens('consult-request');

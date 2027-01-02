@@ -2,7 +2,7 @@
 
 [日本語](pr-review.md)
 
-Open **Review a PR** in the new request screen. Choose a project, select a repository if needed and enter the pull request URL. **Check GitHub access** reports read access, issue support and reported push permission without writing. A branch rule or the token's scope may still prevent a commit or a comment.
+Select **Review a PR** under **Kind of task** on the new task screen. Choose a project, select a repository if needed and enter the pull request URL. **Check GitHub access** reports read access, issue support and reported push permission without writing. A branch rule or the token's scope may still prevent a commit or a comment.
 
 ## Start a review
 

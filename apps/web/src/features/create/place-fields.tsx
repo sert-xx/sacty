@@ -8,6 +8,9 @@ import { type FieldMark, type Option, Readout, SelectField } from './fields';
 import { targetPlace } from './registered';
 
 interface PlaceFieldsProps {
+  kind?: import('react').ReactNode;
+  hideTarget?: boolean;
+  add?: import('react').ReactNode;
   catalog: Catalog;
   plan: Plan;
   /** 作業対象の選択欄。選ぶものがなければ null。 */
@@ -53,20 +56,26 @@ export function PlaceFields(props: PlaceFieldsProps) {
           disabled={child}
           onChange={onProject}
         />
-        {target ? (
-          <SelectField
-            {...mark('target')}
-            label={repository}
-            value={target.value}
-            options={target.options}
-            disabled={!preview}
-            onChange={onTarget}
-          />
-        ) : fixed ? (
-          <Readout label={repository}>{fixed}</Readout>
-        ) : null}
+        {props.kind}
       </div>
-      {place ? (
+      {!props.hideTarget && (
+        <div className="space-y-2 pt-2">
+          {target ? (
+            <SelectField
+              {...mark('target')}
+              label={repository}
+              value={target.value}
+              options={target.options}
+              disabled={!preview}
+              onChange={onTarget}
+            />
+          ) : fixed ? (
+            <Readout label={repository}>{fixed}</Readout>
+          ) : null}
+          {props.add}
+        </div>
+      )}
+      {!props.hideTarget && place ? (
         <p className="text-sm wrap-anywhere text-muted-foreground">
           {say('作業対象', 'Repository')} {chosen} · {place}
         </p>

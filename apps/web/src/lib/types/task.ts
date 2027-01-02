@@ -133,6 +133,7 @@ type TaskFields = Pick<
   | 'pr_head'
   | 'member'
   | 'bundle'
+  | 'service_work'
   | 'operation'
   | 'delivery'
   | 'origin'

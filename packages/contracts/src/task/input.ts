@@ -58,6 +58,7 @@ export interface Input {
 
 /** What only helps to accept a request. The accepted input does not keep it. */
 export interface Selector {
+  services?: import('../services.js').ServiceGrant[];
   /** Finds the target and the number of the issue. Excludes a number. */
   issue_url?: string;
   /**

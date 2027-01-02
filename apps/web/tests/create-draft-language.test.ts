@@ -205,8 +205,8 @@ test('API の断りは、画面の言語によらずサーバーの原文で見�
       // 受け取った後に切り替えても、判定は同じで、文だけが替わる。
       setLanguage('en');
       assert.equal(isOutdated(error), true);
-      assert.match(messageOf(error), /^[A-Z][^“]*“/);
-      assertEnglish(messageOf(error), [message]);
+      assert.match(messageOf(error), /^[A-Z]/);
+      assertEnglish(messageOf(error));
       setLanguage('ja');
       assert.equal(isOutdated(error), true);
       assert.equal(messageOf(error), message);

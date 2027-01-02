@@ -11,10 +11,12 @@ import { short } from '../policy/text.js';
 import { checkIssue, chosen, compact, confirmed, listed, plain, recipientTexts, shown } from './fields.js';
 import { parseIssueUrl } from './issue-url.js';
 
+import { isGrant } from '../services.js';
 const isTexts = list(text);
 const isNewInput = shape<NewInput>(
   { project: text },
   {
+    services: list(isGrant),
     title: text,
     request: text,
     criteria: isTexts,
@@ -63,6 +65,14 @@ export function validateNewInput(value: unknown): NewInput {
   if (imported && (title !== '' || request !== '')) {
     throw new Error('Issue と手入力の本文を同時に指定できません');
   }
+  if (
+    value.services &&
+    (!value.services.length ||
+      imported ||
+      !request.trim() ||
+      new Set(value.services.map((s) => s.name)).size !== value.services.length)
+  )
+    throw new Error('外部サービスは手入力した依頼で一度ずつ選択してください');
   const written = imported ? undefined : requestText(title, request);
 
   const criteria = listed(value.criteria)?.map((item) => item.trim());
@@ -72,6 +82,7 @@ export function validateNewInput(value: unknown): NewInput {
 
   return compact<NewInput>({
     project,
+    services: value.services,
     title: written?.title,
     request: written?.request || undefined,
     issue: issue || undefined,

@@ -281,13 +281,45 @@ function errorMessage(body: unknown): string {
   return typeof body.error === 'string' ? body.error.trim() : '';
 }
 
-/**
- * サーバーの説明は日本語なので、英語では状態から確かに言えることと次の行動を先に示し、原文を変えずに添える。
- * 原文の内容は推測しない。後に案内を続けられるように、英語の文として終える。
- */
+/** Keep the original for Japanese and for conflict detection. Never embed it in English guidance. */
 function explanation(status: number, original: string): Text {
-  return text(original, `${refusalLead(status)} Message from Sacty: “${original}”.`);
+  const reason = diagnosticAdvice.find((entry) => original.endsWith(entry.ja));
+  if (reason) return text(original, reason.en);
+  return text(original, /[ぁ-ヿ一-鿿々]/u.test(original) ? refusalLead(status) : original);
 }
+
+// Older servers return only a message. Match the known diagnostic, never infer access from a status.
+const diagnosticAdvice = [
+  text(
+    '外部サービスの登録や更新許可が変わりました。依頼内容を確認してください',
+    'A service registration or permission changed. Refresh and review access before submitting again.',
+  ),
+  text(
+    '外部サービスの資料を読み取れません。URL と読み取り権限を確認してください',
+    'The linked content could not be read. Check the URL and the connection’s read access.',
+  ),
+  text(
+    '外部資料が大きすぎます。リンクを絞ってください',
+    'The linked content is too large. Include fewer links.',
+  ),
+
+  text(
+    '認証できません。運用設定の認証情報または SSH エージェントと、読取の権限を確認してください',
+    'Git authentication failed. Check the repository URL, your configured credentials or SSH agent, and read access to the project repository.',
+  ),
+  text(
+    'この取得元は許可されていません。運用設定の git_access を確認してください',
+    'This Git source is not allowed. Check git_access in the operational settings.',
+  ),
+  text(
+    '見つかりません。場所と読取の権限を確認してください',
+    'The source could not be found. Check the repository URL and read access.',
+  ),
+  text(
+    '指定した版がありません。ブランチ、タグ、コミットを確認してください',
+    'The requested revision could not be found. Check the branch, tag, or commit.',
+  ),
+] as const;
 
 function refusalLead(status: number): string {
   switch (status) {
@@ -305,7 +337,7 @@ function refusalLead(status: number): string {
       return 'The content is too large. Split it or make it shorter.';
     case 503:
       // 連携先や保存先の問題のほか、対象の指定を直せば済む場合もある。原因を決めつけない。
-      return 'Sacty could not confirm or use something this request needs. Check the message and the current state before trying again.';
+      return 'Sacty could not confirm or use something this request needs. Check the current state and configuration before trying again.';
     case 504:
       return 'The request timed out or was interrupted. Check the history before trying again.';
     default:

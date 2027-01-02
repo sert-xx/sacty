@@ -193,6 +193,7 @@ export const RepairBase = {
 export type RepairBase = (typeof RepairBase)[keyof typeof RepairBase];
 
 export interface Instructions {
+  services?: import('./services.js').ServiceInstruction[];
   inspect_pull?: import('./reviews.js').ReviewAssignment;
   repair_bases?: RepairBase[];
   repeated_sample?: boolean;

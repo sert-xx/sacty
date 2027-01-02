@@ -11,7 +11,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { TaskActions } from '@/features/actions';
 import { ProjectContexts } from '@/features/contexts';
-import { RequestEntry } from '@/features/create/entry';
+import { NewTask } from '@/features/create';
 import { TaskDetail } from '@/features/detail';
 import type { Navigation } from '@/features/detail/parts';
 import { createApi, createLoginApi } from '@/lib/api';
@@ -177,6 +177,7 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
       >
         {catalog && (
           <ProjectContexts
+            onOpenTask={select}
             api={api}
             catalog={catalog}
             notify={notify}
@@ -285,7 +286,7 @@ export function Workspace({ access, onDenied, onIdentityChange, onSwitch, onLogo
                 onNew={create}
               />
             ) : route.name === 'new' || composing ? (
-              <RequestEntry
+              <NewTask
                 api={api}
                 catalog={catalog}
                 initialRefs={route.name === 'new' ? route.refs : noRefs}

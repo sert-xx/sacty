@@ -300,6 +300,8 @@ export interface ProjectPreview extends FixedDefinition {
 
 /** The names a request can select. Connection details and secret references are never part of it. */
 export interface Catalog {
+  has_operations?: true;
+  services?: import('../services.js').ServiceChoice[];
   projects: Record<string, CatalogProject>;
   /** Projects that Git defines, with none of the names above. */
   registered?: Record<string, RegisteredProject>;

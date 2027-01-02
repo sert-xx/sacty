@@ -100,7 +100,7 @@ function Progress({ data: t, select }: { data: TargetProgress; select: (id: stri
       </div>
       {t.problem && (
         <p role="alert" className="text-destructive">
-          {t.problem}
+          {say(t.problem, 'Check the repository status and required checks.')}
         </p>
       )}
       {t.summary && <p>{t.summary}</p>}
@@ -398,7 +398,14 @@ export function BundlePanel({ api, detail: { task, coordination: group }, select
         ) : (
           bundle.issue && !group.blockers.includes(bundle.issue) && <p>{bundle.issue}</p>
         )}
-        {task.problem && <p role="alert">{task.problem.message}</p>}
+        {task.problem && (
+          <p role="alert">
+            {say(
+              task.problem.message,
+              'The combined request stopped. Check each repository and the combined checks.',
+            )}
+          </p>
+        )}
       </div>
       {task.state === 'proposal' && task.brief && (
         // Reset the editable draft for a new revision, not the progress people are reading.

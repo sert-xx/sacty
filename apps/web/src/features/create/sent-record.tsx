@@ -39,6 +39,15 @@ export function SentRecord({ id, input, rows }: SentRecordProps) {
           </Row>
         ) : null}
         <Values label={say('受け入れ条件', 'Acceptance criteria')} values={criteria} />
+        <Values
+          label={say('外部サービス', 'External services')}
+          values={(input.services ?? []).map(
+            (s) =>
+              s.name +
+              ' · ' +
+              (s.write ? say('作成・変更可', 'Can create and edit') : say('参照のみ', 'Read only')),
+          )}
+        />
         <Values label="Issue" values={[input.issue_url ?? input.issue?.toString()]} />
         <Values label={say('プロジェクト', 'Project')} values={[input.project]} />
         <Values label={say('リポジトリ（作業対象）', 'Repository')} values={[input.target]} />

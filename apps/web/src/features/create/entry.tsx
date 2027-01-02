@@ -1,55 +1,49 @@
 'use client';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { say } from '@/lib/locale';
 import { StartOperation } from '../operations/start';
-import { StartReview } from '../reviews/start';
-import { StartBundle } from '../bundles/create';
 import { Automation } from '../automation';
-import { NewTask, type NewTaskProps } from './index';
+import type { NewTaskProps } from './index';
 
-export function RequestEntry(props: NewTaskProps) {
-  const [mode, setMode] = useState<'request' | 'bundle' | 'review' | 'jira' | 'rules' | 'operation'>('request');
-  if (props.initialRefs.length || props.initialMode) return <NewTask {...props} />;
-  const options = {
-    request: say('新しい依頼', 'New request'),
-    bundle: say('複数リポジトリ', 'Multiple repositories'),
-    review: say('PR レビュー', 'Review a PR'),
-    jira: 'Jira',
-    operation: say('外部作業', 'External action'),
-    rules: say('自動受付・予定', 'Intake & schedules'),
+/** Keep the draft mounted while the user manages recurring rules or an operator-defined action. */
+export function IntakeTools(props: NewTaskProps) {
+  const [open, setOpen] = useState<'rules' | 'operations'>();
+  const close = () => setOpen(undefined);
+  const label = say('自動受付の管理', 'Manage intake');
+  const other = say('登録済みの操作', 'Registered actions');
+  const select = (id: string) => {
+    close();
+    props.onCreated(id);
   };
   return (
     <>
-      <div
-        className="mb-4 flex w-fit max-w-full flex-wrap gap-1 rounded-lg bg-muted p-1"
-        role="group"
-        aria-label={say('依頼の入口', 'Request type')}
-      >
-        {(['request', 'bundle', 'review', 'jira', 'operation', 'rules'] as const).map((key) => (
-          <Button
-            key={key}
-            type="button"
-            size="sm"
-            aria-pressed={mode === key}
-            variant={mode === key ? 'default' : 'ghost'}
-            onClick={() => setMode(key)}
-          >
-            {options[key]}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" type="button" variant="outline" onClick={() => setOpen('rules')}>
+          {label}
+        </Button>
+        {props.catalog.has_operations && (
+          <Button size="sm" type="button" variant="outline" onClick={() => setOpen('operations')}>
+            {other}
           </Button>
-        ))}
+        )}
       </div>
-      {mode === 'request' ? (
-        <NewTask {...props} />
-      ) : mode === 'bundle' ? (
-        <StartBundle {...props} />
-      ) : mode === 'operation' ? (
-        <StartOperation {...props} />
-      ) : mode === 'review' ? (
-        <StartReview {...props} />
-      ) : (
-        <Automation key={mode} {...props} mode={mode} />
-      )}
+      <Dialog
+        open={!!open}
+        onOpenChange={(v) => {
+          if (!v) close();
+        }}
+      >
+        <DialogContent className="sm:max-w-4xl" onSubmit={(event) => event.stopPropagation()}>
+          <DialogTitle>{open === 'rules' ? label : other}</DialogTitle>
+          {open === 'rules' ? (
+            <Automation {...props} onCreated={select} onCancel={close} mode="rules" />
+          ) : open === 'operations' ? (
+            <StartOperation {...props} onCreated={select} onCancel={close} />
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

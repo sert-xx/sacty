@@ -33,7 +33,9 @@ export interface ProviderFields {
 import { registration } from './operation.js';
 import type { Registration } from '@sacty/contracts/operations';
 import type { JiraSite } from '@sacty/contracts/automation';
+import type { ConfluenceSite } from '@sacty/contracts/services';
 export interface Settings {
+  confluence: Record<string, ConfluenceSite>;
   operations: Record<string, Registration>;
   jira: Record<string, JiraSite>;
   version: number;
@@ -270,19 +272,32 @@ export const settings = explicit(
     projects: named(project),
     git_access: gitAccess,
     operations: named(registration),
+    confluence: named((node, path) => {
+      const data = fields<ConfluenceSite>({
+        url: text,
+        projects: texts,
+        token: text,
+        email: text,
+        proxy: text,
+        link_write: flag,
+      })(node, path);
+      return { url: '', projects: [], ...data };
+    }),
     jira: named((node, path) => {
       const data = fields<JiraSite>({
         edition: oneOf('cloud', 'data-center'),
         url: text,
+        proxy: text,
         token: text,
         projects: texts,
         spaces: texts,
         email: text,
         acceptance: text,
         report: flag,
+        link_write: flag,
       })(node, path);
       if (!data.edition) throw new Error(path + '.edition に cloud または data-center を指定してください');
-      return { url: '', token: '', projects: [], ...data, edition: data.edition };
+      return { url: '', projects: [], ...data, edition: data.edition };
     }),
     contexts: named(context),
     environments: named(environment),

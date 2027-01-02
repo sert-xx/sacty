@@ -10,6 +10,8 @@ export type EngineDependencies = Pick<
   Dependencies,
   | 'tasks'
   | 'store'
+  | 'wiki'
+  | 'jira'
   | 'operate'
   | 'pages'
   | 'settings'

@@ -1,75 +1,15 @@
 'use client';
-import { useId, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { BundleRequest, TargetWork } from '@sacty/contracts/bundles';
 import type { TicketChoice } from '@sacty/contracts/automation';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import type { Api } from '@/lib/api';
 import { say, read, type Text } from '@/lib/locale';
-import { projectNames, projectLabel, registration } from '@/lib/projects';
 import type { ProjectPreview } from '@/lib/types';
-import type { NewTaskProps } from '../create';
-import { Field } from '../create/fields';
-import { useProject } from '../create/use-project';
 import { card, note, PickOne, Check, Dismiss, failure } from '../automation/shared';
 
-export function StartBundle({ api, catalog, initialProject, onCreated, onCancel }: NewTaskProps) {
-  const names = projectNames(catalog).filter((n) => registration(catalog, n));
-  const [name, set] = useState(
-    initialProject && names.includes(initialProject) ? initialProject : names.length === 1 ? names[0] : '',
-  );
-  const lookup = useProject(api, name ?? '', { project: '' });
-  return (
-    <section className="@container space-y-4">
-      <div className={card}>
-        <h2 className="text-lg font-semibold">
-          {say('複数のリポジトリにまたがる依頼', 'Work across repositories')}
-        </h2>
-        <p className={note}>
-          {say(
-            '1件の依頼で各対象を調べ、全体の提案を確認してから実装を始めます。',
-            'Review one proposal across the selected repositories before implementation starts.',
-          )}
-        </p>
-        {!names.length ? (
-          <p>{say('Git に登録したプロジェクトが必要です。', 'Register a project from Git to begin.')}</p>
-        ) : (
-          <PickOne label={say('プロジェクト', 'Project')} value={name} onChange={set}>
-            <option value="">{say('選択してください', 'Select a project')}</option>
-            {names.map((n) => (
-              <option key={n} value={n}>
-                {projectLabel(catalog, n)}
-              </option>
-            ))}
-          </PickOne>
-        )}
-        {lookup.loading && <p role="status">{say('対象を確認中…', 'Reading repositories…')}</p>}
-        {lookup.error && (
-          <p role="alert">
-            {lookup.error}{' '}
-            <Button size="sm" variant="outline" onClick={lookup.reload}>
-              {say('再読込', 'Retry')}
-            </Button>
-          </p>
-        )}
-      </div>
-      {lookup.preview && name ? (
-        <BundleForm
-          key={name + lookup.preview.preview}
-          preview={lookup.preview}
-          project={name}
-          api={api}
-          select={onCreated}
-          onCancel={onCancel}
-        />
-      ) : (
-        <Dismiss onCancel={onCancel} />
-      )}
-    </section>
-  );
-}
 interface Props {
+  shared?: { title: string; request: string; target: string; environment: string; backend: string };
   api: Api;
   select: (id: string) => void;
   project: string;
@@ -77,12 +17,22 @@ interface Props {
   ticket?: TicketChoice;
   onCancel?: () => void;
 }
-export function BundleForm({ api, project, preview, ticket, select, onCancel }: Props) {
+export function BundleForm({ shared, api, project, preview, ticket, select, onCancel }: Props) {
   const key = useRef<{ text: string; key: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Text | string>();
-  const id = useId();
-  const [targets, setTargets] = useState<TargetWork[]>([]);
+
+  const [targets, setTargets] = useState<TargetWork[]>(() =>
+    shared?.target
+      ? [
+          {
+            target: shared.target,
+            role: preview.read_only?.[shared.target] ? 'reference' : 'change',
+            environment: shared.environment || undefined,
+          },
+        ]
+      : [],
+  );
   const entries = Object.entries(preview.definition.targets);
   const changes = targets.filter((t) => t.role === 'change');
   const tests = Object.entries(preview.definition.combinations ?? {}).filter(([, test]) =>
@@ -101,18 +51,19 @@ export function BundleForm({ api, project, preview, ticket, select, onCancel }: 
     new Set(Object.values(preview.target_runs ?? {}).flatMap((table) => Object.keys(table))),
   );
   const missing = targets.length > 1 && !tests.some(([, t]) => t.required);
+  const incomplete = missing || !changes.length || (!!shared && (!shared.request.trim() || targets.length < 2));
   return (
     <form
       className={card}
       onSubmit={(e) => {
         e.preventDefault();
-        if (busy) return;
+        if (busy || incomplete) return;
         const data = new FormData(e.currentTarget);
         const input: BundleRequest = {
           project,
           preview: preview.preview,
-          title: ticket?.title ?? String(data.get('title')),
-          request: ticket?.key ?? String(data.get('request')),
+          title: ticket?.title ?? shared?.title ?? '',
+          request: ticket?.key ?? shared?.request.trim() ?? '',
           targets,
           backend: ticket ? undefined : String(data.get('backend') ?? '') || undefined,
           ticket: ticket?.receipt,
@@ -131,14 +82,8 @@ export function BundleForm({ api, project, preview, ticket, select, onCancel }: 
       <fieldset className="min-w-0 space-y-4" disabled={busy}>
         {!ticket && (
           <>
-            <Field id={id + '-title'} label={say('依頼名', 'Title')}>
-              <Input id={id + '-title'} name="title" required maxLength={180} />
-            </Field>
-            <Field id={id + '-request'} label={say('達成したいこと', 'Desired outcome')}>
-              <Textarea id={id + '-request'} name="request" required rows={4} maxLength={16000} />
-            </Field>
             {backends.length > 0 && (
-              <PickOne name="backend" label={say('実行先', 'Backend')}>
+              <PickOne name="backend" initial={shared?.backend} label={say('実行先', 'Backend')}>
                 <option value="">{say('既定の実行先', 'Default backend')}</option>
                 {backends.map((n) => (
                   <option key={n} value={n}>
@@ -172,7 +117,7 @@ export function BundleForm({ api, project, preview, ticket, select, onCancel }: 
                     <p className="text-xs text-muted-foreground">{repo.repository}</p>
                   </div>
                   {fault ? (
-                    <p>{fault.message}</p>
+                    <p>{say(fault.message, 'Unavailable. Check this repository in the project settings.')}</p>
                   ) : (
                     <div
                       className="flex max-w-full flex-wrap gap-1 rounded-lg bg-muted p-1"
@@ -264,6 +209,20 @@ export function BundleForm({ api, project, preview, ticket, select, onCancel }: 
             )}
           </div>
         )}
+        {targets.length > 1 && (
+          <p className="text-sm wrap-anywhere" role="status">
+            {say('変更するリポジトリ', 'Repositories to change')} ·{' '}
+            {changes.map((t) => t.target).join(', ') || '—'}
+          </p>
+        )}
+        {shared && (
+          <p className={note}>
+            {say(
+              '2件以上を選んでください。全体の提案を承認してから変更を開始します。',
+              'Choose at least two repositories. Changes start after you approve the combined plan.',
+            )}
+          </p>
+        )}
         {error && (
           <p role="alert" className="wrap-anywhere text-destructive">
             {read(error)}
@@ -271,7 +230,7 @@ export function BundleForm({ api, project, preview, ticket, select, onCancel }: 
         )}
         <div className="flex flex-wrap justify-end gap-2">
           <Dismiss onCancel={onCancel} />
-          <Button type="submit" disabled={missing || !changes.length}>
+          <Button type="submit" disabled={incomplete}>
             {busy ? say('調査を準備中…', 'Preparing…') : say('調査と提案を依頼', 'Request a plan')}
           </Button>
         </div>

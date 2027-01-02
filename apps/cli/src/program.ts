@@ -13,6 +13,7 @@ import { create, prepare } from './create.js';
 import { runExtra } from './extra.js';
 import { HelpRequest, invalid } from './extra/arguments.js';
 import type { Sibling } from './launch.js';
+import { migrateV1, migrationUsage } from './migrate.js';
 import { CommandOptions } from './options.js';
 import { checkOutstanding } from './outstanding.js';
 import { projectEdit } from './project-edit.js';
@@ -136,6 +137,25 @@ export async function runProgram(args: readonly string[], host: Host): Promise<v
     // An old deployment has to learn how to migrate, whatever else it requests.
     if (globals.managed || host.env.SACTY_V2_SETTINGS === 'database' || name === 'settings') {
       throw retiredSettings();
+    }
+    if (name === 'migrate-v1') {
+      if (/^--?(?:h|help)$/.test(rest[0] ?? '')) {
+        host.write(migrationUsage);
+        return;
+      }
+      if (
+        globals.json ||
+        globals.server ||
+        globals.config ||
+        globals.state ||
+        globals.driver ||
+        globals.dsn ||
+        globals.accessRef ||
+        globals.adminRef
+      )
+        throw invalid('migrate-v1 はローカルの ~/.sacty 専用です。共通オプションは使えません。');
+      await migrateV1(rest, host.env, host.write);
+      return;
     }
     const command = name === 'convert-v1' ? convert : commands.get(name);
     if (name === 'up') usageText = upUsage;

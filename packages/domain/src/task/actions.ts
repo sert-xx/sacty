@@ -11,6 +11,12 @@ import { criteria, orchestrated } from './version.js';
  * use this answer. An action can still fail on evidence outside of the task.
  */
 export function actions(task: Task): ActionKind[] {
+  const pending = task.service_work?.effects?.find((effect) => effect.status !== 'applied');
+  if (pending) {
+    // A send is never repeatable. Once claimed, wait until the driver records its result.
+    if (pending.status === 'sending' || task.state === 'canceled') return [];
+    return ['cancel'];
+  }
   if (task.operation) {
     if (task.state === 'blocked' && task.active) return ['cleanup'];
     if (task.operation.step !== 'interpret') return [];

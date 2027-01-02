@@ -1,4 +1,5 @@
 'use client';
+import { resolveServiceLink, type ServiceChoice } from '@sacty/contracts/services';
 import { BundleForm } from '../bundles/create';
 import type { ProjectPreview } from '@/lib/types';
 import { useId, useState } from 'react';
@@ -60,7 +61,22 @@ interface Props {
   onCancel?: () => void;
   choices: Inbox['choices'];
 }
-export function JiraForm({ where, api, run, select, busy, onCancel }: Props) {
+export function JiraForm({
+  where,
+  api,
+  run,
+  select,
+  busy,
+  onCancel,
+  services,
+  initialUrl,
+}: Props & { services?: ServiceChoice[]; initialUrl?: string }) {
+  const [ticket, setTicket] = useState(initialUrl ?? '');
+  const link = resolveServiceLink(ticket.trim(), services ?? [], where.project);
+  const isUrl = ticket.includes('/');
+  const site =
+    link?.choice.provider === 'jira' ? where.sites.find((s) => s.name === link.choice.name) : undefined;
+  const invalid = isUrl && !site;
   const id = useId();
   const { sites, project, target } = where;
   return (
@@ -68,12 +84,13 @@ export function JiraForm({ where, api, run, select, busy, onCancel }: Props) {
       className={card}
       onSubmit={(e) => {
         e.preventDefault();
+        if (invalid) return;
         const data = new FormData(e.currentTarget);
         const input: TicketRequest = {
           site: formValue(data, 'site'),
           project,
           target,
-          ticket: formValue(data, 'ticket'),
+          ticket: link?.id ?? formValue(data, 'ticket'),
           report: data.has('report') || undefined,
         };
         run(async () => {
@@ -92,11 +109,29 @@ export function JiraForm({ where, api, run, select, busy, onCancel }: Props) {
       {sites.length ? (
         <fieldset className="min-w-0 space-y-4" disabled={busy}>
           <Field id={id} label={say('キーまたはチケットの URL', 'Ticket key or URL')}>
-            <Input id={id} name="ticket" required placeholder="SHOP-123" />
+            <Input
+              id={id}
+              name="ticket"
+              value={ticket}
+              onChange={(e) => setTicket(e.target.value)}
+              required
+              placeholder="SHOP-123"
+            />
           </Field>
-          <Connection sites={sites} />
+          {invalid ? (
+            <p role="alert">
+              {say(
+                'この URL は登録済みの Jira チケットに一致しません。',
+                'This URL does not match a configured Jira ticket.',
+              )}
+            </p>
+          ) : (
+            <Connection key={site?.name ?? ''} sites={site ? [site] : sites} />
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button type="submit">{say('Jira から取り込む', 'Import from Jira')}</Button>
+            <Button type="submit" disabled={invalid}>
+              {say('チケットから取り込む', 'Import from a ticket')}
+            </Button>
             <Dismiss onCancel={onCancel} />
           </div>
         </fieldset>

@@ -204,11 +204,13 @@ export interface Automation {
   retryIssue(id: string, revision: number, by: Creator, signal?: AbortSignal): Promise<Task>;
 }
 export interface JiraSite {
+  link_write?: boolean;
   edition: 'cloud' | 'data-center';
   url: string;
   projects: string[];
-  /** Credentials belong to control. Only this reference is configured. */
-  token: string;
+  /** Credentials belong to control or its dedicated loopback intermediary. */
+  token?: string;
+  proxy?: string;
   email?: string;
   acceptance?: string;
   spaces?: string[];

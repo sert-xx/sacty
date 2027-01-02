@@ -1,44 +1,15 @@
-// 種類の選択。よく使うものを先に並べ、ほかは指定したい人だけが選ぶ。
-import { read, say, text, type Text } from '@/lib/locale';
+// 種類ごとの固定説明と、選べなくなった種類の扱い。
+import { say } from '@/lib/locale';
 import { lookup } from '@/lib/lookup';
 import type { TaskMode } from '@/lib/types';
-import { type Draft, modeLabels, modeNote, modeNotes, type Plan, type Problem } from './draft';
+import { type Draft, modeLabels, modeNotes, type Plan, type Problem } from './draft';
 
-export interface Kinds {
-  main: TaskMode[];
-  /** 「ほかの種類」を選んだときに並べるもの。なければ空。 */
-  others: TaskMode[];
-}
-
-/** 今選べる種類だけを分ける。残りが 1 つなら、もう一段の選択を挟まない。 */
-export function kindsOf({ modes }: Pick<Plan, 'modes'>): Kinds {
-  const main = modes.filter((mode, index) => index === 0 || mode === 'plan');
-  const others = modes.filter((mode) => !main.includes(mode));
-  return others.length > 1 ? { main, others } : { main: modes, others: [] };
-}
-
-/** 選ぶ前に見せる説明。選んでいる種類では、作業対象まで踏まえた説明にする。 */
+/** 選択の前後で同じ説明を示す。対象による注意は選択肢の外に置く。 */
 export function kindNote(plan: Plan, mode: TaskMode): string {
-  if (mode === plan.mode || !plan.registered) return modeNote({ ...plan, mode });
-  if (mode !== 'ask') return modeNotes[mode];
+  if (!plan.registered || mode !== 'ask') return modeNotes[mode];
   return say(
     '調査・企画・下書き・点検は成果を返して終了します。開発は同じ依頼で作業条件を確認し、提案を承認すると始まります。',
     'Research, planning, drafts, and checks end when the result arrives. For development, confirm the working conditions and approve the plan on this task.',
-  );
-}
-
-const examples: [TaskMode, Text][] = [
-  ['research', text('調査だけ', 'research only')],
-  ['epic', text('企画の下書き', 'epic draft')],
-  ['quick', text('直接実装', 'direct implementation')],
-  ['prepare', text('作業環境の確認', 'environment check')],
-];
-
-export function othersNote({ others }: Kinds): string {
-  const names = examples.filter(([mode]) => others.includes(mode)).map(([, name]) => read(name));
-  return say(
-    `${names.join('、')}などを指定します。`,
-    `Specify another kind of task, for example: ${names.join(', ')}.`,
   );
 }
 
