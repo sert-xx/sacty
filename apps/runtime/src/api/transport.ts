@@ -67,10 +67,12 @@ export function checkCall(route: ApiRoute, call: ApiCall) {
   }
   endpoint(route.url, call.path);
 }
-export function destination(route: ApiRoute, id: string, fromProxy: boolean) {
-  if (fromProxy || route.route === 'disabled') return route.url;
-  if (route.route === 'standard')
+export function destination(route: ApiRoute, id: string) {
+  if (route.route === 'disabled') return route.url;
+  if (route.route === 'standard') {
+    if (!/^[a-f0-9]{32}$/.test(id)) throw new Error('invalid session');
     return 'http://127.0.0.1:' + apiPort + '/v1/services/' + id + '/' + route.name;
+  }
   if (
     route.route !== 'external' ||
     !route.proxy ||
@@ -81,21 +83,42 @@ export function destination(route: ApiRoute, id: string, fromProxy: boolean) {
   return route.proxy;
 }
 
-/** Both an agent command and a standard proxy call this check. No redirects or route fallback. */
-export async function request(route: ApiRoute, id: string, call: ApiCall, fromProxy = false): Promise<Reply> {
+/** Only the agent side constructs a loopback address from its own session ID. */
+export async function request(route: ApiRoute, id: string, call: ApiCall): Promise<Reply> {
+  return transmit(
+    route,
+    call,
+    destination(route, id),
+    30000,
+    route.route === 'disabled' ? route.authorization : undefined,
+  );
+}
+
+/** The sidecar takes its destination and authorization only from the installed registration. */
+export async function forward(route: ApiRoute, call: ApiCall): Promise<Reply> {
+  if (route.route !== 'standard' || !route.authorization) throw new Error('not configured');
+  return transmit(route, call, route.url, 25000, route.authorization);
+}
+
+async function transmit(
+  route: ApiRoute,
+  call: ApiCall,
+  base: string,
+  timeout: number,
+  authorization?: string,
+): Promise<Reply> {
   checkCall(route, call);
-  const url = endpoint(destination(route, id, fromProxy), call.path);
+  const url = endpoint(base, call.path);
   const headers: Record<string, string> = { accept: 'application/json' };
   if (call.body !== undefined) headers['content-type'] = 'application/json';
-  if ((fromProxy || route.route === 'disabled') && route.authorization)
-    headers.authorization = route.authorization;
+  if (authorization) headers.authorization = authorization;
   const response = await outbound('service', route.url, () =>
     fetch(url, {
       method: call.method,
       headers,
       redirect: 'manual',
       ...(call.body !== undefined && { body: call.body }),
-      signal: AbortSignal.timeout(fromProxy ? 25000 : 30000),
+      signal: AbortSignal.timeout(timeout),
     }),
   );
   if (response.status >= 300 && response.status < 400) {

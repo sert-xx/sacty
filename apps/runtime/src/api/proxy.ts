@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { apiPort } from '@sacty/contracts/services';
 import { loadSession, proxyReady } from './session.js';
-import { read, request } from './transport.js';
+import { forward, read } from './transport.js';
 
 /** The sidecar binds to loopback only. Its own tmpfs is not mounted into the agent. */
 export async function handleProxy(req: IncomingMessage, res: ServerResponse) {
@@ -19,10 +19,10 @@ export async function handleProxy(req: IncomingMessage, res: ServerResponse) {
   const [, id, name, path] = match;
   const session = await loadSession(id);
   const route = session.connections.find((c) => c.name === name);
-  if (!route || route.route !== 'standard' || !route.authorization) throw new Error('not configured');
+  if (!route) throw new Error('not configured');
   const method = req.method ?? '';
   const body = await read(req);
-  const result = await request(route, id, { name, method, path, ...(body && { body }) }, true);
+  const result = await forward(route, { name, method, path, ...(body && { body }) });
   res.writeHead(result.status, { 'content-type': 'application/json' });
   res.end(result.text);
 }

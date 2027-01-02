@@ -11,7 +11,7 @@ import { decodeAnswer } from '../src/decode/answer.js';
 import { sample } from './prompt/requests.js';
 import { apiCommand, serviceTool } from '../src/api/cli.js';
 import { install, clearSession, receipts, loadSession } from '../src/api/session.js';
-import { checkCall, endpoint, request, destination } from '../src/api/transport.js';
+import { checkCall, endpoint, request, destination, forward } from '../src/api/transport.js';
 
 const site = { name: 'wiki', project: 'stock', url: 'https://sample.invalid/wiki', write: false } as const;
 const direct = { ...site, route: 'disabled' } as const;
@@ -73,7 +73,7 @@ test('anything except GET requires the grant for this service, on every route', 
     assert.throws(() => endpoint(site.url, path), path);
   assert.throws(() => checkCall(direct, { name: 'wiki', method: 'GET', path: '/search', body: '{}' }));
   assert.equal(endpoint(site.url, '/search?text=a%20b').href, site.url + '/search?text=a%20b');
-  assert.throws(() => destination({ ...site, route: 'external' }, newId(), false));
+  assert.throws(() => destination({ ...site, route: 'external' }, newId()));
 });
 
 test('only the registered destination supplies the protocol, authority and base path', () => {
@@ -181,5 +181,12 @@ test('the real stdio tool chooses loopback or direct, and never follows redirect
       call('wiki', 'GET', '/a'),
     ),
   );
+  const readOnly = { ...writable, route: 'standard' as const, write: false };
+  await assert.rejects(forward(writable, call('wiki', 'GET', '/direct')));
+  await assert.rejects(forward(readOnly, call('wiki', 'POST', '/forbidden')));
+  await assert.rejects(forward({ ...readOnly, authorization: undefined }, call('wiki', 'GET', '/missing')));
+  assert.throws(() => destination(readOnly, '../other'));
   assert.equal(seen.length, 5);
+  assert.equal((await forward(readOnly, call('wiki', 'GET', '/source'))).status, 200);
+  assert.equal(seen.at(-1), 'GET /direct/source Bearer ' + secret);
 });
